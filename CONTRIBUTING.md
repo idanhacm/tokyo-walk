@@ -49,7 +49,7 @@ The alias limit is 24 letters, numbers, underscores, spaces or hyphens. Do not i
 
 ## Verify and submit
 
-1. Run `python3 tools/check.py` and build your ward. Open the output offline. Test desktop and touch, including spawn, a connected walk, collisions, each changed stop, map taps, boundary, lighting, Hall of Fame and return. Check the browser console and network log.
+1. Run `python3 tools/check.py` and build your ward. Open the output offline. Test desktop and touch, including spawn, a connected walk, collisions, each changed stop, map taps, boundary, lighting, Hall of Fame and return. Check the browser console and network log. GitHub Actions repeats the check on every PR, builds each ward and loads it in headless Chromium, failing on script errors or network requests. To run the same smoke test locally, install Playwright and run `node tools/smoke.cjs preview.html`.
 2. Include daytime and nighttime screenshots, the tested browser and viewport, load time or frame rate, reference rights and known issues. Retest Taitō when changing shared code. Keep any AI service optional. Never commit tokens, personal data or conversations.
 3. Update from upstream, stage only your changes, commit and push to your fork.
 
