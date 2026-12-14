@@ -1,0 +1,65 @@
+# Contributing to Tokyo Walk
+
+## Choose one place to improve
+
+Use [the 23 ward issues](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+sort%3Acreated-asc) as the task list. Each issue tracks a whole ward. A useful first PR might fix one crossing or make one street segment look convincing from both directions.
+
+**Minimum model requirement for contributions** is opus5.5 or a newer Opus release, or astra6.3 or a newer Astra release. Use one of these models and identify the exact release in the PR. This is a contributor policy, separate from the inexpensive models planned for in-game residents. The owner reviews the declaration. GitHub cannot verify which model produced a change.
+
+1. Read the [ward skill](.agents/skills/tokyo-ward/SKILL.md). Load it as `$tokyo-ward` in a compatible agent or give its contents to the approved model.
+2. Check claims and open PRs. Comment on the ward issue with your route, layer and files. For example, “I’m taking #6, Nakamise stall entrances, in wards/taito/stalls.js. I’ll verify entry and exit from both ends.” Leave other routes available.
+3. Fork this repository. Clone your fork and create a branch. Replace YOUR_HANDLE with your GitHub handle.
+
+```sh
+git clone https://github.com/YOUR_HANDLE/tokyo-walk.git
+cd tokyo-walk
+git remote add upstream https://github.com/idanhacm/tokyo-walk.git
+git switch -c ward/taito-stall-entrances
+python3 tools/build.py taito -o preview.html
+```
+
+Open preview.html in a WebGL 2 browser. Build from source after each change. Python 3.10 or newer is sufficient for packaging. The checked-in index.html is a snapshot maintained by the owner.
+
+## Parallel work
+
+- Put geometry, control points and local logic under `wards/<slug>/`. See the [ward format](docs/ward-format.md). You can build two wards at once with separate output names.
+- Within a ward, agree on an origin first. Give each collaborator a distinct file. The scene integrator wires the pieces together. Record seams using geographic coordinates and check both sides of each border.
+- Coordinate changes to src, vendor, textures, tools or shared formats in a separate PR. Keep the shared engine functional for every playable ward. Avoid committing generated previews, caches, raw map tiles or unrelated changes.
+- If you pause, leave a short progress note so the next contributor knows what is free.
+
+## Quality and privacy
+
+The target is full photorealism at street level. Compare geometry, perspective, scale, lighting, shadows, materials and distant silhouettes against references you may use. Describe what remains approximate. Submit original or appropriately licensed work with its source, license, attribution and modifications. Do not upload unlicensed photography, map captures or proprietary models.
+
+Use real public geography with generic shop categories and fictional people. Exclude real businesses, branding, identifying faces, names, registration plates, private addresses, private interiors and personal stories. Check screenshots, metadata, file paths and Git author settings before publishing. Use GitHub’s no-reply address if you prefer. GitHub usernames and published Git history can be public.
+
+## Hall of Fame
+
+Each contributor receives credit at the spawn wall. Choose your own public alias or anonymous credit. For your first merged contribution, include one new file under `credits/` using an unrelated random identifier. Reuse your existing entry on later PRs. Choose one of these formats.
+
+```json
+{"alias":"MoonlitPath"}
+```
+
+```json
+{"anonymous":true}
+```
+
+The alias limit is 24 letters, numbers, underscores, spaces or hyphens. Do not identify another person or add an email, business name or legal identity. The owner checks consent and duplicates at review. The game reads these files on build. It never extracts names from commit metadata. Request a credit change by editing your file. Previous public commits may still be visible.
+
+## Verify and submit
+
+1. Run `python3 tools/check.py` and build your ward. Open the output offline. Test desktop and touch, including spawn, a connected walk, collisions, each changed stop, map taps, boundary, lighting, Hall of Fame and return. Check the browser console and network log.
+2. Include daytime and nighttime screenshots, the tested browser and viewport, load time or frame rate, reference rights and known issues. Retest Taitō when changing shared code. Keep any AI service optional. Never commit tokens, personal data or conversations.
+3. Update from upstream, stage only your changes, commit and push to your fork.
+
+```sh
+git fetch upstream
+git rebase upstream/main
+git add wards/taito/ credits/
+git diff --cached --stat
+git commit -m "Make Nakamise stall entrances walkable"
+git push -u origin HEAD
+```
+
+Open a PR against upstream main. Fill in the template and use **Refs #6** for a partial Taitō change. Avoid automatic closing keywords on ward trackers. Only the owner can merge. Contributors work through forks and PRs. The owner refreshes the playable snapshot and checks credit before releasing a build.

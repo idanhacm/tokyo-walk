@@ -1,0 +1,117 @@
+{
+  "chiyoda": {
+    "code": 13101,
+    "name": "Chiyoda",
+    "japanese": "千代田区"
+  },
+  "chuo": {
+    "code": 13102,
+    "name": "Chūō",
+    "japanese": "中央区"
+  },
+  "minato": {
+    "code": 13103,
+    "name": "Minato",
+    "japanese": "港区"
+  },
+  "shinjuku": {
+    "code": 13104,
+    "name": "Shinjuku",
+    "japanese": "新宿区"
+  },
+  "bunkyo": {
+    "code": 13105,
+    "name": "Bunkyō",
+    "japanese": "文京区"
+  },
+  "taito": {
+    "code": 13106,
+    "name": "Taitō",
+    "japanese": "台東区"
+  },
+  "sumida": {
+    "code": 13107,
+    "name": "Sumida",
+    "japanese": "墨田区"
+  },
+  "koto": {
+    "code": 13108,
+    "name": "Kōtō",
+    "japanese": "江東区"
+  },
+  "shinagawa": {
+    "code": 13109,
+    "name": "Shinagawa",
+    "japanese": "品川区"
+  },
+  "meguro": {
+    "code": 13110,
+    "name": "Meguro",
+    "japanese": "目黒区"
+  },
+  "ota": {
+    "code": 13111,
+    "name": "Ōta",
+    "japanese": "大田区"
+  },
+  "setagaya": {
+    "code": 13112,
+    "name": "Setagaya",
+    "japanese": "世田谷区"
+  },
+  "shibuya": {
+    "code": 13113,
+    "name": "Shibuya",
+    "japanese": "渋谷区"
+  },
+  "nakano": {
+    "code": 13114,
+    "name": "Nakano",
+    "japanese": "中野区"
+  },
+  "suginami": {
+    "code": 13115,
+    "name": "Suginami",
+    "japanese": "杉並区"
+  },
+  "toshima": {
+    "code": 13116,
+    "name": "Toshima",
+    "japanese": "豊島区"
+  },
+  "kita": {
+    "code": 13117,
+    "name": "Kita",
+    "japanese": "北区"
+  },
+  "arakawa": {
+    "code": 13118,
+    "name": "Arakawa",
+    "japanese": "荒川区"
+  },
+  "itabashi": {
+    "code": 13119,
+    "name": "Itabashi",
+    "japanese": "板橋区"
+  },
+  "nerima": {
+    "code": 13120,
+    "name": "Nerima",
+    "japanese": "練馬区"
+  },
+  "adachi": {
+    "code": 13121,
+    "name": "Adachi",
+    "japanese": "足立区"
+  },
+  "katsushika": {
+    "code": 13122,
+    "name": "Katsushika",
+    "japanese": "葛飾区"
+  },
+  "edogawa": {
+    "code": 13123,
+    "name": "Edogawa",
+    "japanese": "江戸川区"
+  }
+}

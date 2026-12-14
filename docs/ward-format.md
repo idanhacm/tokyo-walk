@@ -1,0 +1,46 @@
+# Building a ward independently
+
+Look up the slug and five-digit municipal code in [the catalog](../wards/catalog.json). Work inside `wards/<slug>/`. Each build selects one ward so contributors can work independently. Seamless travel between wards is a future integration goal.
+
+## Files
+
+- **map.json** holds geographic geometry. Use metres east (X) and south (Z) relative to one documented origin. Retain the real boundary. Document the source, date, origin, scale, license, clipping and simplifications in the ward folder.
+- **scene.js** defines the settings below in the shared module scope. Replace the example origin and stop coordinates with verified positions. The first stop is the spawn. The Hall of Fame is 5.25 m behind it. Reserve a clear pedestrian area for both.
+- **landmarks.js** defines `function landmarks() {}`. Build geometry inside `combine(() => { ... })`. Use `at(x,z,yaw,callback)` for local coordinates and `obstacle(x,z,width,depth)` for solid objects. Define traversable openings explicitly. Register custom geometry before the map opens.
+- **layers/*.js** are optional feature files loaded in alphabetical order after landmarks.js and before the game starts. Give functions unique names. One integrator calls them inside landmarks(). Avoid top-level side effects. Use a separate branch and output name for each route.
+
+## Minimal scene.js
+
+```js
+const stops = [['River walk', 'Waterfront', 0, 0, 0, 0.06]]
+const markerOffsets = []
+const parks = []
+const mapFrame = [3000, 3000, 5]
+function localSigns() {}
+const reserveSite = (x, z) => false
+const skipPlanting = (x, z) => false
+const shoppingArea = (x, z) => false
+const pavedPath = (x, z) => false
+const pedestrianStreet = (x, z) => false
+const localStop = (x, z) => null
+```
+
+A stop holds a title, caption, X, Z, clockwise yaw from north and pitch up, both in radians. Use plain text. Map coordinates are `(metres + offset) / scale` on a 1,200 × 1,200 canvas. Set mapFrame to the X and Z offsets followed by metres per pixel. Keep margins for pins. Use markerOffsets for label displacement. Each park is an ellipse described by X, Z, two radii and a candidate tree count.
+
+Use reserveSite to suppress footprints replaced by custom landmarks. The other predicates control tree exclusion, frequent storefronts, paving and car exclusion. localStop returns a stop for a named area or null to use nearest-stop selection. localSigns can call sign() to make original, generic signs.
+
+## Geometry
+
+Use flat coordinate sequences such as `[x0,z0,x1,z1,x2,z2]`. Omit repeated closing vertices. Each map contains these arrays.
+
+| Key | Shape |
+| --- | --- |
+| border | One outer ring |
+| buildings | Rows starting with class 0 or 1 followed by a footprint ring |
+| roads | Rows starting with width rank 0 through 4 followed by a polyline |
+| rail | Polylines |
+| water | Polygons with an outer ring followed by zero or more holes |
+
+The present format supports one outer boundary. Coordinate a shared format change before adding a ward with disconnected islands. Avoid discarding outlying neighborhoods or drawing a straight walkable connection across water.
+
+Run `python3 tools/check.py` followed by `python3 tools/build.py SLUG -o preview.html`. Open the result directly and test walking and map travel. The checker validates geometry and deterministic packaging. Rendering and route tests still require a browser.

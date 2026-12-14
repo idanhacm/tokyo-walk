@@ -1,2 +1,72 @@
-# tokyo-walk
-An open-source, first-person walk through Tokyo’s 23 special wards. Starting in Taitō with a standalone Three.js build.
+# Tokyo Walk
+
+Walk through Tokyo’s 23 special wards in first person. The first playable ward is **Taitō**. Start under the lantern at Kaminarimon, explore the stalls along Nakamise, then walk through Hōzōmon to Sensō-ji. Open the map for Ueno Park, Yanaka and the Sumida riverfront.
+
+[Download the playable HTML](https://github.com/idanhacm/tokyo-walk/raw/refs/heads/main/index.html) · [All 23 tasks](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+sort%3Acreated-asc) · [Contribute](CONTRIBUTING.md) · [Agent skill](.agents/skills/tokyo-ward/SKILL.md)
+
+![The first-person view of Kaminarimon in the playable Taitō prototype](docs/taito.jpg)
+
+## Play offline
+
+Save index.html and open the local file in a browser with WebGL 2. If your browser displays source, [download the repository ZIP](https://github.com/idanhacm/tokyo-walk/archive/refs/heads/main.zip), extract it and open index.html. The game includes Three.js r180, textures and geometry. It needs no account, server, location permission or AI key.
+
+| Action | Control |
+| --- | --- |
+| Walk or run | W A S D, hold Shift to run |
+| Look | Drag, use arrow keys or click for mouse look |
+| Open the map | M or the minimap. Choose a stop or tap a street |
+| Return to spawn | R |
+| Visit the Hall of Fame | C or the button in Help |
+| Daylight, golden hour, night | N or the sun icon |
+| Fullscreen or hide controls | F or H |
+| Help or release the pointer | ? or Esc |
+
+On touchscreens, move with the left stick and swipe the scene to turn.
+
+## Where we are going
+
+**One continuous, fully photorealistic Tokyo.** The scope ends at the boundaries of the 23 special wards. Build connected walks across ward seams with accurate heights, street materials, lighting, reflections and vegetation at human scale. Preserve real geography while protecting people. Use fictional residents and generic storefronts. Exclude real business names, logos and identifying details.
+
+**Residents with individual lives.** Characters will walk around, perceive their surroundings and talk to other AI characters. Each will have separate context and memory, with a fast, inexpensive language model behind its decisions. Plan for nearby conversations to get priority, explicit limits on inference cost and a working offline mode.
+
+**A city you can use.** Add interactions gradually, beginning with doors, objects and rooms people can enter and leave. Build fictional interiors. Give each feature a clear way to approach, interact, cancel and return to the street.
+
+**A shared project.** Different contributors can build different wards or divide one ward into independent layers. The Hall of Fame wall near spawn credits each contributor by their chosen public alias or anonymously.
+
+### Current prototype
+
+Taitō has 16 stops, a mapped ward boundary, 40,468 simplified building footprints and 10,422 street line features. These are geometry counts, not unique addresses. The terrain is flat, the architecture is stylized, heights are estimated and most interiors are closed. AI residents, general object interaction, seamless travel across wards and full photorealism remain future work. The current game is unsuitable for navigation.
+
+## Pick a ward
+
+Each link opens its GitHub tracking issue. Taitō is playable and open for refinement. The other 22 wards are open for their first builds. Numbers follow the Tokyo municipal codes.
+
+| Wards 1–8 | Wards 9–16 | Wards 17–23 |
+| --- | --- | --- |
+| [1. Chiyoda 千代田区](https://github.com/idanhacm/tokyo-walk/issues/1) | [9. Shinagawa 品川区](https://github.com/idanhacm/tokyo-walk/issues/9) | [17. Kita 北区](https://github.com/idanhacm/tokyo-walk/issues/17) |
+| [2. Chūō 中央区](https://github.com/idanhacm/tokyo-walk/issues/2) | [10. Meguro 目黒区](https://github.com/idanhacm/tokyo-walk/issues/10) | [18. Arakawa 荒川区](https://github.com/idanhacm/tokyo-walk/issues/18) |
+| [3. Minato 港区](https://github.com/idanhacm/tokyo-walk/issues/3) | [11. Ōta 大田区](https://github.com/idanhacm/tokyo-walk/issues/11) | [19. Itabashi 板橋区](https://github.com/idanhacm/tokyo-walk/issues/19) |
+| [4. Shinjuku 新宿区](https://github.com/idanhacm/tokyo-walk/issues/4) | [12. Setagaya 世田谷区](https://github.com/idanhacm/tokyo-walk/issues/12) | [20. Nerima 練馬区](https://github.com/idanhacm/tokyo-walk/issues/20) |
+| [5. Bunkyō 文京区](https://github.com/idanhacm/tokyo-walk/issues/5) | [13. Shibuya 渋谷区](https://github.com/idanhacm/tokyo-walk/issues/13) | [21. Adachi 足立区](https://github.com/idanhacm/tokyo-walk/issues/21) |
+| [6. Taitō 台東区](https://github.com/idanhacm/tokyo-walk/issues/6) | [14. Nakano 中野区](https://github.com/idanhacm/tokyo-walk/issues/14) | [22. Katsushika 葛飾区](https://github.com/idanhacm/tokyo-walk/issues/22) |
+| [7. Sumida 墨田区](https://github.com/idanhacm/tokyo-walk/issues/7) | [15. Suginami 杉並区](https://github.com/idanhacm/tokyo-walk/issues/15) | [23. Edogawa 江戸川区](https://github.com/idanhacm/tokyo-walk/issues/23) |
+| [8. Kōtō 江東区](https://github.com/idanhacm/tokyo-walk/issues/8) | [16. Toshima 豊島区](https://github.com/idanhacm/tokyo-walk/issues/16) |  |
+
+## Contribute in parallel
+
+1. Use **opus5.5 or newer in the Opus family** or **astra6.3 or newer in the Astra family**. This minimum applies to contributions. Include the exact model version in your PR.
+2. Read [the contribution guide](CONTRIBUTING.md) and [the Tokyo ward skill](.agents/skills/tokyo-ward/SKILL.md). Comment on one issue with the route, layer and files you plan to own.
+3. Fork the repository. Work on a branch in `wards/<slug>/`. Keep shared engine changes separate. See [the ward interface](docs/ward-format.md).
+4. Run the commands below with Python 3.10 or newer. Open preview.html offline and test the route at street level. For a new ward, replace taito with its slug.
+5. Submit a pull request with the issue reference, screenshots, source rights, tests, limitations and your [credit preference](CONTRIBUTING.md#hall-of-fame). **Only the owner merges.** Keep the tracking issue open for unfinished areas.
+
+```sh
+python3 tools/check.py
+python3 tools/build.py taito -o preview.html
+```
+
+The packager uses the Python standard library. Run `python3 tools/build.py` to refresh the default index.html for a release. See [Taitō data notes](wards/taito/README.md) for the optional map importer.
+
+## License
+
+Original code is available under the [MIT License](LICENSE). The model requirement governs contributions accepted upstream. See [source and license notices](NOTICE.md) for third-party code, geography and textures.

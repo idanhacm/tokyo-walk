@@ -1,0 +1,316 @@
+const $ = (id) => document.getElementById(id),
+  PI = Math.PI,
+  clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const scene = new T.Scene(),
+  camera = new T.PerspectiveCamera(58, 1, 0.063, 640);
+const sun = new T.DirectionalLight(0xffebca, 2.2),
+  ambient = new T.HemisphereLight(0xe4f1ff, 0xffdfc6, 1.7);
+const player = { x: 0, z: 0, yaw: 0, pitch: 0 },
+  reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let renderer,
+  mode = 0,
+  dirty = true,
+  shadowX = Infinity,
+  shadowZ = 0;
+const textures = {},
+  materials = {},
+  colors = new Map();
+function color(c) {
+  if (!colors.has(c)) colors.set(c, new T.Color(c));
+  return colors.get(c);
+}
+function random(seed) {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+function paint(w, h, draw) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const c = canvas.getContext('2d');
+  draw(c, w, h);
+  return new T.CanvasTexture(canvas);
+}
+function material(key, map, extra = {}) {
+  if (map) {
+    map.colorSpace = T.SRGBColorSpace;
+    map.wrapS = map.wrapT = T.RepeatWrapping;
+    map.anisotropy = 4;
+  }
+  materials[key] = new T.MeshLambertMaterial({
+    vertexColors: true,
+    side: T.DoubleSide,
+    ...(map ? { map } : {}),
+    ...extra,
+  });
+}
+function fit() {
+  camera.aspect = innerWidth / innerHeight;
+  camera.fov = clamp(52 / Math.sqrt(camera.aspect / 1.6), 51, 88);
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio, Math.sqrt(3000000 / innerWidth / innerHeight)));
+  renderer.setSize(innerWidth, innerHeight, false);
+  dirty = true;
+}
+async function setup() {
+  renderer = new T.WebGLRenderer({
+    canvas: $('view'),
+    antialias: true,
+    powerPreference: 'high-performance',
+  });
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  fit();
+  const loader = new T.TextureLoader();
+  await Promise.all(
+    Object.entries(images).map(async ([k, v]) => (textures[k] = await loader.loadAsync(v))),
+  );
+  textures.sky.mapping = T.EquirectangularReflectionMapping;
+  textures.sky.colorSpace = T.SRGBColorSpace;
+  scene.background = textures.sky;
+  scene.backgroundRotation.y = 2.7;
+  scene.fog = new T.FogExp2(0xcedeef, 0.0071);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -49, right: 49, bottom: -49, top: 49, near: 0.5, far: 250 });
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.bias = -0.00018;
+  sun.shadow.normalBias = 0.035;
+  scene.add(sun, sun.target, ambient);
+  material('plain');
+  material('glow', null, { emissive: 0xffb44c, emissiveIntensity: 0.3 });
+  textures.branch = canopy(84);
+  textures.spray = canopy(237);
+  for (const [k, t] of Object.entries(textures))
+    if (k !== 'sky') {
+      const foliage = k === 'branch' || k === 'spray';
+      material(k, t, foliage ? { alphaTest: 0.46 } : {});
+      if (foliage) materials[k].shadowSide = T.DoubleSide;
+    }
+  makeSurfaces();
+  setLight(0);
+}
+function setLight(n) {
+  mode = n;
+  const [sky, fog, light, power, fill, glow] = [
+    [1.23, 0xc9ddee, 0xffebd1, 2.63, 1.82, 0.26],
+    [0.56, 0xf6b399, 0xffaa60, 2.45, 1.04, 0.68],
+    [0.033, 0x172642, 0x95baff, 0.55, 0.39, 1.55],
+  ][n];
+  scene.backgroundIntensity = sky;
+  scene.fog.color.setHex(fog);
+  sun.color.setHex(light);
+  sun.intensity = power;
+  ambient.intensity = fill;
+  ambient.color.setHex([0xe6efff, 0xd5c2db, 0x839fe9][n]);
+  ambient.groundColor.setHex([0xffe6cd, 0xffb888, 0x817ca4][n]);
+  materials.glow.emissiveIntensity = glow;
+  for (const [k, m] of Object.entries(materials))
+    if (/^(sign|shop|lantern|facade)/.test(k)) {
+      m.emissiveMap = m.map;
+      m.emissive.setHex(0xffcc8f);
+      m.emissiveIntensity = (k.startsWith('facade') ? 0.15 : 0.83) * glow;
+    }
+  shadowX = Infinity;
+  dirty = true;
+}
+function shadow() {
+  const { x, z } = player;
+  if (Math.hypot(x - shadowX, z - shadowZ) < 12) return;
+  shadowX = x;
+  shadowZ = z;
+  sun.position.set(x + (mode === 1 ? -78 : -43), mode === 1 ? 32 : 69, z + 82);
+  sun.target.position.set(x, 0, z);
+  renderer.shadowMap.needsUpdate = true;
+}
+
+// Static geometry is combined by material inside each walkable sector.
+// Plan coordinates are east and south in metres, with clockwise bearings from north.
+let batch,
+  frame = [0, 0, 1, 0];
+function at(x, z, angle, fn) {
+  const prev = frame,
+    [u, v] = world(x, z),
+    c = Math.cos(angle),
+    s = Math.sin(angle);
+  frame = [u, v, prev[2] * c - prev[3] * s, prev[3] * c + prev[2] * s];
+  fn();
+  frame = prev;
+}
+function world(x, z) {
+  return [frame[0] + frame[2] * x - frame[3] * z, frame[1] + frame[3] * x + frame[2] * z];
+}
+function pos(x, y, z) {
+  const [a, b] = world(x, z);
+  return [a, y, b];
+}
+function combine(build) {
+  const old = batch;
+  batch = new Map();
+  build();
+  const group = new T.Group();
+  for (const [key, b] of batch) {
+    let g = new T.BufferGeometry();
+    for (let [name, a, n] of [
+      ['position', b.p, 3],
+      ['color', b.c, 3],
+      ['uv', b.u, 2],
+    ])
+      g.setAttribute(name, new T.Float32BufferAttribute(a, n));
+    g.setIndex(b.i);
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    const m = new T.Mesh(g, materials[key]);
+    m.castShadow = !['worn_asphalt', 'paving', 'grass_ground', 'water', 'lane'].includes(key);
+    m.receiveShadow = true;
+    group.add(m);
+  }
+  batch = old;
+  scene.add(group);
+  return group;
+}
+function buf(key) {
+  if (!batch.has(key)) batch.set(key, { p: [], u: [], c: [], i: [] });
+  return batch.get(key);
+}
+function quad(a, b, c, d, tint, key = 'plain', u = 1, v = 1, ox = 0, oy = 0) {
+  const g = buf(key),
+    n = g.p.length / 3,
+    col = color(tint);
+  g.p.push(...a, ...b, ...c, ...d);
+  for (let k = 0; k < 4; k++) g.c.push(col.r, col.g, col.b);
+  g.u.push(ox, oy, u + ox, oy, u + ox, v + oy, ox, v + oy);
+  g.i.push(n, n + 1, n + 2, n, n + 2, n + 3);
+}
+function wall(x, y, z, w, h, tint, key, u, v) {
+  quad(
+    pos(x - w / 2, y, z),
+    pos(x + w / 2, y, z),
+    pos(x + w / 2, y + h, z),
+    pos(x - w / 2, y + h, z),
+    tint,
+    key,
+    u,
+    v,
+  );
+}
+function floor(x, y, z, w, d, tint, key, repeat = 1) {
+  quad(
+    pos(x - w / 2, y, z + d / 2),
+    pos(x + w / 2, y, z + d / 2),
+    pos(x + w / 2, y, z - d / 2),
+    pos(x - w / 2, y, z - d / 2),
+    tint,
+    key,
+    w / repeat,
+    d / repeat,
+  );
+}
+function box(x, y, z, w, h, d, tint, key) {
+  let a = x - w / 2,
+    b = x + w / 2,
+    l = z - d / 2,
+    r = z + d / 2,
+    t = y + h;
+  const p = pos(a, y, r),
+    q = pos(b, y, r),
+    s = pos(b, y, l),
+    u = pos(a, y, l),
+    P = pos(a, t, r),
+    Q = pos(b, t, r),
+    S = pos(b, t, l),
+    U = pos(a, t, l);
+  quad(p, q, Q, P, tint, key);
+  quad(q, s, S, Q, tint, key);
+  quad(s, u, U, S, tint, key);
+  quad(u, p, P, U, tint, key);
+  quad(P, Q, S, U, tint, key);
+  quad(u, s, q, p, tint, key);
+}
+function pole(x, y, z, r, h, tint, n = 10, top = r, key) {
+  for (let j = 0; j < n; j++) {
+    const ring = (i, R, H) =>
+      pos(x + Math.sin((i * 2 * PI) / n) * R, H, z + Math.cos((i * 2 * PI) / n) * R);
+    quad(ring(j, r, y), ring(j + 1, r, y), ring(j + 1, top, y + h), ring(j, top, y + h), tint, key);
+    quad(ring(j, top, y + h), ring(j + 1, top, y + h), pos(x, y + h, z), pos(x, y + h, z), tint, key);
+  }
+}
+function horizontal(rings, y, tint, key = 'plain', repeat = 4) {
+  const paths = rings.map((r) => {
+    const list = [];
+    for (let i = 0; i < r.length; i += 2) list.push(new T.Vector2(r[i], r[i + 1]));
+    return list;
+  });
+  const tris = T.ShapeUtils.triangulateShape(paths[0], paths.slice(1)),
+    g = buf(key),
+    n = g.p.length / 3,
+    col = color(tint);
+  for (const p of paths.flat()) {
+    g.p.push(p.x, y, p.y);
+    g.c.push(col.r, col.g, col.b);
+    g.u.push(p.x / repeat, -p.y / repeat);
+  }
+  for (const [a, b, c] of tris) g.i.push(n + c, n + b, n + a);
+}
+function segment(x, z, X, Z, fn) {
+  const len = Math.hypot(X - x, Z - z);
+  if (len > 0.01) at((x + X) / 2, (z + Z) / 2, Math.atan2(Z - z, X - x), () => fn(len));
+}
+function edges(path, fn, closed = false) {
+  for (let i = closed ? 0 : 2; i < path.length; i += 2) {
+    const j = i ? i - 2 : path.length - 2;
+    fn(path[j], path[j + 1], path[i], path[i + 1]);
+  }
+}
+function inside(x, z, path) {
+  let hit = false;
+  for (let i = 0, j = path.length - 2; i < path.length; j = i, i += 2) {
+    let a = path[i + 1],
+      b = path[j + 1];
+    if (a > z !== b > z && x < ((path[j] - path[i]) * (z - a)) / (b - a) + path[i]) hit = !hit;
+  }
+  return hit;
+}
+const solids = new Map(),
+  hash = (x, z, size = 16) => Math.floor(x / size) * 10000 + Math.floor(z / size);
+function block(path) {
+  const xs = path.filter((_, i) => !(i % 2)),
+    zs = path.filter((_, i) => i % 2);
+  for (let x = Math.floor((Math.min(...xs) - 0.3) / 16); x <= Math.floor((Math.max(...xs) + 0.3) / 16); x++)
+    for (
+      let z = Math.floor((Math.min(...zs) - 0.3) / 16);
+      z <= Math.floor((Math.max(...zs) + 0.3) / 16);
+      z++
+    ) {
+      let id = x * 10000 + z;
+      if (!solids.has(id)) solids.set(id, []);
+      solids.get(id).push(path);
+    }
+}
+function obstacle(x, z, w, d) {
+  block([
+    ...world(x - w / 2, z - d / 2),
+    ...world(x + w / 2, z - d / 2),
+    ...world(x + w / 2, z + d / 2),
+    ...world(x - w / 2, z + d / 2),
+  ]);
+}
+function clear(x, z, r = 0.21) {
+  if (!inside(x, z, data.border)) return false;
+  for (const path of solids.get(hash(x, z)) || []) {
+    if (
+      inside(x, z, path) ||
+      inside(x - r, z, path) ||
+      inside(x + r, z, path) ||
+      inside(x, z + r, path) ||
+      inside(x, z - r, path)
+    )
+      return false;
+  }
+  return !data.water.some(
+    ([outer, ...holes]) => inside(x, z, outer) && !holes.some((h) => inside(x, z, h)),
+  );
+}

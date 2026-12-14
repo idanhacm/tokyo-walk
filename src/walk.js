@@ -1,0 +1,409 @@
+function marker(i) {
+  const [dx, dz] = markerOffsets[i] || [0, 0];
+  return [px(stops[i][2]) + dx, pz(stops[i][3]) + dz];
+}
+let mapImage,
+  keys = new Set(),
+  stick = [0, 0],
+  drag = null,
+  bob = 0,
+  stride = 0,
+  clock = 0,
+  lastX,
+  lastZ,
+  hintTimer;
+const overlay = $('overlay'),
+  view = $('view'),
+  locked = () => document.pointerLockElement === view;
+const px = (x) => (x + mapFrame[0]) / mapFrame[2],
+  pz = (z) => (z + mapFrame[1]) / mapFrame[2];
+function path(c, p) {
+  c.beginPath();
+  for (let i = 0; i < p.length; i += 2) c.lineTo(px(p[i]), pz(p[i + 1]));
+}
+function makeMap() {
+  mapImage = document.createElement('canvas');
+  mapImage.width = mapImage.height = 3600;
+  let c = mapImage.getContext('2d');
+  c.scale(3, 3);
+  path(c, data.border);
+  c.fillStyle = '#343f43';
+  c.fill();
+  c.save();
+  c.clip();
+  c.fillStyle = '#3d6450';
+  for (let [x, z, w, h] of parks) {
+    c.beginPath();
+    c.ellipse(px(x), pz(z), w / mapFrame[2], h / mapFrame[2], 0, 0, PI * 2);
+    c.fill();
+  }
+  for (let rings of data.water) {
+    rings.forEach((r, i) => {
+      path(c, r);
+      c.fillStyle = i ? '#52635c' : '#337090';
+      c.fill();
+    });
+  }
+  c.fillStyle = '#202c31';
+  for (let [k, ...p] of data.buildings) {
+    path(c, p);
+    c.fill();
+  }
+  c.lineCap = 'round';
+  for (let [k, ...p] of data.roads) {
+    path(c, p);
+    c.strokeStyle = k > 2 ? '#d4c9ad' : '#87908a';
+    c.lineWidth = widths[k] / mapFrame[2];
+    c.stroke();
+  }
+  c.strokeStyle = '#a39786';
+  c.lineWidth = 1;
+  for (let p of data.rail) {
+    path(c, p);
+    c.stroke();
+  }
+  c.restore();
+  path(c, data.border);
+  c.closePath();
+  c.strokeStyle = '#dde9df';
+  c.lineWidth = 2;
+  c.stroke();
+}
+function arrow(c, x, y, r) {
+  c.save();
+  c.translate(x, y);
+  c.rotate(player.yaw);
+  c.scale(r, r);
+  c.beginPath();
+  c.moveTo(0, -24);
+  c.lineTo(-15, 17);
+  c.lineTo(0, 10);
+  c.lineTo(15, 17);
+  c.closePath();
+  c.strokeStyle = '#18212a';
+  c.lineWidth = 6;
+  c.stroke();
+  c.fillStyle = '#ffca62';
+  c.fill();
+  c.restore();
+}
+function bigMap() {
+  const c = $('big').getContext('2d');
+  c.clearRect(0, 0, 1200, 1200);
+  c.drawImage(mapImage, 0, 0, 1200, 1200);
+  c.font = 'bold 25px Arial';
+  c.textAlign = 'center';
+  c.fillStyle = '#c4d8d8';
+  c.fillText('N ↑', 1120, 70);
+  stops.forEach(([name, area, x, z], i) => {
+    const [u, v] = marker(i);
+    if (markerOffsets[i]) {
+      c.strokeStyle = '#ffca79';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.moveTo(px(x), pz(z));
+      c.lineTo(u, v);
+      c.stroke();
+    }
+    c.beginPath();
+    c.arc(u, v, 22, 0, PI * 2);
+    c.fillStyle = '#ffbf64';
+    c.fill();
+    c.strokeStyle = '#17242e';
+    c.lineWidth = 4;
+    c.stroke();
+    c.fillStyle = '#13232b';
+    c.fillText(i + 1, u, v + 9);
+  });
+  arrow(c, px(player.x), pz(player.z), 1.12);
+}
+function hud() {
+  const { x, z, yaw } = player,
+    c = $('mini').getContext('2d');
+  c.fillStyle = '#13242e';
+  c.fillRect(0, 0, 360, 360);
+  c.drawImage(mapImage, px(x) * 3 - 69, pz(z) * 3 - 69, 138, 138, 0, 0, 360, 360);
+  arrow(c, 180, 180, 1.76);
+  const d = (yaw * 180) / PI,
+    ctx = $('compass').getContext('2d');
+  ctx.clearRect(0, 0, 612, 100);
+  ctx.font = 'bold 23px Arial';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(10, 58, 592, 1);
+  for (let i = Math.floor(d / 11.25) - 8; i <= d / 11.25 + 8; i++) {
+    let X = 306 + (i * 11.25 - d) * 2.97;
+    ctx.fillRect(X - 1, 58 - (i % 4 ? 8 : 15), 2, i % 4 ? 9 : 20);
+    if (i % 4 === 0 && X > 15 && X < 597)
+      ctx.fillText(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][(((i / 4) % 8) + 8) % 8], X, 34);
+  }
+  ctx.fillStyle = '#ffcb6c';
+  ctx.beginPath();
+  ctx.moveTo(306, 64);
+  ctx.lineTo(297, 79);
+  ctx.lineTo(315, 79);
+  ctx.fill();
+  let nearest = Infinity,
+    stop;
+  for (let s of stops) {
+    let n = Math.hypot(s[2] - x, s[3] - z);
+    if (n < nearest) {
+      nearest = n;
+      stop = s;
+    }
+  }
+  const override = localStop(x, z);
+  if (override) {
+    stop = override;
+    nearest = 0;
+  }
+  const place = nearest < 175 ? stop[0] : ward.name + ' Ward';
+  const title = document.querySelector('h1');
+  if (title.textContent !== place) title.textContent = place;
+  $('street').textContent = nearest < 175 ? stop[1] : 'Tokyo · ' + ward.japanese;
+}
+function hint(text) {
+  clearTimeout(hintTimer);
+  $('hint').textContent = text;
+  $('hint').hidden = false;
+  hintTimer = setTimeout(() => ($('hint').hidden = true), 2200);
+}
+function reset() {
+  keys.clear();
+  drag = null;
+  stick = [0, 0];
+  $('pad').firstChild.style.transform = '';
+  clock = 0;
+}
+function menu(name) {
+  reset();
+  overlay.hidden = !name;
+  if (!name) {
+    view.focus();
+    return;
+  }
+  if (locked()) document.exitPointerLock();
+  $('panelTitle').textContent = name === 'map' ? ward.name + ' Ward' : 'How to walk';
+  $('mapLayout').hidden = name !== 'map';
+  $('help').hidden = name !== 'help';
+  if (name === 'map') bigMap();
+  $('closeBtn').focus();
+}
+function safe(x, z, limit = 50) {
+  if (clear(x, z)) return [x, z];
+  for (let i = 0.5; i <= limit; i += 0.5)
+    for (let j = 0; j < 32; j++) {
+      const a = x + i * Math.cos((j * PI) / 16),
+        b = z + i * Math.sin((j * PI) / 16);
+      if (clear(a, b)) return [a, b];
+    }
+}
+function travel([name, area, x, z, yaw, pitch]) {
+  const p = safe(x, z);
+  if (!p) return;
+  Object.assign(player, { x: p[0], z: p[1], yaw, pitch });
+  bob = stride = 0;
+  menu();
+  updateCity(true);
+  const adjusted = safe(...p) || p;
+  player.x = lastX = adjusted[0];
+  player.z = lastZ = adjusted[1];
+  dirty = true;
+}
+function turn(dx, dy, speed) {
+  player.yaw += dx * speed;
+  player.pitch = clamp(player.pitch - dy * speed, -1.45, 1.46);
+  dirty = true;
+}
+function light() {
+  setLight((mode + 1) % 3);
+  hint(['Daylight', 'Golden hour', 'Night'][mode]);
+}
+function bind() {
+  $('creditsBtn').onclick = seeCredits;
+  stops.forEach((s, i) => {
+    let button = document.createElement('button');
+    button.innerHTML =
+      '<span class="number">' + (i + 1) + '</span><span>' + s[0] + '<small>' + s[1] + '</small></span>';
+    button.onclick = () => travel(s);
+    $('destinations').append(button);
+  });
+  $('big').onclick = (e) => {
+    const b = e.target.getBoundingClientRect(),
+      x = (((e.clientX - b.left) * 1200) / b.width) * mapFrame[2] - mapFrame[0],
+      z = (((e.clientY - b.top) * 1200) / b.height) * mapFrame[2] - mapFrame[1];
+    let nearest = stops
+      .map((s, i) => [Math.hypot(marker(i)[0] - px(x), marker(i)[1] - pz(z)), s])
+      .sort((a, b) => a[0] - b[0])[0];
+    if (nearest[0] < 26) return travel(nearest[1]);
+    if (!inside(x, z, data.border)) return;
+    let best = Infinity,
+      target;
+    for (let [k, ...p] of data.roads)
+      edges(p, (a, b, c, d) => {
+        const t = clamp(((x - a) * (c - a) + (z - b) * (d - b)) / ((c - a) ** 2 + (d - b) ** 2), 0, 1);
+        const u = a + t * (c - a),
+          v = b + t * (d - b),
+          dist = Math.hypot(x - u, z - v);
+        if (dist < best && clear(u, v)) {
+          target = [null, null, u, v, Math.atan2(c - a, b - d), 0.035];
+          best = dist;
+        }
+      });
+    if (target) travel(target);
+  };
+  $('mapBtn').onclick = $('minimap').onclick = () => menu('map');
+  $('helpBtn').onclick = () => menu('help');
+  $('lightBtn').onclick = light;
+  $('closeBtn').onclick = $('resume').onclick = () => menu();
+  overlay.onclick = (e) => {
+    if (e.target === overlay) menu();
+  };
+  addEventListener('keydown', (e) => {
+    if (e.metaKey || e.altKey || e.ctrlKey) return;
+    const k = e.code;
+    if (k === 'Tab' && !overlay.hidden) {
+      const a = [...overlay.querySelectorAll('button,a')].filter((t) => t.offsetParent);
+      a[(a.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1) + a.length) % a.length].focus();
+      e.preventDefault();
+      return;
+    }
+    if (!e.repeat) {
+      if (k === 'Escape' && !overlay.hidden) return menu();
+      if (k === 'KeyM' || k === 'Slash')
+        return menu(overlay.hidden ? (k === 'KeyM' ? 'map' : 'help') : null);
+      if (k === 'KeyC') return seeCredits();
+      if (k === 'KeyR') return travel(stops[0]);
+      if (k === 'KeyH') $('hud').hidden = !$('hud').hidden;
+      if (k === 'KeyN') light();
+      if (k === 'KeyF')
+        (document.fullscreenElement
+          ? document.exitFullscreen()
+          : document.documentElement.requestFullscreen?.()
+        )?.catch(() => hint('Fullscreen unavailable'));
+    }
+    if (overlay.hidden && /^(Key[WASD]|Arrow|Shift)/.test(k)) {
+      e.preventDefault();
+      keys.add(k);
+    }
+  });
+  addEventListener('keyup', (e) => keys.delete(e.code));
+  addEventListener('blur', reset);
+  document.addEventListener('visibilitychange', () => {
+    reset();
+    dirty = true;
+  });
+  addEventListener('resize', fit);
+  document.addEventListener('pointerlockchange', () => {
+    reset();
+    $('look').textContent = locked() ? 'Esc to release' : 'Drag to look';
+  });
+  view.onpointerdown = (e) => {
+    if (e.button || locked()) return;
+    view.focus();
+    view.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, y: e.clientY, moved: false };
+  };
+  view.onpointermove = (e) => {
+    if (!drag || locked()) return;
+    let dx = e.clientX - drag.x,
+      dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+    drag = { x: e.clientX, y: e.clientY, moved: true };
+    turn(dx, dy, 0.004);
+  };
+  view.onpointercancel = () => (drag = null);
+  view.onpointerup = (e) => {
+    if (drag && !drag.moved && e.pointerType === 'mouse')
+      view.requestPointerLock?.()?.catch(() => hint('Drag to look'));
+    drag = null;
+  };
+  document.addEventListener('mousemove', (e) => {
+    if (locked() && overlay.hidden) turn(e.movementX, e.movementY, 0.0021);
+  });
+  const pad = $('pad');
+  function moveStick(e) {
+    let b = pad.getBoundingClientRect(),
+      a = e.clientX - b.left - 53,
+      d = e.clientY - b.top - 53,
+      n = Math.max(33, Math.hypot(a, d));
+    stick = [a / n, -d / n];
+    pad.firstChild.style.transform = 'translate(' + 33 * stick[0] + 'px,' + -33 * stick[1] + 'px)';
+  }
+  pad.onpointerdown = (e) => {
+    pad.setPointerCapture(e.pointerId);
+    moveStick(e);
+  };
+  pad.onpointermove = (e) => {
+    if (pad.hasPointerCapture(e.pointerId)) moveStick(e);
+  };
+  pad.onlostpointercapture = () => {
+    stick = [0, 0];
+    pad.firstChild.style.transform = '';
+  };
+}
+function step(t) {
+  const key = (k) => +keys.has(k),
+    ax = key('ArrowRight') - key('ArrowLeft'),
+    ay = key('ArrowDown') - key('ArrowUp');
+  if (ax || ay) turn(ax, ay, t * 1.62);
+  const forward = key('KeyW') - key('KeyS') + stick[1],
+    side = key('KeyD') - key('KeyA') + stick[0],
+    len = Math.hypot(forward, side);
+  if (len) {
+    const c = Math.sin(player.yaw),
+      s = Math.cos(player.yaw),
+      dist = t * (key('ShiftLeft') || key('ShiftRight') ? 6.15 : 2.64),
+      n = Math.ceil(dist / 0.13) || 1;
+    const dx = ((forward * c + side * s) * dist) / (Math.max(1, len) * n),
+      dz = ((side * c - forward * s) * dist) / (Math.max(1, len) * n);
+    for (let i = 0; i < n; i++) {
+      const { x, z } = player;
+      if (clear(x + dx, z)) player.x += dx;
+      if (clear(player.x, z + dz)) player.z += dz;
+      if (!inside(x + dx, z + dz, data.border)) hint(ward.name + ' ward boundary');
+    }
+    stride += dist * 4.19;
+    dirty = true;
+  }
+  const goal = len && !reduced ? 0.021 * Math.sin(stride) : 0;
+  if (Math.abs(bob - goal) > 0.0004) {
+    bob += (goal - bob) * Math.min(1, t * 16);
+    dirty = true;
+  }
+}
+function tick(now) {
+  const t = clamp((now - clock) / 1000, 0, 0.155);
+  if (overlay.hidden && clock) step(t);
+  clock = now;
+  if (dirty) {
+    const { x, z, yaw, pitch } = player;
+    if (Math.hypot(x - lastX, z - lastZ) > 25) {
+      updateCity();
+      lastX = x;
+      lastZ = z;
+    }
+    camera.position.set(x, 1.664 + bob, z);
+    camera.rotation.set(pitch, -yaw, 0, 'YXZ');
+    shadow();
+    renderer.render(scene, camera);
+    hud();
+    dirty = false;
+  }
+  requestAnimationFrame(tick);
+}
+async function start() {
+  await setup();
+  prepare();
+  landmarks();
+  hallOfFame();
+  makeMap();
+  bind();
+  travel(stops[0]);
+  tick(performance.now());
+  $('loading').hidden = true;
+}
+start().catch((err) => {
+  console.error(err);
+  $('loadText').textContent = 'Could not open the 3D view. Use a current browser with WebGL 2 enabled.';
+});
