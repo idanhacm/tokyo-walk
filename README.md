@@ -1,14 +1,16 @@
 # Tokyo Walk
 
+**[Play Tokyo Walk in your browser](https://tokyo-walk.idanhacm.chatgpt.site/)** · No download or sign-in required.
+
 Walk through Tokyo’s 23 special wards in first person. The first playable ward is **Taitō**. Start under the lantern at Kaminarimon, explore the stalls along Nakamise, then walk through Hōzōmon to Sensō-ji. Open the map for Ueno Park, Yanaka and the Sumida riverfront.
 
-[Download the playable HTML](https://github.com/idanhacm/tokyo-walk/raw/refs/heads/main/index.html) · [All 23 tasks](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+sort%3Acreated-asc) · [Contribute](CONTRIBUTING.md) · [Agent skill](.agents/skills/tokyo-ward/SKILL.md)
+[Download for offline play](https://github.com/idanhacm/tokyo-walk/raw/refs/heads/main/index.html) · [All 23 tasks](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+sort%3Acreated-asc) · [Contribute](CONTRIBUTING.md) · [Agent skill](.agents/skills/tokyo-ward/SKILL.md)
 
 ![The first-person view of Kaminarimon in the playable Taitō prototype](docs/taito.jpg)
 
-## Play offline
+## How to play
 
-Save index.html and open the local file in a browser with WebGL 2. If your browser displays source, [download the repository ZIP](https://github.com/idanhacm/tokyo-walk/archive/refs/heads/main.zip), extract it and open index.html. The game includes Three.js r180, textures and geometry. It needs no account, server, location permission or AI key.
+Use a browser with WebGL 2. To play offline, save index.html and open it locally. If your browser displays source, [download the repository ZIP](https://github.com/idanhacm/tokyo-walk/archive/refs/heads/main.zip), extract it and open index.html. The game includes Three.js r180, textures and geometry. It needs no account, server, location permission or AI key.
 
 | Action | Control |
 | --- | --- |
