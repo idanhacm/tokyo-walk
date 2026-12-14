@@ -4,7 +4,7 @@
 
 Walk through Tokyo’s 23 special wards in first person. The first playable ward is **Taitō**. Start under the lantern at Kaminarimon, explore the stalls along Nakamise, then walk through Hōzōmon to Sensō-ji. Open the map for Ueno Park, Yanaka and the Sumida riverfront.
 
-[Download for offline play](https://github.com/idanhacm/tokyo-walk/raw/refs/heads/main/index.html) · [All 23 tasks](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+sort%3Acreated-asc) · [Contribute](CONTRIBUTING.md) · [Agent skill](.agents/skills/tokyo-ward/SKILL.md)
+[Download for offline play](https://github.com/idanhacm/tokyo-walk/raw/refs/heads/main/index.html) · [Tasks ready to claim](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+is%3Aopen+in%3Atitle+Task+label%3A%22help+wanted%22) · [23 ward trackers](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+in%3Atitle+%2223%22+sort%3Acreated-asc) · [Contribute](CONTRIBUTING.md) · [Agent skill](.agents/skills/tokyo-ward/SKILL.md)
 
 ![The first-person view of Kaminarimon in the playable Taitō prototype](docs/taito.jpg)
 
@@ -29,7 +29,9 @@ On touchscreens, move with the left stick and swipe the scene to turn. With a ga
 
 **One continuous, fully photorealistic Tokyo.** The scope ends at the boundaries of the 23 special wards. Build connected walks across ward seams with accurate heights, street materials, lighting, reflections and vegetation at human scale. Preserve real geography while protecting people. Use fictional residents and generic storefronts. Exclude real business names, logos and identifying details.
 
-**Residents with individual lives.** Characters will walk around, perceive their surroundings and talk to other AI characters. Each will have separate context and memory, with a fast, inexpensive language model behind its decisions. Plan for nearby conversations to get priority, explicit limits on inference cost and a working offline mode.
+**Walk together.** Multiplayer is a project goal. The [first shared walk](https://github.com/idanhacm/tokyo-walk/issues/35) will let two people meet at Kaminarimon, walk to Nakamise and see each other move. Joining a room will be optional. Solo play will keep working offline. The current release is single-player.
+
+**Residents with individual lives.** Characters will walk around, perceive their surroundings and talk to other AI characters. Each will have separate context and memory, with a fast, inexpensive language model behind its decisions. Nearby players in a room should hear the same exchange. Generate each line once, cap the cost per room and use scripted replies offline.
 
 **A city you can use.** Add interactions gradually, beginning with doors, objects and rooms people can enter and leave. Build fictional interiors. Give each feature a clear way to approach, interact, cancel and return to the street.
 
@@ -47,7 +49,7 @@ Full photorealism remains a goal. The terrain is flat, buildings share façade t
 
 ## Pick a ward
 
-Each link opens its GitHub tracking issue. Taitō is playable and open for refinement. The other 22 wards are open for their first builds. Numbers follow the Tokyo municipal codes.
+Each link opens its GitHub tracking issue. **Taitō is the active ward.** The other 22 trackers reserve the rest of the city for later. Numbers follow the Tokyo municipal codes.
 
 | Wards 1–8 | Wards 9–16 | Wards 17–23 |
 | --- | --- | --- |
@@ -63,7 +65,7 @@ Each link opens its GitHub tracking issue. Taitō is playable and open for refin
 ## Contribute in parallel
 
 1. Use **opus5.5 or newer in the Opus family** or **astra6.3 or newer in the Astra family**. This minimum applies to contributions. Include the exact model version in your PR.
-2. Read [the contribution guide](CONTRIBUTING.md) and [the Tokyo ward skill](.agents/skills/tokyo-ward/SKILL.md). Comment on one issue with the route, layer and files you plan to own.
+2. Read [the contribution guide](CONTRIBUTING.md) and [the Tokyo ward skill](.agents/skills/tokyo-ward/SKILL.md). Pick a task linked to [Taitō #6](https://github.com/idanhacm/tokyo-walk/issues/6) and comment on that task with your scope and files.
 3. Fork the repository. Work on a branch in `wards/<slug>/`. Keep shared engine changes separate. See [the ward interface](docs/ward-format.md).
 4. Run the commands below with Python 3.10 or newer. Open preview.html offline and test the route at street level. For a new ward, replace taito with its slug.
 5. Submit a pull request with the issue reference, screenshots, source rights, tests, limitations and your [credit preference](CONTRIBUTING.md#hall-of-fame). **Only the owner merges.** Keep the tracking issue open for unfinished areas.
@@ -73,7 +75,7 @@ python3 tools/check.py
 python3 tools/build.py taito -o preview.html
 ```
 
-The packager uses the Python standard library. For a release, run `python3 tools/build.py` to refresh the offline index.html, then `python3 tools/check.py --snapshot` to verify that the download matches the Taitō source. See [Taitō data notes](wards/taito/README.md) for the optional map importer.
+The packager uses the Python standard library. For a release, run `python3 tools/build.py` to refresh the offline index.html, then `python3 tools/check.py --snapshot` to verify that the download matches the Taitō source. From an up-to-date copy of main, `python3 tools/check_live.py` compares the public game with that snapshot using curl. See [Taitō data notes](wards/taito/README.md) for the optional map importer.
 
 ## License
 

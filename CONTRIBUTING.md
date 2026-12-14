@@ -2,12 +2,12 @@
 
 ## Choose one place to improve
 
-Use [the 23 ward issues](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+sort%3Acreated-asc) as the task list. Each issue tracks a whole ward. A useful first PR might fix one crossing or make one street segment look convincing from both directions.
+Start with [tasks ready to claim](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+is%3Aopen+in%3Atitle+Task+label%3A%22help+wanted%22). Choose a single unclaimed task. P1 is the highest priority. The [23 ward trackers](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+in%3Atitle+%2223%22+sort%3Acreated-asc) describe longer-term goals. [Taitō #6](https://github.com/idanhacm/tokyo-walk/issues/6) is active.
 
 **Minimum model requirement for contributions** is opus5.5 or a newer Opus release, or astra6.3 or a newer Astra release. Use one of these models and identify the exact release in the PR. This is a contributor policy, separate from the inexpensive models planned for in-game residents. The owner reviews the declaration. GitHub cannot verify which model produced a change.
 
 1. Read the [ward skill](.agents/skills/tokyo-ward/SKILL.md). Load it as `$tokyo-ward` in a compatible agent or give its contents to the approved model.
-2. Check claims and open PRs. Comment on the ward issue with your route, layer and files. For example, “I’m taking #6, Nakamise stall entrances, in wards/taito/stalls.js. I’ll verify entry and exit from both ends.” Leave other routes available.
+2. Check claims and open PRs on the task and ward tracker. Comment on the task with your route, layer and files. For example, “I’m taking the Nakamise tea stall in wards/taito/layers/tea-stall.js. I’ll verify entry and exit from both ends.” Leave other routes available.
 3. Fork this repository. Clone your fork and create a branch. Replace YOUR_HANDLE with your GitHub handle.
 
 ```sh
@@ -26,6 +26,12 @@ Open preview.html in a WebGL 2 browser. Build from source after each change. Pyt
 - Within a ward, agree on an origin first. Give each collaborator a distinct file. The scene integrator wires the pieces together. Record seams using geographic coordinates and check both sides of each border.
 - Coordinate changes to src, vendor, textures, tools or shared formats in a separate PR. Keep the shared engine functional for every playable ward. Avoid committing generated previews, caches, raw map tiles or unrelated changes.
 - If you pause, leave a short progress note so the next contributor knows what is free.
+
+## Multiplayer and residents
+
+Build the first shared walk on loopback with two independent browser sessions. Keep solo play offline and make joining explicit. Use temporary IDs, room-local state and fictional avatars. Test movement while the other player stands still, disconnects, rejoining, map travel and room isolation. The [multiplayer milestone](https://github.com/idanhacm/tokyo-walk/issues/35) tracks the integration.
+
+Use synthetic conversations and a simulated provider to measure calls, latency and cost per room-hour. Give every resident separate context. Listeners in the same room can share one generated line. Keep model credentials server-side. Measure bandwidth and usage locally before the owner chooses hosting, a provider and a spending cap. Never post credentials in an issue or PR.
 
 ## Quality and privacy
 
