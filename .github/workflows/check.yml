@@ -29,8 +29,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Test the multiplayer protocol, walker and relay
-        run: node --test multiplayer/protocol.test.mjs multiplayer/walker.test.mjs multiplayer/relay/relay.test.mjs
+      - name: Test multiplayer modules and the resident simulation
+        run: node --test multiplayer/protocol.test.mjs multiplayer/walker.test.mjs multiplayer/relay/relay.test.mjs simulation/residents.test.mjs
       - name: Install headless Chromium
         run: |
           npm install --no-save --no-package-lock playwright
