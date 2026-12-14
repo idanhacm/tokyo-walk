@@ -35,3 +35,5 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Load each ward and fail on errors or network use
         run: node tools/smoke.cjs build/*.html
+      - name: Confirm the smoke test catches a broken build
+        run: node tools/smoke.cjs --self-test build/taito.html

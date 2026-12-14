@@ -1,8 +1,18 @@
-// Load built wards in headless Chromium, walk a short route and fail on script
-// errors, network use or broken controls.
-// Usage: node tools/smoke.cjs taito.html [more.html ...]
-const { chromium } = require('playwright');
+// Load built wards in headless Chromium, walk a route and fail on script errors,
+// network use or broken controls. Needs Playwright with its Chromium:
+//   npm install --no-save playwright && npx playwright install chromium
+//
+// Usage:
+//   node tools/smoke.cjs taito.html [more.html ...]   short check for each ward
+//   node tools/smoke.cjs --full preview.html          every map stop, lighting,
+//                                                     reset, Hall of Fame and a
+//                                                     phone-sized touch pass
+//   node tools/smoke.cjs --self-test preview.html     expect a deliberately broken
+//                                                     temporary copy to fail
+const { chromium, devices } = require('playwright');
 const { pathToFileURL } = require('url');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 // The minimap is a 2D canvas redrawn around the player, so it is cheap to read
@@ -10,10 +20,40 @@ const path = require('path');
 const view = (page) => page.evaluate(() => document.getElementById('mini').toDataURL());
 const title = (page) => page.locator('#location h1').textContent();
 const shown = (page, id) => page.evaluate((i) => !document.getElementById(i).hidden, id);
+const until = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 30000 }).then(
+  () => true,
+  () => false,
+);
+const titled = (page, text) => until(page, (t) => document.querySelector('#location h1').textContent === t, text);
+const hinted = (page, text) =>
+  until(page, (t) => !document.getElementById('hint').hidden && document.getElementById('hint').textContent === t, text);
+const closed = (page) => until(page, () => document.getElementById('overlay').hidden);
 
-// Spawn, walk forward, open the map, travel to the last stop, then return to spawn.
-async function runRoute(page, problems) {
-  const spawn = await title(page);
+async function stopNames(page) {
+  return page.$$eval('#destinations button', (buttons) =>
+    buttons.map((b) => b.lastChild.firstChild.textContent.trim()),
+  );
+}
+
+// Open the map, choose stop i from #destinations and confirm the location title.
+async function visit(page, problems, i, open) {
+  await open();
+  if (!(await shown(page, 'overlay')) || !(await shown(page, 'mapLayout'))) {
+    problems.push('The map did not open');
+    return false;
+  }
+  const button = page.locator('#destinations button').nth(i);
+  const name = (await button.evaluate((b) => b.lastChild.firstChild.textContent)).trim();
+  await button.click();
+  if (!(await closed(page))) problems.push(`Choosing ${name} did not close the map`);
+  if (!(await titled(page, name))) {
+    problems.push(`Stop ${i + 1} "${name}" shows "${await title(page)}" after travel`);
+    return false;
+  }
+  return true;
+}
+
+async function walkForward(page, problems) {
   await page.locator('#view').focus();
   const before = await view(page);
   await page.keyboard.down('KeyW');
@@ -24,72 +64,161 @@ async function runRoute(page, problems) {
   }
   await page.keyboard.up('KeyW');
   if (!moved) problems.push('Holding W did not move the player');
-  await page.keyboard.press('KeyM');
-  if (!(await shown(page, 'overlay')) || !(await shown(page, 'mapLayout'))) problems.push('M did not open the map');
-  const stops = page.locator('#destinations button');
-  const count = await stops.count();
-  if (!count) {
+}
+
+// Short check: spawn, walk forward, open the map, travel to the last stop, return.
+async function shortRoute(page, problems) {
+  const spawn = await title(page);
+  await walkForward(page, problems);
+  const names = await stopNames(page);
+  if (!names.length) {
     problems.push('The map lists no stops');
     return '';
   }
-  const name = (await stops.nth(count - 1).evaluate((b) => b.lastChild.firstChild.textContent)).trim();
-  await stops.nth(count - 1).click();
-  await page.waitForFunction(() => document.getElementById('overlay').hidden, null, { timeout: 30000 }).catch(() => {});
-  if (await shown(page, 'overlay')) problems.push('Choosing a stop did not close the map');
-  const titled = (text) =>
-    page
-      .waitForFunction((t) => document.querySelector('#location h1').textContent === t, text, { timeout: 30000 })
-      .catch(() => {});
-  if (count > 1) await titled(name);
+  await visit(page, problems, names.length - 1, () => page.keyboard.press('KeyM'));
   const arrived = await title(page);
-  if (count > 1 && arrived !== name) problems.push(`Expected to arrive at "${name}" but the title shows "${arrived}"`);
   await page.locator('#view').focus();
   await page.keyboard.press('KeyR');
-  await titled(spawn);
-  if ((await title(page)) !== spawn) problems.push('R did not return to spawn');
-  return `${spawn} → ${arrived} → back`;
+  if (!(await titled(page, spawn))) problems.push('R did not return to spawn');
+  return `walked ${spawn} → ${arrived} → back`;
+}
+
+// Full desktop check: every stop by map, three lighting modes, reset, Hall of Fame.
+async function fullRoute(page, problems) {
+  const names = await stopNames(page);
+  if (!names.length) {
+    problems.push('The map lists no stops');
+    return '';
+  }
+  if ((await title(page)) !== names[0]) problems.push(`Spawn shows "${await title(page)}", expected "${names[0]}"`);
+  await walkForward(page, problems);
+  let visited = 0;
+  for (let i = 0; i < names.length; i++) {
+    if (await visit(page, problems, i, () => page.locator('#mapBtn').click())) visited++;
+  }
+  for (const mode of ['Golden hour', 'Night', 'Daylight']) {
+    await page.locator('#lightBtn').click();
+    if (!(await hinted(page, mode))) problems.push(`The light button did not switch to ${mode}`);
+  }
+  await page.locator('#view').focus();
+  await page.keyboard.press('KeyR');
+  if (!(await titled(page, names[0]))) problems.push('R did not return to spawn');
+  const facingGate = await view(page);
+  await page.locator('#helpBtn').click();
+  if (!(await shown(page, 'help'))) problems.push('The help button did not open help');
+  await page.locator('#creditsBtn').click();
+  if (!(await closed(page))) problems.push('The Hall of Fame button did not close help');
+  if (!(await until(page, (before) => document.getElementById('mini').toDataURL() !== before, facingGate)))
+    problems.push('The Hall of Fame button did not turn the player toward the wall');
+  if ((await title(page)) !== names[0]) problems.push('The Hall of Fame is not at spawn');
+  return `visited ${visited}/${names.length} stops, cycled light, reset, Hall of Fame`;
+}
+
+// Phone-sized touch pass: tap the minimap, travel to the second stop, move with
+// the on-screen stick and cycle the light.
+async function touchRoute(page, problems) {
+  const names = await stopNames(page);
+  const target = Math.min(1, names.length - 1);
+  await visit(page, problems, target, () => page.locator('#minimap').tap());
+  const before = await view(page);
+  const pad = await page.locator('#pad').boundingBox();
+  if (!pad) problems.push('The touch stick is hidden');
+  else {
+    const x = pad.x + pad.width / 2,
+      y = pad.y + pad.height / 2;
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+    await touch('touchStart', [{ x, y }]);
+    await touch('touchMove', [{ x, y: y - 40 }]);
+    const moved = await until(page, (b) => document.getElementById('mini').toDataURL() !== b, before);
+    await touch('touchEnd', []);
+    if (!moved) problems.push('The touch stick did not move the player');
+  }
+  await page.locator('#lightBtn').tap();
+  if (!(await hinted(page, 'Golden hour'))) problems.push('Tapping the light button did not change the light');
+  return `touch: ${names[target]}, stick, light`;
+}
+
+async function check(browser, file, route, context = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 960, height: 540 }, ...context });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(120000);
+  const problems = [];
+  page.on('pageerror', (e) => problems.push(`Uncaught: ${e.message}`));
+  page.on('console', (m) => m.type() === 'error' && problems.push(`Console: ${m.text()}`));
+  await page.route('**/*', (r) => {
+    const url = r.request().url();
+    if (url.startsWith('file:') || url.startsWith('data:') || url.startsWith('blob:')) return r.continue();
+    problems.push(`Network request: ${url}`);
+    return r.abort();
+  });
+  let summary = '';
+  const started = Date.now();
+  try {
+    // CI runners render in software and can take minutes to decode a large ward.
+    await page.goto(pathToFileURL(path.resolve(file)).href, { waitUntil: 'domcontentloaded', timeout: 180000 });
+    await page.waitForSelector('#loading', { state: 'hidden', timeout: 240000 });
+    summary = await route(page, problems);
+  } catch (e) {
+    problems.push(`Route failed: ${e.message.split('\n')[0]}`);
+  }
+  // Let late errors and requests surface before judging the run.
+  await page.waitForTimeout(500);
+  await ctx.close();
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  if (problems.length) console.error(`FAIL ${file} (${seconds}s)\n  ${problems.join('\n  ')}`);
+  else console.log(`OK ${file} ${summary} (${seconds}s)`);
+  return !problems.length;
+}
+
+// A temporary copy that throws, requests the network and renames a map stop
+// after travel, so all three failure kinds must be reported.
+function brokenCopy(file) {
+  const html = fs.readFileSync(file, 'utf8');
+  const sabotage = `<script>
+setTimeout(() => { throw new Error('smoke self-test error'); }, 0);
+fetch('https://example.invalid/smoke-self-test').catch(() => {});
+new MutationObserver(() => {
+  const h = document.querySelector('#location h1');
+  if (h && h.textContent && h.textContent !== 'Broken stop') h.textContent = 'Broken stop';
+}).observe(document.body, { subtree: true, childList: true, characterData: true });
+</script></body>`;
+  const copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tokyo-smoke-')), 'broken.html');
+  fs.writeFileSync(copy, html.replace(/<\/body>(?![\s\S]*<\/body>)/, sabotage));
+  return copy;
 }
 
 (async () => {
-  const files = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const full = args.includes('--full'),
+    selfTest = args.includes('--self-test');
+  const files = args.filter((a) => !a.startsWith('--'));
   if (!files.length) throw new Error('Pass at least one built ward HTML file');
   const browser = await chromium.launch({
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
   });
-  let failed = false;
+  let ok = true;
   for (const file of files) {
-    const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
-    page.setDefaultTimeout(120000);
-    const problems = [];
-    page.on('pageerror', (e) => problems.push(`Uncaught: ${e.message}`));
-    page.on('console', (m) => m.type() === 'error' && problems.push(`Console: ${m.text()}`));
-    await page.route('**/*', (route) => {
-      const url = route.request().url();
-      if (url.startsWith('file:') || url.startsWith('data:') || url.startsWith('blob:')) return route.continue();
-      problems.push(`Network request: ${url}`);
-      return route.abort();
-    });
-    let route = '';
-    const started = Date.now();
-    // CI runners render in software and can take minutes to decode a large ward.
-    await page.goto(pathToFileURL(path.resolve(file)).href, { waitUntil: 'domcontentloaded', timeout: 180000 });
-    try {
-      await page.waitForSelector('#loading', { state: 'hidden', timeout: 240000 });
-      route = await runRoute(page, problems);
-    } catch (e) {
-      problems.push(`Route failed: ${e.message.split('\n')[0]}`);
+    if (selfTest) {
+      const copy = brokenCopy(file);
+      const passed = await check(browser, copy, shortRoute);
+      fs.rmSync(path.dirname(copy), { recursive: true, force: true });
+      if (passed) {
+        console.error('Self-test FAILED: the broken copy was reported as OK');
+        ok = false;
+      } else console.log('Self-test OK: the broken copy failed as expected');
+      continue;
     }
-    const seconds = ((Date.now() - started) / 1000).toFixed(1);
-    if (problems.length) {
-      failed = true;
-      console.error(`FAIL ${file} (${seconds}s)\n  ${problems.join('\n  ')}`);
-    } else {
-      console.log(`OK ${file} loaded and walked ${route} (${seconds}s)`);
+    if (!full) {
+      ok = (await check(browser, file, shortRoute)) && ok;
+      continue;
     }
-    await page.close();
+    ok = (await check(browser, file, fullRoute, { viewport: { width: 1440, height: 900 } })) && ok;
+    const { defaultBrowserType, ...phone } = devices['iPhone 13'];
+    ok = (await check(browser, file, touchRoute, phone)) && ok;
   }
   await browser.close();
-  process.exit(failed ? 1 : 0);
+  process.exit(ok ? 0 : 1);
 })().catch((e) => {
   console.error(e);
   process.exit(1);
