@@ -386,6 +386,7 @@ function tick(now) {
     camera.position.set(x, 1.664 + bob, z);
     camera.rotation.set(pitch, -yaw, 0, 'YXZ');
     shadow();
+    if (typeof reflectWard === 'function') reflectWard();
     renderer.render(scene, camera);
     hud();
     dirty = false;

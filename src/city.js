@@ -58,23 +58,24 @@ function makeSurfaces() {
       }
     };
   material('lane');
-  material(
-    'paving',
-    paint(1024, 1024, (c) => {
-      c.fillStyle = '#736962';
-      c.fillRect(0, 0, 1024, 1024);
-      for (let i = 0; i < 8; i++)
-        for (let j = 0; j < 8; j++) {
-          const x = i * 128,
-            y = j * 128;
-          c.fillStyle = '#eadcd2';
-          c.fillRect(x + 1, y + 1, 126, 126);
-          c.fillStyle = 'hsl(26 11% ' + (62 + rand() * 12) + '%)';
-          c.fillRect(x + 2, y + 2, 125, 125);
-        }
-      grain(c, 1024, 1024, 240000);
-    }),
-  );
+  if (!textures.temple)
+    material(
+      'paving',
+      paint(1024, 1024, (c) => {
+        c.fillStyle = '#736962';
+        c.fillRect(0, 0, 1024, 1024);
+        for (let i = 0; i < 8; i++)
+          for (let j = 0; j < 8; j++) {
+            const x = i * 128,
+              y = j * 128;
+            c.fillStyle = '#eadcd2';
+            c.fillRect(x + 1, y + 1, 126, 126);
+            c.fillStyle = 'hsl(26 11% ' + (62 + rand() * 12) + '%)';
+            c.fillRect(x + 2, y + 2, 125, 125);
+          }
+        grain(c, 1024, 1024, 240000);
+      }),
+    );
   material(
     'water',
     paint(512, 512, (c) => {
@@ -86,38 +87,40 @@ function makeSurfaces() {
       }
     }),
   );
-  for (const label of ['雷門', '小舟町'])
-    material(
-      'lantern' + label,
-      paint(1024, 768, (c) => {
-        c.fillStyle = '#fa301f';
-        c.fillRect(0, 0, 1024, 768);
-        c.textAlign = 'center';
-        c.textBaseline = 'middle';
-        c.font = '1000 ' + (label.length === 2 ? 261 : 190) + 'px ' + font;
-        c.lineJoin = 'round';
-        for (let x of [256, 768])
-          for (let i = 0; i < label.length; i++) {
-            const y = 85 + (608 * (i + 0.5)) / label.length;
-            c.strokeStyle = '#ffdbab';
-            c.lineWidth = 29;
-            c.strokeText(label[i], x, y);
-            c.fillStyle = c.strokeStyle = '#170f10';
-            c.lineWidth = 10;
-            c.strokeText(label[i], x, y);
-            c.fillText(label[i], x, y);
+  if (!textures.temple)
+    for (const label of ['雷門', '小舟町'])
+      material(
+        'lantern' + label,
+        paint(1024, 768, (c) => {
+          c.fillStyle = '#fa301f';
+          c.fillRect(0, 0, 1024, 768);
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.font = '1000 ' + (label.length === 2 ? 261 : 190) + 'px ' + font;
+          c.lineJoin = 'round';
+          for (let x of [256, 768])
+            for (let i = 0; i < label.length; i++) {
+              const y = 85 + (608 * (i + 0.5)) / label.length;
+              c.strokeStyle = '#ffdbab';
+              c.lineWidth = 29;
+              c.strokeText(label[i], x, y);
+              c.fillStyle = c.strokeStyle = '#170f10';
+              c.lineWidth = 10;
+              c.strokeText(label[i], x, y);
+              c.fillText(label[i], x, y);
+            }
+          for (let i = 0; i < 768; i += 17) {
+            c.fillStyle = '#380e133d';
+            c.fillRect(0, i, 1024, 3);
+            c.fillStyle = '#ffd7b824';
+            c.fillRect(0, i + 3, 1024, 3);
           }
-        for (let i = 0; i < 768; i += 17) {
-          c.fillStyle = '#380e133d';
-          c.fillRect(0, i, 1024, 3);
-          c.fillStyle = '#ffd7b824';
-          c.fillRect(0, i + 3, 1024, 3);
-        }
-      }),
-    );
+        }),
+      );
   names.forEach((label, k) => {
     sign(k, label, inks[k % 8], '#fff1d3');
     sign('v' + k, label, k % 2 ? inks[k % 8] : '#ffefcf', k % 2 ? '#fff7e8' : '#212026', true);
+    if (textures.storefronts) return;
     material(
       'shop' + k,
       paint(512, 384, (c) => {
@@ -158,45 +161,46 @@ function makeSurfaces() {
       }),
     );
   });
-  for (let i = 0; i < 6; i++)
-    material(
-      'facade' + i,
-      paint(512, 512, (c) => {
-        c.fillStyle = ['#ddd6c9', '#b6b5aa', '#e0d8cd', '#a98c7b', '#a4b0b7', '#d1c9bb'][i];
-        c.fillRect(0, 0, 512, 512);
-        for (let j = 0; j < 512; j += 16) {
-          c.fillStyle = '#342a281a';
-          c.fillRect(0, j, 512, 1);
-        }
-        const a = i === 4 ? 4 : i === 2 ? 62 : 28,
-          b = i === 4 ? 8 : 72,
-          w = 256 - 2 * a,
-          h = i === 4 ? 240 : 139;
-        for (let x of [a, a + 256])
-          for (let y of [b, b + 256]) {
-            c.fillStyle = '#3a3938';
-            c.fillRect(x - 5, y - 6, w + 10, h + 14);
-            const g = c.createLinearGradient(x, y, x, y + h);
-            g.addColorStop(0, '#192531');
-            g.addColorStop(0.22, '#4e6675');
-            g.addColorStop(1, '#8b9ca2');
-            c.fillStyle = g;
-            c.fillRect(x, y, w, h);
-            c.fillStyle = '#e4ddca73';
-            c.fillRect(x, y, w * rand() * 0.68, h);
-            c.fillStyle = '#373536';
-            c.fillRect(x + w / 2 - 3, y, 6, h);
-            c.fillStyle = '#ede5d3';
-            c.fillRect(x - 7, y + h + 6, w + 14, 5);
-            if (i === 1 || i === 5) {
-              c.fillStyle = '#383c40aa';
-              c.fillRect(x - a, y + 92, 256, 68);
-              for (let j = 0; j < 256; j += 11) c.fillRect(x - a + j, y + 92, 3, 68);
-            }
+  if (!textures.facades)
+    for (let i = 0; i < 6; i++)
+      material(
+        'facade' + i,
+        paint(512, 512, (c) => {
+          c.fillStyle = ['#ddd6c9', '#b6b5aa', '#e0d8cd', '#a98c7b', '#a4b0b7', '#d1c9bb'][i];
+          c.fillRect(0, 0, 512, 512);
+          for (let j = 0; j < 512; j += 16) {
+            c.fillStyle = '#342a281a';
+            c.fillRect(0, j, 512, 1);
           }
-        grain(c, 512, 512, 30000);
-      }),
-    );
+          const a = i === 4 ? 4 : i === 2 ? 62 : 28,
+            b = i === 4 ? 8 : 72,
+            w = 256 - 2 * a,
+            h = i === 4 ? 240 : 139;
+          for (let x of [a, a + 256])
+            for (let y of [b, b + 256]) {
+              c.fillStyle = '#3a3938';
+              c.fillRect(x - 5, y - 6, w + 10, h + 14);
+              const g = c.createLinearGradient(x, y, x, y + h);
+              g.addColorStop(0, '#192531');
+              g.addColorStop(0.22, '#4e6675');
+              g.addColorStop(1, '#8b9ca2');
+              c.fillStyle = g;
+              c.fillRect(x, y, w, h);
+              c.fillStyle = '#e4ddca73';
+              c.fillRect(x, y, w * rand() * 0.68, h);
+              c.fillStyle = '#373536';
+              c.fillRect(x + w / 2 - 3, y, 6, h);
+              c.fillStyle = '#ede5d3';
+              c.fillRect(x - 7, y + h + 6, w + 14, 5);
+              if (i === 1 || i === 5) {
+                c.fillStyle = '#383c40aa';
+                c.fillRect(x - a, y + 92, 256, 68);
+                for (let j = 0; j < 256; j += 11) c.fillRect(x - a + j, y + 92, 3, 68);
+              }
+            }
+          grain(c, 512, 512, 30000);
+        }),
+      );
   localSigns();
 }
 let registering = false;
@@ -219,7 +223,7 @@ function addSector(x, z, type, item) {
 const widths = [2.45, 4.55, 7.65, 12.8, 19];
 function prepare() {
   const rand = random(408);
-  for (const [k, ...p] of data.buildings) {
+  for (const [index, [k, ...p]] of data.buildings.entries()) {
     let x = 0,
       z = 0;
     for (let i = 0; i < p.length; i += 2) {
@@ -229,9 +233,14 @@ function prepare() {
     x /= p.length / 2;
     z /= p.length / 2;
     if (reserveSite(x, z)) continue;
-    const floors = k ? 3 + Math.floor(rand() ** 1.6 * 8) : 2 + Math.floor(rand() * 2);
+    const estimate = k ? 3 + Math.floor(rand() ** 1.6 * 8) : 2 + Math.floor(rand() * 2);
+    const [height, count] = data.heights?.[index] || [estimate * 3.18 + 0.34, estimate];
+    const floors =
+      count > 0 && height / count >= 2.1 && height / count < 5.5
+        ? count
+        : Math.max(1, Math.round(height / 3.2));
     block(p);
-    addSector(x, z, 'buildings', { p, x, z, floors, seed: Math.floor(rand() * 1e8) });
+    addSector(x, z, 'buildings', { p, x, z, height, floors, seed: Math.floor(rand() * 1e8) });
   }
   for (const [k, ...p] of data.roads)
     edges(p, (a, b, c, d) => addSector((a + c) / 2, (b + d) / 2, 'roads', [a, b, c, d, k]));
@@ -273,9 +282,10 @@ function nearRoad(x, z) {
     }
   return false;
 }
-function house({ x, z, p, floors, seed }) {
+function house({ x, z, p, height, floors, seed }, details) {
   const rand = random(seed),
-    h = floors * 3.18 + 0.34,
+    h = height,
+    first = floors === 1 ? h : Math.min(3.55, (h / floors) * 1.11),
     f = Math.floor(rand() * 6),
     k = Math.floor(rand() * 16);
   const base = [0xece4db, 0xfff6eb, 0xe6d9ca, 0xf4e8d1, 0xe5eaf0][seed % 5];
@@ -287,29 +297,33 @@ function house({ x, z, p, floors, seed }) {
       // Rings face inwards along +z. Reverse each edge to face the street.
       segment(c, d, a, b, (w) => {
         const shop = w > 3.3 && (rand() < 0.48 || shoppingArea(x, z));
-        wall(
-          0,
-          3.25,
-          0,
-          w,
-          h - 3.25,
-          base,
-          'facade' + f,
-          Math.max(0.5, Math.round(w / 3.6) / 2),
-          (floors - 1) / 2,
-        );
+        if (floors > 1)
+          wall(
+            0,
+            first,
+            0,
+            w,
+            h - first,
+            base,
+            'facade' + f,
+            Math.max(0.5, Math.round(w / 3.6) / 2),
+            (floors - 1) / 2,
+          );
         if (shop) {
           const bays = Math.max(1, Math.round(w / 5.6));
           for (let i = 0; i < bays; i++) {
             const center = ((i + 0.5) * w) / bays - w * 0.5;
-            wall(center, -0.08, 0, w / bays, 3.33, white, 'shop' + ((k + i * 7) % 16));
-            box(center - w / (2 * bays) + 0.06, 0, 0.05, 0.125, 3.23, 0.16, dark);
-            if (i % 3 === 1) box(center, 2.43, 0.27, w / bays, 0.17, 0.58, seed % 2 ? red : jade);
+            wall(center, -0.08, 0, w / bays, first + 0.08, white, 'shop' + ((k + i * 7) % 16));
+            box(center - w / (2 * bays) + 0.06, 0, 0.05, 0.125, first, 0.16, dark);
+            if (typeof buildingDetail !== 'function' && i % 3 === 1)
+              box(center, 2.43, 0.27, w / bays, 0.17, 0.58, seed % 2 ? red : jade);
           }
-        } else wall(0, -0.08, 0, w, 3.33, white, 'facade' + f, Math.max(1, Math.round(w / 5)), 0.5);
+        } else wall(0, -0.08, 0, w, first + 0.08, white, 'facade' + f, Math.max(1, Math.round(w / 5)), 0.5);
+        if (typeof buildingDetail === 'function' && w > 3)
+          details.push([c, d, a, b, h, first, floors, f, seed, shop]);
         box(0, h - 0.18, 0, w, 0.22, 0.23, 0x686566);
         if (shop) {
-          box(0, 3.18, 0.26, w, 0.18, 0.67, seed % 2 ? wood : dark);
+          box(0, first - 0.07, 0.26, w, 0.18, 0.67, seed % 2 ? wood : dark);
           if (seed % 5 === 0 && w > 5.5) vending(w * 0.5 - 0.67, 0.39, k);
           if (w > 4.5 && rand() < 0.67)
             at(-w * 0.42, 0.42, PI / 2, () => {
@@ -325,6 +339,7 @@ function house({ x, z, p, floors, seed }) {
 }
 function tree(x, z, h = 7) {
   if (registering) obstacle(x, z, 0.06 * h, 0.06 * h);
+  if (typeof wardTree === 'function') return wardTree(x, z, h);
   const R = random(Math.abs(x * 321 + z * 123) | 0);
   pole(x, -0.05, z, 0.038 * h, h * 0.68, 0xa89377, 7, h * 0.016, 'bark_willow_02');
   for (let i = 0; i < 5; i++)
@@ -343,6 +358,7 @@ function tree(x, z, h = 7) {
 }
 function lamp(x, z, traditional = false) {
   if (registering) obstacle(x, z, 0.28, 0.28);
+  if (typeof luminaire === 'function') luminaire(x, z, traditional ? 1 : 0.76);
   pole(x, 0, z, 0.09, 3.45, dark, 8, 0.057);
   pole(x, 0, z, 0.2, 0.46, dark, 8, 0.135);
   if (traditional) {
@@ -361,13 +377,15 @@ function road(a, b, c, d, k) {
   segment(a, b, c, d, (len) => {
     if (pavedPath(a, b)) floor(0, y, 0, len + 0.5, w * 1.6, white, 'paving', 6);
     else {
-      floor(0, y, 0, len + 0.5, w, 0xb1bac5, 'worn_asphalt', 6);
+      floor(0, y, 0, len + 0.5, w, 0xe1edf7, 'worn_asphalt', 6);
       if (k >= 2)
         for (let side of [-1, 1]) {
           floor(0, -0.022, side * (w / 2 + 0.82), len, 1.68, 0xc3bebe, 'paving', 4);
           floor(0, y + 0.002, side * (w / 2 - 0.05), len, 0.13, 0xc1bcb3, 'lane');
         }
     }
+    if (typeof streetDetail === 'function' && !pavedPath(a, b) && !pedestrianStreet(a, b))
+      streetDetail(len, w, k, y);
     if (k < 2 || pavedPath(a, b)) return;
     const seed = Math.abs(Math.floor(a * 51 + b * 321));
     if (k >= 3 && len > 21) {
@@ -392,9 +410,16 @@ function road(a, b, c, d, k) {
         floor(-len / 2 + 6, y + 0.008, i, 3.3, 0.48, white, 'lane');
   });
 }
+function dropDetail(s) {
+  scene.remove(s.detailGroup);
+  s.detailGroup.children.forEach((m) => m.geometry.dispose());
+  s.detailGroup = null;
+}
 function updateCity(force = false) {
   for (const s of loaded) {
-    if (Math.hypot(s.x - player.x, s.z - player.z) < 438) continue;
+    if (Math.hypot(s.x - player.x, s.z - player.z) < 379) continue;
+    if (s.detailGroup) dropDetail(s);
+    s.details = null;
     scene.remove(s.group);
     s.group.children.forEach((m) => m.geometry.dispose());
     s.group = null;
@@ -404,7 +429,8 @@ function updateCity(force = false) {
     if (s.group || Math.hypot(s.x - player.x, s.z - player.z) > 312) continue;
     registering = !s.registered;
     s.group = combine(() => {
-      s.buildings.forEach(house);
+      s.details = [];
+      s.buildings.forEach((building) => house(building, s.details));
       s.roads.forEach((r) => road(...r));
       s.trees.forEach((t) => tree(...t));
       for (const [a, b, c, d] of s.rail)
@@ -417,6 +443,16 @@ function updateCity(force = false) {
     s.registered = true;
     registering = false;
     loaded.add(s);
+  }
+  for (const s of loaded) {
+    const distance = Math.hypot(s.x - player.x, s.z - player.z);
+    if (s.detailGroup && distance > 156) dropDetail(s);
+    if (!s.detailGroup && distance < 121 && s.details.length) {
+      s.detailGroup = combine(() => {
+        for (const [a, b, c, d, ...args] of s.details)
+          segment(a, b, c, d, (w) => buildingDetail(w, ...args));
+      });
+    }
   }
   if (force) shadowX = Infinity;
 }
@@ -448,10 +484,13 @@ function vending(x, z, k) {
   });
 }
 function car(x, z, k) {
+  const [u, v] = world(x, z);
+  if (stops.some(([, , a, b]) => Math.hypot(a - u, b - v) < 10)) return;
   at(x, z, k % 2 ? 0 : PI, () => {
     if (registering) obstacle(0, 0, 4.14, 1.72);
     const paint = [0xefeee8, 0x1e2530, 0x788996, 0x993227, 0x425064, 0xf4e7cf][k % 6];
     const cab = k % 4 === 2;
+    if (typeof vehicle === 'function') return vehicle(paint, cab, k);
     box(0, 0.19, 0, 4.12, 0.62, 1.69, paint);
     box(-0.15, 0.81, 0, 2.79, 0.74, 1.58, 0x2b3b48);
     box(-0.15, 1.55, 0, 2.8, 0.084, 1.62, paint);

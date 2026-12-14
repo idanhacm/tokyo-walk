@@ -82,8 +82,10 @@ async function setup() {
   scene.add(sun, sun.target, ambient);
   material('plain');
   material('glow', null, { emissive: 0xffb44c, emissiveIntensity: 0.3 });
-  textures.branch = canopy(84);
-  textures.spray = canopy(237);
+  if (typeof wardTree !== 'function') {
+    textures.branch = canopy(84);
+    textures.spray = canopy(237);
+  }
   for (const [k, t] of Object.entries(textures))
     if (k !== 'sky') {
       const foliage = k === 'branch' || k === 'spray';
@@ -91,6 +93,7 @@ async function setup() {
       if (foliage) materials[k].shadowSide = T.DoubleSide;
     }
   makeSurfaces();
+  if (typeof configureWard === 'function') configureWard();
   setLight(0);
 }
 function setLight(n) {
@@ -114,15 +117,17 @@ function setLight(n) {
       m.emissive.setHex(0xffcc8f);
       m.emissiveIntensity = (k.startsWith('facade') ? 0.15 : 0.83) * glow;
     }
+  if (typeof illuminateWard === 'function') illuminateWard(n);
   shadowX = Infinity;
   dirty = true;
 }
 function shadow() {
   const { x, z } = player;
   if (Math.hypot(x - shadowX, z - shadowZ) < 12) return;
+  if (typeof lightNeighborhood === 'function') lightNeighborhood(x, z);
   shadowX = x;
   shadowZ = z;
-  sun.position.set(x + (mode === 1 ? -78 : -43), mode === 1 ? 32 : 69, z + 82);
+  sun.position.set(x + (mode === 1 ? 82 : -60), mode === 1 ? 25 : 62, z + (mode === 1 ? 46 : 85));
   sun.target.position.set(x, 0, z);
   renderer.shadowMap.needsUpdate = true;
 }
@@ -164,7 +169,18 @@ function combine(build) {
     g.computeVertexNormals();
     g.computeBoundingSphere();
     const m = new T.Mesh(g, materials[key]);
-    m.castShadow = !['worn_asphalt', 'paving', 'grass_ground', 'water', 'lane'].includes(key);
+    m.castShadow = ![
+      'worn_asphalt',
+      'paving',
+      'grass_ground',
+      'dirty_concrete',
+      'water',
+      'lane',
+      'cover',
+      'drain',
+      'tactile',
+    ].includes(key);
+    if (m.castShadow && typeof reflectWard === 'function') m.layers.enable(1);
     m.receiveShadow = true;
     group.add(m);
   }
@@ -177,6 +193,17 @@ function buf(key) {
   return batch.get(key);
 }
 function quad(a, b, c, d, tint, key = 'plain', u = 1, v = 1, ox = 0, oy = 0) {
+  if (key === 'plain' && typeof finishSurface === 'function') {
+    const finish = finishSurface(tint);
+    if (finish) {
+      key = finish[0];
+      tint = finish[1];
+      u = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / finish[2];
+      v = Math.hypot(d[0] - a[0], d[1] - a[1], d[2] - a[2]) / finish[2];
+      ox = (a[0] + a[2]) * 0.17;
+      oy = a[1] * 0.35;
+    }
+  }
   const g = buf(key),
     n = g.p.length / 3,
     col = color(tint);

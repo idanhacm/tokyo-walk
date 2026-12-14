@@ -1,4 +1,5 @@
 """Check every present ward and its map, without network or output files."""
+import argparse
 import json
 from math import isfinite
 from build import ROOT, build, read
@@ -16,6 +17,11 @@ def path(coords, minimum):
             "Non-numeric coordinate or invalid number")
 
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--snapshot", action="store_true",
+                    help="Also check that the offline index.html matches the Taitō source.")
+args = parser.parse_args()
+
 catalog = json.loads(read("wards/catalog.json"))
 require(len(catalog) == 23 and {v["code"] for v in catalog.values()} == set(range(13101, 13124)),
         "The catalog must contain the 23 special wards")
@@ -28,6 +34,12 @@ for p in folders:
     for rank, *coords in data["roads"]:
         require(rank in range(5), "Unknown street width")
         path(coords, 2)
+    if "heights" in data:
+        require(len(data["heights"]) == len(data["buildings"]), "Height/footprint mismatch")
+        for measurement in data["heights"]:
+            if measurement is not None:
+                height, floors = measurement
+                require(2 < height < 400 and 0 <= floors < 100, "Invalid survey attributes")
     for kind, *coords in data["buildings"]:
         require(kind in (0, 1), "Unknown footprint class")
         path(coords, 3)
@@ -41,4 +53,9 @@ for p in folders:
     require("@@WARD@@" not in html and "@@JP@@" not in html, "Unexpanded template")
     require(html.count("</script>") == 2 and '<script src=' not in html, "Check embedded scripts")
     require(html == build(p.name), "Non-repeatable offline build")
+    if args.snapshot and p.name == "taito":
+        snapshot = ROOT / "index.html"
+        require(snapshot.is_file() and snapshot.read_bytes() == html.encode("utf-8"),
+                "Missing or stale index.html. Refresh it with python3 tools/build.py")
+        print("Offline index.html matches the Taitō build")
     print(p.name, len(data["buildings"]), "footprints,", len(data["roads"]), "road features, OK")

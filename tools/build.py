@@ -42,7 +42,8 @@ def build(slug):
     if not geometry["roads"] or not geometry["border"] or "<" in data:
         raise ValueError("Expected a numeric ward map with a boundary and roads")
     images = {p.stem: uri(p, "image/" + p.suffix[1:].replace("jpg", "jpeg"))
-              for p in sorted((ROOT / "textures").iterdir()) if p.suffix in (".webp", ".jpg")}
+              for base in (ROOT / "textures", ROOT / folder / "textures")
+              for p in sorted(base.glob("*")) if p.suffix in (".webp", ".jpg")}
     core = uri("vendor/three.core.min.js", "text/javascript")
     three = read("vendor/three.module.min.js").replace("./three.core.min.js", "three-core")
     lib = b64encode(three.encode()).decode()
@@ -51,6 +52,8 @@ def build(slug):
     local.extend(sorted((ROOT / folder / "layers").glob("*.js")))
     js = "\n".join(read(p) for p in engine + local + ["src/walk.js"])
     shell = read("src/shell.html").replace("@@WARD@@",ward["name"]).replace("@@JP@@",ward["japanese"])
+    survey = read(folder / "attribution.html") if (ROOT / folder / "attribution.html").exists() else ""
+    shell = shell.replace("@@SURVEY@@", survey.strip())
     return shell + f'''
 <!-- {read("LICENSE")}
 {read("vendor/LICENSE")} -->

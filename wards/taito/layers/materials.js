@@ -1,0 +1,514 @@
+// All texture sheets are packed locally. The gutter prevents bleeding at mip boundaries.
+function sheet(name, cols, rows, i, gutter = 3) {
+  const image = textures[name].image,
+    w = image.width / cols,
+    h = image.height / rows;
+  return paint(Math.round(w), Math.round(h), (ctx, W, H) => {
+    ctx.drawImage(
+      image,
+      (i % cols) * w + gutter,
+      Math.floor(i / cols) * h + gutter,
+      w - gutter * 2,
+      h - gutter * 2,
+      0,
+      0,
+      W,
+      H,
+    );
+  });
+}
+const finishes = new Map([
+  [red, ['lacquer', 0xffd2bb, 2.3]],
+  [scarlet, ['lacquer', 0xfff9e4, 1.86]],
+  [cream, ['plaster', 0xfff3da, 3.3]],
+  [wood, ['joinery', 0xe5b8a0, 2.3]],
+  [0x663321, ['joinery', 0xffd0a0, 2.7]],
+  [0x8a4931, ['joinery', 0xffcdab, 2.4]],
+  [gold, ['brass', 0xfaca70, 1.2]],
+  [jade, ['oxide', 0x629175, 1.8]],
+  [dark, ['iron', 0x343338, 1.6]],
+  [ridge, ['iron', 0x777881, 1.1]],
+  [tile, ['iron', 0x5b606c, 1.5]],
+  [0xc9c1b4, ['stone', 0xc8c3bb, 3.5]],
+  [0xbeb8ac, ['stone', 0xd9d3c9, 3.8]],
+  [0x8a8881, ['stone', 0xbebcbb, 5]],
+  [0x898782, ['stone', 0xb9b9b3, 3.6]],
+  [0xbdb4a5, ['stone', 0xdad8cf, 2.3]],
+  [0xc2bbb1, ['stone', 0xeae0cf, 2.4]],
+  [0x777876, ['stone', 0x89878a, 1.6]],
+  [0x505655, ['stone', 0x686c6c, 1.4]],
+  [0x2b3b48, ['window', 0x6e8193, 1]],
+]);
+function finishSurface(tint) {
+  return finishes.get(tint);
+}
+function surface(key, map, roughness = 0.7, params = {}) {
+  if (map) {
+    map.wrapS = map.wrapT = T.RepeatWrapping;
+    map.colorSpace = T.SRGBColorSpace;
+    map.anisotropy = 8;
+  }
+  materials[key] = new T.MeshStandardMaterial({
+    side: T.DoubleSide,
+    vertexColors: true,
+    map: map || null,
+    roughness,
+    ...params,
+  });
+}
+const localLighting = {
+  center: { value: new T.Vector2() },
+  amount: { value: 0 },
+  field: { value: null },
+};
+function lightShader(mat, key) {
+  const facade = key.startsWith('facade');
+  const asphalt = key === 'worn_asphalt' || key === 'paving' || key === 'water';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.streetCenter = localLighting.center;
+    shader.uniforms.lampPower = localLighting.amount;
+    shader.uniforms.streetField = localLighting.field;
+    shader.vertexShader =
+      'varying vec3 site;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n site = (modelMatrix*vec4(transformed,1.)).xyz;',
+      );
+    shader.fragmentShader =
+      'varying vec3 site;uniform vec2 streetCenter;uniform float lampPower;uniform sampler2D streetField;\n' +
+      shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `
+    vec2 fieldUV=(site.xz-streetCenter)/96.+.5;
+    vec3 field=texture2D(streetField,clamp(fieldUV,0.,1.)).rgb;
+    float nearField=1.-smoothstep(.39,.49,max(abs(fieldUV.x-.5),abs(fieldUV.y-.5)));
+    float wallAO=1.-.33*exp(-max(site.y,0.)*2.25);
+    float ao=mix(wallAO,field.r,(1.-smoothstep(.0,1.15,site.y))*nearField);
+    float lamp=lampPower*.72*nearField*field.g*exp(-abs(site.y-1.55)*.22);
+    vec3 bounce=vec3(1.,.49,.18)*lamp;
+    outgoingLight = outgoingLight * mix(.26,1.,ao) + diffuseColor.rgb*bounce;
+    ${
+      asphalt
+        ? `float glint=pow(1.-max(dot(normalize(vViewPosition),normal),0.),3.);
+    outgoingLight+=bounce*glint*.16;
+    ${key === 'worn_asphalt' ? 'outgoingLight = outgoingLight*vec3(1.26,1.62,1.82)+vec3(.004,.005,.006);' : ''}`
+        : ''
+    }
+    ${
+      facade
+        ? `vec2 windowUV=fract(vMapUv*2.);
+    vec2 id=floor(vMapUv*2.);
+    float activeLight=step(.72,fract(sin(dot(id+floor(site.xz*.02),vec2(53.27,17.63)))*4587.41));
+    vec2 opening=smoothstep(vec2(.11,.21),vec2(.13,.25),windowUV)*(1.-smoothstep(vec2(.86,.73),vec2(.88,.77),windowUV));
+    outgoingLight+=lampPower*activeLight*opening.x*opening.y*vec3(1.,.53,.22)*(.018+diffuseColor.r*.55);`
+        : ''
+    }
+    #include <opaque_fragment>`,
+      );
+    if (asphalt) reflectionShader(shader, key === 'water');
+  };
+  mat.customProgramCacheKey = () => (facade ? 'apartment' : asphalt ? key : 'street');
+}
+const fixtures = new Map();
+function luminaire(x, z, power = 1, height = 3.55) {
+  const [u, v] = world(x, z);
+  fixtures.set(Math.round(u * 5) + ',' + Math.round(v * 5), [u, v, power, height]);
+}
+const glows = [],
+  nearLights = [];
+let skies;
+function configureWard() {
+  streetSurfaces();
+  templeSurfaces();
+  gardenMaterials();
+  marketTextiles();
+  skies = eveningSkies();
+  material(
+    'shrub',
+    paint(512, 256, (c) =>
+      c.drawImage(
+        textures.zelkova.image,
+        130,
+        40,
+        textures.zelkova.image.width - 260,
+        textures.zelkova.image.height * 0.45,
+        0,
+        0,
+        512,
+        256,
+      ),
+    ),
+    { alphaTest: 0.41 },
+  );
+  const env = paint(768, 384, (c, w, h) => c.drawImage(textures.sky.image, 0, 0, w, h));
+  env.mapping = T.EquirectangularReflectionMapping;
+  env.colorSpace = T.SRGBColorSpace;
+  scene.environment = env;
+  scene.environmentRotation.y = scene.backgroundRotation.y;
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
+  sun.shadow.normalBias = 0.019;
+  sun.shadow.bias = -0.000085;
+  const rough = textures.concrete_floor_worn_02_nor_gl_1k,
+    street = textures.worn_asphalt_nor_gl_1k;
+  for (const normal of [rough, street]) normal.colorSpace = T.NoColorSpace;
+  const grain = { normalMap: rough, normalScale: new T.Vector2(0.48, 0.48) };
+  surface('paving', sheet('temple', 2, 2, 3, 1), 0.74, grain);
+  surface('worn_asphalt', textures.worn_asphalt, 0.73, {
+    normalMap: street,
+    normalScale: new T.Vector2(0.8, 0.8),
+  });
+  surface('dirty_concrete', textures.dirty_concrete, 0.87, grain);
+  surface('joinery', textures.weathered_brown_planks, 0.56, grain);
+  surface('stone', textures.dirty_concrete, 0.88, grain);
+  surface('brass', null, 0.35, { metalness: 0.78 });
+  surface('window', null, 0.105, { metalness: 0.54 });
+  surface('iron', null, 0.51, { metalness: 0.52, ...grain });
+  surface('oxide', null, 0.72, grain);
+  surface('lacquer', sheet('temple', 2, 2, 2), 0.47, {
+    normalMap: rough,
+    normalScale: new T.Vector2(0.13, 0.13),
+  });
+  surface('plaster', null, 0.84, grain);
+  surface('door', sheet('temple', 2, 2, 1), 0.46);
+  surface('kawara', sheet('temple', 2, 2, 0), 0.48);
+  surface('water', materials.water.map, 0.19, {
+    metalness: 0.28,
+    normalMap: rough,
+    normalScale: new T.Vector2(0.26, 0.67),
+  });
+  for (let i = 0; i < 2; i++) material('guardian' + i, sheet('guardians', 2, 1, i));
+  for (let i = 0; i < 6; i++) material('wares' + i, sheet('stalls', 3, 2, i));
+  for (let i = 0; i < 9; i++) material('shop' + i, sheet('storefronts', 3, 3, i, 6));
+  for (let i = 9; i < 16; i++) materials['shop' + i] = materials['shop' + (i - 9)];
+  for (let i = 0; i < 4; i++)
+    surface('facade' + i, sheet('facades', 2, 2, i), i === 2 ? 0.32 : 0.78, {
+      metalness: i === 2 ? 0.17 : 0.01,
+    });
+  materials.facade4 = materials.facade0;
+  materials.facade5 = materials.facade3;
+  material('leaves', textures.zelkova, { alphaTest: 0.52 });
+  materials.leaves.shadowSide = T.DoubleSide;
+  const field = paint(1024, 1024, () => {});
+  field.generateMipmaps = false;
+  field.minFilter = T.LinearFilter;
+  field.flipY = false;
+  localLighting.field.value = field;
+  for (let [k, m] of Object.entries(materials)) lightShader(m, k);
+  const glow = paint(128, 128, (c) => {
+    const g = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+    for (const [p, a] of [
+      [0, 1],
+      [0.1, 0.53],
+      [0.32, 0.17],
+      [0.62, 0.042],
+      [1, 0],
+    ])
+      g.addColorStop(p, 'rgba(255,218,155,' + a + ')');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 128, 128);
+  });
+  for (let i = 0; i < 36; i++) {
+    const sprite = new T.Sprite(
+      new T.SpriteMaterial({
+        map: glow,
+        blending: T.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    glows.push(sprite);
+    scene.add(sprite);
+  }
+  for (let i = 0; i < 4; i++) {
+    const bulb = new T.PointLight(0xffb664, 0, 10, 2);
+    nearLights.push(bulb);
+    scene.add(bulb);
+  }
+  prepareReflection();
+}
+function illuminateWard(n) {
+  const [sky, intensity, ambientFill, sunPower, local, exposure] = [
+    [1.16, 0.4, 1.12, 3.15, 0.025, 1.02],
+    [0.72, 0.27, 0.85, 3.7, 0.54, 1.1],
+    [0.098, 0.055, 0.36, 0.31, 1.55, 1.22],
+  ][n];
+  scene.background = skies[n];
+  renderer.toneMappingExposure = exposure;
+  scene.backgroundIntensity = sky;
+  scene.environmentIntensity = intensity;
+  ambient.intensity = ambientFill;
+  sun.intensity = sunPower;
+  localLighting.amount.value = local;
+  materials.glow.emissiveIntensity = [0.66, 1.55, 3.7][n];
+  scene.fog.density = [0.00595, 0.0064, 0.0081][n];
+  for (const [k, m] of Object.entries(materials)) {
+    if (!/^(facade|lantern|sign|wares|shop|guardian)/.test(k)) continue;
+    m.emissiveMap = m.map;
+    m.emissive.setHex(
+      k === 'lanternCrimson'
+        ? 0xff2f0c
+        : k === 'lanternPaper'
+          ? 0xffa357
+          : k.startsWith('sign')
+            ? 0xffdeb0
+            : 0xffd6a3,
+    );
+    m.emissiveIntensity = k.startsWith('facade')
+      ? 0
+      : k === 'lanternCrimson'
+        ? [0.43, 0.91, 2.19][n]
+        : k === 'lanternPaper'
+          ? [0.59, 1.14, 2.8][n]
+          : k.startsWith('lantern')
+            ? [0.34, 0.64, 1.56][n]
+            : k.startsWith('guardian')
+              ? [0.21, 0.27, 0.39][n]
+              : k.startsWith('wares')
+                ? [0.45, 0.53, 0.76][n]
+                : k.startsWith('shop')
+                  ? [0.19, 0.31, 0.7][n]
+                  : [0.1, 0.31, 0.74][n];
+  }
+}
+// A player-centered light field adds soft contact and shop spill without a light per shop.
+// Red stores ambient visibility. Green stores irradiance for the evening pass.
+function lightNeighborhood(x, z) {
+  const tex = localLighting.field.value,
+    c = tex.image.getContext('2d'),
+    px = 1024 / 96;
+  localLighting.center.value.set(x, z);
+  c.resetTransform();
+  c.globalCompositeOperation = 'source-over';
+  c.fillStyle = '#ff0000';
+  c.fillRect(0, 0, 1024, 1024);
+  c.scale(px, px);
+  c.translate(48 - x, 48 - z);
+  const shapes = new Set();
+  for (let i = -4; i <= 4; i++)
+    for (let j = -4; j <= 4; j++)
+      for (const ring of solids.get(hash(x + 16 * i, z + 16 * j)) || []) shapes.add(ring);
+  c.lineJoin = 'round';
+  c.beginPath();
+  for (const r of shapes) {
+    c.moveTo(r[0], r[1]);
+    for (let i = 2; i < r.length; i += 2) c.lineTo(r[i], r[i + 1]);
+    c.closePath();
+  }
+  for (const [width, strength] of [
+    [2.6, 0.1],
+    [1.6, 0.14],
+    [0.82, 0.19],
+    [0.4, 0.29],
+    [0.2, 0.42],
+  ]) {
+    c.strokeStyle = 'rgba(0,0,0,' + strength + ')';
+    c.lineWidth = width;
+    c.stroke();
+  }
+  c.fillStyle = '#4a0000';
+  c.fill();
+  c.globalCompositeOperation = 'lighter';
+  const close = [];
+  for (const entry of fixtures.values()) {
+    const [u, v, p, h] = entry,
+      r = 5 + p * 2;
+    const distance = Math.hypot(u - x, v - z);
+    if (distance > 72) continue;
+    close.push([distance, u, v, p, h]);
+    const gradient = c.createRadialGradient(u, v, 0, u, v, r);
+    for (const [frac, a] of [
+      [0, 0.67],
+      [0.32, 0.31],
+      [0.75, 0.045],
+      [1, 0],
+    ])
+      gradient.addColorStop(frac, 'rgba(0,255,0,' + Math.min(1, p * a) + ')');
+    c.fillStyle = gradient;
+    c.fillRect(u - r, v - r, r * 2, r * 2);
+  }
+  close.sort((a, b) => a[0] - b[0]);
+  glows.forEach((g, i) => {
+    g.visible = !!close[i] && mode !== 0;
+    if (!g.visible) return;
+    const [dist, u, v, p, h] = close[i];
+    g.position.set(u, h, v);
+    g.scale.setScalar(1.78 * p);
+    g.material.opacity = (mode === 2 ? 0.72 : 0.25) * Math.min(1, 15 / (1 + dist));
+  });
+  nearLights.forEach((l, i) => {
+    l.intensity = 0;
+    if (!close[i]) return;
+    const [, u, v, p, h] = close[i];
+    l.position.set(u, h - 0.25, v);
+    l.intensity = p * [0.25, 8, 29][mode];
+  });
+  tex.needsUpdate = true;
+}
+
+function templeSurfaces() {
+  const script = '"Hiragino Mincho ProN","Yu Mincho","Noto Serif CJK JP",serif';
+  const rnd = random(25211);
+  for (const label of ['雷門', '小舟町', 'Paper']) {
+    const plain = label === 'Paper';
+    const paper = paint(plain ? 256 : 2048, plain ? 256 : 1024, (c, w, h) => {
+      const grad = c.createLinearGradient(0, 0, 0, h);
+      for (const [p, color] of [
+        [0, '#631914'],
+        [0.21, '#d42312'],
+        [0.52, '#f8381a'],
+        [0.82, '#dd2614'],
+        [1, '#711911'],
+      ])
+        grad.addColorStop(p, plain ? (p === 0 || p === 1 ? '#b89978' : '#ffecbf') : color);
+      c.fillStyle = grad;
+      c.fillRect(0, 0, w, h);
+      if (!plain) {
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.lineJoin = 'round';
+        const step = (h * 0.81) / label.length;
+        c.font = '900 ' + step * 0.944 + 'px ' + script;
+        for (const x of [w * 0.25, w * 0.75]) {
+          c.save();
+          c.translate(x, 0);
+          c.scale(1.14, 1);
+          for (const [i, ch] of [...label].entries()) {
+            const y = h * 0.115 + step * (i + 0.5);
+            c.lineWidth = 39;
+            c.strokeStyle = '#ffedc9';
+            c.strokeText(ch, 0, y);
+            c.lineWidth = 16;
+            c.fillStyle = c.strokeStyle = '#130d0c';
+            c.strokeText(ch, 0, y);
+            c.fillText(ch, 0, y);
+          }
+          c.restore();
+        }
+      }
+      for (let i = 0; i < h; i += plain ? 11 : 15) {
+        c.fillStyle = '#190b0a55';
+        c.fillRect(0, i, w, plain ? 2 : 3);
+        c.fillStyle = '#fff6d540';
+        c.fillRect(0, i + (plain ? 2 : 3), w, 2);
+      }
+      for (let i = 0; i < w; i += w / 24) {
+        c.fillStyle = '#58170730';
+        c.fillRect(i, 0, 2, h);
+      }
+      for (let n = 0; n < w * h * 0.09; n++) {
+        c.fillStyle = rnd() < 0.5 ? '#0000001c' : '#ffffff1c';
+        c.fillRect(rnd() * w, rnd() * h, 2, 1);
+      }
+    });
+    material('lantern' + label, paper);
+  }
+  for (const [i, name] of ['漆器', '扇子', '米菓', '菓子', '染物', 'お茶'].entries()) {
+    sign(
+      name,
+      name,
+      ['#54211e', '#e3ceb2', '#373128', '#a33e30', '#1c3345', '#2c3f35'][i],
+      i === 1 ? '#31251d' : '#ffefcd',
+    );
+    sign('v' + name, name, i % 2 ? '#391c16' : '#f4ddb4', i % 2 ? '#fff4dd' : '#2f2220', true);
+  }
+  material(
+    'medallion',
+    paint(128, 128, (c) => {
+      c.translate(64, 64);
+      for (const [r, col] of [
+        [63, '#2d2d33'],
+        [60, '#7c8083'],
+        [54, '#424346'],
+        [44, '#525457'],
+        [39, '#27282c'],
+      ]) {
+        c.beginPath();
+        c.arc(0, 0, r, 0, PI * 2);
+        c.fillStyle = col;
+        c.fill();
+      }
+      for (let n = 0; n < 12; n++) {
+        c.rotate(PI / 6);
+        c.fillStyle = '#a9aaa9';
+        c.beginPath();
+        c.arc(0, 47, 3, 0, PI * 2);
+        c.fill();
+        if (n % 4 === 0) {
+          c.beginPath();
+          c.arc(0, 20, 13, 0, PI * 2);
+          c.fill();
+          c.beginPath();
+          c.arc(0, 0, 29, -PI * 0.33, PI * 0.5);
+          c.strokeStyle = '#a9aaa9';
+          c.lineWidth = 5;
+          c.stroke();
+        }
+      }
+    }),
+    { alphaTest: 0.43 },
+  );
+}
+
+function marketTextiles() {
+  // Resist-dyed wave pattern across the seven split panels of each shop curtain.
+  for (const [i, ink] of ['#843028', '#202b42', '#204137', '#74523a'].entries()) {
+    const cloth = paint(384, 384, (c) => {
+      c.fillStyle = ink;
+      c.fillRect(0, 0, 384, 384);
+      c.strokeStyle = '#ffedc942';
+      c.lineWidth = 2;
+      for (let y = 0; y < 9; y++)
+        for (let x = -1; x < 5; x++) {
+          const u = 96 * x + (y % 2) * 48;
+          c.fillStyle = ink;
+          c.beginPath();
+          c.arc(u, y * 48, 67, PI, 2 * PI);
+          c.fill();
+          for (let r = 9; r <= 67; r += 10) {
+            c.beginPath();
+            c.arc(u, y * 48, r, PI, 2 * PI);
+            c.stroke();
+          }
+        }
+      c.fillStyle = '#fff0cf';
+      c.fillRect(0, 343, 384, 6);
+      c.fillRect(0, 354, 384, 2);
+      for (let j = 0; j < 384; j++) {
+        c.fillStyle =
+          'rgba(0,0,0,' + (0.17 + 0.15 * Math.sin(j * 0.096) + 0.06 * Math.cos(j * 0.032)) + ')';
+        c.fillRect(j, 0, 1, 384);
+      }
+    });
+    material('noren' + i, cloth);
+  }
+  material('lanternCrimson', materials.lanternPaper.map);
+}
+function eveningSkies() {
+  return [
+    textures.sky,
+    ...[false, true].map((night) => {
+      const sky = paint(2048, 1024, (c, w, h) => {
+        c.drawImage(textures.sky.image, 0, 0, w, h);
+        const grad = c.createLinearGradient(0, 86, 0, 540);
+        for (const [p, day, dark] of [
+          [0, '#243657', '#07152d'],
+          [0.58, '#ad8797', '#344564'],
+          [0.87, '#ffaf76', '#5479a7'],
+          [1, '#ffd8a5', '#8396b1'],
+        ])
+          grad.addColorStop(p, night ? dark : day);
+        c.globalCompositeOperation = night ? 'multiply' : 'soft-light';
+        c.fillStyle = grad;
+        c.fillRect(0, 0, w, h);
+        c.globalCompositeOperation = 'source-over';
+        c.globalAlpha = night ? 0.46 : 0.48;
+        c.fillRect(0, 0, w, h);
+      });
+      sky.mapping = T.EquirectangularReflectionMapping;
+      sky.colorSpace = T.SRGBColorSpace;
+      return sky;
+    }),
+  ];
+}

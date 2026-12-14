@@ -7,6 +7,7 @@ Look up the slug and five-digit municipal code in [the catalog](../wards/catalog
 - **map.json** holds geographic geometry. Use metres east (X) and south (Z) relative to one documented origin. Retain the real boundary. Document the source, date, origin, scale, license, clipping and simplifications in the ward folder.
 - **scene.js** defines the settings below in the shared module scope. Replace the example origin and stop coordinates with verified positions. The first stop is the spawn. The Hall of Fame is 5.25 m behind it. Reserve a clear pedestrian area for both.
 - **landmarks.js** defines `function landmarks() {}`. Build geometry inside `combine(() => { ... })`. Use `at(x,z,yaw,callback)` for local coordinates and `obstacle(x,z,width,depth)` for solid objects. Define traversable openings explicitly. Register custom geometry before the map opens.
+- **textures/** can contain local WebP and JPEG files. Use unique filename stems. A ward file takes precedence over a same-named shared texture. Include source and reuse terms in NOTICE.md. An optional attribution.html fragment adds a short ward-specific credit to the help footer.
 - **layers/*.js** are optional feature files loaded in alphabetical order after landmarks.js and before the game starts. Give functions unique names. One integrator calls them inside landmarks(). Avoid top-level side effects. Use a separate branch and output name for each route.
 
 ## Minimal scene.js
@@ -37,6 +38,7 @@ Use flat coordinate sequences such as `[x0,z0,x1,z1,x2,z2]`. Omit repeated closi
 | --- | --- |
 | border | One outer ring |
 | buildings | Rows starting with class 0 or 1 followed by a footprint ring |
+| heights (optional) | One entry per building in the same order. Each entry is null for an estimate or [height in metres, above-ground floors]. Zero floors means unknown. |
 | roads | Rows starting with width rank 0 through 4 followed by a polyline |
 | rail | Polylines |
 | water | Polygons with an outer ring followed by zero or more holes |
@@ -44,3 +46,13 @@ Use flat coordinate sequences such as `[x0,z0,x1,z1,x2,z2]`. Omit repeated closi
 The present format supports one outer boundary. Coordinate a shared format change before adding a ward with disconnected islands. Avoid discarding outlying neighborhoods or drawing a straight walkable connection across water.
 
 Run `python3 tools/check.py` followed by `python3 tools/build.py SLUG -o preview.html`. Open the result directly and test walking and map travel. The checker validates geometry and deterministic packaging. Rendering and route tests still require a browser.
+
+
+## Optional rendering hooks
+
+The Taitō layers demonstrate the hooks in the shared renderer. Each hook is optional. Define it once in a ward layer and keep it independent of the module loading order.
+
+- configureWard() runs after texture loading. illuminateWard(mode) updates the sky, exposure and materials. lightNeighborhood(x, z) updates the moving shadow area. reflectWard() runs before the main render.
+- finishSurface(tint) can return a material key, vertex tint and repeat length in metres as a three-element array for plain quads.
+- Ward geometry can define wardTree(x, z, height), vehicle(paint, cab, seed), luminaire(x, z, power, height) and streetDetail(length, width, rank, elevation). Street segments extend along local X.
+- buildingDetail(width, height, firstFloorHeight, floors, façadeIndex, seed, shop) runs in a nearby wall’s local frame. Keep this layer decorative. It loads and unloads independently of permanent collision geometry.

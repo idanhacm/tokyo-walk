@@ -10,7 +10,7 @@ Walk through Tokyo’s 23 special wards in first person. The first playable ward
 
 ## How to play
 
-Use a browser with WebGL 2. To play offline, save index.html and open it locally. If your browser displays source, [download the repository ZIP](https://github.com/idanhacm/tokyo-walk/archive/refs/heads/main.zip), extract it and open index.html. The game includes Three.js r180, textures and geometry. It needs no account, server, location permission or AI key.
+Use a browser with WebGL 2 and hardware acceleration. Software rendering can make walking very slow. To play offline, save index.html and open it locally. If your browser displays source, [download the repository ZIP](https://github.com/idanhacm/tokyo-walk/archive/refs/heads/main.zip), extract it and open index.html. The game includes Three.js r180, textures and geometry. It needs no account, server, location permission or AI key.
 
 | Action | Control |
 | --- | --- |
@@ -37,7 +37,13 @@ On touchscreens, move with the left stick and swipe the scene to turn.
 
 ### Current prototype
 
-Taitō has 16 stops, a mapped ward boundary, 40,468 simplified building footprints and 10,422 street line features. These are geometry counts, not unique addresses. The terrain is flat, the architecture is stylized, heights are estimated and most interiors are closed. AI residents, general object interaction, seamless travel across wards and full photorealism remain future work. The current game is unsuitable for navigation.
+Taitō has 16 stops, a mapped ward boundary, 40,468 simplified building footprints and 10,422 street line features. The 2024 PLATEAU survey supplied heights for 36,456 footprints through spatial matching. The remaining 4,012 use estimates. See the [Taitō build notes](wards/taito/README.md) for data sources and uncertainty.
+
+Try **Nakamise at night** for lanterns and walk-in market stalls. Visit **Shinobazu Pond at golden hour** to see the reflections, or explore **Kuramae** for apartment balconies and storefronts. Press N to change the light.
+
+![Night walk between the Nakamise market stalls](docs/nakamise.jpg)
+
+Full photorealism remains a goal. The terrain is flat, buildings share façade textures and most interiors are closed. Landmarks and shops are artistic interpretations. AI residents, general object interaction and seamless travel across wards are planned. The current game is unsuitable for navigation.
 
 ## Pick a ward
 
@@ -67,7 +73,7 @@ python3 tools/check.py
 python3 tools/build.py taito -o preview.html
 ```
 
-The packager uses the Python standard library. Run `python3 tools/build.py` to refresh the default index.html for a release. See [Taitō data notes](wards/taito/README.md) for the optional map importer.
+The packager uses the Python standard library. For a release, run `python3 tools/build.py` to refresh the offline index.html, then `python3 tools/check.py --snapshot` to verify that the download matches the Taitō source. See [Taitō data notes](wards/taito/README.md) for the optional map importer.
 
 ## License
 
