@@ -1130,35 +1130,69 @@ function seeCredits() {
   const [name, area, x, z, yaw] = stops[0];
   travel([name, area, x, z, yaw + PI, 0.012]);
 }
-function hallOfFame() {
-  const [, , x, z, yaw] = stops[0],
-    rows = Math.max(1, Math.ceil(credits.length / 3));
-  const height = Math.max(2.2, 1.36 + rows * 0.32);
-  const board = paint(1536, Math.min(4096, Math.round(height * 256)), (c, w, h) => {
-    c.fillStyle = '#182c32';
-    c.fillRect(0, 0, w, h);
-    c.strokeStyle = '#c9994e';
-    c.lineWidth = 6;
-    c.strokeRect(19, 19, w - 38, h - 38);
-    c.fillStyle = '#f7bf6d';
-    c.textAlign = 'center';
-    c.font = '600 43px ' + font;
-    c.fillText('T O K Y O   /   2 3', w / 2, 104);
-    c.fillStyle = '#fcf2d9';
-    c.font = 'bold 100px ' + font;
-    c.fillText('Hall of Fame', w / 2, 227);
-    c.fillStyle = '#fbd79d';
+// The wall shows up to 8 rows of 3 names. Larger lists are split into pages
+// that advance on their own, so the board never outgrows the spawn area.
+const creditColumns = 3,
+  creditRows = 8,
+  creditPageSeconds = 8;
+function creditPages(names) {
+  const size = creditColumns * creditRows,
+    pages = [];
+  for (let i = 0; i < names.length; i += size) pages.push(names.slice(i, i + size));
+  return pages.length ? pages : [[]];
+}
+function drawCredits(c, w, h, names, page, pages) {
+  c.fillStyle = '#182c32';
+  c.fillRect(0, 0, w, h);
+  c.strokeStyle = '#c9994e';
+  c.lineWidth = 6;
+  c.strokeRect(19, 19, w - 38, h - 38);
+  c.fillStyle = '#f7bf6d';
+  c.textAlign = 'center';
+  c.font = '600 43px ' + font;
+  c.fillText('T O K Y O   /   2 3', w / 2, 104);
+  c.fillStyle = '#fcf2d9';
+  c.font = 'bold 100px ' + font;
+  c.fillText('Hall of Fame', w / 2, 227);
+  c.fillStyle = '#fbd79d';
+  if (!credits.length) {
     c.font = '48px ' + font;
-    if (!credits.length) c.fillText('Tokyo Walk contributors', w / 2, 392);
-    credits.forEach((name, i) =>
-      c.fillText(
-        name,
-        w / 2 + ((i % 3) - (Math.min(credits.length - 3 * Math.floor(i / 3), 3) - 1) / 2) * 464,
-        350 + Math.floor(i / 3) * 82,
-        444,
-      ),
+    c.fillText('Tokyo Walk contributors', w / 2, 392);
+  }
+  names.forEach((name, i) => {
+    const inRow = Math.min(names.length - creditColumns * Math.floor(i / creditColumns), creditColumns);
+    // Shrink long aliases instead of squeezing them, down to a legible minimum.
+    c.font = '48px ' + font;
+    const size = Math.max(30, Math.min(48, (48 * 440) / c.measureText(name).width));
+    c.font = size + 'px ' + font;
+    c.fillText(
+      name,
+      w / 2 + ((i % creditColumns) - (inRow - 1) / 2) * 464,
+      350 + Math.floor(i / creditColumns) * 82,
+      444,
     );
   });
+  if (pages > 1) {
+    c.fillStyle = '#c9994e';
+    c.font = '600 38px ' + font;
+    c.fillText('Page ' + (page + 1) + ' of ' + pages + '  ·  ' + credits.length + ' contributors', w / 2, h - 52);
+  }
+}
+function hallOfFame() {
+  const [, , x, z, yaw] = stops[0],
+    pages = creditPages(credits),
+    rows = Math.max(1, Math.ceil(pages[0].length / creditColumns));
+  const height = Math.max(2.2, 1.36 + rows * 0.32 + (pages.length > 1 ? 0.3 : 0));
+  let page = 0;
+  const board = paint(1536, Math.round(height * 256), (c, w, h) => drawCredits(c, w, h, pages[0], 0, pages.length));
+  if (pages.length > 1)
+    setInterval(() => {
+      page = (page + 1) % pages.length;
+      const canvas = board.image;
+      drawCredits(canvas.getContext('2d'), canvas.width, canvas.height, pages[page], page, pages.length);
+      board.needsUpdate = true;
+      dirty = true;
+    }, creditPageSeconds * 1000);
   material('signCredits', board, { emissive: 0xffffff, emissiveMap: board, emissiveIntensity: 0.5 });
   combine(() =>
     at(x, z, yaw, () =>
