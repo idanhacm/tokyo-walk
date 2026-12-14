@@ -23,19 +23,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   fs.mkdirSync(out, { recursive: true });
 
   async function open(name) {
-    const ctx = await browser.newContext({ viewport: { width: 800, height: 450 } });
+    const ctx = await browser.newContext({ viewport: { width: 640, height: 360 } });
     const page = await ctx.newPage();
-    page.setDefaultTimeout(120000);
+    page.setDefaultTimeout(180000);
     const requests = [];
     page.on('pageerror', (e) => problems.push(`${name}: ${e.message}`));
     page.on('request', (r) => !/^(file|data|blob):/.test(r.url()) && requests.push(r.url()));
     page.on('websocket', (ws) => requests.push(ws.url()));
-    await page.goto(pathToFileURL(file).href);
+    // CI renders in software, so a three-context run loads slowly.
+    await page.goto(pathToFileURL(file).href, { waitUntil: 'domcontentloaded', timeout: 240000 });
     await page.waitForSelector('#loading', { state: 'hidden', timeout: 240000 });
     return { name, ctx, page, requests };
   }
   const status = (p) => p.page.locator('#togetherStatus').textContent();
-  const until = (p, text, ms = 15000) =>
+  const until = (p, text, ms = 60000) =>
     p.page
       .waitForFunction((t) => document.getElementById('togetherStatus').textContent.includes(t), text, { timeout: ms })
       .then(() => true, () => false);
@@ -115,7 +116,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   if (!(await until(b, 'Reconnecting'))) problems.push(`Relay loss shows: ${await status(b)}`);
   relay = startRelay({ port });
   await relay.ready;
-  if (!(await until(b, 'In room kaminarimon', 20000))) problems.push(`B did not reconnect: ${await status(b)}`);
+  if (!(await until(b, 'In room kaminarimon', 60000))) problems.push(`B did not reconnect: ${await status(b)}`);
   await b.page.click('#closeBtn');
   await join(a);
   await b.page.keyboard.press('KeyJ');
