@@ -218,12 +218,16 @@ function configureWard() {
         toneMapped: false,
       }),
     );
+    sprite.material.opacity = 0;
+    sprite.visible = false;
     glows.push(sprite);
+    glowSlots.push({ object: sprite, key: null, target: 0 });
     scene.add(sprite);
   }
   for (let i = 0; i < 4; i++) {
     const bulb = new T.PointLight(0xffb664, 0, 10, 2);
     nearLights.push(bulb);
+    lightSlots.push({ object: bulb, key: null, target: 0 });
     scene.add(bulb);
   }
   prepareReflection();
@@ -274,6 +278,59 @@ function illuminateWard(n) {
 }
 // A player-centered light field adds soft contact and shop spill without a light per shop.
 // Red stores ambient visibility. Green stores irradiance for the evening pass.
+// A slot binds one glow sprite or point light to one fixture. Slots whose
+// fixture is no longer among the nearest fade out before taking a new one.
+const glowSlots = [],
+  lightSlots = [];
+const level = (o, v) => (o.isLight ? (v === undefined ? o.intensity : (o.intensity = v)) : v === undefined ? o.material.opacity : (o.material.opacity = v));
+function assignSlots(slots, wanted, place, strength) {
+  const keys = new Set(wanted.map((w) => w[5]));
+  for (const slot of slots) if (!keys.has(slot.key)) slot.target = 0;
+  const held = new Map(slots.filter((slot) => keys.has(slot.key)).map((slot) => [slot.key, slot]));
+  for (const w of wanted) {
+    let slot = held.get(w[5]);
+    if (!slot) {
+      // Reuse a slot that has already faded out, never one still visible.
+      slot = slots.find((s) => !keys.has(s.key) && level(s.object) < 0.001);
+      if (!slot) continue;
+      slot.key = w[5];
+      level(slot.object, 0);
+    }
+    place(slot.object, w);
+    slot.target = strength(w);
+  }
+}
+let fading = false,
+  fadeMode = null,
+  fadeFrom = null;
+function fadeSlots() {
+  if (fading) return;
+  fading = true;
+  let last = performance.now();
+  const step = (now) => {
+    const k = 1 - Math.exp(-Math.min(0.1, (now - last) / 1000) * 6);
+    last = now;
+    let busy = false;
+    for (const slot of [...glowSlots, ...lightSlots]) {
+      const value = level(slot.object),
+        gap = slot.target - value;
+      if (Math.abs(gap) < 0.02 * Math.max(0.1, slot.target, value)) {
+        level(slot.object, slot.target);
+        continue;
+      }
+      level(slot.object, value + gap * k);
+      busy = true;
+    }
+    showLitGlows();
+    dirty = true;
+    if (busy) requestAnimationFrame(step);
+    else fading = false;
+  };
+  requestAnimationFrame(step);
+}
+function showLitGlows() {
+  for (const slot of glowSlots) slot.object.visible = slot.object.material.opacity > 0.001;
+}
 function lightNeighborhood(x, z) {
   const tex = localLighting.field.value,
     c = tex.image.getContext('2d'),
@@ -316,7 +373,7 @@ function lightNeighborhood(x, z) {
       r = 5 + p * 2;
     const distance = Math.hypot(u - x, v - z);
     if (distance > 72) continue;
-    close.push([distance, u, v, p, h]);
+    close.push([distance, u, v, p, h, u + ',' + v]);
     const gradient = c.createRadialGradient(u, v, 0, u, v, r);
     for (const [frac, a] of [
       [0, 0.67],
@@ -329,21 +386,24 @@ function lightNeighborhood(x, z) {
     c.fillRect(u - r, v - r, r * 2, r * 2);
   }
   close.sort((a, b) => a[0] - b[0]);
-  glows.forEach((g, i) => {
-    g.visible = !!close[i] && mode !== 0;
-    if (!g.visible) return;
-    const [dist, u, v, p, h] = close[i];
+  // Keep each light and glow on the same fixture across refreshes and fade
+  // between targets, so nearby patches do not jump when the field recenters.
+  assignSlots(glowSlots, close.slice(0, glows.length), (g, [, u, v, p, h]) => {
     g.position.set(u, h, v);
     g.scale.setScalar(1.78 * p);
-    g.material.opacity = (mode === 2 ? 0.72 : 0.25) * Math.min(1, 15 / (1 + dist));
-  });
-  nearLights.forEach((l, i) => {
-    l.intensity = 0;
-    if (!close[i]) return;
-    const [, u, v, p, h] = close[i];
+  }, ([dist, , , p]) => (mode === 0 ? 0 : (mode === 2 ? 0.72 : 0.25) * Math.min(1, 15 / (1 + dist))));
+  assignSlots(lightSlots, close.slice(0, nearLights.length), (l, [, u, v, , h]) => {
     l.position.set(u, h - 0.25, v);
-    l.intensity = p * [0.25, 8, 29][mode];
-  });
+  }, ([, , , p]) => p * [0.25, 8, 29][mode]);
+  // Walking fades. A lighting change, map travel or the first refresh switches at once.
+  const walked = fadeFrom && Math.hypot(x - fadeFrom[0], z - fadeFrom[1]) < 30;
+  fadeFrom = [x, z];
+  if (fadeMode === mode && walked) fadeSlots();
+  else {
+    for (const slot of [...glowSlots, ...lightSlots]) level(slot.object, slot.target);
+    showLitGlows();
+  }
+  fadeMode = mode;
   tex.needsUpdate = true;
 }
 
