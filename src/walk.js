@@ -393,6 +393,22 @@ function tick(now) {
   }
   requestAnimationFrame(tick);
 }
+const savedKey = 'tokyo-walk:' + ward.code;
+function savePlace() {
+  const { x, z, yaw, pitch } = player;
+  try {
+    localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode }));
+  } catch {}
+}
+function savedPlace() {
+  try {
+    const p = JSON.parse(localStorage.getItem(savedKey));
+    if (![p.x, p.z, p.yaw, p.pitch].every(Number.isFinite) || !inside(p.x, p.z, data.border)) return null;
+    return p;
+  } catch {
+    return null;
+  }
+}
 async function start() {
   await setup();
   prepare();
@@ -400,9 +416,16 @@ async function start() {
   hallOfFame();
   makeMap();
   bind();
-  travel(stops[0]);
+  const saved = savedPlace();
+  if (saved) {
+    if ([0, 1, 2].includes(saved.mode) && saved.mode !== mode) setLight(saved.mode);
+    travel([null, null, saved.x, saved.z, saved.yaw, saved.pitch]);
+  } else travel(stops[0]);
+  setInterval(savePlace, 5000);
+  addEventListener('pagehide', savePlace);
   tick(performance.now());
   $('loading').hidden = true;
+  if (saved) hint('Welcome back. Press R to return to ' + stops[0][0]);
 }
 start().catch((err) => {
   console.error(err);
