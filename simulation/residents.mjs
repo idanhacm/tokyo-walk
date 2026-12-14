@@ -78,6 +78,10 @@ export function createWorld({ seed = 1, limits = {} } = {}) {
       const r = residents.get(id);
       return r.memory.find((m) => m.event === event && m.expires > now) ?? null;
     },
+    // The speaker's own current memories, for its own next line only.
+    memories(id) {
+      return residents.get(id).memory.filter((m) => m.expires > now && m.kind !== 'said').map((m) => m.text);
+    },
     memorySize(id) {
       return residents.get(id).memory.length;
     },
