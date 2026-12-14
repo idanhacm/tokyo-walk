@@ -29,6 +29,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Test the multiplayer protocol
+        run: node --test multiplayer/protocol.test.mjs
       - name: Install headless Chromium
         run: |
           npm install --no-save --no-package-lock playwright
