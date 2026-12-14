@@ -1,8 +1,44 @@
-// Load built wards in headless Chromium and fail on script errors or network use.
+// Load built wards in headless Chromium, walk a short route and fail on script
+// errors, network use or broken controls.
 // Usage: node tools/smoke.cjs taito.html [more.html ...]
 const { chromium } = require('playwright');
 const { pathToFileURL } = require('url');
 const path = require('path');
+
+const view = (page) => page.locator('#view').screenshot({ type: 'jpeg', quality: 60 });
+const title = (page) => page.locator('#location h1').textContent();
+const shown = (page, id) => page.evaluate((i) => !document.getElementById(i).hidden, id);
+
+// Spawn, walk forward, open the map, travel to the last stop, then return to spawn.
+async function runRoute(page, problems) {
+  const spawn = await title(page);
+  await page.locator('#view').focus();
+  const before = await view(page);
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(1500);
+  await page.keyboard.up('KeyW');
+  await page.waitForTimeout(300);
+  if (Buffer.compare(before, await view(page)) === 0) problems.push('Holding W did not change the view');
+  await page.keyboard.press('KeyM');
+  if (!(await shown(page, 'overlay')) || !(await shown(page, 'mapLayout'))) problems.push('M did not open the map');
+  const stops = page.locator('#destinations button');
+  const count = await stops.count();
+  if (!count) {
+    problems.push('The map lists no stops');
+    return '';
+  }
+  const name = (await stops.nth(count - 1).evaluate((b) => b.lastChild.firstChild.textContent)).trim();
+  await stops.nth(count - 1).click();
+  await page.waitForTimeout(500);
+  if (await shown(page, 'overlay')) problems.push('Choosing a stop did not close the map');
+  const arrived = await title(page);
+  if (count > 1 && arrived !== name) problems.push(`Expected to arrive at "${name}" but the title shows "${arrived}"`);
+  await page.locator('#view').focus();
+  await page.keyboard.press('KeyR');
+  await page.waitForTimeout(500);
+  if ((await title(page)) !== spawn) problems.push('R did not return to spawn');
+  return `${spawn} → ${arrived} → back`;
+}
 
 (async () => {
   const files = process.argv.slice(2);
@@ -22,21 +58,21 @@ const path = require('path');
       problems.push(`Network request: ${url}`);
       return route.abort();
     });
+    let route = '';
     const started = Date.now();
     await page.goto(pathToFileURL(path.resolve(file)).href);
-    // Give the module time to decode textures, build the city and draw frames.
-    await page.waitForTimeout(8000);
-    const canvas = await page.evaluate(() => {
-      const c = document.getElementById('view');
-      return c ? [c.width, c.height] : null;
-    });
-    if (!canvas || !canvas[0] || !canvas[1]) problems.push('The #view canvas is missing or empty');
+    try {
+      await page.waitForSelector('#loading', { state: 'hidden', timeout: 60000 });
+      route = await runRoute(page, problems);
+    } catch (e) {
+      problems.push(`Route failed: ${e.message.split('\n')[0]}`);
+    }
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
     if (problems.length) {
       failed = true;
       console.error(`FAIL ${file} (${seconds}s)\n  ${problems.join('\n  ')}`);
     } else {
-      console.log(`OK ${file} loaded without errors (${seconds}s)`);
+      console.log(`OK ${file} loaded and walked ${route} (${seconds}s)`);
     }
     await page.close();
   }
