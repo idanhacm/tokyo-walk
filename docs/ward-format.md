@@ -4,7 +4,7 @@ Look up the slug and five-digit municipal code in [the catalog](../wards/catalog
 
 ## Files
 
-- **map.json** holds geographic geometry. Use metres east (X) and south (Z) relative to one documented origin. Retain the real boundary. Document the source, date, origin, scale, license, clipping and simplifications in the ward folder.
+- **map.json** holds geographic geometry. Use metres east (X) and south (Z) relative to one documented origin. Retain the real boundary. Document the source, date, origin, scale, license, clipping and simplifications in the ward folder. To generate a first map from the same GSI sources as Taitō, run `python3 /absolute/path/to/tools/geography.py SLUG` from an empty scratch directory. It needs network access plus requests, numpy, shapely 2.1+ and mapbox-vector-tile. It picks a central origin and prints it, so record that origin and pass it with `--origin LON LAT` on later refreshes.
 - **scene.js** defines the settings below in the shared module scope. Replace the example origin and stop coordinates with verified positions. The first stop is the spawn. The Hall of Fame is 5.25 m behind it. Reserve a clear pedestrian area for both.
 - **landmarks.js** defines `function landmarks() {}`. Build geometry inside `combine(() => { ... })`. Use `at(x,z,yaw,callback)` for local coordinates and `obstacle(x,z,width,depth)` for solid objects. Define traversable openings explicitly. Register custom geometry before the map opens.
 - **textures/** can contain local WebP and JPEG files. Use unique filename stems. A ward file takes precedence over a same-named shared texture. Include source and reuse terms in NOTICE.md. An optional attribution.html fragment adds a short ward-specific credit to the help footer.

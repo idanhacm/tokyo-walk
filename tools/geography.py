@@ -1,5 +1,11 @@
-"""Clip GSI vector tiles to Tokyo ward 13106. Run in a scratch directory."""
-import math,requests,mapbox_vector_tile,json,os
+"""Clip GSI vector tiles to one Tokyo ward and write wards/<slug>/map.json.
+
+Run by absolute path from an empty scratch directory, for example
+  python3 /path/to/tools/geography.py sumida --origin 139.8107 35.7101
+Without --origin the ward outline's representative point becomes (0, 0).
+Taitō uses 139.796641 35.71067; keep an existing ward's origin when refreshing.
+"""
+import argparse,math,requests,mapbox_vector_tile,json,os
 from pathlib import Path
 from shapely.geometry import shape,box
 from shapely import transform,union_all
@@ -35,12 +41,21 @@ def coords(r):
 def outline(g):
     return coords(orient(g,1).exterior)[:-2]
 
-ward=unary_union([shape(f['geometry']) for f in json.loads(download('https://raw.githubusercontent.com/niiyz/JapanCityGeoJson/master/geojson/13/13106.json','ward.json'))['features']])
+ROOT=Path(__file__).resolve().parents[1]
+catalog=json.loads((ROOT/'wards/catalog.json').read_text(encoding='utf-8'))
+parser=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument('ward',choices=sorted(catalog),help='slug from wards/catalog.json')
+parser.add_argument('--origin',nargs=2,type=float,metavar=('LON','LAT'),help='geographic origin of local metres')
+args=parser.parse_args()
+code=catalog[args.ward]['code']
+ward=unary_union([shape(f['geometry']) for f in json.loads(download(f'https://raw.githubusercontent.com/niiyz/JapanCityGeoJson/master/geojson/13/{code}.json',f'ward-{code}.json'))['features']])
+lon0,lat0=args.origin or ward.representative_point().coords[0]
 w=transform(ward,tile,interleaved=False)
-ox,oy=tile(139.796641,35.71067)
-scale=40075016.6856*math.cos(math.radians(35.71067))/65536
+ox,oy=tile(lon0,lat0)
+scale=40075016.6856*math.cos(math.radians(lat0))/65536
 boundary=max(parts(affine_transform(w,[scale,0,0,scale,-ox*scale,-oy*scale]),'Polygon'),key=lambda g:g.area).simplify(.5)
-tiles=[(x,y) for x in range(58211,58220) for y in range(25795,25804) if w.intersects(box(x,y,x+1,y+1))]
+x0,y0,x1,y1=w.bounds
+tiles=[(x,y) for x in range(math.floor(x0),math.floor(x1)+1) for y in range(math.floor(y0),math.floor(y1)+1) if w.intersects(box(x,y,x+1,y+1))]
 out=dict(border=outline(boundary),roads=[],rail=[],water=[],buildings=[])
 splits=defaultdict(list)
 def building(g,kind):
@@ -81,5 +96,7 @@ for key,polys in splits.items():
                 g=g.simplify(.42)
                 out['water'].append([outline(g),*[coords(h)[:-2] for h in g.interiors]])
         else:building(g,key-3101)
-print(boundary.area,{k:len(v) for k,v in out.items()})
-(Path(__file__).resolve().parents[1]/'wards/taito/map.json').write_text(json.dumps(out,separators=(',',':')))
+print(args.ward,code,f'origin {lon0:.6f} {lat0:.6f}',len(tiles),'tiles',round(boundary.area),{k:len(v) for k,v in out.items()})
+folder=ROOT/'wards'/args.ward
+folder.mkdir(exist_ok=True)
+(folder/'map.json').write_text(json.dumps(out,separators=(',',':')))

@@ -4,7 +4,7 @@
 
 Coordinates are local metres east and south from 139.796641° E, 35.71067° N. The importer uses a uniform local scale for zoom-16 Web Mercator tiles. Streets, rail, water and buildings were clipped and simplified on 2026-12-14 using 61 GSI tiles and the 2020 administrative outline for 13106. Numeric geometry omits names and addresses. See the [data notices](../../NOTICE.md).
 
-The importer is specific to this ward. To refresh, install requests, numpy, shapely 2.1 or newer and mapbox-vector-tile in a separate Python environment. Run tools/geography.py by absolute path from an empty scratch directory. It downloads source tiles into that directory and replaces this folder’s map.json. Review the diff and recheck every landmark against the new geometry. No download is needed for ordinary builds.
+To refresh, install requests, numpy, shapely 2.1 or newer and mapbox-vector-tile in a separate Python environment. From an empty scratch directory, run `python3 /absolute/path/to/tools/geography.py taito --origin 139.796641 35.71067`. Keep this origin so landmarks stay aligned. It downloads source tiles into that directory and replaces this folder’s map.json. Review the diff and recheck every landmark against the new geometry. No download is needed for ordinary builds.
 
 ## Survey heights
 
