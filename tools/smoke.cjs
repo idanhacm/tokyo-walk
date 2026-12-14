@@ -5,7 +5,9 @@ const { chromium } = require('playwright');
 const { pathToFileURL } = require('url');
 const path = require('path');
 
-const view = (page) => page.locator('#view').screenshot({ type: 'jpeg', quality: 60 });
+// The minimap is a 2D canvas redrawn around the player, so it is cheap to read
+// even when WebGL renders in software at a few frames per second.
+const view = (page) => page.evaluate(() => document.getElementById('mini').toDataURL());
 const title = (page) => page.locator('#location h1').textContent();
 const shown = (page, id) => page.evaluate((i) => !document.getElementById(i).hidden, id);
 
@@ -15,10 +17,13 @@ async function runRoute(page, problems) {
   await page.locator('#view').focus();
   const before = await view(page);
   await page.keyboard.down('KeyW');
-  await page.waitForTimeout(1500);
+  let moved = false;
+  for (let waited = 0; !moved && waited < 30000; waited += 500) {
+    await page.waitForTimeout(500);
+    moved = (await view(page)) !== before;
+  }
   await page.keyboard.up('KeyW');
-  await page.waitForTimeout(300);
-  if (Buffer.compare(before, await view(page)) === 0) problems.push('Holding W did not change the view');
+  if (!moved) problems.push('Holding W did not move the player');
   await page.keyboard.press('KeyM');
   if (!(await shown(page, 'overlay')) || !(await shown(page, 'mapLayout'))) problems.push('M did not open the map');
   const stops = page.locator('#destinations button');
@@ -29,13 +34,18 @@ async function runRoute(page, problems) {
   }
   const name = (await stops.nth(count - 1).evaluate((b) => b.lastChild.firstChild.textContent)).trim();
   await stops.nth(count - 1).click();
-  await page.waitForTimeout(500);
+  await page.waitForFunction(() => document.getElementById('overlay').hidden, null, { timeout: 30000 }).catch(() => {});
   if (await shown(page, 'overlay')) problems.push('Choosing a stop did not close the map');
+  const titled = (text) =>
+    page
+      .waitForFunction((t) => document.querySelector('#location h1').textContent === t, text, { timeout: 30000 })
+      .catch(() => {});
+  if (count > 1) await titled(name);
   const arrived = await title(page);
   if (count > 1 && arrived !== name) problems.push(`Expected to arrive at "${name}" but the title shows "${arrived}"`);
   await page.locator('#view').focus();
   await page.keyboard.press('KeyR');
-  await page.waitForTimeout(500);
+  await titled(spawn);
   if ((await title(page)) !== spawn) problems.push('R did not return to spawn');
   return `${spawn} → ${arrived} → back`;
 }
@@ -48,7 +58,8 @@ async function runRoute(page, problems) {
   });
   let failed = false;
   for (const file of files) {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
+    page.setDefaultTimeout(120000);
     const problems = [];
     page.on('pageerror', (e) => problems.push(`Uncaught: ${e.message}`));
     page.on('console', (m) => m.type() === 'error' && problems.push(`Console: ${m.text()}`));
