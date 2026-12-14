@@ -342,18 +342,40 @@ function bind() {
     pad.firstChild.style.transform = '';
   };
 }
+let padButtons = [];
+// Standard-mapping gamepad: left stick walks, right stick looks, LT or L3 runs,
+// Start toggles the map, Back toggles help, B closes menus, Y changes the light.
+function gamepad(t) {
+  const g = [...(navigator.getGamepads?.() || [])].find((p) => p && p.mapping === 'standard');
+  if (!g) return { move: [0, 0], run: false };
+  const dead = (v) => (Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85),
+    down = g.buttons.map((b) => b.pressed),
+    before = padButtons,
+    pressed = (i) => down[i] && !before[i];
+  padButtons = down;
+  if (pressed(9)) menu(overlay.hidden || $('mapLayout').hidden ? 'map' : null);
+  else if (pressed(8)) menu(overlay.hidden || $('help').hidden ? 'help' : null);
+  else if (pressed(1) && !overlay.hidden) menu();
+  else if (pressed(3)) light();
+  if (!overlay.hidden) return { move: [0, 0], run: false };
+  const lx = dead(g.axes[2] || 0),
+    ly = dead(g.axes[3] || 0);
+  if (lx || ly) turn(lx, ly, t * 2.4);
+  return { move: [dead(g.axes[0] || 0), -dead(g.axes[1] || 0)], run: down[6] || down[10] };
+}
 function step(t) {
-  const key = (k) => +keys.has(k),
+  const pad = gamepad(t),
+    key = (k) => +keys.has(k),
     ax = key('ArrowRight') - key('ArrowLeft'),
     ay = key('ArrowDown') - key('ArrowUp');
   if (ax || ay) turn(ax, ay, t * 1.62);
-  const forward = key('KeyW') - key('KeyS') + stick[1],
-    side = key('KeyD') - key('KeyA') + stick[0],
+  const forward = key('KeyW') - key('KeyS') + stick[1] + pad.move[1],
+    side = key('KeyD') - key('KeyA') + stick[0] + pad.move[0],
     len = Math.hypot(forward, side);
   if (len) {
     const c = Math.sin(player.yaw),
       s = Math.cos(player.yaw),
-      dist = t * (key('ShiftLeft') || key('ShiftRight') ? 6.15 : 2.64),
+      dist = t * (key('ShiftLeft') || key('ShiftRight') || pad.run ? 6.15 : 2.64),
       n = Math.ceil(dist / 0.13) || 1;
     const dx = ((forward * c + side * s) * dist) / (Math.max(1, len) * n),
       dz = ((side * c - forward * s) * dist) / (Math.max(1, len) * n);
@@ -375,6 +397,7 @@ function step(t) {
 function tick(now) {
   const t = clamp((now - clock) / 1000, 0, 0.155);
   if (overlay.hidden && clock) step(t);
+  else if (clock) gamepad(t);
   clock = now;
   if (dirty) {
     const { x, z, yaw, pitch } = player;

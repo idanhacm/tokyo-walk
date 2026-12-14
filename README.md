@@ -23,7 +23,7 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 | Fullscreen or hide controls | F or H |
 | Help or release the pointer | ? or Esc |
 
-On touchscreens, move with the left stick and swipe the scene to turn. The game remembers your spot and lighting in this browser, so a reload picks up where you left off. Press R to start again at the spawn.
+On touchscreens, move with the left stick and swipe the scene to turn. With a gamepad, the left stick walks, the right stick looks, LT runs, Start opens the map, Back shows help, Y changes the light and B closes menus. The game remembers your spot and lighting in this browser, so a reload picks up where you left off. Press R to start again at the spawn.
 
 ## Where we are going
 
