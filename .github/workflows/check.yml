@@ -29,13 +29,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Test the multiplayer protocol
-        run: node --test multiplayer/protocol.test.mjs
+      - name: Test the multiplayer protocol and walker
+        run: node --test multiplayer/protocol.test.mjs multiplayer/walker.test.mjs
       - name: Install headless Chromium
         run: |
           npm install --no-save --no-package-lock playwright
           npx playwright install --with-deps chromium
       - name: Load each ward and fail on errors or network use
         run: node tools/smoke.cjs build/*.html
+      - name: Replay two remote walkers
+        run: node tests/remote-walker/replay.cjs
       - name: Confirm the smoke test catches a broken build
         run: node tools/smoke.cjs --self-test build/taito.html

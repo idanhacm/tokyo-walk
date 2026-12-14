@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Remote walker replay</title>
+<style>html,body{margin:0;height:100%;background:#20282c;color:#eee;font:14px system-ui,sans-serif}canvas{display:block}#info{position:absolute;left:12px;top:10px}</style>
+</head>
+<body>
+<div id="info">Remote walker replay. Serve the repository root and open this page.</div>
+<script type="importmap">{"imports":{"three":"../../vendor/three.module.min.js"}}</script>
+<script type="module">
+// Standalone test scene for multiplayer/walker.mjs. No network beyond this
+// local page. Time is driven by window.stepTo(seconds) for deterministic
+// captures, or by animation frames when opened by hand.
+import * as T from 'three';
+import { RemoteWalker, createFigure, poseFigure, disposeFigure } from '../../multiplayer/walker.mjs';
+import { recording } from './recording.mjs';
+
+const renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight);
+document.body.append(renderer.domElement);
+const scene = new T.Scene();
+scene.background = new T.Color(0x9fb8c8);
+scene.add(new T.HemisphereLight(0xffffff, 0x555555, 2.2));
+const sun = new T.DirectionalLight(0xffffff, 1.6);
+sun.position.set(-20, 40, 30);
+scene.add(sun);
+const ground = new T.Mesh(new T.PlaneGeometry(400, 400), new T.MeshLambertMaterial({ color: 0x8a8a86 }));
+ground.rotation.x = -Math.PI / 2;
+const grid = new T.GridHelper(400, 400, 0x6d6d6a, 0x7a7a76);
+grid.position.y = 0.002;
+scene.add(ground, grid);
+const camera = new T.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 500);
+
+const tracks = [
+  { rec: recording(7), offset: 0, color: 0x5b7d8c },
+  { rec: recording(11), offset: 3, color: 0x9a6b4f },
+].map((track) => ({ ...track, next: 0, walker: new RemoteWalker(), figure: null }));
+
+function spawn(track) {
+  track.figure = createFigure(T, track.color);
+  scene.add(track.figure);
+}
+tracks.forEach(spawn);
+
+let follow = 0;
+window.stepTo = (now) => {
+  for (const track of tracks) {
+    const d = track.rec.deliveries;
+    while (track.next < d.length && d[track.next].arrive <= now) {
+      const { pose } = d[track.next++];
+      track.walker.push({ ...pose, x: pose.x + track.offset });
+    }
+    const state = track.walker.update(now);
+    if (state && track.figure) poseFigure(track.figure, state);
+  }
+  const lead = tracks[follow].figure?.position ?? new T.Vector3();
+  camera.position.set(lead.x + 6, 3.2, lead.z + 7);
+  camera.lookAt(lead.x + 1.5, 0.9, lead.z);
+  renderer.render(scene, camera);
+};
+// Removes and recreates walker 2 without touching walker 1.
+window.recreate = () => {
+  const track = tracks[1];
+  disposeFigure(track.figure);
+  spawn(track);
+};
+window.objects = () => {
+  let n = 0;
+  scene.traverse(() => n++);
+  return { objects: n, geometries: renderer.info.memory.geometries };
+};
+window.poseOf = (i) => {
+  const f = tracks[i].figure;
+  return { x: f.position.x, y: f.position.y, z: f.position.z, yaw: -f.rotation.y };
+};
+window.ready = true;
+if (!navigator.webdriver) {
+  const start = performance.now();
+  const loop = () => {
+    stepTo((performance.now() - start) / 1000);
+    requestAnimationFrame(loop);
+  };
+  loop();
+}
+</script>
+</body>
+</html>
