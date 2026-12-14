@@ -39,5 +39,7 @@ jobs:
         run: node tools/smoke.cjs build/*.html
       - name: Replay two remote walkers
         run: node tests/remote-walker/replay.cjs
+      - name: Meet another player through the local relay
+        run: node multiplayer/client/two-players.cjs build/taito.html
       - name: Confirm the smoke test catches a broken build
         run: node tools/smoke.cjs --self-test build/taito.html

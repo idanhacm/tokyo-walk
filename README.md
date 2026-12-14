@@ -18,6 +18,7 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 | Look | Drag, use arrow keys or click for mouse look |
 | Open the map | M or the minimap. Choose a stop or tap a street |
 | Inspect a sign when prompted | E or tap the prompt |
+| Walk together on this computer (optional) | J or the people button. See [multiplayer/client](multiplayer/client/README.md) |
 | Return to spawn | R |
 | Visit the Hall of Fame | C or the button in Help |
 | Daylight, golden hour, night | N or the sun icon |

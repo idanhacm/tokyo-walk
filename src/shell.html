@@ -61,7 +61,8 @@ footer{margin:19px 0 0;font-size:12px}
 a{color:inherit}
 dl{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:15px 25px;margin:24px 0 10px}
 dt{text-align:right}dd{margin:0}
-#help .back,#inspect .back{padding:12px 19px;background:var(--gold);color:var(--ink);border-radius:11px;font-weight:650;margin-top:18px}
+#together label{display:flex;gap:10px;align-items:center;margin:10px 0;font-size:15px}#together input{flex:1;max-width:320px;padding:8px 10px;border-radius:8px;border:1px solid #ffffff4a;background:#0d181e;color:#fff;font:15px ui-monospace,monospace}#together code{font-size:13px}
+#help .back,#inspect .back,#together .back{padding:12px 19px;background:var(--gold);color:var(--ink);border-radius:11px;font-weight:650;margin-top:18px}
 @media(max-height:790px){
   #panel{padding:17px 22px}
   #panel header{margin-bottom:10px}
@@ -117,6 +118,7 @@ dt{text-align:right}dd{margin:0}
  <nav id="actions">
   <button id="mapBtn" class="glass icon" title="Ward map (M)" aria-label="Ward map"><svg viewBox="0 0 24 24"><path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15m6-12v15"/></svg></button>
   <button id="lightBtn" class="glass icon" title="Change light (N)" aria-label="Change light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg></button>
+  <button id="togetherBtn" class="glass icon" title="Walk together (J)" aria-label="Walk together"><svg viewBox="0 0 24 24"><circle cx="8.5" cy="7" r="3"/><circle cx="16.5" cy="8.5" r="2.5"/><path d="M3 20c0-3.6 2.4-6 5.5-6s5.5 2.4 5.5 6M14 14.6c.8-.4 1.6-.6 2.5-.6 2.6 0 4.5 2 4.5 5"/></svg></button>
   <button id="helpBtn" class="glass icon" title="Controls (?)" aria-label="Controls"><svg viewBox="0 0 24 24"><path d="M7.8 8a4.2 4.2 0 1 1 6.6 3.7c-1.7 1.1-2.4 1.5-2.4 3.1m0 4.5h.01" stroke-width="2.4"/></svg></button>
  </nav>
  <div id="reticle"></div>
@@ -139,6 +141,13 @@ dt{text-align:right}dd{margin:0}
    <div id="destinations"><p>Select a stop or tap any street on the map.</p></div>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
+  <div id="together" hidden>
+   <p>Walk with someone else on this computer. Start the relay with <code>node multiplayer/relay/server.mjs</code>, then join the same room in two browser windows. Nothing connects until you press Join. Leaving keeps your spot.</p>
+   <label>Relay <input id="relayUrl" value="ws://127.0.0.1:8787" spellcheck="false" autocomplete="off"></label>
+   <label>Room <input id="roomName" value="kaminarimon" maxlength="32" spellcheck="false" autocomplete="off"></label>
+   <p id="togetherStatus" role="status">Walking solo</p>
+   <button class="back" id="joinBtn">Join</button> <button class="back" id="leaveBtn" hidden>Leave</button>
+  </div>
   <div id="help" hidden>
    <p>Choose a route on the map or turn around at the starting point to find the Hall of Fame. On touchscreens use the left stick to move and swipe to turn.</p>
    <dl>
@@ -150,6 +159,7 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>F</kbd> &nbsp; <kbd>H</kbd></dt><dd>Toggle fullscreen or hide the display</dd>
     <dt><kbd>N</kbd> &nbsp; <kbd>?</kbd></dt><dd>Change light or show controls</dd>
     <dt><kbd>E</kbd></dt><dd>Inspect a sign when a prompt appears</dd>
+    <dt><kbd>J</kbd></dt><dd>Walk together with another window on this computer</dd>
     <dt><kbd>Esc</kbd></dt><dd>Release the mouse or close a menu</dd>
     <dt>Gamepad</dt><dd>Left stick walks, right stick looks, LT runs, Start opens the map, Y changes light, B closes</dd>
    </dl>

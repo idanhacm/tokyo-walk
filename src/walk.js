@@ -229,10 +229,11 @@ function menu(name) {
     return;
   }
   if (locked()) document.exitPointerLock();
-  $('panelTitle').textContent = name === 'map' ? ward.name + ' Ward' : 'How to walk';
+  $('panelTitle').textContent = { map: ward.name + ' Ward', together: 'Walk together' }[name] || 'How to walk';
   $('mapLayout').hidden = name !== 'map';
   $('help').hidden = name !== 'help';
   $('inspect').hidden = name !== 'inspect';
+  $('together').hidden = name !== 'together';
   if (name === 'map') bigMap();
   $('closeBtn').focus();
 }
@@ -304,11 +305,15 @@ function bind() {
   $('lightBtn').onclick = light;
   $('closeBtn').onclick = $('resume').onclick = $('inspectClose').onclick = () => menu();
   $('inspectBtn').onclick = inspect;
+  $('togetherBtn').onclick = () => menu('together');
+  $('joinBtn').onclick = joinRoom;
+  $('leaveBtn').onclick = leaveRoom;
   overlay.onclick = (e) => {
     if (e.target === overlay) menu();
   };
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.altKey || e.ctrlKey) return;
+    if (e.target.tagName === 'INPUT' && e.code !== 'Escape') return;
     const k = e.code;
     if (k === 'Tab' && !overlay.hidden) {
       const a = [...overlay.querySelectorAll('button,a')].filter((t) => t.offsetParent);
@@ -321,6 +326,7 @@ function bind() {
       if (k === 'KeyM' || k === 'Slash')
         return menu(overlay.hidden ? (k === 'KeyM' ? 'map' : 'help') : null);
       if (k === 'KeyE' && overlay.hidden) return inspect();
+      if (k === 'KeyJ') return menu(overlay.hidden ? 'together' : null);
       if (k === 'KeyC') return seeCredits();
       if (k === 'KeyR') return travel(stops[0]);
       if (k === 'KeyH') $('hud').hidden = !$('hud').hidden;
@@ -339,6 +345,7 @@ function bind() {
   addEventListener('keyup', (e) => keys.delete(e.code));
   addEventListener('blur', reset);
   document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) session?.resume();
     reset();
     dirty = true;
   });
@@ -390,6 +397,39 @@ function bind() {
     stick = [0, 0];
     pad.firstChild.style.transform = '';
   };
+}
+// Optional shared walk (multiplayer/client). Solo play never connects.
+let session = null;
+function togetherStatus(text, joined) {
+  if (joined && text !== $('togetherStatus').textContent) hint(text);
+  $('togetherStatus').textContent = text;
+  $('joinBtn').hidden = !!session;
+  $('leaveBtn').hidden = !session;
+}
+function joinRoom() {
+  if (session) return;
+  try {
+    session = Together.createSession({
+      T,
+      scene,
+      ward: ward.code,
+      url: $('relayUrl').value.trim(),
+      room: $('roomName').value.trim().toLowerCase(),
+      pose: () => ({ x: player.x, z: player.z, yaw: player.yaw, pitch: player.pitch }),
+      status: togetherStatus,
+    });
+    togetherStatus('Connecting…', false);
+  } catch (err) {
+    session = null;
+    togetherStatus(err.message, false);
+  }
+}
+function leaveRoom() {
+  const s = session;
+  session = null;
+  s?.leave();
+  togetherStatus('Walking solo', false);
+  dirty = true;
 }
 let padButtons = [];
 // Standard-mapping gamepad: left stick walks, right stick looks, LT or L3 runs,
@@ -445,6 +485,7 @@ function step(t) {
 }
 function tick(now) {
   const t = clamp((now - clock) / 1000, 0, 0.155);
+  if (session?.frame()) dirty = true;
   if (overlay.hidden && clock) step(t);
   else if (clock) gamepad(t);
   clock = now;

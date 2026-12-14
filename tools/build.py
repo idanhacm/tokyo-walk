@@ -47,6 +47,12 @@ def build(slug):
     core = uri("vendor/three.core.min.js", "text/javascript")
     three = read("vendor/three.module.min.js").replace("./three.core.min.js", "three-core")
     lib = b64encode(three.encode()).decode()
+    # Optional shared walks. These modules are inert until the player joins.
+    protocol = uri("multiplayer/protocol.mjs", "text/javascript")
+    walker = uri("multiplayer/walker.mjs", "text/javascript")
+    client = (read("multiplayer/client/client.mjs").replace("'../protocol.mjs'", "'tokyo-protocol'")
+              .replace("'../walker.mjs'", "'tokyo-walker'"))
+    together = b64encode(client.encode()).decode()
     engine = ["src/engine.js", "src/city.js", "src/community.js"]
     local = [folder / "scene.js", folder / "landmarks.js"]
     local.extend(sorted((ROOT / folder / "layers").glob("*.js")))
@@ -57,9 +63,10 @@ def build(slug):
     return shell + f'''
 <!-- {read("LICENSE")}
 {read("vendor/LICENSE")} -->
-<script type="importmap">{{"imports":{{"three-core":"{core}"}}}}</script>
+<script type="importmap">{{"imports":{{"three-core":"{core}","tokyo-protocol":"{protocol}","tokyo-walker":"{walker}"}}}}</script>
 <script type="module">
 import * as T from 'data:text/javascript;base64,{lib}';
+import * as Together from 'data:text/javascript;base64,{together}';
 const ward={json.dumps(ward)};
 const credits={json.dumps(contributors())};
 const data={data};
