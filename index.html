@@ -35,6 +35,9 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 #guide span:first-child{gap:3px}
 #guide b{font-weight:500;margin-left:4px}
 kbd{background:#ffffff12;border-radius:5px;border:1px solid #e6edf36b;box-shadow:0 1px #ffffff69;display:inline-flex;min-width:22px;height:22px;padding:0 5px;align-items:center;justify-content:center;font:600 12px 'Segoe UI',Arial,sans-serif;color:#fff}
+#inspectBtn{position:absolute;bottom:104px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;border-radius:50px;padding:10px 19px;font:500 15px inherit;color:#fff;cursor:pointer;min-height:44px}
+#inspectBtn[hidden]{display:none}
+#inspect p{max-width:560px;line-height:1.55;font-size:16px}
 #hint{position:absolute;top:115px;left:50%;transform:translateX(-50%);border-radius:50px;padding:10px 19px;font-size:14px}
 #reticle{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:5px;height:5px;border-radius:50%;background:#fffdf5df;box-shadow:0 0 4px 1px #1b252846}
 #credit{position:absolute;bottom:11px;right:17px;font-size:10.5px;color:#ffffffe6;text-shadow:0 1px 4px #000}
@@ -58,7 +61,7 @@ footer{margin:19px 0 0;font-size:12px}
 a{color:inherit}
 dl{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:15px 25px;margin:24px 0 10px}
 dt{text-align:right}dd{margin:0}
-#help .back{padding:12px 19px;background:var(--gold);color:var(--ink);border-radius:11px;font-weight:650;margin-top:18px}
+#help .back,#inspect .back{padding:12px 19px;background:var(--gold);color:var(--ink);border-radius:11px;font-weight:650;margin-top:18px}
 @media(max-height:790px){
   #panel{padding:17px 22px}
   #panel header{margin-bottom:10px}
@@ -123,6 +126,7 @@ dt{text-align:right}dd{margin:0}
   <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><b>Walk</b></span>
   <span><kbd>Shift</kbd> Run</span><span><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg><span id="look">Drag to look</span></span><span><kbd>M</kbd> Map</span>
  </div>
+ <button id="inspectBtn" class="glass" hidden><kbd>E</kbd><span>Inspect</span></button>
  <div id="hint" class="glass" hidden role="status"></div>
  <div id="pad"><i></i></div>
 </main>
@@ -134,6 +138,7 @@ dt{text-align:right}dd{margin:0}
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
    <div id="destinations"><p>Select a stop or tap any street on the map.</p></div>
   </div>
+  <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
   <div id="help" hidden>
    <p>Choose a route on the map or turn around at the starting point to find the Hall of Fame. On touchscreens use the left stick to move and swipe to turn.</p>
    <dl>
@@ -144,6 +149,7 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>M</kbd> &nbsp; <kbd>R</kbd></dt><dd>Open the map or return to Tokyo Walk</dd>
     <dt><kbd>F</kbd> &nbsp; <kbd>H</kbd></dt><dd>Toggle fullscreen or hide the display</dd>
     <dt><kbd>N</kbd> &nbsp; <kbd>?</kbd></dt><dd>Change light or show controls</dd>
+    <dt><kbd>E</kbd></dt><dd>Inspect a sign when a prompt appears</dd>
     <dt><kbd>Esc</kbd></dt><dd>Release the mouse or close a menu</dd>
     <dt>Gamepad</dt><dd>Left stick walks, right stick looks, LT runs, Start opens the map, Y changes light, B closes</dd>
    </dl>
@@ -1652,6 +1658,7 @@ function arch(x, z, a, w, label) {
   });
 }
 function landmarks() {
+  inspectGateSigns();
   combine(waterfront);
   combine(plazaGardens);
   combine(() =>
@@ -1977,6 +1984,36 @@ function plazaGardens() {
         clippedHedge(s * 15.7, j * 7, 1.42, 5, 0.75);
         if (j % 2 === 0) tree(s * 17.25, j * 7, 7.6);
       }
+    }
+  });
+}
+
+// Read-only signs beside Kaminarimon that a visitor can inspect.
+// The two vertical boards stand at local x = ±8.82 m, 0.5 m south of the gate
+// axis frame used in landmarks() (origin -24.3, -52; rotated 0.076 rad), and
+// face south toward the spawn. World positions are derived from that frame.
+function inspectGateSigns() {
+  const signs = {
+    '-1': {
+      label: 'sign',
+      title: '浅草仲見世 · Nakamise',
+      text:
+        'Asakusa Nakamise. This board marks the start of the shopping street that runs about 250 metres ' +
+        'north from Kaminarimon to Hōzōmon. The stalls along it are generic in this game.',
+    },
+    1: {
+      label: 'sign',
+      title: '雷門通り · Kaminarimon-dōri',
+      text:
+        'Kaminarimon-dōri. The avenue in front of the gate runs east toward the Sumida River and west ' +
+        'toward Tawaramachi. Walk straight ahead through the gate for Nakamise.',
+    },
+  };
+  at(-24.3, -52, 0.076, () => {
+    for (const s of [-1, 1]) {
+      const [x, z] = world(s * 8.82, 0.5),
+        [ax, az] = world(s * 8.82, 1.5);
+      inspectable({ x, z, nx: ax - x, nz: az - z, ...signs[s] });
     }
   });
 }
@@ -2981,7 +3018,52 @@ function hint(text) {
   $('hint').hidden = false;
   hintTimer = setTimeout(() => ($('hint').hidden = true), 2200);
 }
+// Read-only objects a ward can register with inspectable() from landmarks().
+// Each has a position, the outward normal of its readable face, a range in
+// metres, a short label and a title and text for the panel.
+const inspectables = [];
+let inspectTarget = null;
+function inspectable(item) {
+  const n = Math.hypot(item.nx, item.nz) || 1;
+  inspectables.push({ range: 3.5, ...item, nx: item.nx / n, nz: item.nz / n });
+}
+// The prompt appears only in range, in front of the readable face and while
+// looking within about 35 degrees of the object.
+function nearInspectable() {
+  if (!overlay.hidden) return null;
+  const { x, z, yaw } = player,
+    fx = Math.sin(yaw),
+    fz = -Math.cos(yaw);
+  let best = null,
+    bestDistance = Infinity;
+  for (const it of inspectables) {
+    const dx = it.x - x,
+      dz = it.z - z,
+      d = Math.hypot(dx, dz);
+    if (d > it.range || d < 0.2 || d >= bestDistance) continue;
+    if (-(dx * it.nx + dz * it.nz) < 0.3 * d) continue;
+    if (dx * fx + dz * fz < 0.82 * d) continue;
+    best = it;
+    bestDistance = d;
+  }
+  return best;
+}
+function promptInspect(target) {
+  if (target === inspectTarget) return;
+  inspectTarget = target;
+  $('inspectBtn').hidden = !target;
+  if (target) $('inspectBtn').lastChild.textContent = 'Inspect ' + target.label;
+}
+function inspect() {
+  if (!inspectTarget) return;
+  const target = inspectTarget;
+  menu('inspect');
+  $('panelTitle').textContent = target.title;
+  $('inspectText').textContent = target.text;
+  $('inspectClose').focus();
+}
 function reset() {
+  promptInspect(null);
   keys.clear();
   drag = null;
   stick = [0, 0];
@@ -2993,12 +3075,14 @@ function menu(name) {
   overlay.hidden = !name;
   if (!name) {
     view.focus();
+    dirty = true;
     return;
   }
   if (locked()) document.exitPointerLock();
   $('panelTitle').textContent = name === 'map' ? ward.name + ' Ward' : 'How to walk';
   $('mapLayout').hidden = name !== 'map';
   $('help').hidden = name !== 'help';
+  $('inspect').hidden = name !== 'inspect';
   if (name === 'map') bigMap();
   $('closeBtn').focus();
 }
@@ -3068,7 +3152,8 @@ function bind() {
   $('mapBtn').onclick = $('minimap').onclick = () => menu('map');
   $('helpBtn').onclick = () => menu('help');
   $('lightBtn').onclick = light;
-  $('closeBtn').onclick = $('resume').onclick = () => menu();
+  $('closeBtn').onclick = $('resume').onclick = $('inspectClose').onclick = () => menu();
+  $('inspectBtn').onclick = inspect;
   overlay.onclick = (e) => {
     if (e.target === overlay) menu();
   };
@@ -3085,6 +3170,7 @@ function bind() {
       if (k === 'Escape' && !overlay.hidden) return menu();
       if (k === 'KeyM' || k === 'Slash')
         return menu(overlay.hidden ? (k === 'KeyM' ? 'map' : 'help') : null);
+      if (k === 'KeyE' && overlay.hidden) return inspect();
       if (k === 'KeyC') return seeCredits();
       if (k === 'KeyR') return travel(stops[0]);
       if (k === 'KeyH') $('hud').hidden = !$('hud').hidden;
@@ -3225,6 +3311,7 @@ function tick(now) {
     if (typeof reflectWard === 'function') reflectWard();
     renderer.render(scene, camera);
     hud();
+    promptInspect(nearInspectable());
     dirty = false;
   }
   requestAnimationFrame(tick);

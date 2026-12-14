@@ -168,7 +168,52 @@ function hint(text) {
   $('hint').hidden = false;
   hintTimer = setTimeout(() => ($('hint').hidden = true), 2200);
 }
+// Read-only objects a ward can register with inspectable() from landmarks().
+// Each has a position, the outward normal of its readable face, a range in
+// metres, a short label and a title and text for the panel.
+const inspectables = [];
+let inspectTarget = null;
+function inspectable(item) {
+  const n = Math.hypot(item.nx, item.nz) || 1;
+  inspectables.push({ range: 3.5, ...item, nx: item.nx / n, nz: item.nz / n });
+}
+// The prompt appears only in range, in front of the readable face and while
+// looking within about 35 degrees of the object.
+function nearInspectable() {
+  if (!overlay.hidden) return null;
+  const { x, z, yaw } = player,
+    fx = Math.sin(yaw),
+    fz = -Math.cos(yaw);
+  let best = null,
+    bestDistance = Infinity;
+  for (const it of inspectables) {
+    const dx = it.x - x,
+      dz = it.z - z,
+      d = Math.hypot(dx, dz);
+    if (d > it.range || d < 0.2 || d >= bestDistance) continue;
+    if (-(dx * it.nx + dz * it.nz) < 0.3 * d) continue;
+    if (dx * fx + dz * fz < 0.82 * d) continue;
+    best = it;
+    bestDistance = d;
+  }
+  return best;
+}
+function promptInspect(target) {
+  if (target === inspectTarget) return;
+  inspectTarget = target;
+  $('inspectBtn').hidden = !target;
+  if (target) $('inspectBtn').lastChild.textContent = 'Inspect ' + target.label;
+}
+function inspect() {
+  if (!inspectTarget) return;
+  const target = inspectTarget;
+  menu('inspect');
+  $('panelTitle').textContent = target.title;
+  $('inspectText').textContent = target.text;
+  $('inspectClose').focus();
+}
 function reset() {
+  promptInspect(null);
   keys.clear();
   drag = null;
   stick = [0, 0];
@@ -180,12 +225,14 @@ function menu(name) {
   overlay.hidden = !name;
   if (!name) {
     view.focus();
+    dirty = true;
     return;
   }
   if (locked()) document.exitPointerLock();
   $('panelTitle').textContent = name === 'map' ? ward.name + ' Ward' : 'How to walk';
   $('mapLayout').hidden = name !== 'map';
   $('help').hidden = name !== 'help';
+  $('inspect').hidden = name !== 'inspect';
   if (name === 'map') bigMap();
   $('closeBtn').focus();
 }
@@ -255,7 +302,8 @@ function bind() {
   $('mapBtn').onclick = $('minimap').onclick = () => menu('map');
   $('helpBtn').onclick = () => menu('help');
   $('lightBtn').onclick = light;
-  $('closeBtn').onclick = $('resume').onclick = () => menu();
+  $('closeBtn').onclick = $('resume').onclick = $('inspectClose').onclick = () => menu();
+  $('inspectBtn').onclick = inspect;
   overlay.onclick = (e) => {
     if (e.target === overlay) menu();
   };
@@ -272,6 +320,7 @@ function bind() {
       if (k === 'Escape' && !overlay.hidden) return menu();
       if (k === 'KeyM' || k === 'Slash')
         return menu(overlay.hidden ? (k === 'KeyM' ? 'map' : 'help') : null);
+      if (k === 'KeyE' && overlay.hidden) return inspect();
       if (k === 'KeyC') return seeCredits();
       if (k === 'KeyR') return travel(stops[0]);
       if (k === 'KeyH') $('hud').hidden = !$('hud').hidden;
@@ -412,6 +461,7 @@ function tick(now) {
     if (typeof reflectWard === 'function') reflectWard();
     renderer.render(scene, camera);
     hud();
+    promptInspect(nearInspectable());
     dirty = false;
   }
   requestAnimationFrame(tick);

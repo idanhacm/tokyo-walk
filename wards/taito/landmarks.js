@@ -373,6 +373,7 @@ function arch(x, z, a, w, label) {
   });
 }
 function landmarks() {
+  inspectGateSigns();
   combine(waterfront);
   combine(plazaGardens);
   combine(() =>
