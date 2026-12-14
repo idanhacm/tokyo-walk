@@ -60,9 +60,10 @@ async function runRoute(page, problems) {
     });
     let route = '';
     const started = Date.now();
-    await page.goto(pathToFileURL(path.resolve(file)).href);
+    // CI runners render in software and can take minutes to decode a large ward.
+    await page.goto(pathToFileURL(path.resolve(file)).href, { waitUntil: 'domcontentloaded', timeout: 180000 });
     try {
-      await page.waitForSelector('#loading', { state: 'hidden', timeout: 60000 });
+      await page.waitForSelector('#loading', { state: 'hidden', timeout: 240000 });
       route = await runRoute(page, problems);
     } catch (e) {
       problems.push(`Route failed: ${e.message.split('\n')[0]}`);
