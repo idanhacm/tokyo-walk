@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A newer push supersedes a running check on the same branch or PR.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
