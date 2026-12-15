@@ -96,8 +96,9 @@ function bigMap() {
   c.textAlign = 'center';
   c.fillStyle = '#c4d8d8';
   c.fillText('N ↑', 1120, 70);
-  stops.forEach(([name, area, x, z], i) => {
-    const [u, v] = marker(i);
+  stops.forEach((stop, i) => {
+    const [name, area, x, z] = stop,
+      [u, v] = marker(i);
     if (markerOffsets[i]) {
       c.strokeStyle = '#ffca79';
       c.lineWidth = 3;
@@ -106,9 +107,17 @@ function bigMap() {
       c.lineTo(u, v);
       c.stroke();
     }
+    if (stop === guide) {
+      // Ring the stop you are walking to.
+      c.beginPath();
+      c.arc(u, v, 32, 0, PI * 2);
+      c.strokeStyle = '#ff8f5c';
+      c.lineWidth = 8;
+      c.stroke();
+    }
     c.beginPath();
     c.arc(u, v, 22, 0, PI * 2);
-    c.fillStyle = '#ffbf64';
+    c.fillStyle = stop === guide ? '#ff8f5c' : '#ffbf64';
     c.fill();
     c.strokeStyle = '#17242e';
     c.lineWidth = 4;
@@ -312,6 +321,9 @@ function menu(name) {
     $('stopSearch').value = '';
     $('stopSearch').oninput?.();
     $('shareNote').textContent = 'Anyone who opens the link starts where you stand.';
+    $('destinations')
+      .querySelectorAll('button')
+      .forEach((b, i) => b.classList.toggle('guiding', stops[i] === guide));
     bigMap();
   }
   $('closeBtn').focus();

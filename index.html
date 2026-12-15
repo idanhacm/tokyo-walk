@@ -57,6 +57,7 @@ h2{font-size:28px;letter-spacing:-.03em;margin:3px 0}
 .number{display:grid;place-items:center;background:#ffbc63;color:#1a2830;width:23px;height:23px;border-radius:50%;flex-shrink:0;font-weight:700;font-size:13px}
 #stopSearch{padding:7px 10px;border-radius:9px;border:1px solid #ffffff3a;background:#0d181e;color:#fff;font:14px inherit}
 #destinations button[hidden]{display:none}
+#destinations button.guiding{border-color:#ff8f5c;background:#ff8f5c26}#destinations button.guiding .number{background:#ff8f5c}
 #guideRow{display:flex;gap:8px;align-items:center;font-size:14px;margin:0 0 2px}#guideRow input{accent-color:var(--gold);width:16px;height:16px}
 #share{grid-column:1/-1;margin:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px;color:#d3d9d7}#share .back{margin:0;padding:8px 14px;font-size:14px;background:var(--gold);color:var(--ink);border-radius:10px;font-weight:650;cursor:pointer}
 #destinations small{font-size:12px;color:#d3d9d7;display:block;font-weight:400}
@@ -3421,8 +3422,9 @@ function bigMap() {
   c.textAlign = 'center';
   c.fillStyle = '#c4d8d8';
   c.fillText('N ↑', 1120, 70);
-  stops.forEach(([name, area, x, z], i) => {
-    const [u, v] = marker(i);
+  stops.forEach((stop, i) => {
+    const [name, area, x, z] = stop,
+      [u, v] = marker(i);
     if (markerOffsets[i]) {
       c.strokeStyle = '#ffca79';
       c.lineWidth = 3;
@@ -3431,9 +3433,17 @@ function bigMap() {
       c.lineTo(u, v);
       c.stroke();
     }
+    if (stop === guide) {
+      // Ring the stop you are walking to.
+      c.beginPath();
+      c.arc(u, v, 32, 0, PI * 2);
+      c.strokeStyle = '#ff8f5c';
+      c.lineWidth = 8;
+      c.stroke();
+    }
     c.beginPath();
     c.arc(u, v, 22, 0, PI * 2);
-    c.fillStyle = '#ffbf64';
+    c.fillStyle = stop === guide ? '#ff8f5c' : '#ffbf64';
     c.fill();
     c.strokeStyle = '#17242e';
     c.lineWidth = 4;
@@ -3637,6 +3647,9 @@ function menu(name) {
     $('stopSearch').value = '';
     $('stopSearch').oninput?.();
     $('shareNote').textContent = 'Anyone who opens the link starts where you stand.';
+    $('destinations')
+      .querySelectorAll('button')
+      .forEach((b, i) => b.classList.toggle('guiding', stops[i] === guide));
     bigMap();
   }
   $('closeBtn').focus();
