@@ -95,21 +95,14 @@ function lightShader(mat, key) {
     ${key === 'worn_asphalt' ? 'outgoingLight = outgoingLight*vec3(1.26,1.62,1.82)+vec3(.004,.005,.006);' : ''}`
         : ''
     }
-    ${
-      facade
-        ? `vec2 windowUV=fract(vMapUv*2.);
-    vec2 id=floor(vMapUv*2.);
-    float activeLight=step(.72,fract(sin(dot(id+floor(site.xz*.02),vec2(53.27,17.63)))*4587.41));
-    vec2 opening=smoothstep(vec2(.11,.21),vec2(.13,.25),windowUV)*(1.-smoothstep(vec2(.86,.73),vec2(.88,.77),windowUV));
-    outgoingLight+=lampPower*activeLight*opening.x*opening.y*vec3(1.,.53,.22)*(.018+diffuseColor.r*.55);`
-        : ''
-    }
+    ${facade ? windowLight(key) : ''}
     #include <opaque_fragment>`,
       );
+    if (facade) facadeShader(shader, key);
     if (key === 'paving') pavingShader(shader);
     if (asphalt) reflectionShader(shader, key === 'water');
   };
-  mat.customProgramCacheKey = () => (facade ? 'apartment' : asphalt ? key : 'street');
+  mat.customProgramCacheKey = () => (facade ? (key === 'facadeMix' ? key : 'apartment') : asphalt ? key : 'street');
 }
 const fixtures = new Map();
 function luminaire(x, z, power = 1, height = 3.55) {
@@ -204,6 +197,7 @@ function configureWard() {
     });
   materials.facade4 = materials.facade0;
   materials.facade5 = materials.facade3;
+  buildingSurfaces();
   material('leaves', textures.zelkova, { alphaTest: 0.52 });
   materials.leaves.shadowSide = T.DoubleSide;
   const field = paint(1024, 1024, () => {});

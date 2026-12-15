@@ -240,7 +240,7 @@ function prepare() {
         ? count
         : Math.max(1, Math.round(height / 3.2));
     block(p);
-    addSector(x, z, 'buildings', { p, x, z, height, floors, seed: Math.floor(rand() * 1e8) });
+    addSector(x, z, 'buildings', { p, x, z, k, height, floors, seed: Math.floor(rand() * 1e8) });
   }
   for (const [k, ...p] of data.roads)
     edges(p, (a, b, c, d) => addSector((a + c) / 2, (b + d) / 2, 'roads', [a, b, c, d, k]));
@@ -282,22 +282,29 @@ function nearRoad(x, z) {
     }
   return false;
 }
-function house({ x, z, p, height, floors, seed }, details) {
+function house(building, details) {
+  const { x, z, p, height, floors, seed } = building;
   const rand = random(seed),
     h = height,
     first = floors === 1 ? h : Math.min(3.55, (h / floors) * 1.11),
     f = Math.floor(rand() * 6),
     k = Math.floor(rand() * 16);
   const base = [0xece4db, 0xfff6eb, 0xe6d9ca, 0xf4e8d1, 0xe5eaf0][seed % 5];
-  horizontal([p], h, 0x827e78);
-  if (floors > 4) box(x, h, z, 2.6, 1.7, 2.3, 0xb9b6ac);
+  // A ward can choose the wall finish, roof line and signs per building.
+  const look = typeof facadeLook === 'function' ? facadeLook(building) : null;
+  if (look) buildingTop(building, look);
+  else {
+    horizontal([p], h, 0x827e78);
+    if (floors > 4) box(x, h, z, 2.6, 1.7, 2.3, 0xb9b6ac);
+  }
   edges(
     p,
     (a, b, c, d) => {
       // Rings face inwards along +z. Reverse each edge to face the street.
       segment(c, d, a, b, (w) => {
         const shop = w > 3.3 && (rand() < 0.48 || shoppingArea(x, z));
-        if (floors > 1)
+        if (look) facadeFace(w, h, first, floors, shop, look);
+        else if (floors > 1)
           wall(
             0,
             first,
@@ -318,10 +325,14 @@ function house({ x, z, p, height, floors, seed }, details) {
             if (typeof buildingDetail !== 'function' && i % 3 === 1)
               box(center, 2.43, 0.27, w / bays, 0.17, 0.58, seed % 2 ? red : jade);
           }
-        } else wall(0, -0.08, 0, w, first + 0.08, white, 'facade' + f, Math.max(1, Math.round(w / 5)), 0.5);
+        } else if (!look) wall(0, -0.08, 0, w, first + 0.08, white, 'facade' + f, Math.max(1, Math.round(w / 5)), 0.5);
         if (typeof buildingDetail === 'function' && w > 3)
-          details.push([c, d, a, b, h, first, floors, f, seed, shop]);
-        box(0, h - 0.18, 0, w, 0.22, 0.23, 0x686566);
+          details.push([c, d, a, b, h, first, floors, look ? look.f : f, seed, shop]);
+        if (!look) box(0, h - 0.18, 0, w, 0.22, 0.23, 0x686566);
+        else {
+          parapet(w, h, look);
+          if (shop && look.signs && w > 4.2) tenantSigns(w, h, first, floors, look, seed);
+        }
         if (shop) {
           box(0, first - 0.07, 0.26, w, 0.18, 0.67, seed % 2 ? wood : dark);
           if (seed % 5 === 0 && w > 5.5) vending(w * 0.5 - 0.67, 0.39, k);

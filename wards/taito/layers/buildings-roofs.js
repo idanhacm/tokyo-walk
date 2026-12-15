@@ -1,0 +1,167 @@
+// Roof lines in the streamed city layer: parapets with coping, low hipped and
+// gabled roofs on small wooden houses, and lean rooftop clutter (stair
+// penthouses, water tanks on steel stands, condenser racks and antennas) on
+// taller flat roofs. Everything sits inside the footprint and is seeded per building.
+function nearMainRoad(x, z, reach) {
+  let best = null,
+    gap = Infinity;
+  for (let i = -1; i <= 1; i++)
+    for (let j = -1; j <= 1; j++)
+      for (const r of sectors.get(hash(x + i * size, z + j * size, size))?.roads || []) {
+        const [a, b, c, d, k] = r;
+        if (k < 3) continue;
+        const t = clamp(((x - a) * (c - a) + (z - b) * (d - b)) / ((a - c) ** 2 + (b - d) ** 2 || 1), 0, 1),
+          g = Math.hypot(a + t * (c - a) - x, b + t * (d - b) - z) - widths[k] * 0.5;
+        if (g < reach && g < gap) (gap = g), (best = r);
+      }
+  return best;
+}
+// A thin member between two local points: two crossed quads.
+function strut(a, b, t, tint, key = 'plain') {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+    n = Math.hypot(...d),
+    up = Math.abs(d[1]) > 0.9 * n ? [1, 0, 0] : [0, 1, 0];
+  const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  let s = cross(d, up);
+  const ls = Math.hypot(...s);
+  s = s.map((v) => (v / ls) * t * 0.5);
+  let q = cross(d, s);
+  const lq = Math.hypot(...q);
+  q = q.map((v) => (v / lq) * t * 0.5);
+  for (const o of [s, q])
+    quad(
+      pos(a[0] - o[0], a[1] - o[1], a[2] - o[2]),
+      pos(b[0] - o[0], b[1] - o[1], b[2] - o[2]),
+      pos(b[0] + o[0], b[1] + o[1], b[2] + o[2]),
+      pos(a[0] + o[0], a[1] + o[1], a[2] + o[2]),
+      tint,
+      key,
+    );
+}
+// Parapet and coping along one wall, in the wall frame of house().
+function parapet(w, h, look) {
+  if (look.pitched) return;
+  const t = look.parapet,
+    top = h + t,
+    cap = look.coping,
+    e = w / 2 + 0.07;
+  quad(pos(-w / 2, h - 0.12, 0.03), pos(w / 2, h - 0.12, 0.03), pos(w / 2, top, 0.03), pos(-w / 2, top, 0.03), look.wall);
+  quad(pos(-e, top, 0.08), pos(e, top, 0.08), pos(e, top, -0.24), pos(-e, top, -0.24), cap);
+  quad(pos(-e, top - 0.08, 0.08), pos(e, top - 0.08, 0.08), pos(e, top, 0.08), pos(-e, top, 0.08), cap);
+  quad(pos(-w / 2, h, -0.21), pos(w / 2, h, -0.21), pos(w / 2, top, -0.21), pos(-w / 2, top, -0.21), look.wall);
+}
+function buildingTop(b, look) {
+  const { x, z, p, height: h, floors, seed } = b;
+  if (look.pitched) return pitchedRoof(b, look);
+  horizontal([p], h, look.roof);
+  const r = random(seed ^ 0x2c1b3c6d);
+  if (floors < 4 || look.area < 70) return;
+  // Align roof furniture with the longest wall.
+  let angle = 0,
+    longest = 0;
+  edges(p, (a, c, d, e) => {
+    const len = Math.hypot(d - a, e - c);
+    if (len > longest) (longest = len), (angle = Math.atan2(e - c, d - a));
+  }, true);
+  const fits = (u, v, hw, hd) =>
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([i, j]) => inside(...worldAt(u, v, angle, i * hw, j * hd), p));
+  const side = Math.sqrt(look.area),
+    pw = clamp(side * 0.32, 2.4, 5.5),
+    pd = clamp(side * 0.24, 2.2, 4);
+  if (!fits(x, z, pw / 2 + 0.3, pd / 2 + 0.3)) return;
+  const roofTop = h + look.parapet;
+  at(x, z, angle, () => {
+    // Stair or lift penthouse with its door and a coping band.
+    box(0, h, 0, pw, 2.75, pd, look.wall);
+    box(0, h + 2.75, 0, pw + 0.16, 0.14, pd + 0.16, look.coping);
+    wall(-pw * 0.22, h, pd / 2 + 0.012, 0.86, 2.05, 0x5d6266);
+    const top = h + 2.89;
+    if (floors >= 5 && r() < 0.62) {
+      // Panel water tank on a short steel stand.
+      const tw = Math.min(pw - 0.4, 2 + r()),
+        td = Math.min(pd - 0.3, 1.5 + r() * 0.5),
+        legs = 0.55 + r() * 0.5;
+      for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]])
+        strut([(i * tw) / 2.3, top, (j * td) / 2.3], [(i * tw) / 2.3, top + legs, (j * td) / 2.3], 0.09, 0x4e5257);
+      box(0, top + legs, 0, tw + 0.1, 0.08, td + 0.1, 0x55595d);
+      box(0, top + legs + 0.08, 0, tw, 1.5, td, [0xa9bcc3, 0xd8d3c4, 0xb9c4bf, 0x93a7b4][seed % 4]);
+    } else if (r() < 0.5) {
+      // Television mast at a penthouse corner.
+      const mx = pw / 2 - 0.25,
+        mz = -pd / 2 + 0.25,
+        mh = 2.4 + r() * 1.6;
+      strut([mx, top, mz], [mx, top + mh, mz], 0.06, 0x6c7074);
+      for (let i = 0; i < 3; i++) strut([mx - 0.8, top + mh - 0.3 - i * 0.55, mz], [mx + 0.8, top + mh - 0.3 - i * 0.55, mz], 0.04, 0x8a8e91);
+    }
+    // Condensers on a raised frame beside the penthouse.
+    const free = longest / 2 - pw / 2 - 0.6;
+    if (free > 2.4 && r() < 0.7) {
+      const n = Math.min(4, Math.floor((free - 0.8) / 1)),
+        rx = pw / 2 + 0.6;
+      if (n > 0 && fits(...worldAt(x, z, angle, rx + n * 0.5, 0), n * 0.5 + 0.2, 0.6)) {
+        box(rx + n * 0.5, roofTop - 0.2, 0, n + 0.2, 0.08, 0.9, 0x55595d);
+        for (const u of [rx, rx + n]) strut([u, h, -0.4], [u, roofTop - 0.2, -0.4], 0.08, 0x55595d), strut([u, h, 0.4], [u, roofTop - 0.2, 0.4], 0.08, 0x55595d);
+        for (let i = 0; i < n; i++) box(rx + 0.5 + i, roofTop - 0.12, 0, 0.86, 0.78, 0.38, 0xdcd8cf);
+      }
+    }
+  });
+  if (look.billboard && look.road) billboard(b, look, roofTop);
+}
+function worldAt(x, z, angle, u, v) {
+  const c = Math.cos(angle),
+    s = Math.sin(angle);
+  return [x + c * u - s * v, z + s * u + c * v];
+}
+// Low hipped or gabled roofs on small wooden houses with four corners.
+function pitchedRoof(b, look) {
+  const { p, height: h, seed } = b,
+    r = random(seed ^ 0x6a09e667);
+  const pts = [0, 1, 2, 3].map((i) => [p[i * 2], p[i * 2 + 1]]),
+    len = (i) => Math.hypot(pts[(i + 1) % 4][0] - pts[i][0], pts[(i + 1) % 4][1] - pts[i][1]);
+  const s = len(0) + len(2) >= len(1) + len(3) ? 0 : 1;
+  // Long sides are s and s + 2; the ridge joins the middles of the short sides.
+  const P = [0, 1, 2, 3].map((i) => pts[(i + s) % 4]),
+    mid = (i, j) => [(P[i][0] + P[j][0]) / 2, (P[i][1] + P[j][1]) / 2],
+    m1 = mid(1, 2),
+    m3 = mid(3, 0),
+    L = Math.hypot(m1[0] - m3[0], m1[1] - m3[1]),
+    D = (Math.hypot(P[1][0] - P[2][0], P[1][1] - P[2][1]) + Math.hypot(P[3][0] - P[0][0], P[3][1] - P[0][1])) / 2;
+  if (L < 2 || D < 2 || D > 13) {
+    look.pitched = false;
+    look.parapet = 0.32;
+    horizontal([p], h, look.roof);
+    return;
+  }
+  const hip = r() < 0.55,
+    pitch = 0.36 + r() * 0.22,
+    rise = (D / 2) * pitch,
+    dir = [(m1[0] - m3[0]) / L, (m1[1] - m3[1]) / L],
+    // Hips run in at about 45° in plan; gables carry the ridge past the verge.
+    reach = hip ? -Math.min(0.45 * L, D / 2) : 0.42;
+  const A = [m3[0] - dir[0] * reach, m3[1] - dir[1] * reach],
+    B = [m1[0] + dir[0] * reach, m1[1] + dir[1] * reach];
+  // Eaves reach past the walls and drop with the roof slope.
+  const cx = (m1[0] + m3[0]) / 2,
+    cz = (m1[1] + m3[1]) / 2,
+    eave = P.map(([u, v]) => {
+      const dx = u - cx,
+        dz = v - cz,
+        l = Math.hypot(dx, dz) || 1;
+      return [u + (dx / l) * 0.6, h - 0.42 * pitch, v + (dz / l) * 0.6];
+    });
+  const tint = [0x5d6064, 0x4e5a69, 0x6a4b3e, 0x56604f, 0x8e9192, 0x6e6966][seed % 6],
+    top = (q) => [q[0], h + rise, q[1]];
+  quad(eave[0], eave[1], top(B), top(A), tint);
+  quad(eave[2], eave[3], top(A), top(B), tint);
+  if (hip) {
+    quad(eave[1], eave[2], top(B), top(B), tint);
+    quad(eave[3], eave[0], top(A), top(A), tint);
+  } else {
+    // Gable walls under the verges.
+    const g1 = [m1[0], h + rise - 0.06, m1[1]],
+      g3 = [m3[0], h + rise - 0.06, m3[1]];
+    quad([P[1][0], h, P[1][1]], [P[2][0], h, P[2][1]], g1, g1, look.wall);
+    quad([P[3][0], h, P[3][1]], [P[0][0], h, P[0][1]], g3, g3, look.wall);
+  }
+  segment(A[0], A[1], B[0], B[1], (l) => box(0, h + rise - 0.06, 0, l + 0.1, 0.16, 0.26, 0x3f4144));
+}
