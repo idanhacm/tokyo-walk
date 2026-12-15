@@ -39,6 +39,6 @@ With 8 walkers in two groups of 4 standing 400 m apart (15 December 2026, same c
 
 When everyone stands together nothing changes: the 8-walker row above is the same with it on.
 
-Loopback latency excludes real network delay. Expect tens of milliseconds between real players. The receiving client already buffers 150 ms ([walker.mjs](../walker.mjs)).
+Loopback latency excludes real network delay. Expect tens of milliseconds between real players. The receiving client already buffers 150 ms ([walker.mjs](../walker.mjs)). For a distant walker sending one move a second it buffers 1.25 s instead, so the figure keeps walking smoothly between sparse moves; before this, it stood still for about 60% of frames and then lurched forward.
 
 What scales: outbound moves grow with **N × (N − 1) × rate**, because each move goes to every other walker. Each relayed move is about 90 bytes plus a 2-byte frame header. Inbound grows with N × rate. These figures assume every walker moves all the time at the full 10 Hz. Real players stand still part of the time and send nothing then, so they would use less. Halving the rate halves the traffic. The relay's interest management (above) already lowers the rate to distant walkers; a larger room would still need a host to decide on limits.

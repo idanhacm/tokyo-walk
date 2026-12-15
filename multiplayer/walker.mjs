@@ -6,6 +6,12 @@
 // origin, and clockwise yaw from north in radians (as in multiplayer/PROTOCOL.md).
 
 export const DELAY = 0.15; // seconds behind the newest sample, to absorb jitter
+// A relay sends distant walkers about one move a second. Playback then runs
+// further behind (1.25 × the usual gap between samples, up to MAX_DELAY) so
+// the walker glides between sparse samples instead of halting and lurching.
+// Gaps longer than MAX_DELAY are pauses, not a slower rate, and are ignored.
+export const MAX_DELAY = 1.5;
+const GAPS = 5; // recent sample gaps considered
 export const TELEPORT_METRES = 12; // a jump larger than this is map travel
 export const TELEPORT_SPEED = 12; // metres per second no walker reaches on foot
 export const STRIDE = 1.4; // metres per full gait cycle (two steps)
@@ -31,6 +37,20 @@ export class RemoteWalker {
     this.turning = 0;
     this.last = null; // last displayed pose
     this.time = null;
+    this.delay = DELAY; // eased toward wanted() in update()
+  }
+
+  // The playback delay the recent sample rate calls for.
+  wanted() {
+    const s = this.samples,
+      gaps = [];
+    for (let i = s.length - 1; i > 0 && gaps.length < GAPS; i--) {
+      const g = s[i].t - s[i - 1].t;
+      if (g <= MAX_DELAY && !s[i].jump) gaps.push(g);
+    }
+    if (!gaps.length) return this.delay;
+    gaps.sort((a, b) => a - b);
+    return Math.min(MAX_DELAY, Math.max(DELAY, gaps[gaps.length >> 1] * 1.25));
   }
 
   // Adds a sample. Returns false for stale, duplicate or invalid samples.
@@ -52,7 +72,7 @@ export class RemoteWalker {
   target(now) {
     const s = this.samples;
     if (!s.length) return null;
-    const at = now - DELAY;
+    const at = now - this.delay;
     if (at <= s[0].t) return { ...s[0], speed: 0 };
     for (let i = 1; i < s.length; i++) {
       if (at > s[i].t) continue;
@@ -74,9 +94,13 @@ export class RemoteWalker {
 
   // Advances the displayed state to render time now (seconds).
   update(now) {
+    const dt = this.time === null ? 0 : Math.max(0, Math.min(0.25, now - this.time));
+    // Change the delay gradually: playback slows to half speed while the delay
+    // grows and runs at 1.5× while it shrinks, so it never rewinds or skips.
+    const change = this.wanted() - this.delay;
+    this.delay += Math.max(-0.5 * dt, Math.min(0.5 * dt, change));
     const goal = this.target(now);
     if (!goal) return null;
-    const dt = this.time === null ? 0 : Math.max(0, Math.min(0.25, now - this.time));
     this.time = now;
     const prev = this.last;
     const snapped = !prev || Math.hypot(goal.x - prev.x, goal.z - prev.z) > TELEPORT_METRES;
