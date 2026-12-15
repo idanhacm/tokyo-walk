@@ -18,29 +18,13 @@ function buildingDetail(w, h, first, floors, f, seed, shop) {
   const left = -w * 0.5 + 0.19,
     edge = seed % 2 ? 0x918b82 : 0xbab9b1;
   if (w > 5) {
-    pole(left, -0.04, 0.09, 0.063, h - 0.11, edge, 6);
-    for (let y = 1; y < h - 0.18; y += 3.2) box(left, y, 0.065, 0.167, 0.048, 0.18, dark);
+    // On a shop wall the downpipe starts above the beam, clear of the door.
+    const foot = shop ? first + 0.11 : -0.04;
+    pole(left, foot, 0.09, 0.063, h - 0.15 - foot, edge, 6);
+    for (let y = foot + 1.04; y < h - 0.18; y += 3.2) box(left, y, 0.065, 0.167, 0.048, 0.18, dark);
   }
-  if (shop) {
-    const height = Math.min(2.89, first - 0.26);
-    luminaire(0.14 * w, 0.52, 0.53, height - 0.14);
-    if (seed % 3) {
-      const cloth = [0x74302b, 0x263835, 0x21344a, 0xc7ad85, 0x5b5043][seed % 5];
-      quad(
-        pos(left, height, 0.86),
-        pos(-left, height, 0.86),
-        pos(-left, first, 0.015),
-        pos(left, first, 0.015),
-        cloth,
-        'cloth',
-        w,
-        1,
-      );
-      wall(0, height - 0.145, 0.86, w - 0.38, 0.145, cloth, 'cloth', w, 0.22);
-      for (let s of [-1, 1]) box(left * s, height - 0.04, 0.43, 0.034, 0.038, 0.86, dark);
-    }
-    box(0, height - 0.09, 0.113, Math.min(2, w * 0.4), 0.044, 0.137, cream, 'glow');
-  } else {
+  // Shop walls get a built front per bay from shopFrontBay (shop-fronts.js).
+  if (!shop) {
     box(0, 0.03, 0.064, w, 0.24, 0.13, 0x777876);
     if (w > 4.5 && seed % 3 === 1) {
       box(left + 0.58, 0.22, 0.23, 1, 0.63, 0.42, 0xd3cfc6);
