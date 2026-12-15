@@ -16,9 +16,8 @@ function utilityNear(u, v, r) {
 }
 function utilityPlan() {
   data.roads.forEach(([k, ...p], row) => {
-    if (k === 4) return;
     const rnd = random(row * 7919 + 17);
-    if ((k === 3 && rnd() < 0.62) || (k === 2 && rnd() < 0.18)) return;
+    if ((k === 4 && rnd() < 0.7) || (k === 3 && rnd() < 0.35) || (k === 2 && rnd() < 0.15)) return;
     const segs = [];
     let L = 0;
     edges(p, (a, b, c, d) => {
@@ -90,7 +89,10 @@ function utilityPlan() {
       const A = line[i - 1],
         B = line[i],
         len = Math.hypot(B.x - A.x, B.z - A.z);
-      if (len > 3 && len < 52) kerbAdd(kerb.spans, (A.x + B.x) / 2, (A.z + B.z) / 2, [A, B, k]);
+      // Lines never pass through a railway viaduct.
+      let clash = false;
+      for (let f = 0; f <= 1 && !clash; f += 2 / len) clash = kerbNearRail(A.x + (B.x - A.x) * f, A.z + (B.z - A.z) * f, 2.2);
+      if (len > 3 && len < 52 && !clash) kerbAdd(kerb.spans, (A.x + B.x) / 2, (A.z + B.z) / 2, [A, B, k]);
     }
   });
 }
@@ -111,8 +113,8 @@ function utilityPoles(id) {
       if (p.transformer) {
         box(0.2, p.h - 3.05, 0, 0.26, 0.1, 0.16, utilitySteel, 'iron');
         box(0.2, p.h - 4.15, 0, 0.26, 0.1, 0.16, utilitySteel, 'iron');
-        pole(0.5, p.h - 4.35, 0, 0.27, 1.2, 0xa9aeb1, 8, 0.27, 'iron');
-        if (p.transformer > 1) pole(-0.5, p.h - 4.2, 0, 0.22, 0.98, 0xa9aeb1, 8, 0.22, 'iron');
+        pole(0.5, p.h - 4.35, 0, 0.27, 1.2, 0xa9aeb1, 6, 0.27, 'iron');
+        if (p.transformer > 1) pole(-0.5, p.h - 4.2, 0, 0.22, 0.98, 0xa9aeb1, 6, 0.22, 'iron');
       }
       if (p.lamp) {
         box(0, 4.98, road * 0.48, 0.05, 0.05, 0.9, utilitySteel, 'iron');
@@ -120,12 +122,7 @@ function utilityPoles(id) {
         box(0, 4.885, road * 0.95, 0.15, 0.02, 0.36, cream, 'glow');
         luminaire(0, road * 0.95, 0.62, 4.85);
       }
-      if (p.sign)
-        at(0, road * 0.24, -PI / 2, () => {
-          box(0, 2.9, -0.012, 0.62, 0.62, 0.02, 0x8c8e90, 'iron');
-          kerbPanel(0, 2.9, 0.003, 0.62, 0.62, p.sign);
-          box(road * 0.14, 3.17, -0.02, 0.05, 0.05, 0.24, utilitySteel, 'iron');
-        });
+      if (p.sign) box(0, 3.17, road * 0.14, 0.05, 0.05, 0.24, utilitySteel, 'iron');
     });
 }
 // Where a pole slot sits in the world: z across the crossarm, at height y.
@@ -180,11 +177,12 @@ function utilityWires(id) {
     at(p.x, p.z, p.yaw, () => {
       const r = random(p.seed),
         road = -p.side;
-      if (p.hv)
-        for (const z of [-0.85, 0.35, 0.85]) {
-          box(0, p.h - 0.955, z, 0.075, 0.1, 0.075, 0xe9e6de);
-          box(0, p.h - 0.88, z, 0.11, 0.035, 0.11, 0xe9e6de);
-        }
+      if (p.hv) for (const z of [-0.85, 0.35, 0.85]) box(0, p.h - 0.955, z, 0.09, 0.12, 0.09, 0xe9e6de);
+      if (p.sign)
+        at(0, road * 0.26, -PI / 2, () => {
+          kerbPanel(0, 2.9, 0.012, 0.62, 0.62, p.sign);
+          kerbPanel(0, 2.9, 0, 0.62, 0.62, p.sign, 0x3c3e40);
+        });
       for (const z of [-0.45, 0.45]) box(0, p.h - 2.51, z, 0.07, 0.09, 0.07, 0xe9e6de);
       if (p.transformer) {
         for (const z of [-0.09, 0.09]) box(0.5 + z, p.h - 3.1, 0, 0.045, 0.16, 0.045, 0xe9e6de);
@@ -193,7 +191,8 @@ function utilityWires(id) {
       // Step bolts, alternating sides up to the crossarms.
       for (let y = 2.55, i = 0; y < p.h - 2.9; y += 0.43, i++) {
         const s = i % 2 ? 1 : -1;
-        box(0, y, s * 0.2, 0.024, 0.024, 0.22, 0x3a3a3c, 'iron');
+        quad(pos(0, y, s * 0.09), pos(0, y, s * 0.31), pos(0, y + 0.028, s * 0.31), pos(0, y + 0.028, s * 0.09), 0x3a3a3c);
+        quad(pos(-0.014, y + 0.014, s * 0.09), pos(-0.014, y + 0.014, s * 0.31), pos(0.014, y + 0.014, s * 0.31), pos(0.014, y + 0.014, s * 0.09), 0x3a3a3c);
       }
       if (p.guard) kerbSleeve(0, -0.02, 0, 0.205, 1.86, 'guard');
       if (p.ad >= 0) kerbSleeve(0, 2.05, 0, 0.19, 1.6, 'ad' + p.ad, p.side > 0 ? 0 : PI);

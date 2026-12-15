@@ -24,6 +24,7 @@ const kerbCells = {
   net: [768, 256, 128, 128],
   mirrorBack: [896, 256, 128, 128],
   timetable: [512, 384, 128, 128],
+  solid: [640, 384, 128, 128],
   stopText: [0, 512, 128, 384],
   speedText: [128, 512, 128, 256],
 };
@@ -32,6 +33,7 @@ const kerb = {
   still: new Set(),
   info: new Map(),
   roads: new Map(),
+  rails: new Map(),
   vertices: new Map(),
   taken: new Map(),
   poles: new Map(),
@@ -307,12 +309,16 @@ function kerbAtlas() {
       for (let y = 26; y < h - 6; y += 9)
         for (let x = 8; x < w - 8; x += 14) if (rnd() < 0.7) c.fillRect(x, y, 9, 3);
     });
+    cell('solid', (w, h) => {
+      c.fillStyle = '#f4f2ea';
+      c.fillRect(0, 0, w, h);
+    });
     cell('stopText', (w) => {
       ['止', 'ま', 'れ'].forEach((ch, i) => {
         c.save();
         c.translate(w / 2, 64 + i * 128);
-        c.scale(1, 1.08);
-        text(ch, 0, 4, 116, '#f4f2ea');
+        c.scale(1, 1.06);
+        text(ch, 0, 2, 100, '#f4f2ea');
         c.restore();
       });
     });
@@ -422,9 +428,17 @@ function kerbOnRoad(u, v, row = -1, margin = 0) {
   return false;
 }
 // A spot a solid prop of radius r may stand on.
+function kerbNearRail(u, v, r) {
+  for (const [a, b, c, d] of kerb.rails.get(hash(u, v)) || []) {
+    const t = clamp(((u - a) * (c - a) + (v - b) * (d - b)) / ((c - a) ** 2 + (d - b) ** 2 || 1), 0, 1);
+    if (Math.hypot(a + t * (c - a) - u, b + t * (d - b) - v) < r) return true;
+  }
+  return false;
+}
 function kerbOpen(u, v, r, row = -1, margin = 0) {
   return (
     !kerbBanned(u, v) &&
+    !kerbNearRail(u, v, 2.7) &&
     !kerbBuilt(u, v, r) &&
     !kerbTaken(u, v, r) &&
     !kerbOnRoad(u, v, row, margin) &&
@@ -453,6 +467,15 @@ function kerbPlan() {
       kerb.vertices.get(key).push([row, k, i]);
     }
   });
+  for (const p of data.rail)
+    edges(p, (a, b, c, d) => {
+      for (let x = Math.floor((Math.min(a, c) - 4) / 16); x <= Math.floor((Math.max(a, c) + 4) / 16); x++)
+        for (let z = Math.floor((Math.min(b, d) - 4) / 16); z <= Math.floor((Math.max(b, d) + 4) / 16); z++) {
+          const id = x * 10000 + z;
+          if (!kerb.rails.has(id)) kerb.rails.set(id, []);
+          kerb.rails.get(id).push([a, b, c, d]);
+        }
+    });
   // Lamps and signals from road() keep their sidewalk spots.
   for (const s of sectors.values())
     for (const [a, b, c, d, k] of s.roads) {
