@@ -1,5 +1,9 @@
 // Detailed fixtures are streamed in a shorter radius than the city skyline.
 function wardTree(x, z, h) {
+  // Only the two pairs in the Kaminarimon landmark frame.
+  if ((Math.abs(x) === 10.36 && z === 7.85) || (Math.abs(x) === 10.1 && z === -5.4))
+    return gateTree(x, z, h);
+
   const rnd = random(Math.abs(x * 321 + z * 123) | 0),
     angle = PI * rnd();
   const tint = [0xf5f3bf, 0xcde7ae, 0xf8eece, 0xdce6c8][Math.floor(4 * rnd())];
