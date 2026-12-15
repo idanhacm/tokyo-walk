@@ -99,10 +99,12 @@ function lightShader(mat, key) {
     #include <opaque_fragment>`,
       );
     if (facade) facadeShader(shader, key);
+    if (typeof surfaceShader === 'function') surfaceShader(shader, key);
     if (key === 'paving') pavingShader(shader);
     if (asphalt) reflectionShader(shader, key === 'water');
   };
-  mat.customProgramCacheKey = () => (facade ? (key === 'facadeMix' ? key : 'apartment') : asphalt ? key : 'street');
+  const own = asphalt || (typeof surfaceKey === 'function' && surfaceKey(key));
+  mat.customProgramCacheKey = () => (facade ? (key === 'facadeMix' ? key : 'apartment') : own ? key : 'street');
 }
 const fixtures = new Map();
 function luminaire(x, z, power = 1, height = 3.55) {
@@ -200,6 +202,7 @@ function configureWard() {
   buildingSurfaces();
   material('leaves', textures.zelkova, { alphaTest: 0.52 });
   materials.leaves.shadowSide = T.DoubleSide;
+  if (typeof prepareSurfaces === 'function') prepareSurfaces();
   const field = paint(1024, 1024, () => {});
   field.generateMipmaps = false;
   field.minFilter = T.LinearFilter;

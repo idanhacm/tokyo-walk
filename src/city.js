@@ -389,7 +389,20 @@ function road(a, b, c, d, k) {
   segment(a, b, c, d, (len) => {
     if (pavedPath(a, b)) floor(0, y, 0, len + 0.5, w * 1.6, white, 'paving', 6);
     else {
-      floor(0, y, 0, len + 0.5, w, 0xe1edf7, 'worn_asphalt', 6);
+      // The across coordinate is centred and carries the width rank in steps
+      // of 16 tiles, so the asphalt shader can place lanes and kerbs.
+      quad(
+        pos(-len / 2 - 0.25, y, w / 2),
+        pos(len / 2 + 0.25, y, w / 2),
+        pos(len / 2 + 0.25, y, -w / 2),
+        pos(-len / 2 - 0.25, y, -w / 2),
+        0xe1edf7,
+        'worn_asphalt',
+        (len + 0.5) / 6,
+        w / 6,
+        0,
+        16 * k - w / 12,
+      );
       if (k >= 2)
         for (let side of [-1, 1]) {
           floor(0, -0.022, side * (w / 2 + 0.82), len, 1.68, 0xc3bebe, 'paving', 4);

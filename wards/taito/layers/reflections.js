@@ -134,23 +134,32 @@ function reflectionShader(shader, water) {
     shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       `
+    // Skip the capture lookups entirely in daylight away from water.
+    if (mirrorAmount > 0.) {
     vec4 proj=mirrorTransform*vec4(site.x,0.,site.z,1.);
     vec2 uvR=proj.xy/max(.01,proj.w)*.5+.5;
     vec4 projO=mirrorTransformOld*vec4(site.x,0.,site.z,1.);
     vec2 uvO=projO.xy/max(.01,projO.w)*.5+.5;
     float validN=smoothstep(0.,.06,min(min(uvR.x,1.-uvR.x),min(uvR.y,1.-uvR.y)));
     float validO=smoothstep(0.,.06,min(min(uvO.x,1.-uvO.x),min(uvO.y,1.-uvO.y)));
-    vec3 bumps=texture2D(normalMap,vNormalMapUv).xyz*2.-1.;
-    vec2 wobble=bumps.xy*vec2(.009,.035);
-    vec3 imageN=textureLod(mirrorImage,uvR+wobble,${water ? '1.2' : '2.65'}).rgb;
-    vec3 imageO=textureLod(mirrorImageOld,uvO+wobble,${water ? '1.2' : '2.65'}).rgb;
+    // Reuse the normal map sample. Puddles and open water mirror sharply.
+    vec3 bumps=vec3(mapN.xy/max(normalScale,vec2(.01)),mapN.z);
+    float mirrorLod=${water ? '.6' : 'mix(2.4,.3,puddleMask)'};
+    vec2 wobble=bumps.xy*vec2(.009,.035)*${water ? '1.' : '(1.-.9*puddleMask)'};
+    vec3 imageN=textureLod(mirrorImage,uvR+wobble,mirrorLod).rgb;
+    vec3 imageO=textureLod(mirrorImageOld,uvO+wobble,mirrorLod).rgb;
     float valid=mix(validO,validN,mirrorBlend)*mirrorAmount;
     vec3 imageR=mix(imageO*validO,imageN*validN,mirrorBlend)/max(.001,mix(validO,validN,mirrorBlend));
+    float fresnel=.02+.98*pow(1.-max(dot(normalize(vViewPosition),normal),0.),5.);
     ${
       water
-        ? `outgoingLight=mix(outgoingLight,imageR,valid*(.11+.47*glint));`
+        ? `outgoingLight=mix(outgoingLight,imageR*mix(.62,1.,waterShore),valid*min(1.,.06+1.05*fresnel));`
         : `float sheen=.074+.08*clamp(bumps.y+.4,0.,1.);
-    outgoingLight+=imageR*(.08+glint)*valid*sheen*min(1.,lampPower);`
+    float night=min(1.,lampPower);
+    outgoingLight+=imageR*valid*night*((.08+glint)*sheen*(1.-wetAmount)+wetAmount*(.04+.42*fresnel));
+    outgoingLight=mix(outgoingLight,imageR,valid*puddleMask*(.28+.64*fresnel));
+    outgoingLight+=bounce*wetAmount*(.03+.5*fresnel)*(1.+puddleMask);`
+    }
     }
     #include <opaque_fragment>`,
     );

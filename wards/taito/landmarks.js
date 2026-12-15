@@ -494,6 +494,7 @@ function landmarks() {
   inspectGateSigns();
   combine(waterfront);
   combine(plazaGardens);
+  if (typeof waterEdges === 'function') waterEdges();
   combine(() =>
     at(-24.3, -52, 0.076, () => {
       gate(false);
