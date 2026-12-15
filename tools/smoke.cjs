@@ -21,7 +21,9 @@ const path = require('path');
 const view = (page) => page.evaluate(() => document.getElementById('mini').toDataURL());
 const title = (page) => page.locator('#location h1').textContent();
 const shown = (page, id) => page.evaluate((i) => !document.getElementById(i).hidden, id);
-const until = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 30000 }).then(
+// Poll on a timer rather than each animation frame: in CI a software-rendered
+// phone frame can take longer than a 2.2 s hint stays on screen.
+const until = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 30000, polling: 100 }).then(
   () => true,
   () => false,
 );
