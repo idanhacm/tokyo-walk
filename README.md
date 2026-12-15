@@ -21,7 +21,7 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 | Walk together on this computer (optional) | J or the people button. See [multiplayer/client](multiplayer/client/README.md) |
 | Return to spawn | R |
 | Visit the Hall of Fame | C or the button in Help |
-| Daylight, golden hour, night | N or the sun icon |
+| Daylight, golden hour, night | N or the sun icon. Tick "Light follows my clock" in Help to match your local time |
 | Fullscreen or hide controls | F or H |
 | Help or release the pointer | ? or Esc |
 
