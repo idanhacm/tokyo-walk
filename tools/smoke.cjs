@@ -28,8 +28,14 @@ const until = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 30000,
   () => false,
 );
 const titled = (page, text) => until(page, (t) => document.querySelector('#location h1').textContent === t, text);
-const hinted = (page, text) =>
-  until(page, (t) => !document.getElementById('hint').hidden && document.getElementById('hint').textContent === t, text);
+// A light change names the new light in a hint for 2.2 s. The frame drawn after
+// the change can outlast that in CI's software renderer, so read the hint's
+// text, which stays after it hides, and clear it first so no older hint passes.
+async function switchLight(page, act, mode) {
+  await page.evaluate(() => (document.getElementById('hint').textContent = ''));
+  await act();
+  return until(page, (t) => document.getElementById('hint').textContent === t, mode);
+}
 const closed = (page) => until(page, () => document.getElementById('overlay').hidden);
 
 async function stopNames(page) {
@@ -94,8 +100,7 @@ async function gamepadRoute(page, problems) {
   if (!(await shown(page, 'mapLayout'))) problems.push('Gamepad Start did not open the map');
   await padTap(page, 1);
   if (!(await closed(page))) problems.push('Gamepad B did not close the map');
-  await padTap(page, 3);
-  if (!(await hinted(page, 'Golden hour'))) problems.push('Gamepad Y did not change the light');
+  if (!(await switchLight(page, () => padTap(page, 3), 'Golden hour'))) problems.push('Gamepad Y did not change the light');
   const [photo] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }).catch(() => null), padTap(page, 2)]);
   if (!photo) problems.push('Gamepad X did not save a photo');
 }
@@ -187,8 +192,8 @@ async function fullRoute(page, problems) {
   await page.locator('#showStats').check();
   await page.locator('#closeBtn').click();
   for (const mode of ['Golden hour', 'Night', 'Daylight']) {
-    await page.locator('#lightBtn').click();
-    if (!(await hinted(page, mode))) problems.push(`The light button did not switch to ${mode}`);
+    if (!(await switchLight(page, () => page.locator('#lightBtn').click(), mode)))
+      problems.push(`The light button did not switch to ${mode}`);
   }
   if (!(await until(page, () => /ms a frame|^Still/.test(document.getElementById('stats').textContent))))
     problems.push(`The frame time readout shows "${await page.textContent('#stats')}"`);
@@ -231,8 +236,8 @@ async function touchRoute(page, problems) {
     await touch('touchEnd', []);
     if (!moved) problems.push('The touch stick did not move the player');
   }
-  await page.locator('#lightBtn').tap();
-  if (!(await hinted(page, 'Golden hour'))) problems.push('Tapping the light button did not change the light');
+  if (!(await switchLight(page, () => page.locator('#lightBtn').tap(), 'Golden hour')))
+    problems.push('Tapping the light button did not change the light');
   // A phone-sized photo is rendered and PNG-encoded at device scale 3, which
   // takes minutes in CI's software renderer.
   const [photo] = await Promise.all([
