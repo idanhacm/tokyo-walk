@@ -65,6 +65,7 @@ jobs:
               node tests/pond-reflection/fade.cjs build/taito.html
               node tests/taito-seam/walk.cjs build/taito.html
               node tests/river-approach/fixtures.cjs build/taito.html
+              node tests/river-south/fixtures.cjs build/taito.html
               node tests/walk-in/enter.cjs build/taito.html
           - name: Inspect the tea stall kettle on desktop, gamepad and touch
             run: node tests/tea-kettle/kettle.cjs build/taito.html

@@ -25,7 +25,8 @@ checks:
    at least 8 seconds.
 3. Three trips to the pond and back: a page is ready on arrival, the next page
    turns only after a full read (no burst of missed pages), and the board
-   uploads no texture while away and one per page turn.
+   uploads no texture while away and at most one per page turn (plus one
+   deferred from a turn just before leaving, on slow CI frames).
 
 Any HTTP or WebSocket attempt fails the test.
 
