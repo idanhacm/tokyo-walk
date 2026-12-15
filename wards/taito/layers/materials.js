@@ -100,11 +100,13 @@ function lightShader(mat, key) {
       );
     if (facade) facadeShader(shader, key);
     if (typeof surfaceShader === 'function') surfaceShader(shader, key);
+    if (typeof roomShader === 'function') roomShader(shader, key);
     if (key === 'paving') pavingShader(shader);
     if (asphalt) reflectionShader(shader, key === 'water');
   };
-  const own = asphalt || (typeof surfaceKey === 'function' && surfaceKey(key));
-  mat.customProgramCacheKey = () => (facade ? (key === 'facadeMix' ? key : 'apartment') : own ? key : 'street');
+  const own = asphalt || (typeof surfaceKey === 'function' && surfaceKey(key)),
+    room = typeof roomKey === 'function' && roomKey(key);
+  mat.customProgramCacheKey = () => room || (facade ? (key === 'facadeMix' ? key : 'apartment') : own ? key : 'street');
 }
 const fixtures = new Map();
 function luminaire(x, z, power = 1, height = 3.55) {

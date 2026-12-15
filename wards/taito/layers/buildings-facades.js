@@ -477,5 +477,6 @@ function windowLight(key) {
     vec3 room=mix(step(.64,roomA)*home*(.03+diffuseColor.r*.66),
       storey*vec3(.74,.9,1.)*(.08+diffuseColor.g*.4)*(.65+.5*roomA),office);
     outgoingLight+=lampPower*pane.x*pane.y*room;
+    ${typeof roomWindow === 'function' ? roomWindow(key) : ''}
   }`;
 }
