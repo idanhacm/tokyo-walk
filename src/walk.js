@@ -124,6 +124,22 @@ function hud() {
   c.fillStyle = '#13242e';
   c.fillRect(0, 0, 360, 360);
   c.drawImage(mapImage, px(x) * 3 - 69, pz(z) * 3 - 69, 138, 138, 0, 0, 360, 360);
+  if (guide) {
+    // Mark the guided stop on the north-up minimap, pinned to the rim when
+    // it lies beyond the visible area.
+    const k = (3 * 360) / 138,
+      gx = (px(guide[2]) - px(x)) * k,
+      gz = (pz(guide[3]) - pz(z)) * k,
+      far = Math.hypot(gx, gz),
+      r = far > 160 ? 160 / far : 1;
+    c.beginPath();
+    c.arc(180 + gx * r, 180 + gz * r, 13, 0, 2 * PI);
+    c.fillStyle = '#ff8f5c';
+    c.fill();
+    c.lineWidth = 4;
+    c.strokeStyle = '#fff';
+    c.stroke();
+  }
   arrow(c, 180, 180, 1.76);
   const d = (yaw * 180) / PI,
     ctx = $('compass').getContext('2d');
