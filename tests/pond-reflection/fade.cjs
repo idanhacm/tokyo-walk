@@ -121,6 +121,12 @@ async function travel(page, name) {
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
   await ctx.addInitScript(recorder);
+  // With rich effects on, every frame draws the view into a target before the
+  // screen, so a draw into a target no longer marks a reflection refresh. The
+  // reflection works the same either way; test it with the direct render.
+  await ctx.addInitScript(() =>
+    localStorage.setItem('tokyo-walk:look', JSON.stringify({ speed: 1, invert: false, bob: true, clock: false, stats: false, rich: false })),
+  );
   const page = await ctx.newPage();
   page.setDefaultTimeout(240000);
   const problems = [],
