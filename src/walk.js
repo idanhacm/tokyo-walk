@@ -205,7 +205,11 @@ function hud() {
   }
   const place = nearest < 175 ? stop[0] : ward.name + ' Ward';
   const title = document.querySelector('h1');
-  if (title.textContent !== place) title.textContent = place;
+  if (title.textContent !== place) {
+    title.textContent = place;
+    // Screen readers hear each new place once, not every frame.
+    $('announce').textContent = place + ', ' + (nearest < 175 ? stop[1] : ward.japanese);
+  }
   $('street').textContent = nearest < 175 ? stop[1] : 'Tokyo · ' + ward.japanese;
   if (guide) {
     const left = Math.hypot(guide[2] - x, guide[3] - z);
