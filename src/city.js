@@ -391,6 +391,8 @@ function lamp(x, z, traditional = false) {
   }
 }
 function road(a, b, c, d, k) {
+  // A ward can stop a road at a river bank (wards/taito/layers/river-approach.js).
+  if (typeof landRoad === 'function') [a, b, c, d] = landRoad(a, b, c, d, k) ?? [a, b, c, d];
   const w = widths[k],
     y = -0.017 + k * 0.003;
   segment(a, b, c, d, (len) => {
