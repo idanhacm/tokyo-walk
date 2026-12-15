@@ -1,0 +1,4 @@
+# Bench output stays on your machine.
+*.json
+*.png
+*.webm
