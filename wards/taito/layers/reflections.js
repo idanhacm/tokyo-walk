@@ -134,6 +134,8 @@ function reflectionShader(shader, water) {
     shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       `
+    // Skip the capture lookups entirely in daylight away from water.
+    if (mirrorAmount > 0.) {
     vec4 proj=mirrorTransform*vec4(site.x,0.,site.z,1.);
     vec2 uvR=proj.xy/max(.01,proj.w)*.5+.5;
     vec4 projO=mirrorTransformOld*vec4(site.x,0.,site.z,1.);
@@ -157,6 +159,7 @@ function reflectionShader(shader, water) {
     outgoingLight+=imageR*valid*night*((.08+glint)*sheen*(1.-wetAmount)+wetAmount*(.04+.42*fresnel));
     outgoingLight=mix(outgoingLight,imageR,valid*puddleMask*(.28+.64*fresnel));
     outgoingLight+=bounce*wetAmount*(.03+.5*fresnel)*(1.+puddleMask);`
+    }
     }
     #include <opaque_fragment>`,
     );
