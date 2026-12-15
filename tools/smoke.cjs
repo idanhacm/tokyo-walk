@@ -225,7 +225,12 @@ async function touchRoute(page, problems) {
   }
   await page.locator('#lightBtn').tap();
   if (!(await hinted(page, 'Golden hour'))) problems.push('Tapping the light button did not change the light');
-  return `touch: ${names[target]}, stick, light`;
+  const [photo] = await Promise.all([
+    page.waitForEvent('download', { timeout: 60000 }).catch(() => null),
+    page.locator('#photoBtn').tap(),
+  ]);
+  if (!photo) problems.push('Tapping the camera button did not save a photo');
+  return `touch: ${names[target]}, stick, light, photo`;
 }
 
 async function check(browser, file, route, context = {}) {
