@@ -56,6 +56,7 @@ function buildingDetail(w, h, first, floors, f, seed, shop) {
       for (let side of [-1, 1]) box(side * (w * 0.5 - 0.05), y, 0.21, 0.065, 0.925, 0.53, edge);
     }
   }
+  if (typeof wallClutter === 'function') wallClutter(w, h, first, floors, f, seed, shop);
 }
 function streetDetail(len, w, k, y) {
   if (len < 6) return;
