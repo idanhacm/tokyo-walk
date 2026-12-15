@@ -40,7 +40,9 @@ jobs:
   browser:
     needs: check
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The map pin check reloads the ward about fifteen times and takes about
+    # 22 minutes on hosted runners.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
