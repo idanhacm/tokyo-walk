@@ -260,6 +260,7 @@ function gate(large) {
     at(side * w / 2, 0, -side * PI / 2, () => gateScreen(h));
     for (let a of [0, PI])
       at(x, 0, a, () => {
+        if (large && a === PI) return warajiBay(span, side);
         box(0, 0.35, 1.55, span - 0.2, 1.18, 0.95, 0x20453a);
         for (let j = 0; j < 19; j++) {
           const dx = ((j - 9) * (span - 0.45)) / 19;
