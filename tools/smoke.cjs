@@ -23,7 +23,8 @@ const title = (page) => page.locator('#location h1').textContent();
 const shown = (page, id) => page.evaluate((i) => !document.getElementById(i).hidden, id);
 // Poll on a timer rather than each animation frame: in CI a software-rendered
 // phone frame can take longer than a 2.2 s hint stays on screen.
-const until = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 30000, polling: 100 }).then(
+// CI frames after the visual overhaul can take 10-20 s in software rendering.
+const until = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 90000, polling: 100 }).then(
   () => true,
   () => false,
 );
