@@ -57,6 +57,7 @@ h2{font-size:28px;letter-spacing:-.03em;margin:3px 0}
 .number{display:grid;place-items:center;background:#ffbc63;color:#1a2830;width:23px;height:23px;border-radius:50%;flex-shrink:0;font-weight:700;font-size:13px}
 #stopSearch{padding:7px 10px;border-radius:9px;border:1px solid #ffffff3a;background:#0d181e;color:#fff;font:14px inherit}
 #destinations button[hidden]{display:none}
+#share{grid-column:1/-1;margin:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px;color:#d3d9d7}#share .back{margin:0;padding:8px 14px;font-size:14px;background:var(--gold);color:var(--ink);border-radius:10px;font-weight:650;cursor:pointer}
 #destinations small{font-size:12px;color:#d3d9d7;display:block;font-weight:400}
 #panel p,footer{color:#c2cfce;font-size:13px;line-height:1.5;margin:0 0 10px}
 footer{margin:19px 0 0;font-size:12px}
@@ -142,6 +143,7 @@ dt{text-align:right}dd{margin:0}
   <div id="mapLayout">
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
    <div id="destinations"><p>Select a stop or tap any street on the map.</p><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
+   <p id="share"><button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
   <div id="together" hidden>
@@ -3465,6 +3467,7 @@ function menu(name) {
   if (name === 'map') {
     $('stopSearch').value = '';
     $('stopSearch').oninput?.();
+    $('shareNote').textContent = 'Anyone who opens the link starts where you stand.';
     bigMap();
   }
   $('closeBtn').focus();
@@ -3533,6 +3536,7 @@ function light() {
 }
 function bind() {
   $('creditsBtn').onclick = seeCredits;
+  $('shareBtn').onclick = shareSpot;
   bindLook();
   stops.forEach((s, i) => {
     let button = document.createElement('button');
@@ -3804,6 +3808,26 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 const savedKey = 'tokyo-walk:' + ward.code;
+// A spot link carries the position in the hash, e.g. #at=12.3,-45.6,90 with
+// x and z in metres and the heading in degrees clockwise from north.
+function spotLink() {
+  const { x, z, yaw } = player,
+    deg = Math.round(((((yaw * 180) / PI) % 360) + 360) % 360);
+  return location.href.split('#')[0] + '#at=' + x.toFixed(1) + ',' + z.toFixed(1) + ',' + deg;
+}
+function linkedPlace() {
+  const m = /^#at=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(location.hash);
+  if (!m) return null;
+  const [x, z, deg] = m.slice(1).map(Number);
+  return inside(x, z, data.border) ? { x, z, yaw: (deg * PI) / 180, pitch: 0 } : null;
+}
+function shareSpot() {
+  const link = spotLink();
+  history.replaceState(null, '', link);
+  const done = () => ($('shareNote').textContent = 'Link copied. It is also in the address bar.'),
+    fallback = () => ($('shareNote').textContent = 'Copy the link from the address bar.');
+  navigator.clipboard?.writeText(link).then(done, fallback) ?? fallback();
+}
 function savePlace() {
   const { x, z, yaw, pitch } = player;
   try {
@@ -3826,8 +3850,10 @@ async function start() {
   hallOfFame();
   makeMap();
   bind();
-  const saved = savedPlace();
-  if (saved) {
+  const linked = linkedPlace(),
+    saved = linked ? null : savedPlace();
+  if (linked) travel([null, null, linked.x, linked.z, linked.yaw, 0]);
+  else if (saved) {
     if ([0, 1, 2].includes(saved.mode) && saved.mode !== mode) setLight(saved.mode);
     travel([null, null, saved.x, saved.z, saved.yaw, saved.pitch]);
   } else travel(stops[0]);
@@ -3835,7 +3861,12 @@ async function start() {
   addEventListener('pagehide', savePlace);
   tick(performance.now());
   $('loading').hidden = true;
-  if (saved) hint('Welcome back. Press R to return to ' + stops[0][0]);
+  addEventListener('hashchange', () => {
+    const p = linkedPlace();
+    if (p) travel([null, null, p.x, p.z, p.yaw, 0]);
+  });
+  if (linked) hint('Arrived at a shared spot. Press R to return to ' + stops[0][0]);
+  else if (saved) hint('Welcome back. Press R to return to ' + stops[0][0]);
 }
 start().catch((err) => {
   console.error(err);

@@ -267,6 +267,7 @@ function menu(name) {
   if (name === 'map') {
     $('stopSearch').value = '';
     $('stopSearch').oninput?.();
+    $('shareNote').textContent = 'Anyone who opens the link starts where you stand.';
     bigMap();
   }
   $('closeBtn').focus();
@@ -335,6 +336,7 @@ function light() {
 }
 function bind() {
   $('creditsBtn').onclick = seeCredits;
+  $('shareBtn').onclick = shareSpot;
   bindLook();
   stops.forEach((s, i) => {
     let button = document.createElement('button');
@@ -606,6 +608,26 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 const savedKey = 'tokyo-walk:' + ward.code;
+// A spot link carries the position in the hash, e.g. #at=12.3,-45.6,90 with
+// x and z in metres and the heading in degrees clockwise from north.
+function spotLink() {
+  const { x, z, yaw } = player,
+    deg = Math.round(((((yaw * 180) / PI) % 360) + 360) % 360);
+  return location.href.split('#')[0] + '#at=' + x.toFixed(1) + ',' + z.toFixed(1) + ',' + deg;
+}
+function linkedPlace() {
+  const m = /^#at=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(location.hash);
+  if (!m) return null;
+  const [x, z, deg] = m.slice(1).map(Number);
+  return inside(x, z, data.border) ? { x, z, yaw: (deg * PI) / 180, pitch: 0 } : null;
+}
+function shareSpot() {
+  const link = spotLink();
+  history.replaceState(null, '', link);
+  const done = () => ($('shareNote').textContent = 'Link copied. It is also in the address bar.'),
+    fallback = () => ($('shareNote').textContent = 'Copy the link from the address bar.');
+  navigator.clipboard?.writeText(link).then(done, fallback) ?? fallback();
+}
 function savePlace() {
   const { x, z, yaw, pitch } = player;
   try {
@@ -628,8 +650,10 @@ async function start() {
   hallOfFame();
   makeMap();
   bind();
-  const saved = savedPlace();
-  if (saved) {
+  const linked = linkedPlace(),
+    saved = linked ? null : savedPlace();
+  if (linked) travel([null, null, linked.x, linked.z, linked.yaw, 0]);
+  else if (saved) {
     if ([0, 1, 2].includes(saved.mode) && saved.mode !== mode) setLight(saved.mode);
     travel([null, null, saved.x, saved.z, saved.yaw, saved.pitch]);
   } else travel(stops[0]);
@@ -637,7 +661,12 @@ async function start() {
   addEventListener('pagehide', savePlace);
   tick(performance.now());
   $('loading').hidden = true;
-  if (saved) hint('Welcome back. Press R to return to ' + stops[0][0]);
+  addEventListener('hashchange', () => {
+    const p = linkedPlace();
+    if (p) travel([null, null, p.x, p.z, p.yaw, 0]);
+  });
+  if (linked) hint('Arrived at a shared spot. Press R to return to ' + stops[0][0]);
+  else if (saved) hint('Welcome back. Press R to return to ' + stops[0][0]);
 }
 start().catch((err) => {
   console.error(err);

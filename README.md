@@ -16,7 +16,7 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 | --- | --- |
 | Walk or run | W A S D, hold Shift to run |
 | Look | Drag, use arrow keys or click for mouse look. Set look speed, invert vertical look and turn head bob off in Help (off by default with reduced motion) |
-| Open the map | M or the minimap. Choose a stop or tap a street. Type in "Find a stop" to filter, Enter travels to the first match, and the arrow keys move between stops |
+| Open the map | M or the minimap. Choose a stop or tap a street. Type in "Find a stop" to filter, Enter travels to the first match, and the arrow keys move between stops. "Copy link to this spot" shares where you stand |
 | Inspect a sign when prompted | E or tap the prompt |
 | Walk together on this computer (optional) | J or the people button. See [multiplayer/client](multiplayer/client/README.md) |
 | Return to spawn | R |

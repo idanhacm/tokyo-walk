@@ -57,6 +57,7 @@ h2{font-size:28px;letter-spacing:-.03em;margin:3px 0}
 .number{display:grid;place-items:center;background:#ffbc63;color:#1a2830;width:23px;height:23px;border-radius:50%;flex-shrink:0;font-weight:700;font-size:13px}
 #stopSearch{padding:7px 10px;border-radius:9px;border:1px solid #ffffff3a;background:#0d181e;color:#fff;font:14px inherit}
 #destinations button[hidden]{display:none}
+#share{grid-column:1/-1;margin:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px;color:#d3d9d7}#share .back{margin:0;padding:8px 14px;font-size:14px;background:var(--gold);color:var(--ink);border-radius:10px;font-weight:650;cursor:pointer}
 #destinations small{font-size:12px;color:#d3d9d7;display:block;font-weight:400}
 #panel p,footer{color:#c2cfce;font-size:13px;line-height:1.5;margin:0 0 10px}
 footer{margin:19px 0 0;font-size:12px}
@@ -142,6 +143,7 @@ dt{text-align:right}dd{margin:0}
   <div id="mapLayout">
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
    <div id="destinations"><p>Select a stop or tap any street on the map.</p><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
+   <p id="share"><button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
   <div id="together" hidden>
