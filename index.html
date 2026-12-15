@@ -3860,6 +3860,7 @@ function vehicle(paint, cab, k) {
 // the lane, x runs across the 5 m frontage, the back wall is at z = -3.87.
 // All shapes, signage and packaging are original and generic: no brands.
 // Assets: procedural geometry and canvas signs only, no new image files.
+// The kettle on the tasting counter is inspectable (tests/tea-kettle/).
 function teaStall() {
   const k = 5; // the tea category in stall() signage
   const timber = 0x5b2f1c,
@@ -3957,6 +3958,24 @@ function teaStall() {
   }
   obstacle(-0.2, -3.6, 2.8, 0.46);
   at(0.95, -3.775, 0, () => wall(0, 2.55, 0, 0.5, 0.6, white, 'signvお茶'));
+
+  // The kettle can be inspected only from inside the stall: standing on the
+  // open side of the tasting counter (local +x), within 2.2 m and facing it.
+  const [kx, kz] = world(-1.6, -2.15),
+    [fx, fz] = world(-0.6, -2.15);
+  inspectable({
+    x: kx,
+    z: kz,
+    nx: fx - kx,
+    nz: fz - kz,
+    range: 2.2,
+    label: 'kettle',
+    title: '鉄瓶 · Iron kettle',
+    text:
+      'A cast-iron kettle keeps water just below the boil for the tasting tray. In this fictional stall ' +
+      'the water rests a moment in the cups before the green tea is poured, because cooler water keeps ' +
+      'it from turning bitter. Each cup gets a short pour in turn so all four taste the same.',
+  });
 
   // Paper lantern and ceiling lights, as on the other bays.
   paperLight(-1.88, 2.69, 0.84, k, 0.255);
