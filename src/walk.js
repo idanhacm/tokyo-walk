@@ -234,7 +234,11 @@ function menu(name) {
   $('help').hidden = name !== 'help';
   $('inspect').hidden = name !== 'inspect';
   $('together').hidden = name !== 'together';
-  if (name === 'map') bigMap();
+  if (name === 'map') {
+    $('stopSearch').value = '';
+    $('stopSearch').oninput?.();
+    bigMap();
+  }
   $('closeBtn').focus();
 }
 function safe(x, z, limit = 50) {
@@ -301,6 +305,32 @@ function bind() {
       '<span class="number">' + (i + 1) + '</span><span>' + s[0] + '<small>' + s[1] + '</small></span>';
     button.onclick = () => travel(s);
     $('destinations').append(button);
+  });
+  // Filter stops by name or area; Enter travels to the first match and the
+  // up and down arrows move between the listed stops.
+  const search = $('stopSearch'),
+    listed = () => [...$('destinations').querySelectorAll('button')].filter((b) => !b.hidden);
+  const fold = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  search.oninput = () => {
+    const q = fold(search.value.trim());
+    $('destinations')
+      .querySelectorAll('button')
+      .forEach((b) => (b.hidden = !!q && !fold(b.textContent).includes(q)));
+  };
+  search.onkeydown = (e) => {
+    if (e.key === 'Enter') listed()[0]?.click();
+    if (e.key === 'ArrowDown') {
+      listed()[0]?.focus();
+      e.preventDefault();
+    }
+  };
+  $('destinations').addEventListener('keydown', (e) => {
+    if (e.target.tagName !== 'BUTTON' || !/^Arrow(Up|Down)$/.test(e.key)) return;
+    const list = listed(),
+      i = list.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
+    (i < 0 ? search : list[Math.min(i, list.length - 1)]).focus();
+    e.preventDefault();
+    e.stopPropagation();
   });
   $('big').onclick = (e) => {
     const b = e.target.getBoundingClientRect(),

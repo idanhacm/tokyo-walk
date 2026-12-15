@@ -55,6 +55,8 @@ h2{font-size:28px;letter-spacing:-.03em;margin:3px 0}
 #destinations button{background:#ffffff0b;border:1px solid #ffffff1a;border-radius:10px;padding:8px 11px;text-align:left;display:flex;gap:13px;align-items:center;font-weight:600;line-height:1.45}
 #destinations button:hover{background:#344648;border-color:#ffbc6380}
 .number{display:grid;place-items:center;background:#ffbc63;color:#1a2830;width:23px;height:23px;border-radius:50%;flex-shrink:0;font-weight:700;font-size:13px}
+#stopSearch{padding:7px 10px;border-radius:9px;border:1px solid #ffffff3a;background:#0d181e;color:#fff;font:14px inherit}
+#destinations button[hidden]{display:none}
 #destinations small{font-size:12px;color:#d3d9d7;display:block;font-weight:400}
 #panel p,footer{color:#c2cfce;font-size:13px;line-height:1.5;margin:0 0 10px}
 footer{margin:19px 0 0;font-size:12px}
@@ -139,7 +141,7 @@ dt{text-align:right}dd{margin:0}
   <button class="glass icon" id="closeBtn" aria-label="Return to walk"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></header>
   <div id="mapLayout">
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
-   <div id="destinations"><p>Select a stop or tap any street on the map.</p></div>
+   <div id="destinations"><p>Select a stop or tap any street on the map.</p><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
   <div id="together" hidden>
@@ -3343,7 +3345,11 @@ function menu(name) {
   $('help').hidden = name !== 'help';
   $('inspect').hidden = name !== 'inspect';
   $('together').hidden = name !== 'together';
-  if (name === 'map') bigMap();
+  if (name === 'map') {
+    $('stopSearch').value = '';
+    $('stopSearch').oninput?.();
+    bigMap();
+  }
   $('closeBtn').focus();
 }
 function safe(x, z, limit = 50) {
@@ -3410,6 +3416,32 @@ function bind() {
       '<span class="number">' + (i + 1) + '</span><span>' + s[0] + '<small>' + s[1] + '</small></span>';
     button.onclick = () => travel(s);
     $('destinations').append(button);
+  });
+  // Filter stops by name or area; Enter travels to the first match and the
+  // up and down arrows move between the listed stops.
+  const search = $('stopSearch'),
+    listed = () => [...$('destinations').querySelectorAll('button')].filter((b) => !b.hidden);
+  const fold = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  search.oninput = () => {
+    const q = fold(search.value.trim());
+    $('destinations')
+      .querySelectorAll('button')
+      .forEach((b) => (b.hidden = !!q && !fold(b.textContent).includes(q)));
+  };
+  search.onkeydown = (e) => {
+    if (e.key === 'Enter') listed()[0]?.click();
+    if (e.key === 'ArrowDown') {
+      listed()[0]?.focus();
+      e.preventDefault();
+    }
+  };
+  $('destinations').addEventListener('keydown', (e) => {
+    if (e.target.tagName !== 'BUTTON' || !/^Arrow(Up|Down)$/.test(e.key)) return;
+    const list = listed(),
+      i = list.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
+    (i < 0 ? search : list[Math.min(i, list.length - 1)]).focus();
+    e.preventDefault();
+    e.stopPropagation();
   });
   $('big').onclick = (e) => {
     const b = e.target.getBoundingClientRect(),
