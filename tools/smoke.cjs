@@ -225,8 +225,10 @@ async function touchRoute(page, problems) {
   }
   await page.locator('#lightBtn').tap();
   if (!(await hinted(page, 'Golden hour'))) problems.push('Tapping the light button did not change the light');
+  // A phone-sized photo is rendered and PNG-encoded at device scale 3, which
+  // takes minutes in CI's software renderer.
   const [photo] = await Promise.all([
-    page.waitForEvent('download', { timeout: 60000 }).catch(() => null),
+    page.waitForEvent('download', { timeout: 240000 }).catch(() => null),
     page.locator('#photoBtn').tap(),
   ]);
   if (!photo) problems.push('Tapping the camera button did not save a photo');
