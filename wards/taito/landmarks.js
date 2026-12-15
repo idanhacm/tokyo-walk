@@ -316,7 +316,8 @@ function paperLight(x, y, z, k, r) {
   for (let s of [-1, 1]) pole(x, y + (s * 1.27 - 0.096) * r, z, 0.64 * r, 0.195 * r, dark, 12);
 }
 function stall(k, nakamise = false) {
-  const fans = nakamise && k % 6 === 1;
+  const fans = nakamise && k % 6 === 1,
+    textiles = nakamise && k % 6 === 4;
   const timber = k % 2 ? wood : 0x663321,
     wares = 'wares' + (k % 6);
   const category = ['漆器', '扇子', '米菓', '菓子', '染物', 'お茶'][k % 6];
@@ -327,13 +328,13 @@ function stall(k, nakamise = false) {
   obstacle(0, -3.87, 5, 0.22);
   for (let s of [-1, 1]) {
     box(s * 2.46, 0, -2, 0.09, 3.4, 4, 0xb68b65, 'weathered_brown_planks');
-    if (!fans) at(s * 2.38, -2, (-s * PI) / 2, () => wall(0, 0.38, 0, 3.48, 2.39, white, wares));
+    if (!fans && !textiles) at(s * 2.38, -2, (-s * PI) / 2, () => wall(0, 0.38, 0, 3.48, 2.39, white, wares));
     obstacle(s * 2.46, -2, 0.13, 4);
     box(s * 2.35, 0, 0, 0.17, 3.55, 0.2, red);
     box(s * 1.62, 0, -0.49, 1.38, 0.87, 0.89, timber);
     obstacle(s * 1.62, -0.49, 1.38, 0.89);
-    box(s * 1.62, 0.87, -0.49, 1.43, 0.07, 0.96, 0xdfaa70);
-    if (fans) continue;
+    box(s * 1.62, 0.87, -0.49, 1.43, 0.07, 0.96, textiles ? 0x8a4931 : 0xdfaa70);
+    if (fans || textiles) continue;
     wall(s * 1.62, 0.13, -0.032, 1.27, 0.65, white, wares);
     for (let row = 0; row < 2; row++) {
       const y = 0.95 + row * 0.215,
@@ -354,8 +355,9 @@ function stall(k, nakamise = false) {
     }
     for (let j = 0; j < 3; j++) box(s * 2.29, 0.56 + j * 0.76, -2, 0.25, 0.044, 3.53, timber);
   }
-  // Cull detailed displays per shop instead of drawing a whole 50 m block.
+  // Cull fan displays per shop instead of drawing a whole 50 m block.
   if (fans) combine(() => fanDisplay(k));
+  else if (textiles) textileDisplay(k);
   else {
     wall(0, 0.16, -3.76, 4.92, 2.99, white, wares);
     for (let j = 0; j < 3; j++) box(0, 0.55 + j * 0.65, -3.47, 4.85, 0.09, 0.55, timber);

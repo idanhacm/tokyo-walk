@@ -181,6 +181,10 @@ function configureWard() {
   });
   for (let i = 0; i < 2; i++) material('guardian' + i, sheet('guardians', 2, 1, i));
   for (let i = 0; i < 6; i++) material('wares' + i, sheet('stalls', 3, 2, i));
+  // Share the print sheet, but let folds and rolls respond to the shop lights.
+  surface('cloth', materials.wares4.map, 0.89, {
+    emissiveMap: materials.wares4.map, emissive: 0xffdeb6, emissiveIntensity: 0.16,
+  });
   for (let i = 0; i < 9; i++) material('shop' + i, sheet('storefronts', 3, 3, i, 6));
   for (let i = 9; i < 16; i++) materials['shop' + i] = materials['shop' + (i - 9)];
   for (let i = 0; i < 4; i++)
