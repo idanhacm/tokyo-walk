@@ -728,7 +728,9 @@ function step(t) {
   }
 }
 function tick(now) {
-  const t = clamp((now - clock) / 1000, 0, 0.155);
+  // Keep full walking speed down to 4 frames a second on slow devices, while
+  // a long gap such as a hidden tab still moves at most a quarter second.
+  const t = clamp((now - clock) / 1000, 0, 0.25);
   if (session?.frame()) dirty = true;
   if (overlay.hidden && clock) step(t);
   else if (clock) gamepad(t);
