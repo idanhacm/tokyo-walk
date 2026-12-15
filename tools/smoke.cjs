@@ -4,8 +4,9 @@
 //
 // Usage:
 //   node tools/smoke.cjs taito.html [more.html ...]   short check for each ward
-//   node tools/smoke.cjs --full preview.html          every map stop, lighting,
-//                                                     reset, Hall of Fame and a
+//   node tools/smoke.cjs --full preview.html          every map stop, stop search,
+//                                                     photo, lighting, reset,
+//                                                     Hall of Fame and a
 //                                                     phone-sized touch pass
 //   node tools/smoke.cjs --self-test preview.html     expect a deliberately broken
 //                                                     temporary copy to fail
@@ -66,6 +67,17 @@ async function walkForward(page, problems) {
   if (!moved) problems.push('Holding W did not move the player');
 }
 
+// P saves a PNG photo of the view named after the ward and nearest stop.
+async function takePhoto(page, problems) {
+  await page.locator('#view').focus();
+  const [photo] = await Promise.all([
+    page.waitForEvent('download', { timeout: 60000 }).catch(() => null),
+    page.keyboard.press('KeyP'),
+  ]);
+  if (!photo || !/^tokyo-walk-[a-z0-9-]+-\d{8}-\d{4}\.png$/.test(photo.suggestedFilename()))
+    problems.push(`P did not save a photo (${photo?.suggestedFilename() ?? 'no download'})`);
+}
+
 // Short check: spawn, walk forward, open the map, travel to the last stop, return.
 async function shortRoute(page, problems) {
   const spawn = await title(page);
@@ -77,10 +89,10 @@ async function shortRoute(page, problems) {
   }
   await visit(page, problems, names.length - 1, () => page.keyboard.press('KeyM'));
   const arrived = await title(page);
-  await page.locator('#view').focus();
+  await takePhoto(page, problems);
   await page.keyboard.press('KeyR');
   if (!(await titled(page, spawn))) problems.push('R did not return to spawn');
-  return `walked ${spawn} → ${arrived} → back`;
+  return `walked ${spawn} → ${arrived} (photo) → back`;
 }
 
 // Full desktop check: every stop by map, three lighting modes, reset, Hall of Fame.
@@ -96,6 +108,24 @@ async function fullRoute(page, problems) {
   for (let i = 0; i < names.length; i++) {
     if (await visit(page, problems, i, () => page.locator('#mapBtn').click())) visited++;
   }
+  // Find a stop: filter the list by typing, then Enter travels to the first match.
+  // Search the middle stop by name (accents folded) so the result differs from where we stand.
+  const wanted = names[names.length >> 1],
+    query = wanted
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+  await page.locator('#mapBtn').click();
+  await page.locator('#stopSearch').fill(query);
+  const listed = await page.$$eval('#destinations button', (b) =>
+    b.filter((x) => !x.hidden).map((x) => x.lastChild.firstChild.textContent.trim()),
+  );
+  if (listed[0] !== wanted || listed.length >= names.length)
+    problems.push(`Searching "${query}" listed ${listed.join(', ')}`);
+  await page.locator('#stopSearch').press('Enter');
+  if (!(await closed(page)) || !(await titled(page, wanted)))
+    problems.push(`Enter in the stop search did not travel to ${wanted}`);
+  await takePhoto(page, problems);
   for (const mode of ['Golden hour', 'Night', 'Daylight']) {
     await page.locator('#lightBtn').click();
     if (!(await hinted(page, mode))) problems.push(`The light button did not switch to ${mode}`);
@@ -111,7 +141,7 @@ async function fullRoute(page, problems) {
   if (!(await until(page, (before) => document.getElementById('mini').toDataURL() !== before, facingGate)))
     problems.push('The Hall of Fame button did not turn the player toward the wall');
   if ((await title(page)) !== names[0]) problems.push('The Hall of Fame is not at spawn');
-  return `visited ${visited}/${names.length} stops, cycled light, reset, Hall of Fame`;
+  return `visited ${visited}/${names.length} stops, searched, photo, cycled light, reset, Hall of Fame`;
 }
 
 // Phone-sized touch pass: tap the minimap, travel to the second stop, move with
