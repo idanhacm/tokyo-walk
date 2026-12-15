@@ -226,3 +226,19 @@ function utilityWires(id) {
     }
   }
 }
+// Main roads get tall LED cobra-head lamps leaning over the carriageway.
+function wardLamp(x, z, traditional) {
+  if (traditional) return false;
+  const toward = z > 0 ? -1 : 1;
+  if (registering) obstacle(x, z, 0.3, 0.3);
+  at(x, z, 0, () => {
+    pole(0, 0, 0, 0.2, 0.5, 0x6d7174, 8, 0.12, 'iron');
+    pole(0, 0, 0, 0.095, 6.6, 0x9ea2a6, 8, 0.07, 'iron');
+    box(0, 6.52, toward * 0.62, 0.07, 0.07, 1.3, 0x9ea2a6, 'iron');
+    box(0, 6.6, toward * 0.22, 0.05, 0.26, 0.05, 0x9ea2a6, 'iron');
+    box(0, 6.42, toward * 1.42, 0.3, 0.13, 0.66, 0xc9ccce, 'iron');
+    box(0, 6.405, toward * 1.42, 0.24, 0.02, 0.5, cream, 'glow');
+    luminaire(0, toward * 1.42, 0.82, 6.3);
+  });
+  return true;
+}

@@ -357,6 +357,7 @@ function tree(x, z, h = 7) {
     });
 }
 function lamp(x, z, traditional = false) {
+  if (typeof wardLamp === 'function' && wardLamp(x, z, traditional)) return;
   if (registering) obstacle(x, z, 0.28, 0.28);
   if (typeof luminaire === 'function') luminaire(x, z, traditional ? 1 : 0.76);
   pole(x, 0, z, 0.09, 3.45, dark, 8, 0.057);
