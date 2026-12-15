@@ -424,7 +424,7 @@ function hall(x, z, a, w, d, h, label) {
       box(dx, h * 0.66 + 1, d * 0.5 - 0.86, w / 11, 0.28, 1.34, red);
       if (!temple)
         for (let n of [-1, 0, 1]) box(dx + (n * w) / 33, h - 0.97, d * 0.5, 0.18, 0.58, 1.73, wood);
-      if (i % 2 === 0) luminaire(dx, d * 0.5 - 0.6, 0.74, 3.79);
+      if (!temple && i % 2 === 0) luminaire(dx, d * 0.5 - 0.6, 0.74, 3.79);
     }
     box(0, h - 0.4, 0, w + 0.85, 0.77, d + 1, red);
     if (temple) mainHallRoof();
@@ -531,8 +531,8 @@ function landmarks() {
       }),
     );
   hozomon(axis(-341), -341, 0.076);
+  mainHall(8, -453, 0.08);
   combine(() => {
-    hall(8, -453, 0.08, 44, 41, 14, 'temple');
     pagoda(-56, -373);
     floor(3, 0.012, -386, 76, 94, white, 'paving', 7);
     for (let i = 0; i < 9; i++)
