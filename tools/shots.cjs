@@ -1,10 +1,11 @@
 // Save JPEG screenshots of a built ward at chosen map stops and lighting, for
 // comparing visual changes before and after and for pull request evidence.
 //   node tools/shots.cjs preview.html [--out shots] [--stops 1,2,9] [--light day,golden,night]
-//                        [--width 1280 --height 720] [--at x,z,deg ...] [--prefix before]
+//                        [--width 1280 --height 720] [--at x,z,deg ...] [--prefix before] [--plain]
 // Stops are 1-based map stop numbers (default: all). --at adds a view from any
 // spot, using the same east, south and bearing values as a shared spot link.
 // The display (compass, minimap, title and hints) is hidden in each picture.
+// --plain unticks "Rich effects" first, to see the view without bloom and grading.
 // Headless Chromium renders WebGL in software, so expect several seconds per picture.
 const { chromium } = require('playwright');
 const { pathToFileURL } = require('url');
@@ -56,6 +57,12 @@ const settle = (page) =>
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
   page.setDefaultTimeout(240000);
+  if (args.includes('--plain'))
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem('tokyo-walk:look', JSON.stringify({ speed: 1, invert: false, bob: true, rich: false }));
+      } catch {}
+    });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));

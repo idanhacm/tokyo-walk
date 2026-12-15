@@ -399,6 +399,27 @@ function kerbBuilt(u, v, r = 0) {
 function kerbWet(u, v) {
   return data.water.some(([outer, ...holes]) => inside(u, v, outer) && !holes.some((h) => inside(u, v, h)));
 }
+// 8 m cells crossed by a mapped shoreline. Embankment walks and canal edges
+// keep their open views, so no poles or kerb props stand within a cell of them.
+let kerbShore = null;
+function kerbNearShore(u, v) {
+  if (!kerbShore) {
+    kerbShore = new Set();
+    for (const rings of data.water)
+      for (const ring of rings)
+        edges(
+          ring,
+          (a, b, c, d) => {
+            const n = Math.ceil(Math.hypot(c - a, d - b) / 4) || 1;
+            for (let i = 0; i <= n; i++) kerbShore.add(hash(a + ((c - a) * i) / n, b + ((d - b) * i) / n, 8));
+          },
+          true,
+        );
+  }
+  for (let i = -1; i <= 1; i++)
+    for (let j = -1; j <= 1; j++) if (kerbShore.has(hash(u + i * 8, v + j * 8, 8))) return true;
+  return false;
+}
 function kerbBanned(u, v) {
   return (
     !inside(u, v, data.border) ||
@@ -408,7 +429,9 @@ function kerbBanned(u, v) {
     skipPlanting(u, v) ||
     Math.hypot(u - stops[0][2], v - stops[0][3]) < 70 ||
     (v < 0 && v > -500 && Math.abs(u - axis(v)) < 34) ||
-    stops.some(([, , x, z]) => Math.hypot(u - x, v - z) < 4.5) ||
+    // Keep the first view from every map stop clear of poles and props.
+    stops.some(([, , x, z]) => Math.hypot(u - x, v - z) < 9) ||
+    kerbNearShore(u, v) ||
     parks.some(([x, z, a, b]) => ((u - x) / a) ** 2 + ((v - z) / b) ** 2 < 1)
   );
 }
