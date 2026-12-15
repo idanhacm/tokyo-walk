@@ -705,7 +705,7 @@ function savePlace() {
   const linked = linkedPlace();
   if (linked && Math.hypot(linked.x - x, linked.z - z) > 3) history.replaceState(null, '', location.href.split('#')[0]);
   try {
-    localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode }));
+    localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode, guide: stops.indexOf(guide) }));
   } catch {}
 }
 function savedPlace() {
@@ -730,6 +730,8 @@ async function start() {
   else if (saved) {
     if ([0, 1, 2].includes(saved.mode) && saved.mode !== mode) setLight(saved.mode);
     travel([null, null, saved.x, saved.z, saved.yaw, saved.pitch]);
+    // Keep guiding to the stop you were walking to before the reload.
+    if (stops[saved.guide]) guide = stops[saved.guide];
   } else travel(stops[0]);
   setInterval(savePlace, 5000);
   addEventListener('pagehide', savePlace);
@@ -740,7 +742,8 @@ async function start() {
     if (p) travel([null, null, p.x, p.z, p.yaw, 0]);
   });
   if (linked) hint('Arrived at a shared spot. Press R to return to ' + stops[0][0]);
-  else if (saved) hint('Welcome back. Press R to return to ' + stops[0][0]);
+  else if (saved)
+    hint(guide ? 'Welcome back. Still walking to ' + guide[0] : 'Welcome back. Press R to return to ' + stops[0][0]);
 }
 start().catch((err) => {
   console.error(err);
