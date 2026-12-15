@@ -8,7 +8,10 @@ node tests/pond-reflection/fade.cjs preview.html
 ```
 
 Every animation frame is stamped with whether WebGL drew to the screen or into
-a render target. The test checks the following:
+a render target. The test unticks "Rich effects": with them on, every frame
+draws the view into a target first (src/post.js), so a draw into a target no
+longer marks a reflection refresh. The reflection itself works the same either
+way. The test checks the following:
 
 - **Fade while still.** A key is held only until one frame refreshes the
   reflection, then released. Frames must keep drawing until the 220 ms fade
