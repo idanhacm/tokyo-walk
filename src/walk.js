@@ -759,11 +759,12 @@ function tick(now) {
     camera.position.set(x, 1.664 + bob, z);
     camera.rotation.set(pitch, -yaw, 0, 'YXZ');
     shadow();
-    if (typeof reflectWard === 'function') reflectWard();
+    // A reflection cross-fade keeps drawing frames until it completes.
+    const fading = typeof reflectWard === 'function' && reflectWard();
     renderer.render(scene, camera);
     hud();
     promptInspect(nearInspectable());
-    dirty = false;
+    dirty = fading;
   }
   requestAnimationFrame(tick);
 }

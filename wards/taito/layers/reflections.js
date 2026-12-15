@@ -58,6 +58,8 @@ function prepareReflection() {
   reflection.camera.layers.set(1);
   for (const source of [sun, ambient, ...nearLights, ...glows]) source.layers.enable(1);
 }
+// Returns true while a cross-fade is still running, so the caller keeps
+// drawing frames until it completes even when the player stands still.
 function reflectWard() {
   const { x, z, yaw, pitch } = player;
   const r = reflection;
@@ -65,7 +67,7 @@ function reflectWard() {
   r.strength.value = mode === 0 && !nearWater(x, z) ? 0 : 1;
   if (!r.strength.value) {
     r.last = null;
-    return;
+    return false;
   }
   // Smoothed turn rate, used to aim the capture ahead of the turn.
   const dt = r.seen ? Math.min(0.25, Math.max(1e-3, now - r.seen.t)) : 0;
@@ -74,7 +76,6 @@ function reflectWard() {
   r.seen = { t: now, yaw };
   if (r.blend.value < 1) {
     r.blend.value = Math.min(1, r.blend.value + dt / FADE_SECONDS);
-    dirty = true; // keep rendering until the fade completes
   }
   const snap =
     !r.last ||
@@ -87,7 +88,7 @@ function reflectWard() {
     Math.abs(yaw - r.last.aim) < 0.11 &&
     Math.abs(pitch - r.last.pitch) < 0.09
   )
-    return;
+    return r.blend.value < 1;
   const lead = snap ? 0 : Math.max(-0.1, Math.min(0.1, r.rate * 0.18));
   r.last = { x, z, aim: yaw + lead, pitch, mode, aspect: camera.aspect };
   // Keep the outgoing image and its projection for the cross-fade.
@@ -117,10 +118,8 @@ function reflectWard() {
     r.matrixOld.value.copy(r.matrix.value);
     r.imageOld.value = r.image.value;
     r.blend.value = 1;
-  } else {
-    r.blend.value = 0;
-    dirty = true;
-  }
+  } else r.blend.value = 0;
+  return r.blend.value < 1;
 }
 function reflectionShader(shader, water) {
   shader.uniforms.mirrorTransform = reflection.matrix;

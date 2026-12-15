@@ -1,0 +1,33 @@
+# Pond reflection fade
+
+`fade.cjs` checks the reflection cross-fade at Shinobazu Pond, offline:
+
+```
+python3 tools/build.py taito -o preview.html
+node tests/pond-reflection/fade.cjs preview.html
+```
+
+Every animation frame is stamped with whether WebGL drew to the screen or into
+a render target. The test checks the following:
+
+- **Fade while still.** A key is held only until one frame refreshes the
+  reflection, then released. Frames must keep drawing until the 220 ms fade
+  ends, and drawing must stop within 2 s. This runs in daylight, golden hour
+  and night.
+- **Snaps.** After a light change, three round trips by map between Nakamise and
+  the pond, or a change to portrait, drawing must stop at once. Each of these
+  replaces the reflection rather than fading from the old place.
+- **Render targets.** The round trips must create no new framebuffers.
+- **Benchmark.** A slow pan, a short step and a rapid drag turn print drawn
+  frames, reflection updates, and the median and p95 interval between drawn
+  frames.
+
+Before the fix, `tick()` in src/walk.js cleared `dirty` after `reflectWard()`
+asked for another frame. A fade then froze part-way as soon as the player
+stopped, and finished only on the next movement. On 15 December 2026, with
+SwiftShader at 960 × 540, the old build drew 0 frames after release in all three
+light modes. The new build drew 1–2 frames and stopped drawing 480–580 ms after
+release. Software frames take 200–300 ms here, so the fade spans one or two of
+them. The slow pan refreshed the reflection on 10 of 13 frames with a median
+interval of 283 ms. The short step refreshed it on none of 7 frames (183 ms),
+and the rapid turn on 6 of 18 (200 ms).
