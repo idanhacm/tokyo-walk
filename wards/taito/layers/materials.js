@@ -268,6 +268,7 @@ function illuminateWard(n) {
   ambient.intensity = ambientFill;
   sun.intensity = sunPower;
   localLighting.amount.value = local;
+  materials.courtPaper.emissiveIntensity = [0.03, 0.85, 2.65][n];
   materials.giltPanel.emissiveIntensity = [0.08, 0.24, 0.82][n];
   materials.glow.emissiveIntensity = [0.66, 1.55, 3.7][n];
   scene.fog.density = [0.00595, 0.0064, 0.0081][n];
@@ -635,7 +636,9 @@ function marketTextiles() {
     });
     material('noren' + i, cloth);
   }
-  material('lanternCrimson', materials.lanternPaper.map);
+  const paper = materials.lanternPaper.map;
+  material('lanternCrimson', paper);
+  material('courtPaper', paper, { emissiveMap: paper, emissive: 0xffb75b });
 }
 function eveningSkies() {
   return [

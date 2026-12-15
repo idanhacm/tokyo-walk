@@ -1,10 +1,12 @@
 // Evening floodlighting stays on the two faces of the gate, even beyond the
 // moving street light field. Keep the shared finishes elsewhere unchanged.
 function hozomon(x, z, yaw) {
+  surface('straw', strawSheet(), 0.94);
+  lightShader(materials.straw, 'straw');
   const group = combine(() => at(x, z, yaw, () => gate(true)));
   const frameXZ = { value: new T.Vector4(x, z, Math.cos(yaw), Math.sin(yaw)) };
   const finishes = new Set([
-    materials.lacquer, materials.joinery, materials.plaster, materials.door,
+    materials.lacquer, materials.joinery, materials.plaster, materials.door, materials.straw,
     materials.kawara, materials.iron, materials.medallion, materials.brass, materials.oxide,
   ]);
   for (const mesh of group.children) {

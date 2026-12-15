@@ -114,6 +114,7 @@ async function open(browser, html) {
     route.abort();
   });
   const page = await context.newPage();
+  page.setDefaultTimeout(240000); // CI software frames can take 10-20 s
   page.on('pageerror', (e) => problems.push(`${path.basename(html)}: ${e.message}`));
   await page.goto(pathToFileURL(html).href, { waitUntil: 'domcontentloaded', timeout: 240000 });
   await page.waitForSelector('#loading', { state: 'hidden', timeout: 480000 });

@@ -13,6 +13,7 @@ const path = require('path');
 
 const file = process.argv.slice(2).find((a) => a.endsWith('.html'));
 const POND = 'Shinobazu Pond';
+const FADE_MS = 220; // the reflection cross-fade in wards/taito/layers/reflections.js
 
 // Stamp every animation frame with what WebGL drew in it: to the screen, into
 // a render target (the reflection or shadow map), and framebuffers created.
@@ -80,7 +81,9 @@ const turnUntilRefresh = (page, code = 'ArrowRight') =>
           const i = b.off.indexOf(true, start);
           if (i < 0 && b.t.length - start < 600) return requestAnimationFrame(wait);
           dispatchEvent(new KeyboardEvent('keyup', { code, key: code }));
-          resolve(b.t[b.t.length - 1]);
+          // How long the refreshing frame took: a frame longer than the fade
+          // can finish it before another frame is drawn.
+          resolve({ released: b.t[b.t.length - 1], frameMs: i > 0 ? b.t[i] - b.t[i - 1] : 0 });
         };
         requestAnimationFrame(wait);
       }),
@@ -95,13 +98,16 @@ async function quiet(page, ms = 1500) {
 // After a refresh with no input, frames keep drawing until the fade ends,
 // then stop. Returns the fade frames and the time drawing took to stop.
 async function fadeAfterRefresh(page, problems, label) {
-  const released = await turnUntilRefresh(page);
+  const { released, frameMs } = await turnUntilRefresh(page);
   // A CI frame can take over a second, so allow 6 s and require the last
   // 1.5 s to be idle.
   const after = await quiet(page, 6000);
   const drawn = after.filter((f) => f.main);
   const last = drawn.length ? drawn[drawn.length - 1].t - released : 0;
-  if (!drawn.length) problems.push(`${label}: the fade stopped as soon as the player stood still`);
+  // On very slow software frames (CI has shown 18 s) the 220 ms fade can end
+  // inside the refreshing frame; only a fast frame must leave fade frames.
+  if (!drawn.length && frameMs < FADE_MS)
+    problems.push(`${label}: the fade stopped as soon as the player stood still (frame ${frameMs.toFixed(0)} ms)`);
   const end = after.length ? after[after.length - 1].t : released;
   if (after.filter((f) => f.t > end - 1500).some((f) => f.main)) problems.push(`${label}: drawing never stopped`);
   return { frames: drawn.length, ms: last };

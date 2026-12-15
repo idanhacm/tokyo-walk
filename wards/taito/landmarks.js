@@ -260,6 +260,7 @@ function gate(large) {
     at(side * w / 2, 0, -side * PI / 2, () => gateScreen(h));
     for (let a of [0, PI])
       at(x, 0, a, () => {
+        if (large && a === PI) return warajiBay(span, side);
         box(0, 0.35, 1.55, span - 0.2, 1.18, 0.95, 0x20453a);
         for (let j = 0; j < 19; j++) {
           const dx = ((j - 9) * (span - 0.45)) / 19;
@@ -426,7 +427,8 @@ function stall(k, nakamise = false) {
   obstacle(0, -3.45, 4.85, 0.59);
   box(0, 3.14, -1.58, 5, 0.24, 5.85, timber);
   for (let j = -3; j <= 3; j++) box(j * 0.68, 3.02, 0.53, 0.08, 0.14, 1.61, 0x8a4931);
-  for (let j = 0; j < 4; j++) box(0, 3.59 + j * 0.29, -1.7, 5, 0.14, 5.8 - 0.63 * j, 0x485463);
+  if (nakamise) nakamiseRoof();
+  else for (let j = 0; j < 4; j++) box(0, 3.59 + j * 0.29, -1.7, 5, 0.14, 5.8 - 0.63 * j, 0x485463);
   box(0, 2.97, -1.55, 2.3, 0.09, 0.22, cream, 'glow');
   box(0, 3.39, -1.55, 5, 0.22, 6.08, jade);
   if (nakamise) hangNoren(k);
@@ -571,15 +573,21 @@ async function landmarks() {
       }
     }),
   );
+  const gap = (i) => i < 0 || i >= 50 || [12, 13, 25, 26, 34, 35, 39, 40].includes(i);
   for (let n = 0; n < 5; n++)
     combine(() =>
       at(-24.3, -52, 0.076, () => {
         for (let i = n * 10; i < (n + 1) * 10; i++) {
           const z = -16 - 5 * i;
           if (i % 6 === 1) marketSpan(z, i);
-          if ([12, 13, 25, 26, 34, 35, 39, 40].includes(i)) continue;
-          for (let s of [-1, 1])
-            at(s * 3.86, z, (s * PI) / 2, () => (s < 0 && i === 9 ? teaStall() : stall(i + (s > 0 ? 6 : 1), true)));
+          if (gap(i)) continue;
+          for (const s of [-1, 1]) {
+            const k = i + (s > 0 ? 6 : 1);
+            at(s * 3.86, z, (s * PI) / 2, () => (s < 0 && i === 9 ? teaStall() : stall(k, true)));
+            for (const end of [-1, 1])
+              if (gap(i - end))
+                at(s * 5.86, z + end * 2.5, end > 0 ? 0 : PI, () => nakamiseEnd(s * end, k % 6, i === 0));
+          }
         }
       }),
     );
@@ -589,8 +597,10 @@ async function landmarks() {
   combine(() => {
     pagoda(-56, -373);
     floor(3, 0.012, -386, 76, 94, white, 'paving', 7);
-    for (let i = 0; i < 9; i++)
-      for (let s of [-1, 1]) lamp(axis(-354 - i * 8) + s * 11, -354 - i * 8, true);
+    for (let i = 0; i < 9; i++) {
+      const z = -354 - i * 8;
+      for (const s of [-1, 1]) at(axis(z) + s * 11, z, 0.076, courtLantern);
+    }
   });
   combine(() => {
     hall(-2310, -170, -2.06, 16, 15, 7, 'benten');

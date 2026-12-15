@@ -39,6 +39,7 @@ function localSigns() {
   for (const args of [
     ['gate', '山 龍 金', '#142821', '#ffd062'],
     ['temple', '浅草寺', '#24231c', '#ffcc68', true],
+    ['nakamise', '仲見世', '#fff3d9', '#251e20'],
     ['market', '浅草仲見世', '#fff2d7', '#241c1a', true],
     ['road', '雷門通り', '#fff2d7', '#241c1a', true],
     ['ame', 'アメ横', '#1e6560', '#fff2ba'],
