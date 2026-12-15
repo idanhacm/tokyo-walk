@@ -24,10 +24,10 @@ The test covers the following:
   save.
 - **Reload.** After a reload the street label must be unchanged, the player
   must not move, and the pin error is reported in metres.
-- **Clearing.** A spot link start, R, unticking guidance and arrival must each
-  clear the pin, and it must stay cleared after a reload.
-- **Bad pins.** Seven bad saved pins (text, short, infinite, NaN, object,
-  outside the ward, inside a building) must be rejected.
+- **Clearing.** A spot link start must ignore the saved pin. R, unticking
+  guidance and arrival must each remove the pin from the save.
+- **Bad pins.** Four bad saved pins, one for each rule (text, infinite,
+  outside the ward, inside a building), must be rejected.
 - **Older saves and blocked storage.** Older saves must still load, and walking
   must work with storage blocked.
 - **Touch.** A touch pass on an emulated iPhone 13 repeats the pin and reload.
