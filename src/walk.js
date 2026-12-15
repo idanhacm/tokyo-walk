@@ -351,6 +351,9 @@ function menu(name) {
       .forEach((b, i) => {
         b.classList.toggle('guiding', stops[i] === guide);
         b.classList.toggle('visited', visited.has(i));
+        // Straight-line distance from where you stand.
+        const d = Math.hypot(stops[i][2] - player.x, stops[i][3] - player.z);
+        b.querySelector('.dist').textContent = ' · ' + (d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1) + ' km');
       });
     if (guide) $('guideMe').checked = true;
     bigMap();
@@ -486,7 +489,7 @@ function bind() {
   stops.forEach((s, i) => {
     let button = document.createElement('button');
     button.innerHTML =
-      '<span class="number">' + (i + 1) + '</span><span>' + s[0] + '<small>' + s[1] + '</small></span>';
+      '<span class="number">' + (i + 1) + '</span><span>' + s[0] + '<small>' + s[1] + '<span class="dist"></span></small></span>';
     button.onclick = () => ($('guideMe').checked ? setGuide(s) : travel(s));
     $('destinations').append(button);
   });
@@ -499,7 +502,7 @@ function bind() {
     const q = fold(search.value.trim());
     $('destinations')
       .querySelectorAll('button')
-      .forEach((b) => (b.hidden = !!q && !fold(b.textContent).includes(q)));
+      .forEach((b) => (b.hidden = !!q && !fold(b.textContent.replace(b.querySelector('.dist').textContent, '')).includes(q)));
   };
   search.onkeydown = (e) => {
     if (e.key === 'Enter') listed()[0]?.click();
