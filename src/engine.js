@@ -171,6 +171,8 @@ function combine(build) {
       g.setAttribute(name, new T.Float32BufferAttribute(a, n));
     g.setIndex(b.i);
     g.computeVertexNormals();
+    // Foliage brings normals bent out of each crown.
+    if (b.n) g.setAttribute('normal', new T.Float32BufferAttribute(b.n, 3));
     g.computeBoundingSphere();
     const m = new T.Mesh(g, materials[key]);
     m.castShadow = ![

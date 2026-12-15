@@ -3,6 +3,7 @@ function wardTree(x, z, h) {
   // Only the two pairs in the Kaminarimon landmark frame.
   if ((Math.abs(x) === 10.36 && z === 7.85) || (Math.abs(x) === 10.1 && z === -5.4))
     return gateTree(x, z, h);
+  if (typeof growTree === 'function') return growTree(x, z, h);
 
   const rnd = random(Math.abs(x * 321 + z * 123) | 0),
     angle = PI * rnd();

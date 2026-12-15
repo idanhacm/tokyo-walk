@@ -432,7 +432,8 @@ function updateCity(force = false) {
       s.details = [];
       s.buildings.forEach((building) => house(building, s.details));
       s.roads.forEach((r) => road(...r));
-      s.trees.forEach((t) => tree(...t));
+      if (typeof sectorTrees !== 'function') s.trees.forEach((t) => tree(...t));
+      else if (registering) for (const [x, z, h] of s.trees) obstacle(x, z, 0.06 * h, 0.06 * h);
       for (const [a, b, c, d] of s.rail)
         segment(a, b, c, d, (len) => {
           box(0, 5.2, 0, len + 0.25, 1.24, 3.24, 0x8a8881);
@@ -446,6 +447,7 @@ function updateCity(force = false) {
   }
   for (const s of loaded) {
     const distance = Math.hypot(s.x - player.x, s.z - player.z);
+    if (typeof sectorTrees === 'function') sectorTrees(s, distance);
     if (s.detailGroup && distance > 156) dropDetail(s);
     if (!s.detailGroup && distance < 121 && s.details.length) {
       s.detailGroup = combine(() => {
