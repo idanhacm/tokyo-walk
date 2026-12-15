@@ -540,6 +540,10 @@ function gamepad(t) {
   else if (pressed(8)) menu(overlay.hidden || $('help').hidden ? 'help' : null);
   else if (pressed(1) && !overlay.hidden) menu();
   else if (pressed(3)) light();
+  // A inspects the sign in front of you, or presses the focused menu button;
+  // X saves a photo of the view.
+  else if (pressed(0)) overlay.hidden ? inspect() : document.activeElement?.closest('#overlay button')?.click();
+  else if (pressed(2) && overlay.hidden) photo();
   if (!overlay.hidden) return { move: [0, 0], run: false };
   const lx = dead(g.axes[2] || 0),
     ly = dead(g.axes[3] || 0);
