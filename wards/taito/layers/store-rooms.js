@@ -7,8 +7,8 @@
 // becomes an obstacle.
 //
 // One painted sheet, 'storeShell', holds the floor, wall and ceiling finishes
-// as cells of 1 m (floors), 1.2 m (ceilings) or one whole wall, so every room
-// of a sector is one draw call. Ceiling lights use 'storeLamp', which glows
+// as cells of 2 m (floors), 2.4 m (ceilings) or up to 3 m of wall, so every
+// room of a sector is one draw call of few triangles. Ceiling lights use 'storeLamp', which glows
 // the same by day and night, and the glass uses 'storeGlass'.
 
 // Cells of the 4 × 4 sheet, by name.
@@ -56,36 +56,36 @@ function storeSheet() {
         c.fillRect(0, t - line / 2, 256, line);
       }
     };
-    // Vinyl floor tiles, three to the metre, a little worn.
+    // Vinyl floor tiles, three to the metre, a little worn (cells are 2 m).
     cell(storeCells.vinyl, () => {
       c.fillStyle = '#e9e8e3';
       c.fillRect(0, 0, 256, 256);
-      for (let i = 0; i < 3; i++)
-        for (let j = 0; j < 3; j++) {
+      for (let i = 0; i < 6; i++)
+        for (let j = 0; j < 6; j++) {
           c.fillStyle = `rgba(${(i + j) % 2 ? '0,0,0' : '255,255,255'},0.035)`;
-          c.fillRect((i * 256) / 3, (j * 256) / 3, 256 / 3, 256 / 3);
+          c.fillRect((i * 256) / 6, (j * 256) / 6, 256 / 6, 256 / 6);
         }
-      speckle(900, 0.12);
-      grid(3, 2, 'rgba(90,90,90,0.35)');
+      speckle(1400, 0.12, 1.5);
+      grid(6, 1.5, 'rgba(90,90,90,0.35)');
     });
     // Oak boards, eight to the metre, staggered.
     cell(storeCells.oak, () => {
       c.fillStyle = '#d7c3a5';
       c.fillRect(0, 0, 256, 256);
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 16; i++) {
         const shift = rnd() * 256;
-        for (const y0 of [-256, 0]) {
+        for (const y0 of [-256, 0, 128 - 256, 128]) {
           const tone = 0.88 + rnd() * 0.2;
           c.fillStyle = `rgba(${Math.round(150 * tone)},${Math.round(110 * tone)},${Math.round(70 * tone)},0.32)`;
-          c.fillRect(i * 32, shift + y0, 32, 256);
+          c.fillRect(i * 16, shift + y0, 16, 128);
           c.fillStyle = 'rgba(60,40,20,0.45)';
-          c.fillRect(i * 32, shift + y0 - 1, 32, 2);
+          c.fillRect(i * 16, shift + y0 - 1, 16, 1.5);
         }
         c.fillStyle = 'rgba(70,45,25,0.5)';
-        c.fillRect(i * 32, 0, 1.5, 256);
-        for (let k = 0; k < 14; k++) {
+        c.fillRect(i * 16, 0, 1, 256);
+        for (let k = 0; k < 7; k++) {
           c.fillStyle = 'rgba(90,60,30,' + 0.12 * rnd() + ')';
-          c.fillRect(i * 32 + 2 + rnd() * 28, 0, 1, 256);
+          c.fillRect(i * 16 + 1 + rnd() * 14, 0, 1, 256);
         }
       }
     });
@@ -93,48 +93,48 @@ function storeSheet() {
     cell(storeCells.slate, () => {
       c.fillStyle = '#b4aea6';
       c.fillRect(0, 0, 256, 256);
-      for (let i = 0; i < 2; i++)
-        for (let j = 0; j < 2; j++) {
+      for (let i = 0; i < 4; i++)
+        for (let j = 0; j < 4; j++) {
           c.fillStyle = `rgba(0,0,0,${0.03 + rnd() * 0.07})`;
-          c.fillRect(i * 128, j * 128, 128, 128);
+          c.fillRect(i * 64, j * 64, 64, 64);
         }
-      speckle(1400, 0.16, 3);
-      grid(2, 3, 'rgba(40,40,40,0.5)');
+      speckle(2000, 0.16, 2);
+      grid(4, 2, 'rgba(40,40,40,0.5)');
     });
     // Small terracotta tiles, four to the metre.
     cell(storeCells.terracotta, () => {
       c.fillStyle = '#e2c9b0';
       c.fillRect(0, 0, 256, 256);
-      for (let i = 0; i < 4; i++)
-        for (let j = 0; j < 4; j++) {
+      for (let i = 0; i < 8; i++)
+        for (let j = 0; j < 8; j++) {
           c.fillStyle = `rgba(150,70,30,${0.05 + rnd() * 0.12})`;
-          c.fillRect(i * 64, j * 64, 64, 64);
+          c.fillRect(i * 32, j * 32, 32, 32);
         }
-      speckle(700, 0.1);
-      grid(4, 3, 'rgba(235,230,220,0.85)');
+      speckle(1000, 0.1, 1.5);
+      grid(8, 2, 'rgba(235,230,220,0.85)');
     });
-    // Ceiling boards, two to the 1.2 m cell, pinholed.
+    // Ceiling boards of 60 cm, four to the 2.4 m cell, pinholed.
     cell(storeCells.boards, () => {
       c.fillStyle = '#f2f1ec';
       c.fillRect(0, 0, 256, 256);
-      for (let k = 0; k < 1600; k++) {
+      for (let k = 0; k < 2400; k++) {
         c.fillStyle = 'rgba(0,0,0,' + (0.05 + 0.08 * rnd()) + ')';
-        c.fillRect(rnd() * 256, rnd() * 256, 1.5, 1.5);
+        c.fillRect(rnd() * 256, rnd() * 256, 1, 1);
       }
-      grid(2, 3, 'rgba(150,150,150,0.7)');
+      grid(4, 2, 'rgba(150,150,150,0.7)');
     });
     // Cedar ceiling boards.
     cell(storeCells.cedar, () => {
       c.fillStyle = '#e1c9a6';
       c.fillRect(0, 0, 256, 256);
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 20; i++) {
         c.fillStyle = `rgba(150,100,55,${0.15 + rnd() * 0.2})`;
-        c.fillRect(0, i * 25.6, 256, 25.6);
+        c.fillRect(0, i * 12.8, 256, 12.8);
         c.fillStyle = 'rgba(70,45,25,0.5)';
-        c.fillRect(0, i * 25.6, 256, 1.5);
-        for (let k = 0; k < 6; k++) {
+        c.fillRect(0, i * 12.8, 256, 1);
+        for (let k = 0; k < 3; k++) {
           c.fillStyle = 'rgba(120,70,30,' + 0.2 * rnd() + ')';
-          c.fillRect(0, i * 25.6 + 3 + rnd() * 20, 256, 1);
+          c.fillRect(0, i * 12.8 + 2 + rnd() * 9, 256, 1);
         }
       }
     });
@@ -206,19 +206,26 @@ function storeTiled(x0, x1, z0, z1, y, name, tile, tint) {
     }
 }
 // A wall from (x0, z0) to (x1, z1) and y0 to y1, tiled with a cell that
-// stands for tile metres.
-function storeWall(x0, z0, x1, z1, y0, y1, name, tile, tint) {
+// stands for across by up metres.
+function storeWall(x0, z0, x1, z1, y0, y1, name, across, up, tint) {
   const len = Math.hypot(x1 - x0, z1 - z0);
-  for (let s = 0; s < len - 0.01; s += tile)
-    for (let y = y0; y < y1 - 0.01; y += tile) {
-      const S = Math.min(s + tile, len),
-        Y = Math.min(y + tile, y1),
+  for (let s = 0; s < len - 0.01; s += across)
+    for (let y = y0; y < y1 - 0.01; y += up) {
+      const S = Math.min(s + across, len),
+        Y = Math.min(y + up, y1),
         a = x0 + ((x1 - x0) * s) / len,
         b = z0 + ((z1 - z0) * s) / len,
         c = x0 + ((x1 - x0) * S) / len,
         e = z0 + ((z1 - z0) * S) / len;
-      quad(pos(a, y, b), pos(c, y, e), pos(c, Y, e), pos(a, Y, b), tint, 'storeShell', ...storeCell(name, (S - s) / tile, (Y - y) / tile));
+      quad(pos(a, y, b), pos(c, y, e), pos(c, Y, e), pos(a, Y, b), tint, 'storeShell', ...storeCell(name, (S - s) / across, (Y - y) / up));
     }
+}
+// A round downlight facing the floor: a hexagon at height y.
+function storeDisc(x, y, z, r, tint) {
+  for (let i = 0; i < 6; i += 2) {
+    const corner = (k) => pos(x + r * Math.cos((k * PI) / 3), y, z + r * Math.sin((k * PI) / 3));
+    quad(pos(x, y, z), corner(i), corner(i + 1), corner(i + 2), tint, 'storeLamp');
+  }
 }
 function storeShell(room, path) {
   const { w, d, h, bw, head, doorTop } = room,
@@ -229,15 +236,16 @@ function storeShell(room, path) {
     x0 = -w / 2,
     x1 = w / 2;
   // Floor and ceiling.
-  storeTiled(x0, x1, -d, 0, 0.012, floorCell, 1, floorTint);
-  storeTiled(x0, x1, -d, 0, h, ceilCell, 1.2, ceilTint);
-  // Side walls, back wall and the bulkhead over the glazing, facing in. The
-  // wainscot cell is one storey of wall; the others tile every 1.5 m.
-  const tile = wallCell === 'wainscot' ? h : 1.5;
-  storeWall(x0, 0, x0, -d, 0, h, wallCell, tile, wallTint);
-  storeWall(x1, -d, x1, 0, 0, h, wallCell, tile, wallTint);
-  storeWall(x0, -d, x1, -d, 0, h, wallCell, tile, wallTint);
-  if (h > head) storeWall(x1, -0.012, x0, -0.012, head, h, wallCell === 'wainscot' ? 'plaster' : wallCell, 1.5, wallTint);
+  storeTiled(x0, x1, -d, 0, 0.012, floorCell, 2, floorTint);
+  storeTiled(x0, x1, -d, 0, h, ceilCell, 2.4, ceilTint);
+  // Side walls, back wall and the bulkhead over the glazing, facing in. Wall
+  // tiles repeat every 1.5 m; the wainscot cell is one storey high and as
+  // wide, plaster and paint stretch over 3 m and the height of the room.
+  const [along, up] = wallCell === 'tiles' ? [1.5, 1.5] : wallCell === 'wainscot' ? [h, h] : [3, h];
+  storeWall(x0, 0, x0, -d, 0, h, wallCell, along, up, wallTint);
+  storeWall(x1, -d, x1, 0, 0, h, wallCell, along, up, wallTint);
+  storeWall(x0, -d, x1, -d, 0, h, wallCell, along, up, wallTint);
+  if (h > head) storeWall(x1, -0.012, x0, -0.012, head, h, wallCell === 'wainscot' ? 'plaster' : wallCell, 3, h, wallTint);
   // Skirting along the walls.
   for (const [a, b, c, e] of [[x0, -d, x0, 0], [x1, -d, x1, 0], [x0, -d, x1, -d]]) {
     const inX = a === c ? (a < 0 ? 0.012 : -0.012) : 0,
@@ -273,7 +281,7 @@ function storeShell(room, path) {
       along = Math.max(1, Math.round((d - 0.4) / 1.5));
     for (let i = 0; i < across; i++)
       for (let j = 0; j < along; j++)
-        pole(x0 + ((i + 0.5) * w) / across, y - 0.006, -0.2 - ((j + 0.5) * (d - 0.4)) / along, 0.065, 0.006, lampTint, 8, 0.065, 'storeLamp');
+        storeDisc(x0 + ((i + 0.5) * w) / across, y - 0.006, -0.2 - ((j + 0.5) * (d - 0.4)) / along, 0.065, lampTint);
   }
   luminaire(0, -d / 2, power, h - 0.05);
   if (!path) return;
