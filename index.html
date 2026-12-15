@@ -2112,10 +2112,11 @@ function lightShader(mat, key) {
         `
     vec2 fieldUV=(site.xz-streetCenter)/96.+.5;
     vec3 field=texture2D(streetField,clamp(fieldUV,0.,1.)).rgb;
-    float nearField=1.-smoothstep(.39,.49,max(abs(fieldUV.x-.5),abs(fieldUV.y-.5)));
+    // Allow for 12 m of travel inside the 48 m half-field.
+    float nearField=1.-smoothstep(24.,35.,distance(site.xz,cameraPosition.xz));
     float wallAO=1.-.33*exp(-max(site.y,0.)*2.25);
     float ao=mix(wallAO,field.r,(1.-smoothstep(.0,1.15,site.y))*nearField);
-    float lamp=lampPower*.72*nearField*field.g*exp(-abs(site.y-1.55)*.22);
+    float lamp=lampPower*.88*nearField*field.g*exp(-abs(site.y-2.5)*.38);
     vec3 bounce=vec3(1.,.49,.18)*lamp;
     outgoingLight = outgoingLight * mix(.26,1.,ao) + diffuseColor.rgb*bounce;
     ${
@@ -2265,7 +2266,7 @@ function configureWard() {
 }
 function illuminateWard(n) {
   const [sky, intensity, ambientFill, sunPower, local, exposure] = [
-    [1.16, 0.4, 1.12, 3.15, 0.025, 1.02],
+    [1.16, 0.4, 1.12, 3.15, 0, 1.02],
     [0.72, 0.27, 0.85, 3.7, 0.54, 1.1],
     [0.098, 0.055, 0.36, 0.31, 1.55, 1.22],
   ][n];
@@ -2314,21 +2315,32 @@ function illuminateWard(n) {
 const glowSlots = [],
   lightSlots = [];
 const level = (o, v) => (o.isLight ? (v === undefined ? o.intensity : (o.intensity = v)) : v === undefined ? o.material.opacity : (o.material.opacity = v));
-function assignSlots(slots, wanted, place, strength) {
+function assignSlots(slots, wanted, place, strength, immediate) {
   const keys = new Set(wanted.map((w) => w[5]));
-  for (const slot of slots) if (!keys.has(slot.key)) slot.target = 0;
-  const held = new Map(slots.filter((slot) => keys.has(slot.key)).map((slot) => [slot.key, slot]));
-  for (const w of wanted) {
-    let slot = held.get(w[5]);
-    if (!slot) {
-      // Reuse a slot that has already faded out, never one still visible.
-      slot = slots.find((s) => !keys.has(s.key) && level(s.object) < 0.001);
-      if (!slot) continue;
-      slot.key = w[5];
-      level(slot.object, 0);
+  const held = new Map();
+  const free = [];
+  for (const slot of slots) {
+    // A second turn or a teleport supersedes any unfinished handoff.
+    slot.pending = null;
+    if (keys.has(slot.key)) held.set(slot.key, slot);
+    else {
+      slot.target = 0;
+      free.push(slot);
     }
-    place(slot.object, w);
-    slot.target = strength(w);
+  }
+  free.sort((a, b) => level(a.object) - level(b.object));
+  for (const w of wanted) {
+    const slot = held.get(w[5]) || free.shift();
+    const bind = () => {
+      slot.key = w[5];
+      place(slot.object, w);
+      slot.target = strength(w);
+      slot.pending = null;
+    };
+    // Reserve a replacement even when every slot is lit. Otherwise a whole
+    // row can go dark until the next 12 m refresh.
+    if (immediate || slot.key === w[5] || level(slot.object) === 0) bind();
+    else slot.pending = bind;
   }
 }
 let fading = false,
@@ -2339,7 +2351,7 @@ function fadeSlots() {
   fading = true;
   let last = performance.now();
   const step = (now) => {
-    const k = 1 - Math.exp(-Math.min(0.1, (now - last) / 1000) * 6);
+    const k = 1 - Math.exp(-clamp((now - last) / 1000, 0, 0.1) * 15);
     last = now;
     let busy = false;
     for (const slot of [...glowSlots, ...lightSlots]) {
@@ -2347,6 +2359,10 @@ function fadeSlots() {
         gap = slot.target - value;
       if (Math.abs(gap) < 0.02 * Math.max(0.1, slot.target, value)) {
         level(slot.object, slot.target);
+        if (slot.pending) {
+          slot.pending();
+          busy = true;
+        }
         continue;
       }
       level(slot.object, value + gap * k);
@@ -2366,6 +2382,13 @@ function lightNeighborhood(x, z) {
   const tex = localLighting.field.value,
     c = tex.image.getContext('2d'),
     px = 1024 / 96;
+  // Anchor the samples to world texels so the paving keeps its light and AO.
+  const walked = fadeFrom && Math.hypot(x - fadeFrom[0], z - fadeFrom[1]) < 30;
+  const immediate = fadeMode !== mode || !walked;
+  fadeFrom = [x, z];
+  fadeMode = mode;
+  x = Math.round(x * px) / px;
+  z = Math.round(z * px) / px;
   localLighting.center.value.set(x, z);
   c.resetTransform();
   c.globalCompositeOperation = 'source-over';
@@ -2401,15 +2424,16 @@ function lightNeighborhood(x, z) {
   const close = [];
   for (const entry of fixtures.values()) {
     const [u, v, p, h] = entry,
-      r = 5 + p * 2;
+      r = h + p * 3;
     const distance = Math.hypot(u - x, v - z);
     if (distance > 72) continue;
     close.push([distance, u, v, p, h, u + ',' + v]);
     const gradient = c.createRadialGradient(u, v, 0, u, v, r);
     for (const [frac, a] of [
-      [0, 0.67],
-      [0.32, 0.31],
-      [0.75, 0.045],
+      [0, 0.94],
+      [0.2, 0.68],
+      [0.5, 0.24],
+      [0.8, 0.035],
       [1, 0],
     ])
       gradient.addColorStop(frac, 'rgba(0,255,0,' + Math.min(1, p * a) + ')');
@@ -2422,14 +2446,11 @@ function lightNeighborhood(x, z) {
   assignSlots(glowSlots, close.slice(0, glows.length), (g, [, u, v, p, h]) => {
     g.position.set(u, h, v);
     g.scale.setScalar(1.78 * p);
-  }, ([dist, , , p]) => (mode === 0 ? 0 : (mode === 2 ? 0.72 : 0.25) * Math.min(1, 15 / (1 + dist))));
+  }, ([dist, , , p]) => (mode === 0 ? 0 : (mode === 2 ? 0.72 : 0.25) * Math.min(1, 15 / (1 + dist))), immediate);
   assignSlots(lightSlots, close.slice(0, nearLights.length), (l, [, u, v, , h]) => {
     l.position.set(u, h - 0.25, v);
-  }, ([, , , p]) => p * [0.25, 8, 29][mode]);
-  // Walking fades. A lighting change, map travel or the first refresh switches at once.
-  const walked = fadeFrom && Math.hypot(x - fadeFrom[0], z - fadeFrom[1]) < 30;
-  fadeFrom = [x, z];
-  if (fadeMode === mode && walked) fadeSlots();
+  }, ([, , , p]) => p * [0, 1.2, 4.5][mode], immediate);
+  if (!immediate) fadeSlots();
   else {
     for (const slot of [...glowSlots, ...lightSlots]) level(slot.object, slot.target);
     showLitGlows();
