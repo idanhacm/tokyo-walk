@@ -318,8 +318,9 @@ function paperLight(x, y, z, k, r) {
 function stall(k, nakamise = false) {
   const bowls = nakamise && k % 6 === 0,
     fans = nakamise && k % 6 === 1,
+    senbei = nakamise && k % 6 === 2,
     textiles = nakamise && k % 6 === 4,
-    custom = bowls || fans || textiles;
+    custom = bowls || fans || senbei || textiles;
   const timber = k % 2 ? wood : 0x663321,
     wares = 'wares' + (k % 6);
   const category = ['漆器', '扇子', '米菓', '菓子', '染物', 'お茶'][k % 6];
@@ -360,6 +361,7 @@ function stall(k, nakamise = false) {
   // Cull fan displays per shop instead of drawing a whole 50 m block.
   if (fans) combine(() => fanDisplay(k));
   else if (bowls) bowlDisplay(k);
+  else if (senbei) senbeiDisplay(k);
   else if (textiles) textileDisplay(k);
   else {
     wall(0, 0.16, -3.76, 4.92, 2.99, white, wares);
