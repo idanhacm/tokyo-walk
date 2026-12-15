@@ -294,26 +294,33 @@ function travel([name, area, x, z, yaw, pitch]) {
 }
 // Look preferences apply to mouse, touch, arrow keys and gamepad alike.
 const lookKey = 'tokyo-walk:look';
-let look = { speed: 1, invert: false };
+// Head bob starts off when the system asks for reduced motion.
+let look = { speed: 1, invert: false, bob: !reduced };
 try {
   const saved = JSON.parse(localStorage.getItem(lookKey));
-  if (saved && Number.isFinite(saved.speed)) look = { speed: clamp(saved.speed, 0.4, 2.5), invert: !!saved.invert };
+  if (saved && Number.isFinite(saved.speed)) look = {
+      speed: clamp(saved.speed, 0.4, 2.5),
+      invert: !!saved.invert,
+      bob: typeof saved.bob === 'boolean' ? saved.bob : !reduced,
+    };
 } catch {}
 function bindLook() {
   const speed = $('lookSpeed'),
     invert = $('invertY'),
+    bobBox = $('headBob'),
     show = () => ($('lookSpeedOut').textContent = look.speed.toFixed(1) + '×');
   speed.value = look.speed;
   invert.checked = look.invert;
+  bobBox.checked = look.bob;
   show();
   const save = () => {
-    look = { speed: +speed.value, invert: invert.checked };
+    look = { speed: +speed.value, invert: invert.checked, bob: bobBox.checked };
     show();
     try {
       localStorage.setItem(lookKey, JSON.stringify(look));
     } catch {}
   };
-  speed.oninput = invert.onchange = save;
+  speed.oninput = invert.onchange = bobBox.onchange = save;
 }
 function turn(dx, dy, speed) {
   speed *= look.speed;
@@ -564,7 +571,7 @@ function step(t) {
     stride += dist * 4.19;
     dirty = true;
   }
-  const goal = len && !reduced ? 0.021 * Math.sin(stride) : 0;
+  const goal = len && look.bob ? 0.021 * Math.sin(stride) : 0;
   if (Math.abs(bob - goal) > 0.0004) {
     bob += (goal - bob) * Math.min(1, t * 16);
     dirty = true;
