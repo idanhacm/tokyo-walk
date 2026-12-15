@@ -328,6 +328,7 @@ function menu(name) {
     $('destinations')
       .querySelectorAll('button')
       .forEach((b, i) => b.classList.toggle('guiding', stops[i] === guide));
+    if (guide) $('guideMe').checked = true;
     bigMap();
   }
   $('closeBtn').focus();
@@ -404,6 +405,17 @@ function light() {
 function bind() {
   $('creditsBtn').onclick = seeCredits;
   $('shareBtn').onclick = shareSpot;
+  // Unticking the guide box while guiding stops the guide.
+  $('guideMe').onchange = () => {
+    if ($('guideMe').checked || !guide) return;
+    guide = null;
+    $('destinations')
+      .querySelectorAll('button.guiding')
+      .forEach((b) => b.classList.remove('guiding'));
+    bigMap();
+    dirty = true;
+    hint('Guide cleared');
+  };
   bindLook();
   stops.forEach((s, i) => {
     let button = document.createElement('button');
