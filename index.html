@@ -58,7 +58,7 @@ h2{font-size:28px;letter-spacing:-.03em;margin:3px 0}
 #stopSearch{padding:7px 10px;border-radius:9px;border:1px solid #ffffff3a;background:#0d181e;color:#fff;font:14px inherit}
 #destinations button[hidden]{display:none}
 #destinations button.visited::after{content:'✓';margin-left:auto;color:#9fd3a8;font-weight:700}
-#walked{margin:10px 0 0;font-size:14px;color:#d3d9d7}
+#progress{margin:10px 0 0;font-size:14px;color:#d3d9d7}#progress .link{background:none;border:0;padding:0 0 0 8px;color:var(--gold);text-decoration:underline;cursor:pointer;font:inherit}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 #destinations button.guiding{border-color:#ff8f5c;background:#ff8f5c26}#destinations button.guiding .number{background:#ff8f5c}
 #guideRow{display:flex;gap:8px;align-items:center;font-size:14px;margin:0 0 2px}#guideRow input{accent-color:var(--gold);width:16px;height:16px}
@@ -177,7 +177,7 @@ dt{text-align:right}dd{margin:0}
     <dt>Gamepad</dt><dd>Left stick walks, right stick looks, LT runs, Start opens the map, A inspects or presses the focused button, X saves a photo, Y changes light, B closes</dd>
    </dl>
    <div id="lookPrefs"><label>Look speed <input type="range" id="lookSpeed" min="0.4" max="2.5" step="0.1" value="1"> <output id="lookSpeedOut">1.0×</output></label> <label><input type="checkbox" id="invertY"> Invert vertical look</label> <label><input type="checkbox" id="headBob" checked> Head bob</label></div>
-   <p id="walked"></p>
+   <p id="progress"><span id="walked"></span> <button id="resetProgress" class="link">Reset</button></p>
    <button class="back" id="creditsBtn">Hall of Fame (C)</button> <button class="back" id="resume">Back to the street</button>
   </div>
   <footer>Adapted from the <a href="https://github.com/gsi-cyberjapan/gsimaps-vector-experiment" target="_blank" rel="noopener">GSI Vector Tile Experiment</a> and <a href="https://github.com/niiyz/JapanCityGeoJson" target="_blank" rel="noopener">MLIT administrative boundaries via JapanCityGeoJson</a>. Heights adapted from <a href="https://www.geospatial.jp/ckan/dataset/plateau-13106-taito-ku-2024" target="_blank" rel="noopener">MLIT PLATEAU Taitō 2024</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) or estimated. Façades and landmarks are interpreted. Sky and surfaces by Poly Haven.</footer>
@@ -3922,7 +3922,10 @@ function menu(name) {
   $('panelTitle').textContent = { map: ward.name + ' Ward', together: 'Walk together' }[name] || 'How to walk';
   $('mapLayout').hidden = name !== 'map';
   $('help').hidden = name !== 'help';
-  if (name === 'help') showWalked();
+  if (name === 'help') {
+    showWalked();
+    $('resetProgress').textContent = 'Reset';
+  }
   $('inspect').hidden = name !== 'inspect';
   $('together').hidden = name !== 'together';
   if (name === 'map') {
@@ -4012,6 +4015,19 @@ function light() {
 function bind() {
   $('creditsBtn').onclick = seeCredits;
   $('shareBtn').onclick = shareSpot;
+  // Reset the walked distance and visited stops; the first press asks to confirm.
+  $('resetProgress').onclick = () => {
+    const button = $('resetProgress');
+    if (button.textContent === 'Reset') return void (button.textContent = 'Press again to reset');
+    walked = 0;
+    visited.clear();
+    try {
+      localStorage.removeItem(walkedKey);
+      localStorage.removeItem(visitedKey);
+    } catch {}
+    button.textContent = 'Reset';
+    showWalked();
+  };
   // Unticking the guide box while guiding stops the guide.
   $('guideMe').onchange = () => {
     if ($('guideMe').checked || !guide) return;

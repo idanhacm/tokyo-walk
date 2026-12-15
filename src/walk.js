@@ -336,7 +336,10 @@ function menu(name) {
   $('panelTitle').textContent = { map: ward.name + ' Ward', together: 'Walk together' }[name] || 'How to walk';
   $('mapLayout').hidden = name !== 'map';
   $('help').hidden = name !== 'help';
-  if (name === 'help') showWalked();
+  if (name === 'help') {
+    showWalked();
+    $('resetProgress').textContent = 'Reset';
+  }
   $('inspect').hidden = name !== 'inspect';
   $('together').hidden = name !== 'together';
   if (name === 'map') {
@@ -426,6 +429,19 @@ function light() {
 function bind() {
   $('creditsBtn').onclick = seeCredits;
   $('shareBtn').onclick = shareSpot;
+  // Reset the walked distance and visited stops; the first press asks to confirm.
+  $('resetProgress').onclick = () => {
+    const button = $('resetProgress');
+    if (button.textContent === 'Reset') return void (button.textContent = 'Press again to reset');
+    walked = 0;
+    visited.clear();
+    try {
+      localStorage.removeItem(walkedKey);
+      localStorage.removeItem(visitedKey);
+    } catch {}
+    button.textContent = 'Reset';
+    showWalked();
+  };
   // Unticking the guide box while guiding stops the guide.
   $('guideMe').onchange = () => {
     if ($('guideMe').checked || !guide) return;
