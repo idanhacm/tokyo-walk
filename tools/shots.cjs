@@ -1,10 +1,11 @@
 // Save JPEG screenshots of a built ward at chosen map stops and lighting, for
 // comparing visual changes before and after and for pull request evidence.
 //   node tools/shots.cjs preview.html [--out shots] [--stops 1,2,9] [--light day,golden,night]
-//                        [--width 1280 --height 720] [--at x,z,deg ...] [--prefix before] [--plain]
+//                        [--width 1280 --height 720] [--at x,z,deg ...] [--prefix before] [--plain] [--hud]
 // Stops are 1-based map stop numbers (default: all). --at adds a view from any
 // spot, using the same east, south and bearing values as a shared spot link.
-// The display (compass, minimap, title and hints) is hidden in each picture.
+// The display (compass, minimap, title and hints) is hidden in each picture
+// unless --hud keeps it, as in the README pictures.
 // --plain unticks "Rich effects" first, to see the view without bloom and grading.
 // Headless Chromium renders WebGL in software, so expect several seconds per picture.
 const { chromium } = require('playwright');
@@ -103,7 +104,7 @@ const settle = (page) =>
         path: path.join(out, name),
         type: 'jpeg',
         quality: 88,
-        style: '#hud, #hint, #inspectBtn { visibility: hidden !important; }',
+        style: (args.includes('--hud') ? '' : '#hud, ') + '#hint, #inspectBtn { visibility: hidden !important; }',
       });
       console.log(`${name} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
     }

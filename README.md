@@ -44,11 +44,11 @@ On touchscreens, move with the left stick and swipe the scene to turn. With a ga
 
 Taitō has 16 stops, a mapped ward boundary, 40,468 simplified building footprints and 10,422 street line features. The 2024 PLATEAU survey supplied heights for 36,456 footprints through spatial matching. The remaining 4,012 use estimates. See the [Taitō build notes](wards/taito/README.md) for data sources and uncertainty.
 
-Try **Nakamise at night** for lanterns and walk-in market stalls. Visit **Shinobazu Pond at golden hour** to see the reflections, or explore **Kuramae** for apartment balconies and storefronts. Press N to change the light.
+Try **Nakamise at night** for lanterns and walk-in market stalls. Visit **Shinobazu Pond at golden hour** to see the reflections, or explore **Kuramae** for apartment balconies and storefronts. Press N to change the light. After dark the streets are wet with rain and mirror the shop signs, and Tokyo Skytree stands above the eastern skyline across the Sumida.
 
 ![Night walk between the Nakamise market stalls](docs/nakamise.jpg)
 
-Full photorealism remains a goal. The terrain is flat, buildings share façade textures and most interiors are closed. Landmarks and shops are artistic interpretations. AI residents, general object interaction and seamless travel across wards are planned. The current game is unsuitable for navigation.
+Full photorealism remains a goal. The terrain is flat, buildings repeat a small set of painted and photographed façades, the skyline beyond the streets is simple massing and most interiors are closed. Landmarks and shops are artistic interpretations. AI residents, general object interaction and seamless travel across wards are planned. The current game is unsuitable for navigation.
 
 ## Pick a ward
 
