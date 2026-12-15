@@ -203,6 +203,14 @@ function hud() {
     stop = override;
     nearest = 0;
   }
+  // Count a stop as visited once you stand within 35 m of it.
+  const index = stops.indexOf(stop);
+  if (nearest < 35 && index >= 0 && !visited.has(index)) {
+    visited.add(index);
+    try {
+      localStorage.setItem(visitedKey, JSON.stringify([...visited]));
+    } catch {}
+  }
   const place = nearest < 175 ? stop[0] : ward.name + ' Ward';
   const title = document.querySelector('h1');
   if (title.textContent !== place) {
@@ -328,7 +336,10 @@ function menu(name) {
     $('shareNote').textContent = 'Anyone who opens the link starts where you stand.';
     $('destinations')
       .querySelectorAll('button')
-      .forEach((b, i) => b.classList.toggle('guiding', stops[i] === guide));
+      .forEach((b, i) => {
+        b.classList.toggle('guiding', stops[i] === guide);
+        b.classList.toggle('visited', visited.has(i));
+      });
     if (guide) $('guideMe').checked = true;
     bigMap();
   }
@@ -694,7 +705,13 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 const savedKey = 'tokyo-walk:' + ward.code,
-  walkedKey = savedKey + ':walked';
+  walkedKey = savedKey + ':walked',
+  visitedKey = savedKey + ':visited';
+// Indexes of the stops you have stood at, kept in this browser.
+const visited = new Set();
+try {
+  for (const i of JSON.parse(localStorage.getItem(visitedKey)) || []) if (Number.isInteger(i)) visited.add(i);
+} catch {}
 // Metres walked on foot in this ward, kept in this browser. Travel by map
 // does not count.
 let walked = 0;
@@ -703,7 +720,8 @@ try {
 } catch {}
 function showWalked() {
   $('walked').textContent =
-    'Walked in ' + ward.name + ': ' + (walked < 1000 ? Math.round(walked) + ' m' : (walked / 1000).toFixed(1) + ' km');
+    'Walked in ' + ward.name + ': ' + (walked < 1000 ? Math.round(walked) + ' m' : (walked / 1000).toFixed(1) + ' km') +
+    ' · Stops visited: ' + [...visited].filter((i) => stops[i]).length + ' of ' + stops.length;
 }
 // A spot link carries the position in the hash, e.g. #at=12.3,-45.6,90 with
 // x and z in metres and the heading in degrees clockwise from north.

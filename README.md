@@ -25,7 +25,7 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 | Fullscreen or hide controls | F or H |
 | Help or release the pointer | ? or Esc |
 
-On touchscreens, move with the left stick and swipe the scene to turn. With a gamepad, the left stick walks, the right stick looks, LT runs, Start opens the map, Back shows help, A inspects a sign or presses the focused menu button, X saves a photo, Y changes the light and B closes menus. The game remembers your spot and lighting in this browser, so a reload picks up where you left off. Press R to start again at the spawn, and P to save a photo of the view (H hides the display first). Help shows how far you have walked in the ward on foot.
+On touchscreens, move with the left stick and swipe the scene to turn. With a gamepad, the left stick walks, the right stick looks, LT runs, Start opens the map, Back shows help, A inspects a sign or presses the focused menu button, X saves a photo, Y changes the light and B closes menus. The game remembers your spot and lighting in this browser, so a reload picks up where you left off. Press R to start again at the spawn, and P to save a photo of the view (H hides the display first). Help shows how far you have walked in the ward on foot and how many stops you have visited, and the map ticks each stop you have stood at.
 
 ## Where we are going
 
