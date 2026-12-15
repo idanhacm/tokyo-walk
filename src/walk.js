@@ -578,6 +578,7 @@ function bind() {
         return travel(stops[0]);
       }
       if (k === 'KeyP' && overlay.hidden) return photo();
+      if (k === 'KeyG') return $('nextStopBtn').onclick();
       if (k === 'KeyH') $('hud').hidden = !$('hud').hidden;
       if (k === 'KeyN') light();
       if (k === 'KeyF')

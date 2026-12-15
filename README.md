@@ -16,7 +16,7 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 | --- | --- |
 | Walk or run | W A S D, hold Shift to run |
 | Look | Drag, use arrow keys or click for mouse look. Set look speed, invert vertical look and turn head bob off in Help (off by default with reduced motion) |
-| Open the map | M or the minimap. Choose a stop or tap a street. Type in "Find a stop" to filter, Enter travels to the first match, and the arrow keys move between stops. "Copy link to this spot" shares where you stand. Tick "Guide me there on foot" to walk to a stop: an orange mark on the compass and minimap points the way and the distance counts down. With it ticked, tapping a street drops a pin to walk to. Untick it to stop guiding, or press "Guide me to the nearest new stop" |
+| Open the map | M or the minimap. Choose a stop or tap a street. Type in "Find a stop" to filter, Enter travels to the first match, and the arrow keys move between stops. "Copy link to this spot" shares where you stand. Tick "Guide me there on foot" to walk to a stop: an orange mark on the compass and minimap points the way and the distance counts down. With it ticked, tapping a street drops a pin to walk to. Untick it to stop guiding, or press "Guide me to the nearest new stop" (G) |
 | Inspect a sign when prompted | E or tap the prompt |
 | Walk together on this computer (optional) | J or the people button. See [multiplayer/client](multiplayer/client/README.md) |
 | Return to spawn | R |
