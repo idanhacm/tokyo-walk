@@ -536,7 +536,7 @@ function combine(build) {
       'cover',
       'drain',
       'tactile',
-    ].includes(key);
+    ].includes(key) && !materials[key]?.userData.noShadow;
     if (m.castShadow && typeof reflectWard === 'function') m.layers.enable(1);
     m.receiveShadow = true;
     group.add(m);
@@ -659,8 +659,12 @@ function inside(x, z, path) {
   return hit;
 }
 const solids = new Map(),
+  // Outlines and landmarks, blocked before any sector is built. A plan that
+  // must not depend on which sectors loaded first looks only at these.
+  fixedSolids = new Set(),
   hash = (x, z, size = 16) => Math.floor(x / size) * 10000 + Math.floor(z / size);
 function block(path) {
+  if (!registering) fixedSolids.add(path);
   const xs = path.filter((_, i) => !(i % 2)),
     zs = path.filter((_, i) => i % 2);
   for (let x = Math.floor((Math.min(...xs) - 0.3) / 16); x <= Math.floor((Math.max(...xs) + 0.3) / 16); x++)
@@ -682,15 +686,27 @@ function obstacle(x, z, w, d) {
     ...world(x - w / 2, z + d / 2),
   ]);
 }
+// Rooms cut into a solid outline, such as a shop you can walk into: a point
+// inside one of the rooms of a path is not blocked by that path.
+const openings = new Map();
+function opening(path, room) {
+  if (!openings.has(path)) openings.set(path, []);
+  openings.get(path).push(room);
+}
+function solidAt(x, z, path) {
+  if (!inside(x, z, path)) return false;
+  const rooms = openings.get(path);
+  return !rooms || !rooms.some((room) => inside(x, z, room));
+}
 function clear(x, z, r = 0.21) {
   if (!inside(x, z, data.border)) return false;
   for (const path of solids.get(hash(x, z)) || []) {
     if (
-      inside(x, z, path) ||
-      inside(x - r, z, path) ||
-      inside(x + r, z, path) ||
-      inside(x, z + r, path) ||
-      inside(x, z - r, path)
+      solidAt(x, z, path) ||
+      solidAt(x - r, z, path) ||
+      solidAt(x + r, z, path) ||
+      solidAt(x, z + r, path) ||
+      solidAt(x, z - r, path)
     )
       return false;
   }
@@ -1368,7 +1384,9 @@ function house(building, details) {
     k = Math.floor(rand() * 16);
   const base = [0xece4db, 0xfff6eb, 0xe6d9ca, 0xf4e8d1, 0xe5eaf0][seed % 5];
   // A ward can choose the wall finish, roof line and signs per building.
-  const look = typeof facadeLook === 'function' ? facadeLook(building) : null;
+  const look = typeof facadeLook === 'function' ? facadeLook(building) : null,
+    // Guards of the walk-in rooms on walls already built (storeRoom).
+    taken = [];
   if (look) buildingTop(building, look);
   else {
     horizontal([p], h, 0x827e78);
@@ -1398,15 +1416,29 @@ function house(building, details) {
             (floors - 1) / 2,
           );
         if (shop) {
-          const bays = Math.max(1, Math.round(w / 5.6));
+          const bays = Math.max(1, Math.round(w / 5.6)),
+            guards = [];
           for (let i = 0; i < bays; i++) {
             const center = ((i + 0.5) * w) / bays - w * 0.5;
             const picture = (k + i * 7) % 16;
-            wall(center, -0.08, 0, w / bays, first + 0.08, white, 'shop' + (typeof shopWallPicture === 'function' ? shopWallPicture(center, picture) : picture));
+            // A bay you can walk into gets a room behind glass; the others
+            // keep the painted storefront.
+            let room = null;
+            if (typeof storeRoom === 'function')
+              at(center, 0, 0, () => {
+                room = storeRoom(p, w / bays, first, picture, seed + i, taken);
+                if (room) {
+                  guards.push(room.guard);
+                  storeShell(room, registering ? p : null);
+                }
+              });
+            if (!room)
+              wall(center, -0.08, 0, w / bays, first + 0.08, white, 'shop' + (typeof shopWallPicture === 'function' ? shopWallPicture(center, picture) : picture));
             box(center - w / (2 * bays) + 0.06, 0, 0.05, 0.125, first, 0.16, dark);
             if (typeof buildingDetail !== 'function' && i % 3 === 1)
               box(center, 2.43, 0.27, w / bays, 0.17, 0.58, seed % 2 ? red : jade);
           }
+          taken.push(...guards);
         } else if (!look) wall(0, -0.08, 0, w, first + 0.08, white, 'facade' + f, Math.max(1, Math.round(w / 5)), 0.5);
         if (typeof buildingDetail === 'function' && w > 3) {
           details.push([c, d, a, b, h, first, floors, look ? look.f : f, seed, shop]);
@@ -9030,6 +9062,20 @@ function lightNeighborhood(x, z) {
   }
   c.fillStyle = '#4a0000';
   c.fill();
+  // Rooms cut into an outline (walk-in shops) are open floor again, a little
+  // darker along their walls.
+  c.beginPath();
+  for (const r of shapes)
+    for (const room of openings.get(r) || []) {
+      c.moveTo(room[0], room[1]);
+      for (let i = 2; i < room.length; i += 2) c.lineTo(room[i], room[i + 1]);
+      c.closePath();
+    }
+  c.fillStyle = '#e80000';
+  c.fill();
+  c.strokeStyle = 'rgba(0,0,0,0.22)';
+  c.lineWidth = 0.5;
+  c.stroke();
   c.globalCompositeOperation = 'lighter';
   const close = [];
   for (const entry of fixtures.values()) {
@@ -10471,6 +10517,20 @@ function frontOpenHead(first) {
     fh = clamp(0.42 + (top - 2.9) * 0.55, 0.42, 0.68);
   return top - fh - clamp(top - fh - 2.05 - 0.12, 0.2, 0.3);
 }
+// The heights of a closed bay's front as shopFrontBay draws it: the top of
+// the glazing (head) and of the door opening (doorTop), for walk-in rooms.
+function frontFrame(bw, first, picture, bay) {
+  const r = random(bay * 31 + 7);
+  r();
+  const look = frontLook(shopKind(picture), r),
+    top = Math.min(first - 0.07, 3.48),
+    fh = clamp(0.42 + (top - 2.9) * 0.55, 0.42, 0.68),
+    D = 2.05,
+    boardY = top - fh,
+    boxH = look.box ? clamp(top - fh - D - 0.12, 0.2, 0.3) : 0,
+    head = look.eave ? Math.max(D + 0.1, boardY - 0.36) : boardY - boxH;
+  return { head, doorTop: head - D > 0.18 ? D : head - 0.07 };
+}
 // A flat cell of the sheet facing the street, from x0 to x1 and y0 to y1.
 function frontPanel(x0, y0, x1, y1, z, rect, key = 'frontAtlas', tint = white, cut = [0, 1]) {
   const [px, py, pw, ph] = rect,
@@ -10621,7 +10681,9 @@ function frontAwning(x0, x1, y, colourway) {
   for (const x of [x0 + 0.12, x1 - 0.12]) strut([x, y - 0.16, 0.1], [x, y - drop - 0.03, out - 0.05], 0.035, 0x77797c);
 }
 // Hooked in by shopBayDetail (and by the market layer with open = true).
-function shopFrontBay(bw, first, picture, bay, open, vend) {
+// room is the walk-in room behind the bay (storeRoom in shop-kinds.js), if
+// any: its door stands open.
+function shopFrontBay(bw, first, picture, bay, open, vend, room = null) {
   const kind = shopKind(picture),
     r = random(bay * 31 + 7);
   r();
@@ -10730,11 +10792,34 @@ function shopFrontBay(bw, first, picture, bay, open, vend) {
   const split = head - D > 0.18,
     transom = split ? D : head - 0.07;
   if (split) frontSlab(g0, g1, D, D + 0.06, 0, 0.08, ft, fk);
-  // The door leaf or leaves.
+  // The door leaf or leaves. The door of a walk-in shop stands open: a hinged
+  // door swings in against the side wall, sliding leaves stand on the outer
+  // track in front of the glazing beside the door.
   const dx0 = d0 + 0.01,
     dx1 = d1,
     dTop = transom;
-  if (look.door === 'glass') {
+  if (room) {
+    const span = dx1 - dx0;
+    if (look.door === 'glass')
+      at(dx0 + 0.035, 0.03, -PI / 2, () => {
+        frontSlab(0, 0.07, 0.035, dTop, -0.025, 0.025, ft, fk);
+        frontSlab(span - 0.07, span, 0.035, dTop, -0.025, 0.025, ft, fk);
+        frontSlab(0.07, span - 0.07, dTop - 0.08, dTop, -0.025, 0.025, ft, fk);
+        frontSlab(0.07, span - 0.07, 0.035, 0.24, -0.025, 0.025, kt, kk);
+      });
+    else
+      for (const [a, b, z] of look.door === 'auto'
+        ? [[dx1 + 0.02, dx1 + 0.02 + span / 2, 0.13], [dx1 + 0.06, dx1 + 0.06 + span / 2, 0.17]]
+        : [[dx1 + 0.02, dx1 + 0.04 + span / 2, 0.13], [dx1 + 0.06, dx1 + 0.08 + span / 2, 0.17]]) {
+        if (b > R - pw) continue;
+        frontSlab(a, a + 0.045, 0.035, dTop, z, z + 0.035, ft, fk);
+        frontSlab(b - 0.045, b, 0.035, dTop, z, z + 0.035, ft, fk);
+        frontSlab(a + 0.045, b - 0.045, dTop - 0.06, dTop, z, z + 0.035, ft, fk);
+        frontSlab(a + 0.045, b - 0.045, 0.035, 0.16, z, z + 0.035, ft, fk);
+        if (look.door === 'lattice')
+          frontPanel(a + 0.045, 0.16, b - 0.045, dTop - 0.06, z + 0.03, frontRects.lattice, 'frontAtlas', 0xd8c8b8);
+      }
+  } else if (look.door === 'glass') {
     frontSlab(dx0, dx0 + 0.07, 0.035, dTop, 0.02, 0.07, ft, fk);
     frontSlab(dx1 - 0.07, dx1, 0.035, dTop, 0.02, 0.07, ft, fk);
     frontSlab(dx0 + 0.07, dx1 - 0.07, dTop - 0.08, dTop, 0.02, 0.07, ft, fk);
@@ -10869,11 +10954,15 @@ const ameyokoLane = (x, z) => marketStreet(x, z, marketStreets.ameyoko, 9);
 // registered sector by sector, so they would make the answer depend on the
 // order in which sectors load.
 let streetOutlines = null;
-function streetFacing() {
+function buildingOutlines() {
   if (!streetOutlines) {
     streetOutlines = new Set();
     for (const s of sectors.values()) for (const b of s.buildings) streetOutlines.add(b.p);
   }
+  return streetOutlines;
+}
+function streetFacing() {
+  buildingOutlines();
   for (const out of [2, 5, 8, 11]) {
     const [u, v] = world(0, out);
     for (const path of solids.get(hash(u, v)) || [])
@@ -10910,8 +10999,10 @@ function shopWallPicture(x, picture) {
 function shopBayDetail(w, first, seed) {
   eachShopBay(w, seed, (bw, picture, bay, market, vend) => {
     if (market && typeof marketBay === 'function') return marketBay(bw, first, picture, bay, market, vend);
-    if (typeof shopFrontBay === 'function') shopFrontBay(bw, first, picture, bay, false, vend);
+    const room = storeRooms.get(storeKeyHere()) || null;
+    if (typeof shopFrontBay === 'function') shopFrontBay(bw, first, picture, bay, false, vend, room);
     if (typeof shopGoodsBay === 'function') shopGoodsBay(bw, first, picture, bay, vend);
+    if (room) storeFurnish(room);
   });
 }
 // Runs in house()'s wall frame in the city layer, once per edge, only while a
@@ -10938,6 +11029,9 @@ function detailMaterials() {
     typeof goodsMaterials === 'function' && goodsMaterials,
     typeof homeMaterials === 'function' && homeMaterials,
     typeof marketMaterials === 'function' && marketMaterials,
+    typeof storeMaterials === 'function' && storeMaterials,
+    typeof retailMaterials === 'function' && retailMaterials,
+    typeof diningMaterials === 'function' && diningMaterials,
   ])
     if (make) make();
 }
@@ -10948,8 +11042,117 @@ function detailLights(n) {
     typeof goodsLights === 'function' && goodsLights,
     typeof homeLights === 'function' && homeLights,
     typeof marketLights === 'function' && marketLights,
+    typeof storeLights === 'function' && storeLights,
+    typeof retailLights === 'function' && retailLights,
+    typeof diningLights === 'function' && diningLights,
   ])
     if (light) light(n);
+}
+
+// Walk-in shops. Most open shop bays are rooms you can walk into. While
+// house() (src/city.js) builds a shop edge it asks storeRoom() about each bay;
+// for a bay that gets a room it draws the room's shell and glass (storeShell,
+// store-rooms.js) instead of the flat storefront picture, and while the
+// sector registers it cuts the room out of the building's solid outline
+// (opening in src/engine.js) and blocks the glass beside the door and the
+// furniture (storeBlocks). The detail layer then draws the shop front with
+// its door open (shopFrontBay) and the furniture (storeFurnish).
+//
+// A room is described in the bay frame of eachShopBay: x along the wall with
+// the bay centred on 0, +z out to the street, y up.
+//   key            where the bay is, the same in both layers
+//   kind, picture  as shopKind(picture); bay is the seed of the bay
+//   bw             the bay width
+//   w, d, h        the inside: x from -w/2 to w/2, z from -d to 0, y 0 to h
+//   door           [x0, x1], the door opening in the front at z = 0, open up
+//                  to doorTop; glass fills the rest of the front up to head
+//   head, doorTop  from frontFrame (shop-fronts.js); a bulkhead closes the
+//                  front from head up to the ceiling
+//   first          the storey height of the building
+// The glass stands at z = 0.04, inside the shop front frame. Furniture keeps
+// clear of the entry, x from door[0] - 0.1 to door[1] + 0.2 and z from -1.4
+// to 0, and leaves an aisle at least 0.9 m wide from it to every part of the
+// room a visitor should reach. Things lower than 1 m keep 0.15 m off the glass.
+const storeKinds = ['tea', 'ramen', 'mart', 'cafe', 'izakaya', 'books', 'florist', 'bakery'],
+  storeRetailKinds = ['tea', 'mart', 'books', 'florist', 'bakery'],
+  // The depth each trade would like, in metres; shallower buildings get less.
+  storeDepth = { tea: 5, ramen: 6, mart: 8, cafe: 6.5, izakaya: 6.5, books: 7, florist: 4.5, bakery: 5.5 },
+  storeRooms = new Map();
+function storeKeyHere() {
+  const [u, v] = world(0, 0);
+  return Math.round(u * 20) + ',' + Math.round(v * 20);
+}
+// In house()'s frame for one bay (centred on 0): the bay's room, or null when
+// the bay keeps its painted storefront. taken lists the guards (room.guard:
+// a room grown by 0.3 m, and 0.6 m at the back) of rooms already cut into
+// other walls of this building, so rooms on two walls never meet. Bays of one
+// wall sit side by side with a 0.24 m partition between their rooms.
+function storeRoom(p, bw, first, picture, bay, taken) {
+  const kind = shopKind(picture),
+    [u, v] = world(0, 0);
+  if (!storeKinds.includes(kind) || first < 2.9 || bw < 2.8 || kitchenTown(u, v) || ameyokoLane(u, v)) return null;
+  // Other buildings and landmarks (fixedSolids in src/engine.js) must keep
+  // out of the room and of the way in from the street.
+  const w = bw - 0.24,
+    free = (x, z) => {
+      const [a, b] = world(x, z);
+      for (const path of solids.get(hash(a, b)) || [])
+        if (path !== p && fixedSolids.has(path) && inside(a, b, path)) return false;
+      return true;
+    },
+    fits = (x, z) => {
+      const [a, b] = world(x, z);
+      return inside(a, b, p) && !taken.some((ring) => inside(a, b, ring)) && free(x, z);
+    },
+    mid = (shopDoor(bw)[0] + shopDoor(bw)[1]) / 2;
+  for (const [x, z] of [[mid, 0.45], [mid - 0.35, 0.9], [mid + 0.35, 0.9], [mid, 1.5], [mid, 2.2]])
+    if (!free(x, z) || inside(...world(x, z), p)) return null;
+  let depth = 0;
+  for (let d = storeDepth[kind]; d >= 3; d -= 0.5) {
+    // The walls and a margin behind the back wall must be inside too.
+    const back = d + 0.3,
+      nx = Math.ceil(bw / 0.5),
+      nz = Math.ceil(back / 0.5);
+    let ok = true;
+    for (let i = 0; i <= nx && ok; i++)
+      for (let j = 0; j <= nz && ok; j++) ok = fits(-bw / 2 + 0.02 + ((bw - 0.04) * i) / nx, -0.05 - ((back - 0.05) * j) / nz);
+    if (ok) {
+      depth = d;
+      break;
+    }
+  }
+  if (!depth) return null;
+  const front = typeof frontFrame === 'function' ? frontFrame(bw, first, picture, bay) : { head: 2.3, doorTop: 2.05 },
+    h = clamp(first - 0.28, Math.max(2.55, front.head + 0.12), 3.2),
+    // at is the bay frame in the world, [x, z, cos, sin] as used by at().
+    room = { key: storeKeyHere(), kind, picture, bay, bw, w, d: depth, h, door: shopDoor(bw), head: front.head, doorTop: front.doorTop, first, at: [...frame] };
+  room.guard = [...world(-bw / 2 - 0.3, 0.3), ...world(bw / 2 + 0.3, 0.3), ...world(bw / 2 + 0.3, -depth - 0.6), ...world(-bw / 2 - 0.3, -depth - 0.6)];
+  storeRooms.set(room.key, room);
+  return room;
+}
+// The furniture of a room, as boxes in the bay frame ({ x, z, w, d, solid }
+// and whatever the drawing needs), from the retail or dining layer. The plan
+// is seeded by the bay, so both layers get the same one.
+const storePlans = new Map();
+function storePlan(room) {
+  if (!storePlans.has(room.key)) {
+    const plan = storeRetailKinds.includes(room.kind)
+      ? typeof retailPlan === 'function' && retailPlan(room)
+      : typeof diningPlan === 'function' && diningPlan(room);
+    storePlans.set(room.key, plan || []);
+  }
+  return storePlans.get(room.key);
+}
+// City layer, while the sector registers: solid furniture becomes obstacles.
+function storeBlocks(room) {
+  for (const it of storePlan(room)) if (it.solid) obstacle(it.x, it.z, it.w, it.d);
+}
+// Detail layer: the furniture and goods inside.
+function storeFurnish(room) {
+  const plan = storePlan(room);
+  if (storeRetailKinds.includes(room.kind)) {
+    if (typeof retailRoom === 'function') retailRoom(room, plan);
+  } else if (typeof diningRoom === 'function') diningRoom(room, plan);
 }
 
 // Tokyo Skytree (634 m) stands across the Sumida at 35.71014 N, 139.81083 E:
@@ -11073,6 +11276,3194 @@ function wardSkyline(beacons) {
   scene.add(tower);
   for (const [y, r] of [[160, 24], [260, 18], [357, 21], [452, 13.5], [497, 6.5], [560, 3.4], [625, 2.4], [634.5, 0]])
     for (let k = 0; k < (r ? 3 : 1); k++) beacons.push(X + Math.cos((k * 2 * PI) / 3) * r, y, Z + Math.sin((k * 2 * PI) / 3) * r);
+}
+
+// The dining rooms behind the shop glass: ramen shops, kissaten (coffee
+// shops) and izakaya. Each walk-in room of these kinds (storeRoom in
+// shop-kinds.js) gets a bar, a counter with stools in front of an open
+// kitchen or a back bar, along the back wall or along the right-hand wall;
+// the walls left free get tables, a banquette or a raised tatami platform.
+// diningPlan lays a room out as seeded boxes in the bay frame (the solid
+// ones become obstacles in the city layer), and diningRoom draws them in the
+// detail layer.
+//
+// Everything is painted on one canvas atlas. 'diningAtlas' carries it, and
+// 'diningLit' carries the same sheet with a glow for paper lanterns, lamp
+// shades, showcases, the ticket machine and the grill, so the dining rooms
+// of a sector add two draw calls.
+
+// Cells of the 1024 × 1024 atlas: x, y, w, h in pixels.
+const diningCells = {
+  wood: [0, 0, 256, 256],
+  tatami: [256, 0, 256, 256],
+  lanternRed: [512, 0, 128, 256],
+  lanternWhite: [640, 0, 128, 256],
+  steel: [768, 0, 256, 128],
+  plain: [768, 128, 64, 64],
+  shade: [832, 128, 64, 64],
+  clock: [896, 128, 64, 64],
+  cushion: [960, 128, 64, 64],
+  fabric: [768, 192, 128, 64],
+  coal: [896, 192, 128, 64],
+  menuRamen: [0, 256, 512, 192],
+  menuIzakaya: [512, 256, 512, 192],
+  bottles: [0, 448, 512, 256],
+  ticket: [512, 448, 128, 256],
+  chair: [640, 448, 64, 128],
+  siphon: [704, 448, 64, 128],
+  legs: [768, 448, 128, 128],
+  door: [896, 448, 128, 256],
+  picture: [640, 576, 128, 128],
+  chalk: [768, 576, 128, 128],
+  cups: [0, 704, 512, 128],
+  jars: [512, 704, 256, 128],
+  shoji: [768, 704, 128, 256],
+  bowls: [896, 704, 128, 128],
+  cakes: [0, 832, 256, 96],
+  neta: [256, 832, 256, 96],
+};
+// The [u0, v0, u1, v1] of columns i0 to i1 (of n) of a cell, inset so the
+// mipmaps do not bleed much.
+function diningUV(name, i0 = 0, i1 = 1, n = 1) {
+  const [x, y, w, h] = diningCells[name],
+    g = 2,
+    a = x + (w * i0) / n,
+    b = x + (w * i1) / n;
+  return [(a + g) / 1024, 1 - (y + h - g) / 1024, (b - g) / 1024, 1 - (y + g) / 1024];
+}
+const diningPlainUV = [(768 + 32) / 1024, 1 - (128 + 32) / 1024];
+// A quad with a whole cell (or columns i0..i1 of n) on it: a, b along the
+// bottom of the picture, c, d along its top.
+function diningFace(a, b, c, d, name, tint, key = 'diningAtlas', i0 = 0, i1 = 1, n = 1) {
+  if (name === 'plain') return quad(a, b, c, d, tint, key, 0, 0, ...diningPlainUV);
+  const [u0, v0, u1, v1] = diningUV(name, i0, i1, n);
+  quad(a, b, c, d, tint, key, u1 - u0, v1 - v0, u0, v0);
+}
+// An upright picture facing +z.
+function diningPanel(x, y, z, w, h, name, tint = 0xffffff, key, i0, i1, n) {
+  diningFace(pos(x - w / 2, y, z), pos(x + w / 2, y, z), pos(x + w / 2, y + h, z), pos(x - w / 2, y + h, z), name, tint, key, i0, i1, n);
+}
+// A box from x0..x1, y0..y1, z0..z1 with a cell on each face; the bottom is
+// left out where it stands on the floor.
+function diningBox(x0, x1, y0, y1, z0, z1, tint, name = 'plain', key) {
+  const f = (a, b, c, d) => diningFace(pos(...a), pos(...b), pos(...c), pos(...d), name, tint, key);
+  f([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]);
+  f([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]);
+  f([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]);
+  f([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]);
+  f([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]);
+  if (y0 > 0.05) f([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]);
+}
+// A flat disc of n sides: real triangles, not quads.
+function diningDisc(x, y, z, r, n, tint, key = 'diningAtlas') {
+  const g = buf(key),
+    k = g.p.length / 3,
+    col = color(tint);
+  g.p.push(...pos(x, y, z));
+  for (let j = 0; j < n; j++) g.p.push(...pos(x + Math.sin((j * 2 * PI) / n) * r, y, z + Math.cos((j * 2 * PI) / n) * r));
+  for (let j = 0; j <= n; j++) {
+    g.c.push(col.r, col.g, col.b);
+    g.u.push(...diningPlainUV);
+  }
+  for (let j = 0; j < n; j++) g.i.push(k, k + 1 + j, k + 1 + ((j + 1) % n));
+}
+// A cylinder or cone of n sides wrapped once by a cell, with a plain top.
+function diningRound(x, z, y0, y1, r0, r1, n, tint, name = 'plain', top = true, key) {
+  const ring = (j, r, y) => pos(x + Math.sin((j * 2 * PI) / n) * r, y, z + Math.cos((j * 2 * PI) / n) * r);
+  for (let j = 0; j < n; j++) diningFace(ring(j, r0, y0), ring(j + 1, r0, y0), ring(j + 1, r1, y1), ring(j, r1, y1), name, tint, key, j, j + 1, n);
+  if (top && r1 > 0.004) diningDisc(x, y1, z, r1, n, top === true ? tint : top, key);
+}
+// Two pictures crossed about a vertical axis (siphons, table legs).
+function diningCross(x, z, y, w, h, name, tint, turn = 0, key) {
+  for (const t of [turn, turn + PI / 2]) at(x, z, t, () => diningPanel(0, y, 0, w, h, name, tint, key));
+}
+// A paper lantern (chōchin) hanging from the ceiling, its top at y.
+function diningLantern(x, y, z, radius, height, name, ceiling) {
+  const n = 8,
+    rings = [[0, 0.62], [0.18, 0.94], [0.5, 1], [0.82, 0.94], [1, 0.62]];
+  for (let j = 0; j < 4; j++) {
+    const [t0, r0] = rings[j],
+      [t1, r1] = rings[j + 1],
+      [x0, y0, w, h] = diningCells[name];
+    for (let k = 0; k < n; k++) {
+      const ring = (a, r, t) => pos(x + Math.sin((a * 2 * PI) / n) * r * radius, y - t * height, z + Math.cos((a * 2 * PI) / n) * r * radius),
+        u0 = (x0 + 2 + ((w - 4) * k) / n) / 1024,
+        u1 = (x0 + 2 + ((w - 4) * (k + 1)) / n) / 1024,
+        v0 = 1 - (y0 + 2 + (h - 4) * t1) / 1024,
+        v1 = 1 - (y0 + 2 + (h - 4) * t0) / 1024;
+      quad(ring(k, r1, t1), ring(k + 1, r1, t1), ring(k + 1, r0, t0), ring(k, r0, t0), 0xffffff, 'diningLit', u1 - u0, v1 - v0, u0, v0);
+    }
+  }
+  diningRound(x, z, y - 0.035, y + 0.01, radius * 0.66, radius * 0.66, 6, 0x1c1714);
+  diningRound(x, z, y - height - 0.03, y - height + 0.012, radius * 0.66, radius * 0.66, 6, 0x1c1714);
+  diningBox(x - 0.006, x + 0.006, y, ceiling, z - 0.006, z + 0.006, 0x1c1714);
+}
+
+// The atlas, painted once.
+function diningAtlas() {
+  const rnd = random(80713),
+    mincho = '"Hiragino Mincho ProN","Yu Mincho","Noto Serif CJK JP",serif';
+  return paint(1024, 1024, (c) => {
+    const cell = (name, draw) => {
+      const [x, y, w, h] = diningCells[name];
+      c.save();
+      c.beginPath();
+      c.rect(x, y, w, h);
+      c.clip();
+      c.translate(x, y);
+      draw(w, h);
+      c.restore();
+    };
+    const fill = (col, x, y, w, h) => {
+      c.fillStyle = col;
+      c.fillRect(x, y, w, h);
+    };
+    const disc = (x, y, rx, ry, col) => {
+      c.fillStyle = col;
+      c.beginPath();
+      c.ellipse(x, y, rx, ry, 0, 0, 2 * PI);
+      c.fill();
+    };
+    const text = (s, x, y, size, col, face = font, weight = 700) => {
+      c.font = weight + ' ' + size + 'px ' + face;
+      c.fillStyle = col;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(s, x, y);
+    };
+    // Vertical writing: the long-vowel mark turns upright.
+    const column = (s, x, y, size, col, face, weight) =>
+      [...s].forEach((ch, i) => {
+        const cy = y + i * size * 1.04;
+        if (ch !== 'ー') return text(ch, x, cy, size, col, face, weight);
+        c.save();
+        c.translate(x, cy);
+        c.rotate(PI / 2);
+        text(ch, 0, 0, size, col, face, weight);
+        c.restore();
+      });
+    const streaks = (w, h, n, rgb, alpha, vertical = false) => {
+      for (let i = 0; i < n; i++) {
+        c.fillStyle = `rgba(${rgb},${alpha * rnd()})`;
+        if (vertical) c.fillRect(rnd() * w, 0, 1 + rnd() * 1.5, h);
+        else c.fillRect(0, rnd() * h, w, 1 + rnd() * 1.5);
+      }
+    };
+    // Pale wood with the grain along u, boards every quarter.
+    cell('wood', (w, h) => {
+      fill('#eadfcd', 0, 0, w, h);
+      for (let i = 0; i < 160; i++) {
+        const y = rnd() * h;
+        c.strokeStyle = `rgba(120,78,40,${0.05 + rnd() * 0.14})`;
+        c.lineWidth = 0.6 + rnd() * 2;
+        c.beginPath();
+        c.moveTo(0, y);
+        for (let x = 0; x <= w; x += 16) c.lineTo(x, y + Math.sin(x * 0.018 + i) * 2.2);
+        c.stroke();
+      }
+      for (let y = 64; y < h; y += 64) fill('rgba(70,40,18,0.32)', 0, y - 1, w, 2);
+    });
+    // Two tatami mats side by side, their bound edges along v.
+    cell('tatami', (w, h) => {
+      fill('#cdbf8b', 0, 0, w, h);
+      for (let y = 0; y < h; y += 3) fill(y % 6 ? 'rgba(90,80,30,0.12)' : 'rgba(255,250,210,0.14)', 0, y, w, 1.5);
+      streaks(w, h, 60, '80,70,30', 0.08);
+      for (const x of [0, 120, 128, 248]) fill('#2f2c22', x, 0, 8, h);
+      for (const x of [2, 122, 130, 250]) fill('rgba(200,190,150,0.35)', x, 0, 1, h);
+    });
+    // Paper lanterns, the word twice round.
+    for (const [name, top, mid, ink, word] of [
+      ['lanternRed', '#7a1a12', '#e8341c', '#160c0a', '酒'],
+      ['lanternWhite', '#b8a07a', '#fff4dc', '#b0201a', '焼鳥'],
+    ])
+      cell(name, (w, h) => {
+        const g = c.createLinearGradient(0, 0, 0, h);
+        for (const [p, col] of [[0, top], [0.25, mid], [0.75, mid], [1, top]]) g.addColorStop(p, col);
+        c.fillStyle = g;
+        c.fillRect(0, 0, w, h);
+        for (let y = 4; y < h; y += 9) fill('rgba(40,10,5,0.22)', 0, y, w, 2);
+        // The cell is stretched about four times across the lantern.
+        for (const x of [w * 0.25, w * 0.75]) {
+          const size = word.length > 1 ? 92 : 118;
+          c.save();
+          c.translate(x, 0);
+          c.scale(0.3, 1);
+          column(word, 0, h / 2 - ((word.length - 1) * size * 1.04) / 2, size, ink, mincho, 900);
+          c.restore();
+        }
+      });
+    // Brushed stainless steel.
+    cell('steel', (w, h) => {
+      const g = c.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#e2e5e7');
+      g.addColorStop(1, '#b4b9bd');
+      c.fillStyle = g;
+      c.fillRect(0, 0, w, h);
+      streaks(w, h, 120, '255,255,255', 0.35);
+      streaks(w, h, 90, '40,45,50', 0.12);
+    });
+    cell('plain', (w, h) => fill('#ffffff', 0, 0, w, h));
+    // A glass lamp shade, brightest at its rim.
+    cell('shade', (w, h) => {
+      const g = c.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#fff7e4');
+      g.addColorStop(0.5, '#f2c27a');
+      g.addColorStop(1, '#a8682c');
+      c.fillStyle = g;
+      c.fillRect(0, 0, w, h);
+    });
+    cell('clock', (w, h) => {
+      disc(32, 32, 30, 30, '#3a2a1e');
+      disc(32, 32, 26, 26, '#f6f0e2');
+      for (let k = 0; k < 12; k++) {
+        const a = (k * PI) / 6;
+        fill('#2a2420', 31 + Math.sin(a) * 21, 31 - Math.cos(a) * 21, 2.5, 2.5);
+      }
+      c.strokeStyle = '#1e1a18';
+      c.lineWidth = 2.5;
+      c.beginPath();
+      c.moveTo(32, 32);
+      c.lineTo(32 + 10, 32 - 9);
+      c.moveTo(32, 32);
+      c.lineTo(32 - 3, 32 + 18);
+      c.stroke();
+    });
+    // A floor cushion: cloth with a stitched border and a tuft.
+    cell('cushion', (w, h) => {
+      fill('#f2f0ec', 0, 0, w, h);
+      streaks(w, h, 40, '0,0,0', 0.08);
+      streaks(w, h, 40, '0,0,0', 0.06, true);
+      c.strokeStyle = 'rgba(0,0,0,0.25)';
+      c.lineWidth = 1.5;
+      c.strokeRect(5, 5, w - 10, h - 10);
+      fill('rgba(0,0,0,0.3)', 30, 26, 4, 12);
+      fill('rgba(0,0,0,0.3)', 26, 30, 12, 4);
+    });
+    // Buttoned velvet.
+    cell('fabric', (w, h) => {
+      fill('#eeeeee', 0, 0, w, h);
+      for (let y = -16; y < h + 16; y += 16)
+        for (let x = ((y / 16) % 2) * 16 - 16; x < w + 16; x += 32) {
+          const g = c.createRadialGradient(x, y, 1, x, y, 16);
+          g.addColorStop(0, 'rgba(0,0,0,0.35)');
+          g.addColorStop(0.25, 'rgba(0,0,0,0.08)');
+          g.addColorStop(1, 'rgba(255,255,255,0.08)');
+          c.fillStyle = g;
+          c.fillRect(x - 16, y - 16, 32, 32);
+        }
+    });
+    // Glowing charcoal under a grill.
+    cell('coal', (w, h) => {
+      fill('#1a120d', 0, 0, w, h);
+      for (let i = 0; i < 70; i++) {
+        const x = rnd() * w,
+          y = rnd() * h,
+          r = 4 + rnd() * 7,
+          g = c.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, rnd() < 0.5 ? '#ffd27a' : '#ff8a2a');
+        g.addColorStop(0.6, '#c2340e');
+        g.addColorStop(1, 'rgba(40,10,5,0)');
+        c.fillStyle = g;
+        c.fillRect(x - r, y - r, 2 * r, 2 * r);
+      }
+      for (let x = 3; x < w; x += 9) fill('rgba(30,30,32,0.85)', x, 0, 2.5, h);
+    });
+    // Wooden menu tags on a dark board.
+    cell('menuRamen', (w, h) => {
+      fill('#3b2618', 0, 0, w, h);
+      const words = ['醤油', '味噌', '塩', '豚骨', 'つけ麺', '餃子', 'ライス', '替玉'],
+        prices = ['800', '850', '800', '900', '950', '400', '150', '120'];
+      for (let i = 0; i < 8; i++) {
+        const x = 6 + i * 63.2,
+          red = i === 5;
+        fill(red ? '#b3261c' : '#efe1c2', x, 8, 56, h - 16);
+        streaks(56, 2, 0, '0,0,0', 0);
+        for (let k = 0; k < 8; k++) fill('rgba(120,80,40,0.08)', x + rnd() * 50, 8, 2, h - 16);
+        column(words[i], x + 28, 36, words[i].length > 2 ? 30 : 36, red ? '#fff6e6' : '#1c1410', font, 800);
+        text(prices[i], x + 28, h - 26, 19, red ? '#ffe9a8' : '#b3261c', font, 700);
+      }
+    });
+    // Paper strips written by hand on a dark board.
+    cell('menuIzakaya', (w, h) => {
+      fill('#2a1c14', 0, 0, w, h);
+      const words = ['焼き鳥', '枝豆', '刺身', '生ビール', '冷奴', '唐揚げ', '焼酎', 'おでん'],
+        prices = ['180', '380', '880', '550', '300', '580', '450', '120'];
+      for (let i = 0; i < 8; i++) {
+        const x = 6 + i * 63.2;
+        fill('#f3ead4', x, 6, 56, h - 12);
+        for (let k = 0; k < 30; k++) fill('rgba(120,100,60,0.08)', x + rnd() * 54, 6 + rnd() * (h - 14), 2, 2);
+        const size = words[i].length > 3 ? 27 : 32;
+        column(words[i], x + 28, 30, size, '#141010', mincho, 900);
+        text(prices[i], x + 28, h - 22, 17, '#b0201a', mincho, 700);
+      }
+    });
+    // A row of big bottles: sake (1.8 l), shōchū jugs, labels with plain words.
+    cell('bottles', (w, h) => {
+      const words = ['純米', '吟醸', '芋', '麦', '米', '梅酒', '辛口', '本醸造', '黒', '泡盛'];
+      for (let x = 6; x < w - 40; ) {
+        const type = rnd(),
+          glass = ['#1d3a28', '#4a2a12', '#26323c', '#3a1c14', '#c9d2c4'][Math.floor(rnd() * 5)],
+          bw = type < 0.6 ? 40 : 58,
+          bh = type < 0.6 ? 200 + rnd() * 30 : 120 + rnd() * 30,
+          top = h - bh;
+        c.fillStyle = glass;
+        if (type < 0.6) {
+          c.fillRect(x, top + 70, bw, bh - 70);
+          c.beginPath();
+          c.moveTo(x, top + 72);
+          c.quadraticCurveTo(x + 2, top + 40, x + bw / 2 - 7, top + 30);
+          c.lineTo(x + bw / 2 + 7, top + 30);
+          c.quadraticCurveTo(x + bw - 2, top + 40, x + bw, top + 72);
+          c.fill();
+          c.fillRect(x + bw / 2 - 7, top, 14, 32);
+          fill('#d8c48a', x + bw / 2 - 8, top, 16, 8);
+        } else {
+          c.beginPath();
+          c.ellipse(x + bw / 2, top + bh * 0.58, bw / 2, bh * 0.42, 0, 0, 2 * PI);
+          c.fill();
+          c.fillRect(x + bw / 2 - 9, top, 18, 20);
+        }
+        fill('rgba(255,255,255,0.22)', x + 5, top + (type < 0.6 ? 74 : 26), 4, bh * 0.45);
+        const word = words[Math.floor(rnd() * words.length)],
+          ly = type < 0.6 ? top + 92 : top + bh * 0.3,
+          lh = type < 0.6 ? 88 : bh * 0.5;
+        fill(rnd() < 0.7 ? '#f4ecd8' : '#e8d8a0', x + 6, ly, bw - 12, lh);
+        const size = Math.min(26, (lh - 10) / word.length);
+        column(word, x + bw / 2, ly + 6 + size / 2, size, rnd() < 0.3 ? '#a01c14' : '#141010', mincho, 900);
+        x += bw + 4 + rnd() * 6;
+      }
+    });
+    // A meal-ticket machine: rows of plain buttons, slots and a tray.
+    cell('ticket', (w, h) => {
+      fill('#e4e2dc', 0, 0, w, h);
+      fill('#b3261c', 6, 6, w - 12, 30);
+      text('食券', w / 2, 21, 20, '#ffffff', font, 800);
+      fill('#2b2e33', 6, 42, w - 12, 140);
+      const cols = ['#f2c94c', '#f6f4ee', '#f6f4ee', '#e86a50', '#f6f4ee', '#8fc79a', '#f6f4ee', '#9cc0e8'];
+      for (let j = 0; j < 7; j++)
+        for (let i = 0; i < 3; i++) {
+          const bx = 11 + i * 36,
+            by = 47 + j * 19;
+          fill(j === 0 ? cols[0] : cols[(i * 3 + j) % cols.length], bx, by, 33, 15);
+          fill('rgba(0,0,0,0.35)', bx + 4, by + 5, 18 + ((i + j) % 3) * 3, 2);
+          fill('rgba(0,0,0,0.25)', bx + 4, by + 9, 12, 2);
+        }
+      fill('#1a1c1e', 14, 192, 30, 8);
+      fill('#9aa0a4', 12, 190, 34, 2);
+      fill('#1a1c1e', 60, 190, 54, 10);
+      fill('#2a4a2a', 14, 208, 46, 14);
+      text('0', 52, 215, 12, '#9cf09a', font, 700);
+      fill('#3a3c40', 30, 232, 68, 16);
+    });
+    // Side views, white so that tints colour them: a chair and a table.
+    cell('chair', (w, h) => {
+      c.strokeStyle = '#ffffff';
+      c.lineCap = 'round';
+      c.lineWidth = 6;
+      c.beginPath();
+      c.moveTo(12, 4);
+      c.quadraticCurveTo(8, 60, 11, 124);
+      c.moveTo(50, 62);
+      c.lineTo(53, 124);
+      c.moveTo(10, 60);
+      c.lineTo(56, 60);
+      c.moveTo(11, 100);
+      c.lineTo(52, 100);
+      c.stroke();
+      c.lineWidth = 4;
+      c.beginPath();
+      c.moveTo(12, 14);
+      c.lineTo(22, 18);
+      c.moveTo(12, 34);
+      c.lineTo(22, 36);
+      c.stroke();
+    });
+    cell('legs', (w, h) => {
+      fill('#ffffff', 0, 0, w, 12);
+      fill('#ffffff', 8, 0, 9, h);
+      fill('#ffffff', w - 17, 0, 9, h);
+      fill('#ffffff', 8, 96, w - 16, 5);
+      fill('rgba(255,255,255,1)', 0, 10, w, 2);
+    });
+    // A coffee siphon on its stand, over a small burner.
+    cell('siphon', (w, h) => {
+      fill('#3a3634', 10, 118, 44, 8);
+      fill('#3a3634', 50, 40, 5, 82);
+      fill('#3a3634', 30, 60, 22, 4);
+      fill('#bfc8cc', 24, 104, 16, 14);
+      disc(32, 84, 17, 18, '#d6e2e6');
+      c.fillStyle = '#3a1e12';
+      c.beginPath();
+      c.ellipse(32, 84, 17, 18, 0, 0.15, PI - 0.15);
+      c.fill();
+      fill('#d6e2e6', 28, 30, 8, 40);
+      c.fillStyle = '#d6e2e6';
+      c.beginPath();
+      c.moveTo(18, 4);
+      c.lineTo(46, 4);
+      c.lineTo(38, 34);
+      c.lineTo(26, 34);
+      c.fill();
+      fill('rgba(255,255,255,0.9)', 22, 8, 3, 22);
+      fill('rgba(255,255,255,0.8)', 22, 76, 3, 12);
+      fill('#8a5a3a', 22, 16, 20, 10);
+    });
+    // A plain back door with a short curtain across its top.
+    cell('door', (w, h) => {
+      fill('#3a2c22', 0, 0, w, h);
+      fill('#8a6a4c', 8, 8, w - 16, h - 8);
+      for (let k = 0; k < 14; k++) fill('rgba(60,40,20,0.18)', 10 + rnd() * (w - 20), 8, 1.5, h - 8);
+      fill('#c8b089', 96, 140, 10, 4);
+      fill('#26324a', 4, 4, w / 2 - 6, 104);
+      fill('#26324a', w / 2 + 2, 4, w / 2 - 6, 104);
+      c.strokeStyle = 'rgba(240,235,220,0.85)';
+      c.lineWidth = 3;
+      for (const x of [w / 4, (w * 3) / 4]) {
+        c.beginPath();
+        c.arc(x, 56, 18, 0, 2 * PI);
+        c.stroke();
+      }
+      fill('#1a2232', 0, 0, w, 6);
+    });
+    // A framed painting: hills over water.
+    cell('picture', (w, h) => {
+      fill('#7a5a2a', 0, 0, w, h);
+      fill('#c9a35a', 5, 5, w - 10, h - 10);
+      const g = c.createLinearGradient(0, 12, 0, h - 12);
+      g.addColorStop(0, '#e8d2a8');
+      g.addColorStop(0.55, '#d8a878');
+      g.addColorStop(1, '#5a7486');
+      c.fillStyle = g;
+      c.fillRect(12, 12, w - 24, h - 24);
+      c.fillStyle = '#4a5a4a';
+      c.beginPath();
+      c.moveTo(12, 78);
+      c.lineTo(42, 46);
+      c.lineTo(64, 66);
+      c.lineTo(88, 40);
+      c.lineTo(116, 74);
+      c.lineTo(116, 84);
+      c.lineTo(12, 84);
+      c.fill();
+      disc(92, 30, 9, 9, '#f6e8c8');
+      fill('rgba(255,255,255,0.25)', 20, 92, 80, 2);
+    });
+    // A chalk board of the day's coffee and cake.
+    cell('chalk', (w, h) => {
+      fill('#6a4a2c', 0, 0, w, h);
+      fill('#22302a', 6, 6, w - 12, h - 12);
+      text('珈琲', w / 2, 26, 24, 'rgba(250,250,240,0.92)', font, 700);
+      const lines = [['ブレンド', '480'], ['紅茶', '450'], ['ケーキ', '400'], ['ナポリタン', '780']];
+      lines.forEach(([s, p], i) => {
+        c.font = '600 12px ' + font;
+        c.textAlign = 'left';
+        c.fillStyle = 'rgba(240,240,230,0.85)';
+        c.fillText(s, 14, 56 + i * 17);
+        c.textAlign = 'right';
+        c.fillStyle = 'rgba(250,220,150,0.9)';
+        c.fillText(p, w - 14, 56 + i * 17);
+      });
+    });
+    // Cups and saucers, mugs and jars of beans on a shelf.
+    cell('cups', (w, h) => {
+      for (let x = 4; x < w - 30; ) {
+        const t = rnd(),
+          col = ['#f6f2ea', '#f0e6d2', '#3a5a8a', '#8a3a2a', '#e8e0c8', '#4a6a4a'][Math.floor(rnd() * 6)];
+        if (t < 0.55) {
+          const n = 1 + Math.floor(rnd() * 3);
+          for (let k = 0; k < n; k++) {
+            const y = h - 8 - k * 26;
+            fill('#efe9dc', x, y, 46, 6);
+            c.fillStyle = col;
+            c.beginPath();
+            c.moveTo(x + 7, y - 20);
+            c.lineTo(x + 39, y - 20);
+            c.lineTo(x + 34, y);
+            c.lineTo(x + 12, y);
+            c.fill();
+            c.strokeStyle = col;
+            c.lineWidth = 3;
+            c.beginPath();
+            c.arc(x + 40, y - 11, 5, -PI / 2, PI / 2);
+            c.stroke();
+            fill('rgba(0,0,0,0.25)', x + 7, y - 20, 32, 2);
+          }
+          x += 52;
+        } else if (t < 0.8) {
+          fill('#d8dcd8', x, h - 74, 36, 70);
+          for (let k = 0; k < 60; k++) disc(x + 4 + rnd() * 28, h - 6 - rnd() * 52, 3, 2, rnd() < 0.5 ? '#4a2a16' : '#6a3a1e');
+          fill('#3a3634', x - 2, h - 80, 40, 8);
+          fill('rgba(255,255,255,0.35)', x + 4, h - 70, 3, 60);
+          x += 42;
+        } else {
+          c.fillStyle = col;
+          c.fillRect(x, h - 40, 30, 36);
+          c.strokeStyle = col;
+          c.lineWidth = 4;
+          c.beginPath();
+          c.arc(x + 30, h - 22, 8, -PI / 2, PI / 2);
+          c.stroke();
+          x += 44;
+        }
+        fill('rgba(0,0,0,0)', 0, 0, 0, 0);
+      }
+    });
+    // A kitchen shelf: stacks of bowls, steel tubs and seasoning pots.
+    cell('jars', (w, h) => {
+      for (let x = 4; x < w - 30; ) {
+        const t = rnd();
+        if (t < 0.4) {
+          const n = 3 + Math.floor(rnd() * 3);
+          for (let k = 0; k < n; k++) {
+            const y = h - 4 - k * 13;
+            c.fillStyle = '#f4f2ec';
+            c.beginPath();
+            c.moveTo(x, y - 13);
+            c.lineTo(x + 50, y - 13);
+            c.lineTo(x + 40, y);
+            c.lineTo(x + 10, y);
+            c.fill();
+            fill('#b3261c', x + 1, y - 13, 48, 3);
+          }
+          x += 56;
+        } else if (t < 0.7) {
+          fill('#b8bec2', x, h - 54, 40, 50);
+          fill('#d8dde0', x - 2, h - 58, 44, 6);
+          fill('rgba(255,255,255,0.5)', x + 5, h - 50, 3, 42);
+          x += 48;
+        } else {
+          fill(['#f2f0ea', '#e8d8b0', '#c83a2a'][Math.floor(rnd() * 3)], x, h - 40, 28, 36);
+          fill(['#d83a2a', '#2a6a3a', '#f0c040'][Math.floor(rnd() * 3)], x - 1, h - 46, 30, 8);
+          x += 34;
+        }
+      }
+    });
+    // Shōji: paper in a wooden lattice over a board.
+    cell('shoji', (w, h) => {
+      fill('#f4efe2', 0, 0, w, h);
+      for (let k = 0; k < 40; k++) fill('rgba(180,160,120,0.06)', rnd() * w, rnd() * h, 6, 6);
+      for (let x = 0; x <= w; x += w / 4) fill('#a8865c', x - 2, 0, 4, h);
+      for (let y = 0; y < 200; y += 33) fill('#a8865c', 0, y - 2, w, 4);
+      fill('#8a6a46', 0, 198, w, h - 198);
+      fill('#6a4e32', 0, 196, w, 4);
+      c.strokeStyle = '#6a4e32';
+      c.lineWidth = 6;
+      c.strokeRect(0, 0, w, h);
+    });
+    // Ramen bowls stacked: white with a red meander band under the rim.
+    cell('bowls', (w, h) => {
+      for (let k = 0; k < 4; k++) {
+        const y = k * 32;
+        fill('#f6f4ee', 0, y, w, 32);
+        fill('#b3261c', 0, y + 3, w, 10);
+        c.strokeStyle = '#f6f4ee';
+        c.lineWidth = 1.5;
+        c.beginPath();
+        for (let x = 0; x < w; x += 12) {
+          c.moveTo(x + 2, y + 11);
+          c.lineTo(x + 2, y + 5);
+          c.lineTo(x + 9, y + 5);
+          c.lineTo(x + 9, y + 9);
+          c.lineTo(x + 5, y + 9);
+        }
+        c.stroke();
+        fill('rgba(0,0,0,0.25)', 0, y + 30, w, 2);
+      }
+    });
+    // A lit cake showcase seen through its glass.
+    cell('cakes', (w, h) => {
+      fill('#f8ead2', 0, 0, w, h);
+      for (const y of [44, 90]) fill('#b89a76', 0, y, w, 4);
+      const cakes = [
+        ['#fbf6ee', '#d8283a'],
+        ['#5a3220', '#3a1e12'],
+        ['#f2d488', '#c88a3a'],
+        ['#f6e6c8', '#e8a0b0'],
+        ['#e8c060', '#7a3e18'],
+      ];
+      for (const y of [44, 90])
+        for (let x = 8; x < w - 30; x += 40) {
+          const [body, topc] = cakes[Math.floor(rnd() * cakes.length)];
+          fill(body, x, y - 22, 30, 22);
+          fill(topc, x, y - 26, 30, 5);
+          if (topc === '#d8283a') disc(x + 15, y - 29, 4, 4, '#d8283a');
+          fill('#ffffff', x + 6, y - 6, 18, 5);
+        }
+      c.fillStyle = 'rgba(255,255,255,0.28)';
+      c.beginPath();
+      c.moveTo(40, 0);
+      c.lineTo(70, 0);
+      c.lineTo(20, h);
+      c.lineTo(-10, h);
+      c.fill();
+    });
+    // A counter case of skewers and fish on ice.
+    cell('neta', (w, h) => {
+      fill('#dfe8ec', 0, 0, w, h);
+      for (let k = 0; k < 80; k++) fill('rgba(255,255,255,0.6)', rnd() * w, 40 + rnd() * (h - 40), 5, 3);
+      for (let x = 6; x < w - 20; x += 22) {
+        const t = rnd();
+        if (t < 0.5) {
+          fill('#c8a878', x + 9, 30, 2, 60);
+          for (let k = 0; k < 4; k++) disc(x + 10, 36 + k * 11, 8, 6, rnd() < 0.5 ? '#e8a090' : '#c87a5a');
+        } else if (t < 0.8) {
+          disc(x + 10, h - 30, 11, 22, ['#f08a5a', '#b8323a', '#f4e8e0'][Math.floor(rnd() * 3)]);
+          fill('#4a8a3a', x + 2, h - 14, 18, 6);
+        } else disc(x + 10, h - 26, 10, 8, '#f0e0c0');
+      }
+      fill('rgba(255,255,255,0.35)', 0, 0, w, 8);
+    });
+  });
+}
+
+// One room's layout: the bar (counter, stools and the kitchen or back bar
+// behind them) and the seating along the free walls. Everything is placed in
+// frames [x, z, yaw] of the room with yaw a multiple of a right angle, so a
+// local box turns into an axis-aligned box of the room.
+function diningRect([ox, oz, yaw], x0, x1, z0, z1) {
+  const c = Math.round(Math.cos(yaw)),
+    s = Math.round(Math.sin(yaw)),
+    p = (x, z) => [ox + c * x - s * z, oz + s * x + c * z],
+    [a, b] = p(x0, z0),
+    [e, g] = p(x1, z1);
+  return [Math.min(a, e), Math.max(a, e), Math.min(b, g), Math.max(b, g)];
+}
+function diningPalette(kind, r) {
+  const pick = (list) => list[Math.floor(r() * list.length)];
+  if (kind === 'ramen')
+    return {
+      top: pick([0xf3dfbc, 0xe8c99c, 0xefe9de]),
+      body: pick([0x8e2b22, 0x2c2826, 0xa77c52, 0x34495e]),
+      seat: pick([0xb3261e, 0x1f1f1f, 0xd9a21b, 0x8c1d18]),
+      soup: pick([0xe2cfa4, 0x7a4e2a, 0xcf9a54]),
+      table: pick([0xd8b88c, 0x9a6a44]),
+      stool: 'round',
+    };
+  if (kind === 'cafe')
+    return {
+      top: pick([0x8a5a36, 0x6e4528, 0xa87a4e]),
+      body: pick([0x4a2e1c, 0x3a2618, 0x5e3c24]),
+      seat: pick([0x8e1f26, 0x2f5040, 0x7a4a2a, 0x2c3a5a]),
+      table: pick([0x5a3820, 0x3e2616, 0x6e4a2c]),
+      shade: pick([0xffffff, 0xffe8c8]),
+      stool: 'cafe',
+    };
+  return {
+    top: pick([0xe2c69c, 0xd2b07e, 0xc8a06c]),
+    body: pick([0x5e4026, 0x4a3220, 0x7a5432]),
+    seat: pick([0xa8281e, 0x6e4a2c, 0x2a2624]),
+    table: pick([0x8a6440, 0x6a4a30]),
+    stool: r() < 0.5 ? 'round' : 'square',
+    lantern: r() < 0.6 ? 'lanternRed' : 'lanternWhite',
+    cushion: pick([0x2c3a5e, 0x8a2a24, 0x6a4a2a]),
+  };
+}
+function diningPlan(room) {
+  const r = random(room.bay * 7919 + 1201),
+    { kind, w, d } = room,
+    L = -w / 2,
+    R = w / 2,
+    ex = room.door[1] + 0.2,
+    // The walk in from the door runs straight to the back wall, left of lane.
+    lane = L + 0.92,
+    items = [],
+    cols = [],
+    pal = diningPalette(kind, r);
+  const block = (f, x0, x1, z0, z1, role) => {
+    const [a, b, e, g] = diningRect(f, x0, x1, z0, z1);
+    if (b - a > 0.01 && g - e > 0.01) items.push({ t: 'block', role, x: (a + b) / 2, z: (e + g) / 2, w: b - a, d: g - e, solid: true });
+  };
+  const put = (t, f, extra) => {
+    items.push({ t, f, x: f[0], z: f[1], w: 0, d: 0, solid: false, ...extra });
+  };
+  // The bar: W deep behind the counter, the counter C deep, stools S.
+  const C = kind === 'ramen' ? 0.46 : 0.5,
+    S = 0.25,
+    want = kind === 'ramen' ? 1.25 : kind === 'cafe' ? 1.15 : 1.1,
+    backFits = w >= 3.6 && d - (want + C + S) >= 2.45,
+    back = backFits && r() < (kind === 'ramen' ? 0.5 : kind === 'cafe' ? 0.6 : 0.7),
+    seating = { ramen: ['tables'], cafe: ['bench', 'tables'], izakaya: ['agari', 'tables'] }[kind];
+  // A door at the end of the walk in, to the kitchen or the toilet.
+  if (d >= 3.4) put('door', [L + 0.47, -d + 0.012, 0], { span: 0.72 });
+  if (back) {
+    const W = want,
+      D = W + C + S,
+      zs = -d + D,
+      xa = lane - 0.07,
+      len = R - xa,
+      f = [(xa + R) / 2, -d, 0];
+    put('bar', f, { len, W, C, kind, pal, open: -1 });
+    block(f, -len / 2, len / 2, 0, W + C, 'bar');
+    block(f, -len / 2 + 0.06, len / 2 - 0.06, W + C, D, 'stools');
+    // Ramen: the ticket machine just inside, right of the door.
+    if (kind === 'ramen') {
+      const f2 = [ex + 0.25, -0.58, PI / 2];
+      put('machine', f2);
+      block(f2, -0.28, 0.28, -0.23, 0.23, 'machine');
+    }
+    // Seating along the right-hand wall from the glass back to the stools,
+    // and a row of tables down the middle when there is room for aisles.
+    let edge = R;
+    for (const t of seating) {
+      const cw = diningWidth(t, w);
+      if (R - cw >= ex + 0.05 && -0.2 - (zs + 0.95) >= 1.5) {
+        cols.push({ x: R, side: 1, z0: zs + 0.95, z1: -0.2, t, cw });
+        edge = R - cw;
+        break;
+      }
+    }
+    // (Clear of the glass, so the way round its front stays open.)
+    const m0 = Math.max(ex, lane + 0.03),
+      z1 = -1.2;
+    if (edge - (m0 + 0.72) >= 0.95 && z1 - (zs + 0.95) >= 1.5) cols.push({ x: m0, side: -1, z0: zs + 0.95, z1, t: 'tables', cw: 0.72, middle: true });
+    if (-1.5 - zs > 1.2) put('decor', [L, (zs - 1.5) / 2, -PI / 2], { len: -1.5 - zs, kind });
+  } else {
+    const W = Math.min(want, w - C - S - 0.97),
+      D = W + C + S,
+      xs = R - D,
+      z0 = kind === 'ramen' || xs < ex + 0.05 ? -1.55 : -0.6,
+      len = z0 + d,
+      f = [R, (z0 - d) / 2, PI / 2];
+    put('bar', f, { len, W, C, kind, pal, open: 1 });
+    block(f, -len / 2, len / 2, 0, W + C, 'bar');
+    block(f, -len / 2 + 0.06, len / 2 - 0.06, W + C, D, 'stools');
+    if (kind === 'ramen') {
+      const f2 = [R - 0.25, -1.0, PI / 2];
+      put('machine', f2);
+      block(f2, -0.28, 0.28, -0.23, 0.23, 'machine');
+    } else if (kind === 'cafe' && z0 < -1.4 && R - 0.5 > ex + 0.05) {
+      const f2 = [R - 0.3, -0.55, 0];
+      put('coat', f2);
+      block(f2, -0.2, 0.2, -0.2, 0.2, 'coat');
+    }
+    // Tables down the middle when there are aisles either side.
+    // (Clear of the glass and the back wall, so there are ways round.)
+    const m0 = Math.max(ex, lane + 0.03);
+    if (xs - (m0 + 0.72) >= 0.95 && d - 2.2 >= 1.5) cols.push({ x: m0, side: -1, z0: -d + 1.0, z1: -1.2, t: 'tables', cw: 0.72, middle: true });
+    if (d > 3.3) put('decor', [L, (-d - 1.5) / 2, -PI / 2], { len: d - 1.7, kind });
+  }
+  for (const col of cols) diningColumn(room, col, pal, r, put, block);
+  return items;
+}
+// The depth from the wall of each kind of seating.
+function diningWidth(t, avail) {
+  return t === 'tables' ? 0.72 : t === 'bench' ? 1.62 : clamp(avail, 1.45, 1.75);
+}
+// A row of seats along a wall at x (side 1: the room is at -x; side -1: at
+// +x), or down the middle of the room with its left edge at x.
+function diningColumn(room, { x, side, z0, z1, t, cw, middle }, pal, r, put, block) {
+  const zc = (z0 + z1) / 2,
+    len = z1 - z0,
+    f = [x, zc, (side * PI) / 2],
+    units = [];
+  if (t === 'tables') {
+    const n = Math.floor((len + 0.3) / 1.8);
+    for (let i = 0; i < n; i++) units.push(-((n - 1) * 1.8) / 2 + i * 1.8);
+    for (const c of units) block(f, c - 0.75, c + 0.75, 0, cw, 'seats');
+  } else if (t === 'bench') {
+    const n = Math.floor((len - 0.1) / 1.3);
+    for (let i = 0; i < n; i++) units.push(-((n - 1) * 1.3) / 2 + i * 1.3);
+    block(f, -len / 2, len / 2, 0, 0.52, 'seats');
+    for (const c of units) block(f, c - 0.32, c + 0.32, 0.52, cw, 'seats');
+  } else {
+    const n = Math.max(1, Math.round(len / 1.9));
+    for (let i = 0; i < n; i++) units.push(-len / 2 + ((i + 0.5) * len) / n);
+    block(f, -len / 2, len / 2, 0, cw, 'seats');
+  }
+  if (units.length) put('seats', f, { t2: t, len, cw, units, pal, kind: room.kind, middle });
+}
+
+// Drawing, in the detail layer.
+function diningRoom(room, plan) {
+  const r = random(room.bay * 613 + 29);
+  for (const it of plan) {
+    if (it.t === 'block') continue;
+    at(it.f[0], it.f[1], it.f[2], () => {
+      if (it.t === 'bar') diningBar(room, it, r);
+      else if (it.t === 'seats') diningSeats(room, it, r);
+      else if (it.t === 'machine') diningMachine();
+      else if (it.t === 'door') diningPanel(0, 0, 0, it.span, 1.95, 'door');
+      else if (it.t === 'coat') diningCoat();
+      else if (it.t === 'decor') diningDecor(room, it, r);
+    });
+  }
+}
+// A round stool: seat, post and foot.
+function diningStool(x, z, seatTop, radius, tint, foot = 0x8e9396) {
+  diningRound(x, z, seatTop - 0.07, seatTop, radius, radius, 8, tint);
+  diningRound(x, z, 0.02, seatTop - 0.07, 0.03, 0.03, 4, foot, 'steel', false);
+  diningDisc(x, 0.03, z, radius * 1.05, 6, foot);
+}
+// A square wooden stool.
+function diningBlockStool(x, z, tint) {
+  diningBox(x - 0.17, x + 0.17, 0.58, 0.63, z - 0.17, z + 0.17, tint, 'wood');
+  diningCross(x, z, 0.012, 0.3, 0.57, 'legs', tint, PI / 4);
+}
+// A chair facing -x of its frame (its back at +x).
+function diningChair(x, z, tint, seat) {
+  at(x, z, 0, () => {
+    diningBox(-0.2, 0.2, 0.42, 0.47, -0.2, 0.2, seat, 'fabric');
+    diningBox(0.17, 0.2, 0.56, 0.84, -0.16, 0.16, seat, 'fabric');
+    for (const s of [-0.19, 0.19])
+      diningFace(pos(0.22, 0.012, s), pos(-0.22, 0.012, s), pos(-0.22, 0.9, s), pos(0.22, 0.9, s), 'chair', tint);
+  });
+}
+// The bar in its frame: the wall at z = 0, the room at +z, x along the wall.
+function diningBar(room, it, r) {
+  const { len, W, C, kind, pal, open } = it,
+    h = room.h,
+    X0 = -len / 2,
+    X1 = len / 2,
+    top = kind === 'ramen' ? 0.97 : kind === 'cafe' ? 1.02 : 1.0,
+    front = W + C;
+  // The floor behind the counter: a dark rubber mat.
+  diningFace(pos(X0, 0.016, W), pos(X1, 0.016, W), pos(X1, 0.016, 0.03), pos(X0, 0.016, 0.03), 'plain', 0x2a2826);
+  // The counter: a body, a top over the knees, a raised ledge on the staff side.
+  diningBox(X0, X1, 0, top - 0.04, W, front - 0.14, pal.body, kind === 'ramen' ? 'plain' : 'wood');
+  diningBox(X0 - 0.01, X1, top - 0.04, top, W - 0.02, front, pal.top, 'wood');
+  if (kind !== 'cafe') {
+    diningBox(X0, X1, top, top + 0.16, W, W + 0.12, pal.body, kind === 'ramen' ? 'plain' : 'wood');
+    diningBox(X0 - 0.01, X1, top + 0.16, top + 0.19, W - 0.03, W + 0.16, pal.top, 'wood');
+  }
+  diningBox(X0, X1, 0, 0.1, front - 0.14, front - 0.12, 0x2a2420);
+  // Stools.
+  const pitch = kind === 'cafe' ? 0.68 : 0.58,
+    n = Math.max(1, Math.floor((len - 0.5) / pitch) + 1),
+    seats = [];
+  for (let i = 0; i < n; i++) seats.push(-((n - 1) * pitch) / 2 + i * pitch);
+  for (const x of seats) {
+    if (pal.stool === 'square') diningBlockStool(x, front + 0.06, pal.top);
+    else diningStool(x, front + 0.05, kind === 'cafe' ? 0.7 : 0.66, kind === 'cafe' ? 0.18 : 0.17, pal.seat, kind === 'cafe' ? 0x3a2a1e : 0x8e9396);
+  }
+  if (kind === 'ramen') diningRamenBar(room, it, r, seats, top);
+  else if (kind === 'cafe') diningCafeBar(room, it, r, seats, top);
+  else diningIzakayaBar(room, it, r, seats, top);
+  // One more light over the counter.
+  luminaire(0, front - 0.3, 0.32, h - 0.1);
+}
+// Wall menus or shelves cut into lengths of at most `most` metres.
+function diningRun(x0, x1, most, fn) {
+  const n = Math.max(1, Math.ceil((x1 - x0) / most));
+  for (let i = 0; i < n; i++) fn(x0 + ((x1 - x0) * i) / n, x0 + ((x1 - x0) * (i + 1)) / n);
+}
+function diningRamenBar(room, it, r, seats, top) {
+  const { len, W, pal, open } = it,
+    h = room.h,
+    X0 = -len / 2 + 0.02,
+    X1 = len / 2 - 0.02,
+    rangeLen = clamp(len * 0.38, 0.75, 1.3),
+    boilLen = len > 2.4 ? 0.62 : 0,
+    // The range at the closed end, or at the open end.
+    near = r() < 0.5,
+    rA = near ? X1 - rangeLen : X0,
+    rB = rA + rangeLen,
+    bA = near ? rA - boilLen : rB,
+    bB = bA + boilLen,
+    wA = near ? X0 : bB,
+    wB = near ? bA : X1,
+    deep = Math.min(0.62, W - 0.35);
+  // Range with stock pots, the big one with a ladle in it.
+  diningBox(rA, rB, 0, 0.44, 0.02, deep, 0x7c8186, 'steel');
+  const big = Math.min(0.24, rangeLen * 0.2, deep * 0.45),
+    px = rA + big + 0.06;
+  diningRound(px, deep * 0.5, 0.44, 0.86, big, big, 8, 0xd2d6d8, 'steel', false);
+  diningDisc(px, 0.8, deep * 0.5, big * 0.96, 8, pal.soup);
+  diningBox(px + big * 0.3, px + big * 0.3 + 0.02, 0.74, 1.12, deep * 0.5 - 0.01, deep * 0.5 + 0.01, 0x9aa0a4, 'steel');
+  if (rangeLen > big * 2 + 0.36) {
+    const small = Math.min(0.17, (rangeLen - big * 2 - 0.2) / 2),
+      sx = rB - small - 0.06;
+    diningRound(sx, deep * 0.5, 0.44, 0.74, small, small, 8, 0xc4c8cb, 'steel', 0x3a3430);
+  }
+  // Noodle boiler with its baskets.
+  if (boilLen) {
+    diningBox(bA, bB, 0, 0.84, 0.02, deep, 0xb4b9bc, 'steel');
+    diningFace(pos(bA + 0.06, 0.845, deep - 0.06), pos(bB - 0.06, 0.845, deep - 0.06), pos(bB - 0.06, 0.845, 0.08), pos(bA + 0.06, 0.845, 0.08), 'plain', 0x5a5e60);
+    for (let k = 0; k < 4; k++) {
+      const x = bA + 0.13 + (k % 2) * 0.34,
+        z = 0.18 + Math.floor(k / 2) * Math.max(0.1, deep - 0.36);
+      diningBox(x - 0.008, x + 0.008, 0.8, 1.12, z - 0.008, z + 0.008, 0x9aa0a4);
+    }
+  }
+  // Steel worktop with stacks of bowls and a board.
+  if (wB - wA > 0.3) {
+    diningBox(wA, wB, 0, 0.86, 0.02, deep, 0xc4c8cb, 'steel');
+    const stacks = Math.min(3, Math.floor((wB - wA) / 0.3));
+    for (let k = 0; k < stacks; k++) diningRound(wA + 0.15 + k * 0.24, deep * 0.55, 0.86, 1.04, 0.07, 0.09, 6, 0xffffff, 'bowls', 0xf6f4ee);
+    if (wB - wA > 1.1) diningBox(wB - 0.5, wB - 0.1, 0.86, 0.885, deep * 0.25, deep * 0.8, 0xe8d8b8, 'wood');
+    // A shelf above with stock on it, and the menu above that.
+    const sy = 1.45;
+    diningBox(wA, wB, sy - 0.03, sy, 0.02, 0.3, 0xc4c8cb, 'steel');
+    diningRun(wA, wB, 0.9, (a, b) => diningPanel((a + b) / 2, sy, 0.14, b - a - 0.02, 0.3, 'jars'));
+    if (h > 2.4)
+      diningRun(wA + 0.04, wB - 0.04, 1.1, (a, b) => {
+        const k = clamp(Math.round((b - a) / 0.135), 2, 8),
+          i0 = Math.floor(r() * (9 - k));
+        diningPanel((a + b) / 2, 1.82, 0.015, b - a, Math.min(0.42, h - 1.95), 'menuRamen', 0xffffff, 'diningAtlas', i0, i0 + k, 8);
+      });
+  }
+  // The hood over the range and the boiler, menu tags on its face, ladles below.
+  const hA = Math.min(rA, boilLen ? bA : rA) - 0.04,
+    hB = Math.max(rB, boilLen ? bB : rB) + 0.04,
+    hy = Math.min(1.9, h - 0.62);
+  const hTop = Math.min(h - 0.08, hy + 0.5);
+  diningBox(hA, hB, hy, hTop, 0.012, deep + 0.1, 0xc4c8cb, 'steel');
+  diningBox((hA + hB) / 2 - 0.16, (hA + hB) / 2 + 0.16, hTop, h, 0.02, 0.34, 0xa4a9ad, 'steel');
+  const k = clamp(Math.round((hB - hA) / 0.14), 2, 8);
+  diningPanel((hA + hB) / 2, hy + 0.06, deep + 0.102, hB - hA - 0.06, 0.38, 'menuRamen', 0xffffff, 'diningAtlas', 0, k, 8);
+  for (let j = 0; j < 3; j++) {
+    const x = hA + 0.15 + j * 0.13;
+    diningBox(x - 0.006, x + 0.006, hy - 0.36, hy, deep + 0.06, deep + 0.072, 0x9aa0a4);
+    diningRound(x, deep + 0.066, hy - 0.42, hy - 0.36, 0.045, 0.05, 5, 0xb4b9bc, 'steel', false);
+  }
+  // On the customer side: condiment sets, a water jug and cups.
+  const z = W + 0.22;
+  for (let i = 0; i < seats.length; i += 2) {
+    const x = seats[i] + 0.29 * (i + 1 < seats.length ? 1 : 0);
+    [0xa82a1a, 0xf0ece4, 0x3a2418].forEach((tint, j) => diningRound(x - 0.07 + j * 0.06, z, top, top + 0.09, 0.024, 0.024, 4, tint));
+    diningBox(x + 0.1, x + 0.26, top, top + 0.075, z - 0.04, z + 0.04, 0x7a5232, 'wood');
+  }
+  const jx = seats[Math.floor(seats.length / 2)] + 0.29 * open;
+  diningRound(jx, z + 0.02, top, top + 0.2, 0.055, 0.05, 6, 0xc8dce4);
+  for (const dx of [-0.12, 0.12]) diningRound(jx + dx, z + 0.06, top, top + 0.09, 0.034, 0.038, 5, 0xd8c09a);
+}
+function diningCafeBar(room, it, r, seats, top) {
+  const { len, W, C, pal, open } = it,
+    h = room.h,
+    X0 = -len / 2 + 0.02,
+    X1 = len / 2 - 0.02,
+    deep = 0.55;
+  // Back counter: cabinet, worktop, siphons, an urn and kettles.
+  diningBox(X0, X1, 0, 0.86, 0.02, deep, pal.body, 'wood');
+  diningBox(X0, X1, 0.86, 0.9, 0.02, deep + 0.02, pal.top, 'wood');
+  const nSiphon = clamp(Math.floor(len / 0.7), 2, 4),
+    sx = open > 0 ? X1 - 0.3 : X0 + 0.3;
+  for (let i = 0; i < nSiphon; i++) diningCross(sx - open * i * 0.24, 0.3, 0.9, 0.17, 0.42, 'siphon', 0xffffff, PI / 4);
+  const ux = open > 0 ? X0 + 0.3 : X1 - 0.3;
+  diningRound(ux, 0.28, 0.9, 1.28, 0.12, 0.12, 8, 0xc8ccce, 'steel', 0x9a9ea2);
+  diningRound(ux - open * 0.36, 0.32, 0.9, 1.03, 0.07, 0.055, 6, 0xc8ccce, 'steel');
+  diningBox(ux - open * 0.36 + 0.05, ux - open * 0.36 + 0.16, 0.95, 0.97, 0.31, 0.33, 0xc8ccce);
+  if (len > 2.2) {
+    diningBox(ux - open * 0.7 - 0.07, ux - open * 0.7 + 0.07, 0.9, 1.12, 0.22, 0.38, 0x2a2624);
+    diningRound(ux - open * 0.7, 0.3, 1.12, 1.24, 0.04, 0.075, 6, 0xd6e2e6);
+  }
+  // Shelves of cups, and a chalk board and a clock above them.
+  for (const y of [1.34, 1.74]) {
+    diningBox(X0, X1, y - 0.03, y, 0.02, 0.27, pal.top, 'wood');
+    diningRun(X0, X1, 1.2, (a, b) => diningPanel((a + b) / 2, y, 0.14, b - a - 0.02, 0.3, 'cups'));
+  }
+  if (h > 2.5) {
+    const s = Math.min(0.5, h - 2.12);
+    diningPanel(open > 0 ? X0 + 0.45 : X1 - 0.45, 2.04, 0.015, s, s, 'chalk');
+    if (len > 2) diningPanel(0, 2.06, 0.015, 0.28, 0.28, 'clock');
+  }
+  // The cake case on the counter at its open end, lit.
+  const cx = open > 0 ? X1 - 0.45 : X0 + 0.45,
+    y0 = top,
+    y1 = top + 0.34,
+    za = W + 0.06,
+    zb = W + C - 0.06;
+  diningFace(pos(cx - 0.38, y0, zb), pos(cx + 0.38, y0, zb), pos(cx + 0.38, y1, zb), pos(cx - 0.38, y1, zb), 'cakes', 0xffffff, 'diningLit');
+  diningFace(pos(cx + 0.38, y0, za), pos(cx - 0.38, y0, za), pos(cx - 0.38, y1, za), pos(cx + 0.38, y1, za), 'cakes', 0xffffff, 'diningLit');
+  diningBox(cx - 0.4, cx + 0.4, y1, y1 + 0.03, za - 0.02, zb + 0.02, pal.body, 'wood');
+  for (const s of [-0.39, 0.39]) diningFace(pos(cx + s, y0, za), pos(cx + s, y0, zb), pos(cx + s, y1, zb), pos(cx + s, y1, za), 'plain', 0xd8e4e8);
+  // Cups and a sugar pot by the seats.
+  const z = W + C - 0.2;
+  seats.forEach((x, i) => {
+    if (Math.abs(x - cx) < 0.5) return;
+    if (i % 2 === 0) {
+      diningDisc(x, top + 0.006, z, 0.07, 6, 0xf4f0e8);
+      diningRound(x, z, top + 0.006, top + 0.07, 0.035, 0.042, 6, 0xf4f0e8, 'plain', 0x3a1e12);
+    } else diningRound(x, z - 0.1, top, top + 0.09, 0.04, 0.04, 6, 0xd8dcd8);
+  });
+}
+function diningIzakayaBar(room, it, r, seats, top) {
+  const { len, W, C, pal, open } = it,
+    h = room.h,
+    X0 = -len / 2 + 0.02,
+    X1 = len / 2 - 0.02,
+    deep = Math.min(0.48, W - 0.4),
+    grill = len > 2.2 ? 0.85 : 0,
+    gA = open > 0 ? X0 + 0.1 : X1 - 0.1 - grill,
+    gB = gA + grill;
+  // Cabinet and worktop, the grill with its hood.
+  diningBox(X0, X1, 0, 0.86, 0.02, deep, pal.body, 'wood');
+  diningBox(X0, X1, 0.86, 0.9, 0.02, deep + 0.02, 0xc4c8cb, 'steel');
+  if (grill) {
+    diningBox(gA, gB, 0.9, 0.98, 0.06, deep - 0.04, 0x6e7276, 'steel');
+    diningFace(pos(gA + 0.03, 0.985, deep - 0.07), pos(gB - 0.03, 0.985, deep - 0.07), pos(gB - 0.03, 0.985, 0.09), pos(gA + 0.03, 0.985, 0.09), 'coal', 0xffffff, 'diningLit');
+    for (let k = 0; k < 5; k++) {
+      const x = gA + 0.12 + k * ((grill - 0.24) / 4);
+      diningBox(x - 0.012, x + 0.012, 0.99, 1.0, 0.1, deep - 0.08, 0xd8b890);
+    }
+    const hy = Math.min(1.85, h - 0.55),
+      hTop = Math.min(h - 0.08, hy + 0.45);
+    diningBox(gA - 0.05, gB + 0.05, hy, hTop, 0.012, deep + 0.08, 0xb4b9bc, 'steel');
+    diningBox((gA + gB) / 2 - 0.14, (gA + gB) / 2 + 0.14, hTop, h, 0.02, 0.3, 0x9a9fa3, 'steel');
+  }
+  // Shelves of big bottles between the grill and the beer server, menu
+  // strips above.
+  const bx = open > 0 ? X1 - 0.3 : X0 + 0.3,
+    sA = open > 0 ? (grill ? gB + 0.1 : X0) : bx + 0.25,
+    sB = open > 0 ? bx - 0.25 : grill ? gA - 0.1 : X1;
+  if (sB - sA > 0.4) {
+    for (const y of [1.22, 1.72]) {
+      diningBox(sA, sB, y - 0.03, y, 0.02, 0.3, pal.top, 'wood');
+      diningRun(sA, sB, 1.1, (a, b) => diningPanel((a + b) / 2, y, 0.15, b - a - 0.02, 0.46, 'bottles'));
+    }
+    if (h > 2.6)
+      diningRun(sA + 0.04, sB - 0.04, 1.1, (a, b) => {
+        const k = clamp(Math.round((b - a) / 0.135), 2, 8),
+          i0 = Math.floor(r() * (9 - k));
+        diningPanel((a + b) / 2, 2.22, 0.015, b - a, Math.min(0.42, h - 2.3), 'menuIzakaya', 0xffffff, 'diningAtlas', i0, i0 + k, 8);
+      });
+  }
+  // Beer server at the open end of the back counter.
+  diningBox(bx - 0.16, bx + 0.16, 0.9, 1.3, 0.08, 0.44, 0xd2d6d8, 'steel');
+  diningRound(bx, 0.38, 1.3, 1.52, 0.025, 0.025, 5, 0xd2d6d8, 'steel');
+  for (const dx of [-0.05, 0.05]) diningBox(bx + dx - 0.012, bx + dx + 0.012, 1.46, 1.6, 0.4, 0.425, 0x1e1a18);
+  // A lit case of skewers and fish on the ledge.
+  if (len > 1.6) {
+    const cx = open > 0 ? 0.25 : -0.25,
+      cw = Math.min(1.1, len * 0.4),
+      y0 = top + 0.19,
+      y1 = y0 + 0.2,
+      za = W - 0.02,
+      zb = W + 0.15;
+    diningFace(pos(cx - cw / 2, y0, zb), pos(cx + cw / 2, y0, zb), pos(cx + cw / 2, y1, zb - 0.03), pos(cx - cw / 2, y1, zb - 0.03), 'neta', 0xffffff, 'diningLit');
+    diningFace(pos(cx - cw / 2, y1, zb - 0.03), pos(cx + cw / 2, y1, zb - 0.03), pos(cx + cw / 2, y1, za), pos(cx - cw / 2, y1, za), 'plain', 0xdce6ea);
+    for (const s of [-cw / 2, cw / 2]) diningFace(pos(cx + s, y0, za), pos(cx + s, y0, zb), pos(cx + s, y1, zb - 0.03), pos(cx + s, y1, za), 'plain', 0xb8c4c8);
+  }
+  // Small plates and cups on the counter.
+  const z = W + C - 0.25;
+  seats.forEach((x, i) => {
+    if (i % 2) return;
+    diningDisc(x, top + 0.006, z, 0.08, 6, 0xe8e0d0);
+    diningRound(x + 0.14, z + 0.04, top, top + 0.06, 0.028, 0.032, 5, 0xf0ece4);
+  });
+  // Lanterns over the stools.
+  const lanterns = Math.max(1, Math.min(3, Math.floor(len / 1.6)));
+  for (let k = 0; k < lanterns; k++)
+    diningLantern(-len / 2 + ((k + 0.5) * len) / lanterns, h - 0.3, W + C + 0.05, 0.15, 0.42, k % 2 ? 'lanternWhite' : pal.lantern, h);
+}
+// Seating along a wall, in the wall's frame (the wall at z = 0, the room at +z).
+function diningSeats(room, it, r) {
+  const { t2, len, cw, units, pal, kind } = it,
+    h = room.h,
+    table = pal.table,
+    seat = pal.seat;
+  if (t2 === 'tables') {
+    for (const c of units) {
+      // A table against the wall with a seat at either end.
+      const ty = kind === 'cafe' ? 0.7 : 0.72;
+      diningBox(c - 0.33, c + 0.33, ty - 0.035, ty, 0.02, 0.66, table, 'wood');
+      for (const z of [0.08, 0.6]) diningPanel(c, 0.012, z, 0.6, ty - 0.05, 'legs', table);
+      if (kind === 'cafe')
+        for (const s of [-1, 1]) at(c + s * 0.54, 0.34, s > 0 ? 0 : PI, () => diningChair(0, 0, table, seat));
+      else if (pal.stool === 'square') for (const s of [-1, 1]) diningBlockStool(c + s * 0.54, 0.34, pal.top);
+      else for (const s of [-1, 1]) diningStool(c + s * 0.54, 0.34, 0.47, 0.17, pal.seat);
+      if (kind === 'ramen') {
+        diningRound(c - 0.1, 0.12, ty, ty + 0.09, 0.024, 0.024, 4, 0xa82a1a);
+        diningRound(c + 0.0, 0.12, ty, ty + 0.09, 0.024, 0.024, 4, 0x3a2418);
+        diningBox(c + 0.08, c + 0.24, ty, ty + 0.075, 0.08, 0.16, 0x7a5232, 'wood');
+      }
+      if (kind === 'cafe') diningPendant(c, 0.35, h, pal.shade);
+      if (kind === 'izakaya') {
+        diningRound(c - 0.05, 0.14, ty, ty + 0.13, 0.026, 0.018, 5, 0x3a2418);
+        at(c + 0.08, 0.13, 0, () => diningPanel(0, ty, 0, 0.1, 0.16, 'menuIzakaya', 0xffffff, 'diningAtlas', 3, 4, 8));
+      }
+    }
+    if (!it.middle && kind === 'ramen' && h > 2.4) diningPanel(0, 1.7, 0.012, Math.min(len - 0.2, 1.05), 0.4, 'menuRamen', 0xffffff, 'diningAtlas', 0, clamp(Math.round(Math.min(len - 0.2, 1.05) / 0.135), 2, 8), 8);
+    if (!it.middle && kind === 'izakaya' && h > 2.4) diningPanel(0, 1.75, 0.012, Math.min(len - 0.2, 1.05), 0.4, 'menuIzakaya', 0xffffff, 'diningAtlas', 0, clamp(Math.round(Math.min(len - 0.2, 1.05) / 0.135), 2, 8), 8);
+  } else if (t2 === 'bench') {
+    // A buttoned banquette along the wall, tables and chairs in front.
+    diningBox(-len / 2, len / 2, 0, 0.44, 0.02, 0.52, seat, 'fabric');
+    diningBox(-len / 2, len / 2, 0.44, 0.98, 0.02, 0.14, seat, 'fabric');
+    diningBox(-len / 2, len / 2, 0.98, 1.02, 0.02, 0.16, pal.body, 'wood');
+    diningBox(-len / 2, len / 2, 0, 0.08, 0.5, 0.53, pal.body, 'wood');
+    for (const c of units) {
+      diningBox(c - 0.3, c + 0.3, 0.67, 0.7, 0.56, 1.14, pal.table, 'wood');
+      diningCross(c, 0.85, 0.012, 0.5, 0.65, 'legs', pal.table, PI / 4);
+      at(c, 1.38, PI / 2, () => diningChair(0, 0, pal.table, seat));
+      diningRound(c + 0.12, 0.72, 0.7, 0.77, 0.035, 0.042, 6, 0xf4f0e8, 'plain', 0x3a1e12);
+      diningPendant(c, 0.85, h, pal.shade);
+    }
+    if (h > 2.45) diningPanel(units.length > 1 ? (units[0] + units[1]) / 2 : 0, 1.35, 0.012, 0.42, 0.42, 'picture');
+  } else {
+    // A raised tatami platform with low tables and cushions, shōji behind.
+    const y = 0.38;
+    diningBox(-len / 2, len / 2, 0, y - 0.004, 0.02, cw - 0.06, pal.body, 'wood');
+    diningRun(-len / 2, len / 2, 1.8, (a, b) => {
+      const [u0, v0, u1, v1] = diningUV('tatami'),
+        fu = Math.min(1, cw / 1.8),
+        fv = Math.min(1, (b - a) / 1.8);
+      quad(pos(a, y, cw - 0.06), pos(a, y, 0.02), pos(b, y, 0.02), pos(b, y, cw - 0.06), 0xffffff, 'diningAtlas', (u1 - u0) * fu, (v1 - v0) * fv, u0, v0);
+    });
+    diningBox(-len / 2, len / 2, y - 0.1, y + 0.02, cw - 0.08, cw, 0x5a3a22, 'wood');
+    diningRun(-len / 2, len / 2, 0.92, (a, b) => diningPanel((a + b) / 2, y + 0.02, 0.014, b - a, Math.min(1.6, h - y - 0.75), 'shoji'));
+    if (h > 2.6) diningPanel(0, Math.min(y + 1.66, h - 0.62), 0.016, Math.min(len - 0.3, 1.05), 0.4, 'menuIzakaya', 0xffffff, 'diningAtlas', 0, clamp(Math.round(Math.min(len - 0.3, 1.05) / 0.135), 2, 8), 8);
+    for (const c of units) {
+      const tz = cw / 2;
+      diningBox(c - 0.55, c + 0.55, y + 0.3, y + 0.34, tz - 0.32, tz + 0.32, pal.table, 'wood');
+      diningBox(c - 0.45, c + 0.45, y, y + 0.3, tz - 0.24, tz + 0.24, 0x3a2818, 'wood');
+      for (const s of [-1, 1])
+        for (const dx of [-0.3, 0.3]) diningBox(c + dx - 0.22, c + dx + 0.22, y, y + 0.06, tz + s * 0.58 - 0.21, tz + s * 0.58 + 0.21, pal.cushion, 'cushion');
+      diningRound(c - 0.2, tz, y + 0.34, y + 0.38, 0.06, 0.07, 6, 0xe8e0d0);
+      diningRound(c + 0.15, tz + 0.1, y + 0.34, y + 0.5, 0.035, 0.03, 5, 0x3a2418);
+    }
+    diningBox(-0.3, 0.3, 0, 0.12, cw + 0.04, cw + 0.34, 0x8a8682);
+    diningLantern(0, h - 0.3, cw * 0.6, 0.15, 0.42, pal.lantern, h);
+  }
+}
+// A glass shade on a cord over a table.
+function diningPendant(x, z, h, tint) {
+  const y = 1.78;
+  diningBox(x - 0.005, x + 0.005, y + 0.2, h, z - 0.005, z + 0.005, 0x1e1a18);
+  diningRound(x, z, y, y + 0.2, 0.17, 0.05, 8, tint, 'shade', 0x3a2a1e, 'diningLit');
+  diningDisc(x, y + 0.04, z, 0.07, 6, 0xffffff, 'diningLit');
+}
+// A meal-ticket machine facing +z.
+function diningMachine() {
+  diningBox(-0.27, 0.27, 0, 1.66, -0.22, 0.2, 0xe4e2dc);
+  diningBox(-0.28, 0.28, 1.66, 1.74, -0.22, 0.23, 0x3a3c40);
+  diningFace(pos(-0.24, 0.62, 0.205), pos(0.24, 0.62, 0.205), pos(0.24, 1.6, 0.205), pos(-0.24, 1.6, 0.205), 'ticket', 0xffffff, 'diningLit');
+  diningBox(-0.2, 0.2, 0.5, 0.56, 0.2, 0.28, 0x3a3c40);
+}
+// A bentwood coat stand.
+function diningCoat() {
+  diningRound(0, 0, 0.012, 1.78, 0.025, 0.02, 5, 0x4a3020, 'wood');
+  diningCross(0, 0, 0.012, 0.36, 0.1, 'legs', 0x4a3020, PI / 4);
+  for (let k = 0; k < 4; k++) at(0, 0, (k * PI) / 2 + 0.4, () => diningBox(0, 0.16, 1.62, 1.65, -0.012, 0.012, 0x4a3020, 'wood'));
+  diningBox(-0.06, 0.1, 1.1, 1.62, 0.05, 0.12, 0x6a5a48, 'fabric');
+}
+// Things on a wall left without seating, in the wall's frame.
+function diningDecor(room, it, r) {
+  const { len, kind } = it;
+  if (len < 0.6) return;
+  if (kind === 'cafe') diningPanel(-len * 0.15, 1.3, 0.012, 0.5, 0.5, 'picture');
+  else {
+    const w = Math.min(len - 0.2, 1.05),
+      k = clamp(Math.round(w / 0.135), 2, 8);
+    diningPanel(0, 1.65, 0.012, w, 0.4, kind === 'ramen' ? 'menuRamen' : 'menuIzakaya', 0xffffff, 'diningAtlas', 8 - k, 8, 8);
+  }
+}
+function diningMaterials() {
+  const atlas = diningAtlas();
+  material('diningAtlas', atlas, { alphaTest: 0.5 });
+  material('diningLit', atlas, { alphaTest: 0.5, emissive: 0xffe4bc, emissiveMap: atlas, emissiveIntensity: 0.8 });
+  // Under a ceiling the sun hardly reaches them: no shadow pass.
+  materials.diningAtlas.userData.noShadow = materials.diningLit.userData.noShadow = true;
+}
+// Lanterns, shades and showcases are lit whenever the shop is open.
+function diningLights(n) {
+  materials.diningLit.emissiveIntensity = [0.7, 0.9, 1.25][n];
+}
+
+// The furniture and goods of the retail walk-in shops (storeRoom in
+// shop-kinds.js): tea shops, convenience stores, bookshops, florists and
+// bakeries. store-rooms.js draws the empty room; this layer fills it.
+//
+// retailPlan lays a room out as boxes in the bay frame (x along the front with
+// the bay centred on 0, +z out to the street): fixtures stand against the
+// walls and the window, islands in the middle, with a main aisle straight in
+// from the door, aisles along the wall fixtures and in front of the counter.
+// Solid boxes become obstacles in the city layer (storeBlocks); retailRoom
+// draws the same plan in the detail layer. Each fixture carries a frame
+// f = [x, z, yaw] in which it is drawn: local x runs along it from 0 to len,
+// local z from its back (0) out to its face (dep), y up.
+//
+// Every surface comes from one painted sheet, 'retailAtlas'; fridge doors,
+// lit cases and screens use the same sheet as 'retailLit', which glows. Rows
+// of goods are strips of the sheet, 2 m of shelf each, one quad per shelf.
+
+// Cells of the 1024 × 2048 sheet in units of 64 px: [column, row, w, h].
+// Rows of goods (the first twelve rows of cells) are strips of 2 m of shelf,
+// or 1 m for the half-width ones, by 0.25 m.
+const retailCells = {
+  snacks: [0, 0, 16, 2],
+  bottles: [0, 2, 16, 2],
+  noodles: [0, 4, 16, 2],
+  sundries: [0, 6, 16, 2],
+  chilled: [0, 8, 16, 2],
+  mags: [0, 10, 16, 2],
+  spines: [0, 12, 16, 2],
+  oldSpines: [0, 14, 16, 2],
+  tins: [0, 16, 16, 2],
+  teaBoxes: [0, 18, 8, 2],
+  bagged: [8, 18, 8, 2],
+  breads: [0, 20, 16, 2],
+  cakes: [0, 22, 8, 2],
+  hot: [8, 22, 8, 2],
+  flowers: [0, 24, 16, 3],
+  cooler: [0, 27, 4, 5],
+  staff: [4, 27, 2, 4],
+  leaves: [6, 27, 2, 3],
+  tops: [8, 27, 2, 2],
+  loaves: [10, 27, 2, 2],
+  bento: [12, 27, 2, 2],
+  jar: [14, 27, 2, 2],
+  plain: [8, 29, 1, 1],
+  wood: [9, 29, 1, 1],
+  felt: [10, 29, 1, 1],
+  paper: [11, 29, 1, 1],
+  register: [12, 29, 1, 1],
+  coffee: [13, 29, 1, 2],
+  board: [14, 29, 2, 2],
+  pop: [6, 30, 2, 2],
+  labels: [8, 30, 4, 2],
+  mat: [12, 30, 1, 1],
+  rails: [14, 31, 2, 1],
+  stack: [4, 31, 2, 1],
+};
+// Metres of shelf one strip stands for, where not 2.
+const retailStrips = { teaBoxes: 1, bagged: 1, cakes: 1, hot: 1 };
+// Shelf labels (labels cell) and hanging cards (pop cell), in sheet order.
+const retailLabelWords = ['文庫', '新書', '漫画', '文芸', '古書', '美術', '歴史', '全集'];
+const retailPopWords = ['おすすめ', '焼きたて', '新茶', '季節の花'];
+// Fixture colours per kind, picked per room: body, shelf boards, shelf edge,
+// counter, counter top, accent.
+const retailLooks = {
+  mart: [
+    [0xf2f2ee, 0xe9e9e4, 0xfafaf6, 0xdedcd6, 0xf4f3ef, 0x8a6f52],
+    [0xe9ebec, 0xdfe2e4, 0xf7f7f5, 0x6f747a, 0xe8e8e4, 0x5f7f86],
+    [0xf4f1ea, 0xe8e2d6, 0xfbf8f2, 0xa8865e, 0xf2eee6, 0x9a4a3a],
+  ],
+  books: [
+    [0x8a6440, 0x9a7048, 0x7a5636, 0x6e4c30, 0x8a6440, 0x3f5a46],
+    [0x5e4430, 0x6e5038, 0x553c28, 0x4e3a2a, 0x6a4c34, 0x6a2a24],
+    [0xc9a77c, 0xd2b38a, 0xb8956a, 0xa67e56, 0xc9a77c, 0x2f4a62],
+    [0x8d9296, 0xa3a8ac, 0x787d82, 0x5c6066, 0xd8d6d0, 0x2a5a8a],
+  ],
+  tea: [
+    [0x6b4a30, 0x7a5638, 0x5a3c26, 0x8a6440, 0xc9a77c, 0x2f5a3a],
+    [0x4a3424, 0x5a4030, 0x3e2c1e, 0x6e4c30, 0xd8b88a, 0x7a2a22],
+    [0xb89670, 0xc4a47c, 0xa8865e, 0x8a6a48, 0xe0c8a0, 0x3a5a3a],
+  ],
+  florist: [
+    [0xf2f2ee, 0xe4e4e0, 0x9aa0a6, 0xb08a62, 0xd8c0a0, 0x4f7a3a],
+    [0x3a3a3c, 0x4a4a4c, 0x7a7e82, 0x6e5038, 0xb89a76, 0x8a5a7a],
+    [0xd8c8b0, 0xc8b496, 0x9aa0a6, 0x8a6a48, 0xe8dcc8, 0x5a7a5a],
+  ],
+  bakery: [
+    [0xd8b48a, 0xe4c49c, 0xb8946a, 0xc49a6c, 0xf2e6d2, 0x7a3a2a],
+    [0xe8d0b0, 0xf0dcc0, 0xc8a47a, 0x9a7048, 0xf4ecdc, 0x3a5a4a],
+    [0xc8a070, 0xd8b488, 0xa88050, 0xe8e0d4, 0x7a5a40, 0x9a6a2a],
+  ],
+};
+
+// [u0, v0, u1, v1] of cell name, or of part i of it split into n columns and
+// m rows (read left to right, top to bottom), inset so mipmaps do not bleed.
+function retailUV(name, i = 0, n = 1, m = 1) {
+  const [x, y, w, h] = retailCells[name],
+    cw = (w * 64) / n,
+    ch = (h * 64) / m,
+    px = x * 64 + (i % n) * cw,
+    py = y * 64 + (Math.floor(i / n) % m) * ch,
+    g = 2;
+  return [(px + g) / 1024, 1 - (py + ch - g) / 2048, (px + cw - g) / 1024, 1 - (py + g) / 2048];
+}
+// A quad showing the part s0..s1 across and t0..t1 up of a cell (or of the
+// cell part uv), corners a, b, c, d from bottom left anticlockwise.
+function retailQuad(a, b, c, d, uv, tint = white, key = 'retailAtlas', s0 = 0, s1 = 1, t0 = 0, t1 = 1) {
+  const [u0, v0, u1, v1] = typeof uv === 'string' ? retailUV(uv) : uv,
+    du = u1 - u0,
+    dv = v1 - v0;
+  quad(a, b, c, d, tint, key, du * (s1 - s0), dv * (t1 - t0), u0 + du * s0, v0 + dv * t0);
+}
+// Upright, facing +z at z.
+function retailFace(x0, x1, y0, y1, z, uv, tint, key, s0, s1, t0, t1) {
+  retailQuad(pos(x0, y0, z), pos(x1, y0, z), pos(x1, y1, z), pos(x0, y1, z), uv, tint, key, s0, s1, t0, t1);
+}
+// Level, facing up at y; the bottom of the picture is at the front (z1).
+function retailTop(x0, x1, z0, z1, y, uv, tint, key, s0, s1, t0, t1) {
+  retailQuad(pos(x0, y, z1), pos(x1, y, z1), pos(x1, y, z0), pos(x0, y, z0), uv, tint, key, s0, s1, t0, t1);
+}
+// A box without a bottom; skip lists the faces to leave out: f(ront, +z),
+// b(ack), l(eft, -x), r(ight), t(op).
+function retailBox(x0, x1, y0, y1, z0, z1, tint, uv = 'plain', skip = '', key) {
+  const p = (x, y, z) => pos(x, y, z);
+  if (!skip.includes('f')) retailQuad(p(x0, y0, z1), p(x1, y0, z1), p(x1, y1, z1), p(x0, y1, z1), uv, tint, key);
+  if (!skip.includes('b')) retailQuad(p(x1, y0, z0), p(x0, y0, z0), p(x0, y1, z0), p(x1, y1, z0), uv, tint, key);
+  if (!skip.includes('l')) retailQuad(p(x0, y0, z0), p(x0, y0, z1), p(x0, y1, z1), p(x0, y1, z0), uv, tint, key);
+  if (!skip.includes('r')) retailQuad(p(x1, y0, z1), p(x1, y0, z0), p(x1, y1, z0), p(x1, y1, z1), uv, tint, key);
+  if (!skip.includes('t')) retailQuad(p(x0, y1, z1), p(x1, y1, z1), p(x1, y1, z0), p(x0, y1, z0), uv, tint, key);
+}
+// A solid of revolution about (x, z): profile is [radius, height] pairs from
+// the bottom up, wrapped once by a cell; the top is closed unless lid is null.
+function retailTurned(x, z, y, profile, sides, uv, tint, key, lid = tint) {
+  const ring = (j, [rad, h]) => pos(x + Math.sin((j * 2 * PI) / sides) * rad, y + h, z + Math.cos((j * 2 * PI) / sides) * rad),
+    top = profile[profile.length - 1];
+  for (let k = 1; k < profile.length; k++)
+    for (let j = 0; j < sides; j++)
+      retailQuad(ring(j, profile[k - 1]), ring(j + 1, profile[k - 1]), ring(j + 1, profile[k]), ring(j, profile[k]), uv, tint, key,
+        j / sides, (j + 1) / sides, (k - 1) / (profile.length - 1), k / (profile.length - 1));
+  if (top[0] > 0.004 && lid !== null)
+    for (let j = 0; j < sides; j++)
+      retailQuad(ring(j, top), ring(j + 1, top), pos(x, y + top[1], z), pos(x, y + top[1], z), 'plain', lid, key);
+}
+// A row of goods from x0 to x1 standing on y, h tall, faces at z, cut from a
+// strip of the sheet (2 m of shelf) from fraction s on. With deep > 0 a level
+// top at 70 % of h reaches back deep metres, so the row reads as solid.
+function retailGoods(x0, x1, y, h, z, strip, s, key = 'retailAtlas', deep = 0) {
+  const m = retailStrips[strip] || 2;
+  let x = x0;
+  s = s % 1;
+  while (x < x1 - 0.02) {
+    const span = Math.min(x1 - x, (1 - s) * m),
+      s1 = s + span / m;
+    retailFace(x, x + span, y, y + h, z, strip, white, key, s, s1, 0, 1);
+    if (deep > 0) retailTop(x, x + span, z - deep, z, y + h * 0.7, strip, 0xd6d6d6, key, s, s1, 0.05, 0.4);
+    x += span;
+    s = s1 > 0.995 ? 0 : s1;
+  }
+}
+
+// The layout. Each item is a box { x, z, w, d } in the bay frame; fixtures
+// add t (what to draw), f, len, dep, h and their own settings.
+function retailPlan(room) {
+  const r = random(room.bay * 7919 + 4421),
+    { w, d, kind } = room,
+    L = -w / 2,
+    R = w / 2,
+    B = -d,
+    door = room.door[1],
+    hi = Math.min(2.2, room.h - 0.3),
+    plan = [];
+  const add = (it, x0, x1, z0, z1, solid = true) =>
+    plan.push({ ...it, x: (x0 + x1) / 2, z: (z0 + z1) / 2, w: x1 - x0, d: z1 - z0, solid });
+  // A fixture against a wall: side back (a, b along x), right (a back to b
+  // front along z), left (a front to b back), front (the window line, a to b
+  // along x, facing in).
+  const wallUnit = (t, side, a, b, dep, h, extra = {}) => {
+    const it = { t, dep, h, ...extra };
+    if (side === 'back') add({ ...it, f: [a, B, 0], len: b - a }, a, b, B, B + dep);
+    else if (side === 'right') add({ ...it, f: [R, a, PI / 2], len: b - a }, R - dep, R, a, b);
+    else if (side === 'left') add({ ...it, f: [L, a, -PI / 2], len: a - b }, L, L + dep, b, a);
+    else add({ ...it, f: [b, -0.15, PI], len: b - a }, a, b, -0.15 - dep, -0.15);
+  };
+  // An island running front to back, x0 to x1 across and z0 to z1 along.
+  const island = (t, x0, x1, z0, z1, h, extra = {}) =>
+    add({ t, h, len: z1 - z0, dep: (x1 - x0) / 2, f: [(x0 + x1) / 2, z0, 0], ...extra }, x0, x1, z0, z1);
+  // A free-standing piece drawn about its centre.
+  const piece = (t, x0, x1, z0, z1, h, extra = {}, solid = h > 0.4) =>
+    add({ t, h, ...extra }, x0, x1, z0, z1, solid);
+  // Islands fill x0..x1 by z0..z1 in rows front to back, depth `deep` each,
+  // with aisles of at least 0.95 m between them; long runs split in two.
+  const islands = (x0, x1, z0, z1, deep, maxLen, make) => {
+    const width = x1 - x0,
+      n = Math.floor((width + 0.95) / (deep + 0.95));
+    if (n < 1 || z1 - z0 < 0.8) return;
+    const gap = n > 1 ? (width - n * deep) / (n - 1) : 0,
+      runs = z1 - z0 > maxLen ? 2 : 1,
+      len = runs > 1 ? (z1 - z0 - 1.0) / 2 : z1 - z0;
+    for (let i = 0; i < n; i++) {
+      const a = n > 1 ? x0 + i * (deep + gap) : (x0 + x1 - deep) / 2;
+      for (let j = 0; j < runs; j++) make(a, a + deep, z1 - (j + 1) * len - j * 1.0, z1 - j * (len + 1.0), i, j);
+    }
+  };
+  const staffDoor = (x0) => piece('staff', x0, x0 + 0.86, B, B + 0.06, 2.02, { look: Math.floor(r() * 3) }, false);
+  // A card hung from the ceiling, clear of the wall fixtures.
+  const card = (pop, z) => {
+    const x = L + 0.6 + r() * Math.max(0, w - 1.8);
+    piece('pop', x - 0.22, x + 0.22, z - 0.02, z + 0.02, 0, { pop }, false);
+  };
+  // A mat inside the door, flat on the floor.
+  piece('mat', room.door[0] + 0.1, door - 0.05, -1.05, -0.25, 0.01, {}, false);
+
+  if (kind === 'mart') {
+    const wide = w >= 4.6,
+      staff = wide ? 0.8 : 0.55,
+      cx1 = R - staff,
+      cx0 = cx1 - 0.62,
+      lc = clamp(Math.min(d * 0.32, d - 1.9), 1.0, 2.6),
+      cz0 = -0.3 - lc,
+      back = 0.64,
+      sides = 0.3;
+    // Register counter along the right, customers on its left.
+    add({ t: 'register', f: [cx1, cz0, PI / 2], len: lc, dep: 0.62, h: 1.02, wide }, cx0, cx1, cz0, -0.3);
+    if (wide) wallUnit('shelf', 'right', cz0, -0.25, 0.34, Math.min(1.9, hi), { goods: ['sundries', 'snacks', 'noodles', 'sundries', 'snacks'], levels: 5, behind: true });
+    // Drinks behind glass doors across the back, the staff door at its left.
+    staffDoor(L + 0.12);
+    // A chilled open case down the right wall behind the counter, into the
+    // back corner; the fridges stop beside it.
+    const chillFront = cz0 - (wide ? 0.85 : 0.1),
+      chill = chillFront - B > 1.6;
+    if (chill) wallUnit('chill', 'right', B, chillFront, 0.74, Math.min(2.0, room.h - 0.4));
+    wallUnit('coolers', 'back', L + 1.06, chill ? R - 0.74 : R, back, Math.min(2.15, room.h - 0.3));
+    // Shelves of sundries on the left wall, behind the entry.
+    if (-1.5 - (B + 1.0) > 0.8)
+      wallUnit('shelf', 'left', -1.5, B + 1.0, sides, Math.min(1.7, hi), { goods: ['sundries', 'noodles', 'snacks', 'sundries', 'bottles'], levels: 5 });
+    // Magazines along the window between the entry and the queue.
+    const rackEnd = cx0 - 0.95;
+    if (rackEnd - (door + 0.3) > 0.9) wallUnit('mags', 'front', door + 0.3, rackEnd, 0.42, 1.15);
+    // Gondolas between the main aisle and the queue or the chilled case.
+    const x0 = Math.max(L + sides + 1.0, door + 0.25),
+      x1 = Math.min(cx0 - 0.95, R - 0.74 - 0.95),
+      z1 = rackEnd - (door + 0.3) > 0.9 ? -0.57 - 0.95 : -1.5;
+    islands(x0, x1, B + back + 0.95, z1, 0.9, 4.2, (a, b, z0, z2, i, j) =>
+      island('gondola', a, b, z0, z2, 1.35 + Math.floor(r() * 3) * 0.1, { goods: retailShuffle(['snacks', 'noodles', 'bottles', 'sundries', 'snacks'], r), cap: j === 0 }));
+    // Cards hung over the aisles.
+    for (let k = 0; k < 2; k++) card(0, -1.8 - r() * (d - 2.6));
+    return retailCheck(plan, room);
+  }
+
+  // The other trades keep their counter at the back. A deep room puts the
+  // shopkeeper behind it, between the counter and a back wall fixture; a
+  // shallow one has a desk in the back right corner.
+  const deep = d >= 4.6,
+    sides = kind === 'books' ? 0.3 : 0.28,
+    right = { tea: 0.36, books: 0.32, florist: 0.7, bakery: 0.46 }[kind],
+    rightUnit = { tea: 'teaShelf', books: 'bookcase', florist: 'cabinet', bakery: 'breadShelf' }[kind],
+    leftUnit = { tea: 'teaShelf', books: 'bookcase', florist: 'plantShelf', bakery: 'bakeShelf' }[kind],
+    backUnit = { tea: 'jars', books: 'bookcase', florist: 'paperRack', bakery: 'bakeRack' }[kind],
+    backDep = { tea: 0.5, books: 0.3, florist: 0.36, bakery: 0.42 }[kind],
+    counterDep = { tea: 0.6, books: 0.58, florist: 0.7, bakery: 0.62 }[kind];
+  let backLine, counterX0;
+  if (deep) {
+    const cz0 = B + backDep + 0.78,
+      cz1 = cz0 + counterDep,
+      lc = clamp(w * 0.45, 1.3, 2.4);
+    counterX0 = Math.max(L + sides + 1.0, R - right - lc);
+    add({ t: 'counter', f: [counterX0, cz0, 0], len: R - right - counterX0, dep: counterDep, h: 0.92 }, counterX0, R - right, cz0, cz1);
+    // The back wall: the staff door behind the counter, fixtures beside it.
+    const sd = counterX0 + 0.08;
+    staffDoor(sd);
+    if (sd - (L + sides + 0.05) > 0.7) wallUnit(backUnit, 'back', L + sides + 0.05, sd - 0.06, backDep, hi, { goods: 'back' });
+    if (R - right - (sd + 0.92) > 0.6) wallUnit(backUnit, 'back', sd + 0.92, R - right, backDep, hi, { goods: 'back', behind: true });
+    backLine = cz1 + 0.95;
+  } else {
+    const lc = clamp(w * 0.38, 1.0, 1.6);
+    counterX0 = R - right - lc;
+    if (counterX0 < L + sides + 1.0) counterX0 = L + sides + 1.0;
+    add({ t: 'counter', f: [counterX0, B, 0], len: R - right - counterX0, dep: 0.55, h: 0.9, desk: true }, counterX0, R - right, B, B + 0.55);
+    // The staff door at the left of the back wall when there is room, and
+    // the back fixture between it and the desk.
+    const staff = counterX0 - (L + 0.12) > 1.05,
+      from = staff ? L + 1.06 : L + sides + 0.05;
+    if (staff) staffDoor(L + 0.12);
+    if (counterX0 - 0.05 - from > 0.7) wallUnit(backUnit, 'back', from, counterX0 - 0.05, Math.min(backDep, 0.45), hi, { goods: 'back' });
+    backLine = B + 0.55 + 0.95;
+  }
+  // The right wall from the window to the back.
+  wallUnit(rightUnit, 'right', B, -0.25, right, kind === 'bakery' ? Math.min(1.75, hi) : hi, { goods: 'right' });
+  // The left wall behind the entry, to the back aisle.
+  const leftEnd = deep ? backLine - 0.95 : B + 1.0,
+    leftStart = kind === 'bakery' ? -2.05 : -1.5;
+  if (leftStart - leftEnd > 0.8) wallUnit(leftUnit, 'left', leftStart, leftEnd, sides, kind === 'books' ? hi : Math.min(1.8, hi), { goods: 'left' });
+  // The window between the entry and the right wall.
+  const frontEnd = R - right,
+    frontDep = { tea: 0.5, books: 0.45, florist: 0.62, bakery: 0.5 }[kind],
+    frontUnit = { tea: r() < 0.5 ? 'bench' : 'giftShelf', books: 'window', florist: 'tiers', bakery: 'window' }[kind];
+  let front = -0.15;
+  if (frontEnd - (door + 0.3) > 0.8) {
+    wallUnit(frontUnit, 'front', door + 0.3, frontEnd, frontDep, kind === 'florist' ? 0.95 : 0.75);
+    front = -0.15 - frontDep;
+  }
+  // Tray and tongs by the door of a bakery.
+  if (kind === 'bakery' && -1.5 - leftEnd > 0.6) piece('trays', L, L + 0.3, -1.98, -1.5, 0.95);
+  // Islands between the aisles.
+  const x0 = Math.max(L + sides + 1.0, door + 0.25),
+    x1 = R - right - 1.0,
+    z0 = backLine,
+    z1 = Math.min(front - 0.95, -1.45);
+  const make = {
+    books: (a, b, za, zb) =>
+      r() < 0.55
+        ? island('bookIsland', a + 0.15, b - 0.15, za, zb, Math.min(1.45, hi), {})
+        : piece('bookTable', a, b, zb - Math.min(1.5, zb - za), zb, 0.8, { stock: Math.floor(r() * 4) }),
+    tea: (a, b, za, zb) => piece('teaTable', a, a + 0.8, zb - Math.min(1.3, zb - za), zb, 0.74),
+    florist: (a, b, za, zb) => island('tierIsland', a, a + 0.9, zb - Math.min(1.6, zb - za), zb, 1.0),
+    bakery: (a, b, za, zb) => piece('breadTable', a, a + 0.8, zb - Math.min(1.5, zb - za), zb, 0.86),
+  }[kind];
+  islands(x0, x1, z0, z1, kind === 'florist' ? 0.9 : 0.8, 3.4, make);
+  // Big potted plants in a florist's corners and the odd card.
+  if (kind === 'florist') {
+    if (x1 - x0 >= 0.5 && x1 - x0 < 0.9 && z1 - z0 > 0.6) piece('plant', x0, x0 + 0.5, z1 - 0.5, z1, 1.3, { leaf: 0 });
+    card(3, -1.6);
+  } else if (kind !== 'books') card(kind === 'bakery' ? 1 : 2, -1.6 - r() * Math.max(0, d - 2.4));
+  // A step stool in the corner past the end of the left bookcase.
+  if (kind === 'books' && deep && w >= 4 && r() < 0.6) piece('stool', L + 0.04, L + 0.36, leftEnd - 0.42, leftEnd - 0.1, 0.32, {}, true);
+  return retailCheck(plan, room);
+}
+function retailShuffle(list, r) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+// Drops anything that strayed into the entry or out of the room.
+function retailCheck(plan, room) {
+  const L = -room.w / 2,
+    R = room.w / 2;
+  return plan.filter((it) => {
+    if (it.t === 'mat' || it.t === 'pop' || it.t === 'staff') return true;
+    const x0 = it.x - it.w / 2,
+      x1 = it.x + it.w / 2,
+      z0 = it.z - it.d / 2,
+      z1 = it.z + it.d / 2;
+    if (it.w < 0.2 || it.d < 0.2 || x0 < L - 0.01 || x1 > R + 0.01 || z0 < -room.d - 0.01 || z1 > -0.14) return false;
+    return !(x0 < room.door[1] + 0.2 && z1 > -1.4);
+  });
+}
+
+// Drawing.
+function retailRoom(room, plan) {
+  const r = random(room.bay * 613 + 29),
+    looks = retailLooks[room.kind],
+    look = looks[Math.floor(r() * looks.length)];
+  for (const it of plan) {
+    if (it.f) at(it.f[0], it.f[1], it.f[2], () => retailFixture(it, room, look, r));
+    else at(it.x, it.z, 0, () => retailPiece(it, room, look, r));
+  }
+}
+// Fixtures in their frame: x from 0 to len, z from 0 (back) to dep (face).
+function retailFixture(it, room, look, r) {
+  const { len, dep, h } = it,
+    [body, board, edge, counter, top, accent] = look,
+    kind = room.kind;
+  switch (it.t) {
+    case 'shelf':
+      return retailShelves(len, dep, h, it.levels, it.goods, body, board, edge, r);
+    case 'gondola': {
+      // Two backs to back along the run, an end cap at the front.
+      const cap = it.cap ? 0.3 : 0,
+        run = len - cap;
+      at(0, run, -PI / 2, () => retailShelves(run, dep, h, 5, it.goods, body, board, edge, r, true));
+      at(0, 0, PI / 2, () => retailShelves(run, dep, h, 5, [...it.goods].reverse(), body, board, edge, r, true));
+      retailBox(-0.02, 0.02, 0, h + 0.04, 0, run, body);
+      if (cap) at(-dep, run, 0, () => retailShelves(2 * dep, cap, h - 0.25, 4, ['snacks', 'bottles', 'snacks', 'noodles'], body, board, edge, r, false, accent));
+      return;
+    }
+    case 'coolers':
+      return retailCoolers(len, dep, h, body, r);
+    case 'chill':
+      return retailChill(len, dep, h, body, edge);
+    case 'register':
+      return retailRegister(len, dep, h, it.wide, counter, top, accent, r);
+    case 'mags':
+      return retailMagRack(len, dep, h, body, r);
+    case 'bookcase':
+      return retailBookcase(len, dep, h, body, board, kind, it.goods, r);
+    case 'bookIsland':
+      at(0, len, -PI / 2, () => retailBookcase(len, dep, h, body, board, kind, 'island', r));
+      at(0, 0, PI / 2, () => retailBookcase(len, dep, h, body, board, kind, 'island', r));
+      return;
+    case 'teaShelf':
+      return retailTeaShelf(len, dep, h, body, board, r);
+    case 'jars':
+      return retailJars(len, dep, h, body, board, accent, r);
+    case 'bench':
+      return retailBench(len, dep, body, r);
+    case 'giftShelf':
+      return retailGiftShelf(len, dep, body, board, r);
+    case 'cabinet':
+      return retailCabinet(len, dep, h, body, edge, r);
+    case 'plantShelf':
+      return retailPlantShelf(len, dep, h, body, board, r);
+    case 'paperRack':
+      return retailPaperRack(len, dep, h, body, r);
+    case 'tiers':
+      return retailTiers(len, dep, h, body, edge, r);
+    case 'tierIsland':
+      at(0, len, -PI / 2, () => retailTiers(len, dep, h, body, edge, r));
+      at(0, 0, PI / 2, () => retailTiers(len, dep, h, body, edge, r));
+      return;
+    case 'breadShelf':
+    case 'bakeShelf':
+      return retailBreadShelf(len, dep, h, body, board, it.t === 'bakeShelf', r);
+    case 'bakeRack':
+      return retailBakeRack(len, dep, h, body, r);
+    case 'window':
+      return kind === 'books' ? retailBookWindow(len, dep, h, body, board, r) : retailBreadWindow(len, dep, h, body, board, r);
+    case 'counter':
+      return retailCounter(len, dep, h, kind, it.desk, counter, top, accent, r);
+  }
+}
+// Free pieces about their centre (x across, z out to the street).
+function retailPiece(it, room, look, r) {
+  const [body, board, edge, counter, top, accent] = look,
+    hw = it.w / 2,
+    hd = it.d / 2;
+  switch (it.t) {
+    case 'mat':
+      return retailTop(-hw, hw, -hd, hd, 0.017, 'mat', 0x8a8a88);
+    case 'staff':
+      // A closed door to the back of house, flat on the back wall.
+      retailBox(-hw - 0.05, hw + 0.05, 0, it.h + 0.05, -hd, -hd + 0.03, 0x8a8680, 'plain', 'b');
+      retailFace(-hw, hw, 0.012, it.h, -hd + 0.035, retailUV('staff'), [0xd8d4cc, 0xc4cbd0, 0xb89a78][it.look]);
+      return;
+    case 'pop': {
+      const y = room.h - 0.55,
+        uv = retailUV('pop', it.pop, 2, 2);
+      for (const s of [-1, 1]) retailFace(-0.01 * s - 0.004, 0.004 - 0.01 * s, y + 0.3, room.h, 0, 'plain', 0xdddddd);
+      at(0, 0, 0.3, () => {
+        retailFace(-0.22, 0.22, y - 0.12, y + 0.32, 0.003, uv, white);
+        retailFace(0.22, -0.22, y - 0.12, y + 0.32, -0.003, uv, white);
+      });
+      return;
+    }
+    case 'trays': {
+      // A small stand by the door with trays and tongs.
+      retailBox(-hw, hw, 0, 0.82, -hd, hd, body, 'wood');
+      for (let k = 0; k < 6; k++) retailBox(-hw + 0.03, hw - 0.03, 0.82 + k * 0.018, 0.835 + k * 0.018, -hd + 0.04, hd - 0.04, 0xc8a070, 'plain', 'b');
+      for (let k = 0; k < 3; k++) retailBox(-0.06 + k * 0.05, -0.05 + k * 0.05, 0.95, 0.96, -0.12, 0.12, 0xc8ccd0, 'plain', 'b');
+      return;
+    }
+    case 'stool':
+      retailBox(-hw, hw, 0, it.h, -hd, hd, 0x6a7a8a, 'plain');
+      retailBox(-hw + 0.02, hw - 0.02, 0.16, 0.18, -hd - 0.01, hd + 0.01, 0x5a6a7a, 'plain', 'b');
+      return;
+    case 'plant':
+      return retailPlant(0, 0, 0.2, it.h, r);
+    case 'bookTable':
+      return retailBookTable(hw, hd, it.h, body, top, it.stock, r);
+    case 'teaTable':
+      return retailTeaTable(hw, hd, it.h, body, board, r);
+    case 'breadTable':
+      return retailBreadTable(hw, hd, it.h, body, board, r);
+  }
+}
+
+// Wall shelving: a back, end panels, a plinth and levels of goods from a
+// list of strips. open leaves the back panel out (gondola halves share one).
+function retailShelves(len, dep, h, levels, goods, body, board, edge, r, open = false, accent) {
+  if (!open) retailFace(0, len, 0, h, 0.004, 'plain', body);
+  retailBox(0, 0.025, 0, h, 0, dep, body, 'plain', 'b');
+  retailBox(len - 0.025, len, 0, h, 0, dep, body, 'plain', 'b');
+  retailBox(0.025, len - 0.025, 0, 0.1, 0, dep, accent || 0x8c8c88, 'plain', 'b');
+  retailTop(0, len, 0, dep, h, 'plain', body);
+  const step = (h - 0.12) / levels;
+  for (let k = 0; k < levels; k++) {
+    const y = 0.1 + k * step;
+    if (k) {
+      retailTop(0.025, len - 0.025, 0, dep, y, 'plain', board);
+      retailFace(0.025, len - 0.025, y - 0.035, y + 0.006, dep + 0.004, 'rails', edge, 'retailAtlas', r() * 0.5, r() * 0.5 + 0.5 * Math.min(1, len / 2));
+    }
+    const strip = goods[k % goods.length],
+      hh = Math.min(0.25, step - 0.035);
+    retailGoods(0.035, len - 0.035, y, hh, dep - 0.03, strip, r(), 'retailAtlas', y + hh < 1.45 ? dep - 0.06 : 0);
+  }
+}
+// Glass-door fridges: a lit interior behind each door, mullions and handles.
+function retailCoolers(len, dep, h, body, r) {
+  const n = Math.max(1, Math.round(len / 0.64)),
+    dw = len / n,
+    top = h - 0.3,
+    first = Math.floor(r() * 2);
+  retailBox(0, len, top, h, 0, dep, body, 'plain', 'b');
+  retailFace(0.04, len - 0.04, top + 0.07, h - 0.07, dep + 0.003, 'plain', 0xf0f4f6, 'retailLit');
+  retailBox(0, len, 0, 0.12, 0, dep, 0x55585c, 'plain', 'bt');
+  retailBox(0, 0.04, 0.12, top, 0, dep, body, 'plain', 'b');
+  retailBox(len - 0.04, len, 0.12, top, 0, dep, body, 'plain', 'b');
+  for (let i = 0; i < n; i++) {
+    const x = i * dw;
+    retailFace(x + 0.02, x + dw - 0.02, 0.12, top, dep - 0.12, retailUV('cooler', (first + (i % 3 === 2 ? 1 : 0)) % 2, 2), white, 'retailLit');
+    if (i) retailBox(x - 0.022, x + 0.022, 0.12, top, dep - 0.1, dep, 0x9aa0a6, 'plain', 'b');
+    retailBox(x + dw - 0.085, x + dw - 0.06, 0.7, 1.5, dep, dep + 0.035, 0xc8ccd0, 'plain', 'bt');
+  }
+  retailBox(0.04, len - 0.04, 0.1, 0.14, dep - 0.1, dep, 0x9aa0a6, 'plain', 'b');
+  retailBox(0.04, len - 0.04, top - 0.04, top, dep - 0.1, dep, 0x9aa0a6, 'plain', 'b');
+}
+// An open chilled case: a lit well of boxed meals, three shelves of rice
+// balls and sandwiches, a lit back and canopy.
+function retailChill(len, dep, h, body, edge) {
+  const base = 0.72,
+    canopy = h - 0.22;
+  retailBox(0, len, 0, base, 0, dep, body, 'plain', 'b');
+  retailBox(0, len, base, base + 0.1, dep - 0.03, dep, 0xdfe6ea, 'plain', 'b');
+  for (let x = 0.04; x < len - 0.1; x += 0.6)
+    retailTop(x, Math.min(len - 0.04, x + 0.6), 0.12, dep - 0.05, base + 0.004, 'bento', white, 'retailLit', 0, Math.min(1, (len - 0.04 - x) / 0.6));
+  retailFace(0, len, base, canopy, 0.01, 'plain', 0xe2ecf0, 'retailLit');
+  retailBox(0, len, canopy, h, 0, dep, body, 'plain', 'b');
+  retailTop(0.02, len - 0.02, 0.05, dep - 0.02, canopy - 0.002, 'plain', 0xf4f8ff, 'retailLit');
+  retailBox(0, 0.04, base, canopy, 0, dep, body, 'plain', 'b');
+  retailBox(len - 0.04, len, base, canopy, 0, dep, body, 'plain', 'b');
+  for (let k = 0; k < 3; k++) {
+    const y = base + 0.3 + k * 0.3,
+      sd = 0.5 - k * 0.07;
+    retailTop(0.04, len - 0.04, 0.01, sd, y, 'plain', 0xe8eef0, 'retailLit');
+    retailFace(0.04, len - 0.04, y - 0.03, y + 0.004, sd, 'rails', edge);
+    retailGoods(0.05, len - 0.05, y, 0.25, sd - 0.03, 'chilled', k * 0.31, 'retailLit', sd - 0.06);
+  }
+}
+// The register counter of a convenience store, the customer side at z = dep:
+// registers, a hot snack case and a coffee machine.
+function retailRegister(len, dep, h, wide, counter, top, accent, r) {
+  retailBox(0, len, 0, h - 0.04, 0.03, dep - 0.03, counter, 'plain');
+  retailBox(-0.02, len + 0.02, h - 0.04, h, 0, dep + 0.03, top, 'plain');
+  retailFace(0.02, len - 0.02, 0.1, 0.16, dep - 0.028, 'plain', accent);
+  const tills = len > 2.1 ? 2 : 1;
+  for (let k = 0; k < tills; k++) {
+    const x = 0.75 + k * 0.85;
+    retailBox(x - 0.18, x + 0.18, h, h + 0.12, dep - 0.42, dep - 0.12, 0x3a3c40, 'plain');
+    at(x, dep - 0.36, 0, () => {
+      retailBox(-0.15, 0.15, h + 0.12, h + 0.34, -0.04, 0.02, 0x2a2c30, 'plain');
+      retailFace(-0.13, 0.13, h + 0.14, h + 0.32, -0.042, retailUV('register'), white, 'retailLit');
+    });
+    retailBox(x - 0.07, x + 0.07, h + 0.05, h + 0.17, dep - 0.08, dep - 0.04, 0x2a2c30, 'plain');
+    retailFace(x - 0.06, x + 0.06, h + 0.06, h + 0.16, dep - 0.038, retailUV('register'), white, 'retailLit');
+  }
+  // The hot snack case at the end by the window.
+  const x0 = len - 0.72;
+  retailBox(x0, len - 0.06, h, h + 0.5, dep - 0.5, dep - 0.04, 0x8a8e92, 'plain', 'f');
+  retailFace(x0 + 0.02, len - 0.08, h + 0.02, h + 0.48, dep - 0.045, retailUV('hot'), white, 'retailLit');
+  // A coffee machine at the far end.
+  if (wide || r() < 0.5) {
+    retailBox(0.08, 0.5, h, h + 0.62, dep - 0.5, dep - 0.08, 0x2c2a28, 'plain');
+    retailFace(0.1, 0.48, h + 0.02, h + 0.6, dep - 0.078, retailUV('coffee'), white, 'retailLit');
+  }
+}
+// A low magazine rack along the window, the customer side at z = dep.
+function retailMagRack(len, dep, h, body, r) {
+  retailBox(0, len, 0, 0.5, 0, dep - 0.12, body, 'plain');
+  retailQuad(pos(0, 0.12, dep), pos(len, 0.12, dep), pos(len, 0.5, dep - 0.12), pos(0, 0.5, dep - 0.12), 'plain', 0xd8d8d4);
+  retailGoods(0.02, len - 0.02, 0.14, 0.3, dep - 0.02, 'mags', r(), 'retailAtlas');
+  retailBox(0, len, 0.5, h, 0, 0.14, body, 'plain');
+  retailGoods(0.02, len - 0.02, 0.56, 0.3, 0.2, 'mags', r(), 'retailAtlas');
+  retailBox(0, len, 0.5, 0.56, 0.14, 0.26, body, 'plain', 'b');
+  retailBox(0, 0.03, 0, h, 0, dep, body, 'plain');
+  retailBox(len - 0.03, len, 0, h, 0, dep, body, 'plain');
+}
+// Bookcases in sections about 0.9 m wide, with labels along the top.
+function retailBookcase(len, dep, h, body, board, kind, where, r) {
+  const n = Math.max(1, Math.round(len / 0.9)),
+    sw = len / n,
+    levels = Math.max(4, Math.floor((h - 0.1) / 0.31)),
+    step = (h - 0.14) / levels,
+    old = r() < 0.5;
+  retailFace(0, len, 0, h, 0.004, 'plain', board);
+  retailBox(0, len, 0, 0.09, 0, dep, body, 'wood', 'b');
+  retailBox(0, len, h - 0.04, h, 0, dep + 0.02, body, 'wood', 'b');
+  for (let i = 0; i <= n; i++) retailBox(i * sw - (i ? 0.02 : 0), i * sw + (i < n ? 0.02 : 0), 0.09, h - 0.04, 0, dep, body, 'wood', 'b');
+  for (let k = 0; k < levels; k++) {
+    const y = 0.09 + k * step;
+    if (k) retailBox(0.02, len - 0.02, y - 0.022, y, 0.01, dep, board, 'wood', 'b');
+    for (let i = 0; i < n; i++) {
+      const x0 = i * sw + 0.022,
+        x1 = (i + 1) * sw - 0.022,
+        strip = (old ? r() < 0.75 : r() < 0.2) ? 'oldSpines' : 'spines',
+        gap = r() < 0.3 ? r() * 0.25 : 0;
+      retailGoods(x0 + gap * 0.3, x1 - gap * 0.7, y, Math.min(0.25, step - 0.03), dep - 0.025 - r() * 0.02, strip, r(), 'retailAtlas', y < 1.4 ? dep - 0.06 : 0);
+    }
+  }
+  if (where !== 'island' || r() < 0.5)
+    for (let i = 0; i < n; i++)
+      retailFace(i * sw + sw / 2 - 0.09, i * sw + sw / 2 + 0.09, h - 0.03, h + 0.07, dep + 0.024, retailUV('labels', Math.floor(r() * 8), 4, 2), white);
+}
+// A low table of books: stacks face up and a few standing.
+function retailBookTable(hw, hd, h, body, top, stock, r) {
+  retailBox(-hw, hw, h - 0.05, h, -hd, hd, body, 'wood');
+  retailBox(-hw + 0.06, hw - 0.06, 0, h - 0.05, -hd + 0.06, hd - 0.06, body, 'wood');
+  const nx = Math.max(1, Math.floor((2 * hw - 0.1) / 0.24)),
+    nz = Math.max(1, Math.floor((2 * hd - 0.1) / 0.3));
+  for (let i = 0; i < nx; i++)
+    for (let j = 0; j < nz; j++) {
+      const x = -hw + 0.05 + (i + 0.5) * ((2 * hw - 0.1) / nx),
+        z = -hd + 0.05 + (j + 0.5) * ((2 * hd - 0.1) / nz),
+        sh = 0.04 + r() * 0.16;
+      at(x, z, (r() - 0.5) * 0.25, () => retailStack(0, 0, h, sh, Math.floor(r() * 4), r));
+    }
+}
+// A pile of books face up: edges of pages and covers round the sides.
+function retailStack(x, z, y, sh, cover, r) {
+  const s = r() * 0.6,
+    t = Math.min(1, sh / 0.25);
+  at(x, z, 0, () => {
+    retailFace(-0.08, 0.08, y, y + sh, 0.11, 'stack', white, 'retailAtlas', s, s + 0.2, 0, t);
+    retailFace(0.08, -0.08, y, y + sh, -0.11, 'stack', 0xe0e0e0, 'retailAtlas', s + 0.2, s + 0.4, 0, t);
+    retailQuad(pos(-0.08, y, -0.11), pos(-0.08, y, 0.11), pos(-0.08, y + sh, 0.11), pos(-0.08, y + sh, -0.11), 'stack', 0xd0d0d0, 'retailAtlas', s, s + 0.28, 0, t);
+    retailQuad(pos(0.08, y, 0.11), pos(0.08, y, -0.11), pos(0.08, y + sh, -0.11), pos(0.08, y + sh, 0.11), 'stack', 0xe8e8e8, 'retailAtlas', s + 0.1, s + 0.38, 0, t);
+    retailTop(-0.08, 0.08, -0.11, 0.11, y + sh, retailUV('tops', cover, 2, 2), white);
+  });
+}
+// Tea: wooden shelves of tins and boxes.
+function retailTeaShelf(len, dep, h, body, board, r) {
+  retailShelves(len, dep, h, Math.max(4, Math.round(h / 0.4)), retailShuffle(['tins', 'teaBoxes', 'tins', 'teaBoxes', 'tins'], r), body, board, board, r, false, body);
+}
+// Big tea jars on a low platform with a price board above.
+function retailJars(len, dep, h, body, board, accent, r) {
+  retailBox(0, len, 0, 0.36, 0, dep, body, 'wood', 'b');
+  const n = Math.max(1, Math.floor(len / 0.62));
+  for (let i = 0; i < n; i++) {
+    const s = 0.85 + r() * 0.2;
+    retailTurned((i + 0.5) * (len / n), dep * 0.5, 0.36,
+      [[0.13 * s, 0], [0.2 * s, 0.1 * s], [0.23 * s, 0.28 * s], [0.18 * s, 0.46 * s], [0.1 * s, 0.52 * s], [0.1 * s, 0.56 * s], [0.13 * s, 0.6 * s], [0.03, 0.66 * s]],
+      7, 'jar', [0xffffff, 0xd8e0ff, 0xffe8d0][i % 3], 'retailAtlas', 0x5a4030);
+  }
+  if (len > 0.9) retailFace(len / 2 - 0.26, len / 2 + 0.26, 1.06, 1.58, 0.02, 'board', white);
+  retailBox(0, len, h - 0.6, h - 0.57, 0, 0.26, body, 'wood', 'b');
+  retailGoods(0.05, len - 0.05, h - 0.57, 0.25, 0.22, 'tins', r(), 'retailAtlas', 0);
+}
+// A tasting bench with a red felt cover along the window.
+function retailBench(len, dep, body, r) {
+  const y = 0.44;
+  retailBox(0.04, len - 0.04, y - 0.06, y, 0.04, dep - 0.02, body, 'wood');
+  for (const x of [0.08, len - 0.14]) retailBox(x, x + 0.06, 0, y - 0.06, 0.08, dep - 0.08, body, 'wood');
+  retailBox(0, len, y, y + 0.012, 0, dep, 0xb8241c, 'felt');
+  // A tray of cups and a pot.
+  const x = len * (0.3 + r() * 0.4);
+  retailBox(x - 0.16, x + 0.16, y + 0.012, y + 0.03, dep / 2 - 0.12, dep / 2 + 0.12, 0x4a3020, 'wood');
+  retailTurned(x - 0.07, dep / 2, y + 0.03, [[0.05, 0], [0.065, 0.05], [0.04, 0.1], [0.01, 0.11]], 6, 'plain', 0x6a6050);
+  for (const dx of [0.05, 0.11]) retailTurned(x + dx, dep / 2 - 0.04, y + 0.03, [[0.022, 0], [0.032, 0.05], [0.025, 0.05]], 5, 'plain', 0xe8e0d0);
+}
+// Low stepped shelves of boxed tea along the window.
+function retailGiftShelf(len, dep, body, board, r) {
+  retailBox(0, len, 0, 0.3, 0, dep, body, 'wood', 'b');
+  retailBox(0, len, 0.3, 0.6, 0, dep * 0.5, body, 'wood', 'b');
+  retailGoods(0.05, len - 0.05, 0.3, 0.25, dep - 0.04, 'teaBoxes', r(), 'retailAtlas', dep * 0.4);
+  retailGoods(0.05, len - 0.05, 0.6, 0.25, dep * 0.5 - 0.04, 'tins', r(), 'retailAtlas', dep * 0.35);
+}
+// A low table of gift boxes and tins in the middle of a tea shop.
+function retailTeaTable(hw, hd, h, body, board, r) {
+  retailBox(-hw, hw, h - 0.06, h, -hd, hd, body, 'wood');
+  retailBox(-hw + 0.08, hw - 0.08, 0, h - 0.06, -hd + 0.08, hd - 0.08, board, 'wood');
+  at(0, 0, PI / 2, () => {
+    retailGoods(-hd + 0.05, hd - 0.05, h, 0.25, 0.12, 'teaBoxes', r(), 'retailAtlas', 0.2);
+    retailGoods(-hd + 0.05, hd - 0.05, h, 0.25, -0.12, 'tins', r(), 'retailAtlas', 0);
+  });
+  at(0, 0, -PI / 2, () => retailGoods(-hd + 0.05, hd - 0.05, h, 0.25, 0.12, 'tins', r(), 'retailAtlas', 0));
+}
+// A glass-door cold cabinet of cut flowers.
+function retailCabinet(len, dep, h, body, edge, r) {
+  const top = h - 0.25,
+    n = Math.max(1, Math.round(len / 0.8)),
+    dw = len / n;
+  retailBox(0, len, top, h, 0, dep, 0xe8e8e4, 'plain', 'b');
+  retailBox(0, len, 0, 0.15, 0, dep, 0x6a6e72, 'plain', 'b');
+  retailBox(0, 0.04, 0.15, top, 0, dep, 0xe8e8e4, 'plain', 'b');
+  retailBox(len - 0.04, len, 0.15, top, 0, dep, 0xe8e8e4, 'plain', 'b');
+  retailFace(0.04, len - 0.04, 0.15, top, 0.01, 'plain', 0xd8e6e0, 'retailLit');
+  retailTop(0.04, len - 0.04, 0.01, dep - 0.04, 0.151, 'plain', 0xb8c4c0, 'retailLit');
+  // Two rows of buckets with flowers inside.
+  for (let row = 0; row < 2; row++)
+    for (let x = 0.22 + row * 0.16; x < len - 0.15; x += 0.34) {
+      const z = row ? dep * 0.62 : dep * 0.3,
+        col = Math.floor(r() * 8),
+        tall = row ? 0.65 : 0.95;
+      retailTurned(x, z, 0.15, [[0.09, 0], [0.12, 0.24]], 4, 'plain', 0xa8b0b6, 'retailLit', null);
+      retailCross(x, z, 0.25, 0.38, tall, retailUV('flowers', col, 8), 'retailLit', r());
+    }
+  for (let i = 1; i < n; i++) retailBox(i * dw - 0.02, i * dw + 0.02, 0.15, top, dep - 0.06, dep, 0xd0d4d8, 'plain', 'b');
+  for (let i = 0; i < n; i++) retailBox(i * dw + dw - 0.09, i * dw + dw - 0.065, 0.8, 1.4, dep, dep + 0.03, 0xc0c4c8, 'plain', 'bt');
+  retailBox(0.04, len - 0.04, top - 0.04, top, dep - 0.06, dep, 0xd0d4d8, 'plain', 'b');
+}
+// Crossed pictures about a vertical axis: bunches of flowers, plants.
+function retailCross(x, z, y, w, h, uv, key = 'retailAtlas', turn = 0) {
+  for (let k = 0; k < 2; k++)
+    at(x, z, turn + (k * PI) / 2, () => retailFace(-w / 2, w / 2, y, y + h, 0, uv, white, key));
+}
+// A potted plant: pot and crossed leaves.
+function retailPlant(x, z, rad, h, r, y = 0) {
+  retailTurned(x, z, y, [[rad * 0.7, 0], [rad, rad * 1.4]], 5, 'plain', [0xa65f3c, 0x8c9196, 0xe4e0d6, 0x3d4a3c][Math.floor(r() * 4)], 'retailAtlas', 0x4a3a2a);
+  retailCross(x, z, y + rad * 1.1, h * 0.75, h - rad * 1.1, retailUV('leaves'), 'retailAtlas', r() * PI);
+}
+// Shelves of small potted plants.
+function retailPlantShelf(len, dep, h, body, board, r) {
+  retailFace(0, len, 0, h, 0.004, 'plain', body);
+  for (const x of [0, len - 0.03]) retailBox(x, x + 0.03, 0, h, 0, dep, body, 'plain', 'b');
+  for (let k = 0; k < 3; k++) {
+    const y = 0.35 + k * 0.5;
+    retailBox(0.03, len - 0.03, y - 0.03, y, 0, dep, board, 'wood', 'b');
+    for (let x = 0.18; x < len - 0.12; x += 0.3 + r() * 0.1) retailPlant(x, dep / 2, 0.07 + r() * 0.03, 0.3 + r() * 0.15, r, y);
+  }
+}
+// A florist's low cupboard on the back wall: rolls of wrapping paper and a
+// shelf of ribbon at one end, bouquets in vases along the rest.
+function retailPaperRack(len, dep, h, body, r) {
+  retailBox(0, len, 0, 0.8, 0, dep, body, 'plain', 'b');
+  const rolls = Math.min(6, Math.floor(len / 0.15)),
+    shelf = Math.min(len, 1.0);
+  for (let k = 0; k < rolls; k++)
+    retailTurned(0.1 + k * 0.14, dep / 2, 0.8, [[0.04, 0], [0.04, 0.7 + r() * 0.2]], 5, 'paper', [0xd8b890, 0xf0e8f0, 0xe8f0f8, 0xf8e0d8, 0xffffff, 0xc8e0c0][k], 'retailAtlas');
+  retailBox(0, shelf, 1.55, 1.58, 0, 0.2, body, 'wood', 'b');
+  for (let x = 0.12; x < shelf - 0.1; x += 0.11)
+    retailTurned(x, 0.1, 1.58, [[0.045, 0], [0.045, 0.05]], 5, 'plain', [0xd03040, 0xf0c0d0, 0xf8f0e0, 0x4060a0, 0xe0b040, 0x60a060][Math.floor(r() * 6)]);
+  for (let x = 1.25; x < len - 0.2; x += 0.5) {
+    retailTurned(x, dep / 2, 0.8, [[0.06, 0], [0.08, 0.2]], 4, 'plain', [0xe8e4dc, 0x6a8a9a, 0x3a3a3a][Math.floor(r() * 3)], 'retailAtlas', null);
+    retailCross(x, dep / 2, 0.9, 0.34, 0.45, retailUV('flowers', Math.floor(r() * 8), 8), 'retailAtlas', r());
+  }
+}
+// Stepped stands of buckets of cut flowers in colour groups, the front at z = dep.
+function retailTiers(len, dep, h, body, edge, r) {
+  const steps = dep < 0.5 ? 2 : 3,
+    sd = dep / steps;
+  for (let k = 0; k < steps; k++) {
+    const y = k * (h - 0.55) / (steps - 1) * 0.9,
+      z0 = dep - (k + 1) * sd;
+    retailBox(0, len, 0, y + 0.03, z0, z0 + sd, k ? body : edge, 'plain', k ? 'b' : '');
+    const n = Math.max(1, Math.floor((len - 0.1) / 0.36)),
+      group = Math.floor(r() * 8);
+    for (let i = 0; i < n; i++) {
+      const x = 0.05 + (i + 0.5) * ((len - 0.1) / n),
+        z = z0 + sd / 2;
+      retailTurned(x, z, y + 0.03, [[0.1, 0], [0.13, 0.26]], 5, 'plain', 0xa8b0b6, 'retailAtlas', null);
+      retailCross(x, z, y + 0.12, 0.38, 0.55 + r() * 0.2, retailUV('flowers', (group + Math.floor(i / 2)) % 8, 8), 'retailAtlas', r());
+    }
+  }
+}
+// Bakery: open wooden shelves over a cupboard, tilted trays of bread on
+// each, or bagged loaves and biscuits where packaged.
+function retailBreadShelf(len, dep, h, body, board, packaged, r) {
+  retailFace(0, len, 0, h, 0.004, 'wood', board);
+  for (const x of [0, len - 0.035]) retailBox(x, x + 0.035, 0, h, 0, dep, body, 'wood', 'b');
+  retailBox(0.035, len - 0.035, 0, 0.32, 0, dep, body, 'wood', 'b');
+  retailBox(0, len, h - 0.04, h, 0, dep + 0.02, body, 'wood', 'b');
+  const levels = 4,
+    step = (h - 0.36) / levels;
+  for (let k = 0; k < levels; k++) {
+    const y = 0.32 + k * step;
+    if (k) retailBox(0.035, len - 0.035, y - 0.022, y, 0, dep, board, 'wood', 'b');
+    if (packaged) retailGoods(0.05, len - 0.05, y, 0.25, dep - 0.04, 'bagged', r(), 'retailAtlas', dep - 0.1);
+    else retailTrays(0.05, len - 0.05, y, 0.03, dep - 0.02, r);
+  }
+}
+// Trays of bread from x0 to x1 on y, z0 to z1, tilted up at the back: the
+// tray from above, two rows of loaves from the side and a price card.
+function retailTrays(x0, x1, y, z0, z1, r) {
+  const n = Math.max(1, Math.round((x1 - x0) / 0.42)),
+    tw = (x1 - x0) / n,
+    lift = Math.min(0.08, (z1 - z0) * 0.2),
+    surf = (z) => y + 0.02 + (lift * (z1 - z)) / (z1 - z0);
+  for (let i = 0; i < n; i++) {
+    const a = x0 + i * tw + 0.015,
+      b = x0 + (i + 1) * tw - 0.015,
+      kind = Math.floor(r() * 4),
+      s = r() * 0.8;
+    retailQuad(pos(a, surf(z1), z1), pos(b, surf(z1), z1), pos(b, surf(z0), z0), pos(a, surf(z0), z0), retailUV('loaves', kind, 2, 2), white);
+    retailFace(a, b, y, y + 0.035, z1 + 0.002, 'plain', 0x9a6a3c);
+    for (const [z, k] of [[z1 - 0.04, 0], [z1 - 0.18, 0.1]])
+      retailFace(a + 0.01, b - 0.01, surf(z) - 0.01, surf(z) + 0.11, z, 'breads', white, 'retailAtlas', s + k, s + k + (b - a) / 2, 0, 0.46);
+    retailFace(a + (b - a) * 0.62, a + (b - a) * 0.62 + 0.08, y + 0.035, y + 0.09, z1 + 0.006, retailUV('rails', 3, 4), white);
+  }
+}
+// A shelf rack of tins and baked goods on the back wall behind the counter.
+function retailBakeRack(len, dep, h, body, r) {
+  retailBreadShelf(len, dep, h, body, body, false, r);
+}
+// A low window table of bread or books along the glass.
+function retailBreadWindow(len, dep, h, body, board, r) {
+  retailBox(0, len, 0, h, 0.02, dep, body, 'wood');
+  retailTrays(0.05, len - 0.05, h, 0.06, dep - 0.02, r);
+}
+function retailBookWindow(len, dep, h, body, board, r) {
+  retailBox(0, len, 0, h - 0.15, 0.02, dep, body, 'wood');
+  const n = Math.max(1, Math.floor((len - 0.1) / 0.32));
+  for (let i = 0; i < n; i++) {
+    const x = 0.05 + (i + 0.5) * ((len - 0.1) / n);
+    // Standing books leaning on a stand face the room; the backs face the street.
+    retailQuad(pos(x - 0.1, h - 0.15, dep * 0.55), pos(x + 0.1, h - 0.15, dep * 0.55), pos(x + 0.1, h + 0.12, dep * 0.4), pos(x - 0.1, h + 0.12, dep * 0.4),
+      retailUV('tops', Math.floor(r() * 4), 2, 2), white);
+    retailBox(x - 0.08, x + 0.08, h - 0.15, h - 0.15 + 0.03 + r() * 0.05, dep * 0.62, dep - 0.04, 0xf0e8d8, 'plain', 't');
+  }
+}
+// A table of bread trays and baskets in the middle of a bakery.
+function retailBreadTable(hw, hd, h, body, board, r) {
+  retailBox(-hw, hw, h - 0.05, h, -hd, hd, body, 'wood');
+  for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) retailBox(x * (hw - 0.04) - 0.03, x * (hw - 0.04) + 0.03, 0, h - 0.05, z * (hd - 0.04) - 0.03, z * (hd - 0.04) + 0.03, body, 'wood', 'b');
+  retailBox(-hw + 0.04, hw - 0.04, 0.12, 0.15, -hd + 0.04, hd - 0.04, body, 'wood', 'b');
+  at(0, 0, PI / 2, () => {
+    retailTrays(-hd + 0.04, hd - 0.04, h, -hw + 0.04, -0.02, r);
+  });
+  at(0, 0, -PI / 2, () => {
+    retailTrays(-hd + 0.04, hd - 0.04, h, -hw + 0.04, -0.02, r);
+  });
+}
+// The counter of tea shops, bookshops, florists and bakeries, the customer
+// side at z = dep: a register and what each trade keeps on it.
+function retailCounter(len, dep, h, kind, desk, counter, top, accent, r) {
+  const glass = kind === 'bakery' && len > 1.2 && !desk;
+  if (glass) {
+    // A lit glass case of cakes and pastries at the left of the counter:
+    // a deck and a glass shelf, the glass itself left to the eye.
+    const cw = Math.min(len - 0.6, 1.4),
+      deck = 0.62,
+      roof = h + 0.32;
+    retailBox(0, cw, 0, deck, 0.02, dep, counter, 'wood');
+    retailTop(0.03, cw - 0.03, 0.05, dep - 0.02, deck + 0.002, 'plain', 0xfff4e4, 'retailLit');
+    retailFace(0.03, cw - 0.03, deck, roof, 0.05, 'plain', 0xf8ead6, 'retailLit');
+    retailGoods(0.05, cw - 0.05, deck + 0.004, 0.25, dep - 0.12, 'cakes', r(), 'retailLit', 0);
+    retailTop(0.03, cw - 0.03, 0.05, dep - 0.28, deck + 0.3, 'plain', 0xe8f4f4, 'retailLit');
+    retailGoods(0.05, cw - 0.05, deck + 0.302, 0.25, dep - 0.32, 'cakes', r(), 'retailLit', 0);
+    for (const [a, b] of [[0.02, 0.05], [dep - 0.03, dep]]) retailBox(0, cw, roof - 0.025, roof, a, b, 0xc8ccd0, 'plain');
+    for (const x of [0, cw - 0.025]) retailBox(x, x + 0.025, deck, roof, 0.02, dep, 0xc8ccd0, 'plain', 'b');
+    retailBox(0, cw, deck, deck + 0.035, dep - 0.025, dep, 0xc8ccd0, 'plain', 'b');
+    retailBox(cw, len, 0, h - 0.04, 0.03, dep - 0.03, counter, 'wood');
+    retailBox(cw - 0.02, len + 0.02, h - 0.04, h, 0, dep + 0.03, top, 'wood');
+  } else {
+    retailBox(0, len, 0, h - 0.04, 0.03, dep - 0.03, counter, kind === 'bakery' || kind === 'tea' || kind === 'books' ? 'wood' : 'plain');
+    retailBox(-0.02, len + 0.02, h - 0.04, h, 0, dep + 0.03, top, 'wood');
+  }
+  // The register near the right end, its screen to the shopkeeper.
+  const x = len - 0.35;
+  retailBox(x - 0.16, x + 0.16, h, h + 0.1, dep * 0.3, dep * 0.3 + 0.3, 0x3a3c40, 'plain');
+  at(x, dep * 0.3 + 0.06, PI, () => {
+    retailBox(-0.13, 0.13, h + 0.1, h + 0.3, -0.03, 0.02, 0x2a2c30, 'plain');
+    retailFace(-0.11, 0.11, h + 0.12, h + 0.28, 0.022, retailUV('register'), white, 'retailLit');
+  });
+  if (kind === 'tea') {
+    // A scale, canisters and a tray of tea leaves.
+    retailBox(0.2, 0.5, h, h + 0.08, dep - 0.35, dep - 0.08, 0xe8e8e4, 'plain');
+    retailTurned(0.35, dep - 0.22, h + 0.08, [[0.12, 0], [0.13, 0.03], [0.001, 0.03]], 8, 'plain', 0xd8d8d0);
+    for (let k = 0; k < Math.min(4, Math.floor((len - 1.1) / 0.18)); k++)
+      retailTurned(0.7 + k * 0.17, dep * 0.4, h, [[0.06, 0], [0.06, 0.16], [0.045, 0.18], [0.001, 0.19]], 7, 'jar', [0xffffff, 0x9ab89a, 0xd0a080, 0xc8c8ff][k], 'retailAtlas', 0x3a3a3a);
+  } else if (kind === 'books') {
+    // Piles of books waiting to be priced.
+    for (let k = 0; k < 3; k++) {
+      const bx = 0.25 + k * 0.28,
+        sh = 0.08 + r() * 0.22;
+      retailStack(bx, dep * 0.3 + 0.12, h, sh, k, r);
+    }
+  } else if (kind === 'florist') {
+    // Paper and a ribbon spool on the work top, a bunch being made.
+    retailTop(0.15, 0.85, dep * 0.15, dep * 0.85, h + 0.003, 'paper', 0xf0e0d0);
+    retailCross(0.5, dep * 0.5, h, 0.3, 0.42, retailUV('flowers', Math.floor(r() * 8), 8), 'retailAtlas', 1.2);
+    retailTurned(1.0, dep * 0.4, h, [[0.06, 0], [0.06, 0.05]], 7, 'plain', 0xd03040);
+  } else if (kind === 'bakery') {
+    // Paper bags by the register.
+    retailBox(0.1, 0.4, h, h + 0.06, dep * 0.3, dep * 0.7, 0xc8a070, 'paper');
+  }
+  // A card stood on the counter.
+  if (kind !== 'books') retailFace(len - 0.85, len - 0.67, h, h + 0.18, dep - 0.06, retailUV('pop', kind === 'bakery' ? 1 : kind === 'tea' ? 2 : 3, 2, 2), white);
+}
+
+// The sheet.
+function retailSheet() {
+  const rnd = random(80513),
+    pick = (list) => list[Math.floor(rnd() * list.length)];
+  return paint(1024, 2048, (c) => {
+    const cell = (name, draw) => {
+      const [x, y, w, h] = retailCells[name];
+      c.save();
+      c.beginPath();
+      c.rect(x * 64, y * 64, w * 64, h * 64);
+      c.clip();
+      c.translate(x * 64, y * 64);
+      draw(w * 64, h * 64);
+      c.restore();
+    };
+    const fill = (col, x, y, w, h) => {
+      c.fillStyle = col;
+      c.fillRect(x, y, w, h);
+    };
+    const rounded = (col, x, y, w, h, rad) => {
+      c.fillStyle = col;
+      c.beginPath();
+      c.roundRect(x, y, w, h, rad);
+      c.fill();
+    };
+    const ellipse = (col, x, y, rx, ry, a = 0) => {
+      c.fillStyle = col;
+      c.beginPath();
+      c.ellipse(x, y, Math.max(0.5, rx), Math.max(0.5, ry), a, 0, 2 * PI);
+      c.fill();
+    };
+    // Round shading across x..x+w over what is already drawn there.
+    const shade = (x, y, w, h, k = 1) => {
+      const g = c.createLinearGradient(x, 0, x + w, 0);
+      g.addColorStop(0, `rgba(0,0,0,${0.3 * k})`);
+      g.addColorStop(0.25, `rgba(255,255,255,${0.26 * k})`);
+      g.addColorStop(0.5, 'rgba(255,255,255,0)');
+      g.addColorStop(1, `rgba(0,0,0,${0.34 * k})`);
+      c.save();
+      c.globalCompositeOperation = 'source-atop';
+      c.fillStyle = g;
+      c.fillRect(x, y, w, h);
+      c.restore();
+    };
+    const text = (s, x, y, size, col, weight = 800) => {
+      c.font = weight + ' ' + size + 'px ' + font;
+      c.fillStyle = col;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(s, x, y);
+    };
+    const column = (s, x, y, size, col, weight) => [...s].forEach((ch, i) => text(ch, x, y + i * size * 1.02, size, col, weight));
+    // Small print: short bars standing for text.
+    const print = (x, y, w, lines, col, size = 2) => {
+      for (let k = 0; k < lines; k++) fill(col, x, y + k * (size + 2), w * (0.4 + rnd() * 0.6), size);
+    };
+    // A round bread, lit from the top left.
+    const bun = (x, y, rx, ry, col, a = 0) => {
+      const g = c.createRadialGradient(x - rx * 0.3, y - ry * 0.35, 1, x, y, Math.max(rx, ry));
+      g.addColorStop(0, '#fff0c8');
+      g.addColorStop(0.35, col);
+      g.addColorStop(1, '#3a1e0a');
+      c.fillStyle = g;
+      c.beginPath();
+      c.ellipse(x, y, rx, ry, a, 0, 2 * PI);
+      c.fill();
+    };
+    const vivid = ['#d8282e', '#f2c230', '#2a64b8', '#2f9a48', '#f07a1a', '#8a3ab0', '#e8508a', '#1e9ab0', '#f4f0e6', '#20242a', '#a8d040', '#c89a3a'];
+    // Facings: a product drawn n times side by side from x, bottom at h.
+    const facings = (x, n, gap, draw) => {
+      for (let k = 0; k < n; k++) x = draw(x) + gap;
+      return x;
+    };
+    // Shelves of snacks: crisp bags with crimped ends and boxes of sweets.
+    cell('snacks', (w, h) => {
+      let x = 3;
+      while (x < w - 60) {
+        const bag = rnd() < 0.65,
+          pw = bag ? 56 + rnd() * 26 : 38 + rnd() * 26,
+          ph = bag ? 92 + rnd() * 30 : 62 + rnd() * 40,
+          col = pick(vivid),
+          band = pick(vivid),
+          food = pick(['#e8b860', '#c87a3a', '#f0d890', '#8a5a2a', '#e86a4a', '#a8c860']);
+        x = facings(x, 1 + Math.floor(rnd() * 3), 3, (x0) => {
+          const y = h - ph;
+          if (bag) {
+            rounded(col, x0, y + 5, pw, ph - 7, 9);
+            for (let k = 0; k < pw; k += 4) fill(col, x0 + k, y, 3, 7);
+            fill('#00000030', x0, y + 7, pw, 2);
+            fill(band, x0, y + ph * 0.2, pw, ph * 0.16);
+            ellipse(food, x0 + pw / 2, y + ph * 0.62, pw * 0.3, ph * 0.16);
+            ellipse('#ffffff55', x0 + pw * 0.42, y + ph * 0.58, pw * 0.1, ph * 0.05);
+            print(x0 + 6, y + ph * 0.24, pw - 12, 2, '#ffffffaa');
+          } else {
+            fill(col, x0, y, pw, ph);
+            fill(band, x0, y + ph * 0.12, pw, ph * 0.22);
+            ellipse(food, x0 + pw / 2, y + ph * 0.62, pw * 0.32, ph * 0.18);
+            fill('#00000028', x0 + pw - 4, y, 4, ph);
+            print(x0 + 4, y + ph * 0.16, pw - 8, 2, '#ffffffbb');
+          }
+          shade(x0, y, pw, ph, 0.6);
+          return x0 + pw;
+        });
+        x += 4 + rnd() * 6;
+      }
+    });
+    // Drinks in plastic bottles and cans.
+    const bottle = (x0, h, bw, bh, liquid, label, cap) => {
+      const y = h - bh;
+      rounded(liquid, x0, y + bh * 0.22, bw, bh * 0.78, 5);
+      c.fillStyle = liquid;
+      c.beginPath();
+      c.moveTo(x0 + 2, y + bh * 0.26);
+      c.quadraticCurveTo(x0 + bw * 0.2, y + bh * 0.1, x0 + bw * 0.32, y + 9);
+      c.lineTo(x0 + bw * 0.68, y + 9);
+      c.quadraticCurveTo(x0 + bw * 0.8, y + bh * 0.1, x0 + bw - 2, y + bh * 0.26);
+      c.fill();
+      fill(cap, x0 + bw * 0.3, y, bw * 0.4, 10);
+      fill(label, x0, y + bh * 0.42, bw, bh * 0.3);
+      fill('#ffffffaa', x0 + bw * 0.2, y + bh * 0.5, bw * 0.6, 3);
+      fill('#ffffff66', x0 + bw * 0.25, y + bh * 0.47, bw * 0.15, bh * 0.2);
+      shade(x0, y, bw, bh, 0.8);
+      return x0 + bw;
+    };
+    const can = (x0, h, cw, ch, col, band) => {
+      const y = h - ch;
+      fill('#b8bcc0', x0 + 2, y, cw - 4, 5);
+      fill(col, x0, y + 4, cw, ch - 6);
+      fill(band, x0, y + ch * 0.35, cw, ch * 0.22);
+      fill('#c8ccd0', x0 + 1, h - 3, cw - 2, 3);
+      shade(x0, y, cw, ch, 0.9);
+      return x0 + cw;
+    };
+    const liquids = ['#d8e8f2', '#b89040', '#9ab84a', '#6a4a2a', '#f0a030', '#e8eef0', '#c8402a', '#f0e0a0', '#4a2a1a'];
+    const drinksRow = (w, h, scale, from = 3) => {
+      let x = from;
+      while (x < w - 40 * scale) {
+        if (rnd() < 0.72) {
+          const bw = (28 + rnd() * 8) * scale,
+            bh = (96 + rnd() * 18) * scale,
+            liquid = pick(liquids),
+            label = pick(vivid),
+            cap = pick(['#f4f4f0', '#2a64b8', '#d8282e', '#2f9a48', '#f2c230']);
+          x = facings(x, 2 + Math.floor(rnd() * 3), 2 * scale, (x0) => bottle(x0, h, bw, bh, liquid, label, cap));
+        } else {
+          const col = pick(vivid),
+            band = pick(vivid),
+            tall = rnd() < 0.5;
+          x = facings(x, 3 + Math.floor(rnd() * 3), 2 * scale, (x0) => can(x0, h, 32 * scale, (tall ? 76 : 60) * scale, col, band));
+        }
+        x += 5 * scale;
+      }
+    };
+    cell('bottles', (w, h) => drinksRow(w, h, 1));
+    // Cup noodles stacked two high, and bags of noodles.
+    cell('noodles', (w, h) => {
+      let x = 3;
+      while (x < w - 60) {
+        const col = pick(vivid),
+          lid = pick(['#f4f0e6', '#e8e0c8', '#d8282e', '#f2c230']);
+        if (rnd() < 0.7)
+          x = facings(x, 2 + Math.floor(rnd() * 2), 3, (x0) => {
+            for (let k = 0; k < 2; k++) {
+              const y = h - 60 * (k + 1);
+              c.fillStyle = col;
+              c.beginPath();
+              c.moveTo(x0 + 4, y + 59);
+              c.lineTo(x0 + 48, y + 59);
+              c.lineTo(x0 + 52, y + 6);
+              c.lineTo(x0, y + 6);
+              c.fill();
+              fill(lid, x0 - 1, y + 1, 54, 7);
+              fill('#ffffffcc', x0 + 8, y + 20, 36, 16);
+              ellipse(pick(['#e8b860', '#c8402a', '#f0d890']), x0 + 26, y + 46, 12, 6);
+            }
+            shade(x0, 0, 52, h, 0.7);
+            return x0 + 52;
+          });
+        else
+          x = facings(x, 2, 3, (x0) => {
+            rounded(col, x0, h - 70, 96, 70, 6);
+            fill('#ffffffbb', x0 + 10, h - 58, 76, 16);
+            ellipse('#e8c070', x0 + 48, h - 24, 30, 12);
+            shade(x0, h - 70, 96, 70, 0.4);
+            return x0 + 96;
+          });
+        x += 5;
+      }
+    });
+    // Household goods: detergent, tissues, shampoo, toothpaste.
+    cell('sundries', (w, h) => {
+      let x = 3;
+      while (x < w - 120) {
+        const kind = Math.floor(rnd() * 4),
+          col = pick(['#f4f4f0', '#7ac0e8', '#f0a0c0', '#a8d8a0', '#f2d040', '#2a64b8', '#e8e0f0']),
+          band = pick(vivid);
+        x = facings(x, 2 + Math.floor(rnd() * 2), 3, (x0) => {
+          if (kind === 0) {
+            rounded(col, x0, h - 104, 46, 104, 10);
+            fill(band, x0 + 6, h - 68, 34, 40);
+            fill('#ffffff', x0 + 14, h - 112, 18, 10);
+            shade(x0, h - 112, 46, 112, 0.8);
+            return x0 + 46;
+          }
+          if (kind === 1) {
+            for (let k = 0; k < 2; k++) {
+              fill(col, x0, h - 46 * (k + 1), 110, 44);
+              ellipse('#ffffff', x0 + 55, h - 46 * (k + 1) + 10, 22, 5);
+              fill(band, x0, h - 46 * (k + 1) + 30, 110, 6);
+            }
+            return x0 + 110;
+          }
+          if (kind === 2) {
+            rounded(col, x0, h - 88, 36, 88, 8);
+            fill('#f4f4f0', x0 + 12, h - 104, 12, 18);
+            fill('#f4f4f0', x0 + 18, h - 104, 18, 5);
+            fill(band, x0 + 4, h - 60, 28, 26);
+            shade(x0, h - 104, 36, 104, 0.8);
+            return x0 + 36;
+          }
+          fill(col, x0, h - 40, 30, 40);
+          fill(band, x0, h - 30, 30, 10);
+          return x0 + 30;
+        });
+        x += 6;
+      }
+    });
+    // Rice balls, sandwiches, boxed meals and puddings, front on.
+    cell('chilled', (w, h) => {
+      let x = 3;
+      while (x < w - 80) {
+        const kind = Math.floor(rnd() * 4),
+          tag = pick(['#d8282e', '#2f9a48', '#f2c230', '#2a64b8', '#f07a1a']);
+        x = facings(x, 3 + Math.floor(rnd() * 3), 4, (x0) => {
+          if (kind === 0) {
+            c.fillStyle = '#f6f4ee';
+            c.beginPath();
+            c.moveTo(x0, h - 2);
+            c.lineTo(x0 + 26, h - 50);
+            c.lineTo(x0 + 52, h - 2);
+            c.fill();
+            fill('#1e3020', x0 + 14, h - 22, 24, 20);
+            fill(tag, x0 + 16, h - 34, 20, 8);
+            return x0 + 52;
+          }
+          if (kind === 1) {
+            c.fillStyle = '#e8d0a0';
+            c.beginPath();
+            c.moveTo(x0, h - 2);
+            c.lineTo(x0, h - 60);
+            c.lineTo(x0 + 50, h - 2);
+            c.fill();
+            fill('#f6e8c8', x0 + 4, h - 46, 6, 40);
+            fill(pick(['#f2c230', '#e86a4a', '#88c060', '#f0e0d0']), x0 + 10, h - 40, 8, 36);
+            fill(tag, x0 + 2, h - 10, 30, 6);
+            return x0 + 50;
+          }
+          if (kind === 2) {
+            fill('#20242a', x0, h - 34, 92, 32);
+            fill('#f0f0e8', x0 + 4, h - 30, 40, 24);
+            ellipse('#c87a3a', x0 + 62, h - 20, 16, 9);
+            ellipse('#a8c860', x0 + 80, h - 14, 7, 5);
+            ellipse('#e8503a', x0 + 52, h - 12, 5, 4);
+            fill('#ffffff66', x0, h - 36, 92, 4);
+            fill(tag, x0 + 6, h - 8, 26, 5);
+            return x0 + 92;
+          }
+          rounded('#f0d070', x0, h - 40, 40, 38, 8);
+          fill('#8a4a1a', x0 + 4, h - 40, 32, 8);
+          fill('#ffffffaa', x0, h - 44, 40, 5);
+          return x0 + 40;
+        });
+        x += 6;
+      }
+    });
+    // Magazines with pictures and bars for titles, nothing readable.
+    cell('mags', (w, h) => {
+      for (let x = 2; x < w; x += 100) {
+        const base = pick(['#f4f1ea', '#e8475a', '#2e5c9a', '#f2c94c', '#1e1e24', '#9ad1c8', '#f0a0b0']);
+        fill(base, x, 6, 96, h - 6);
+        const g = c.createRadialGradient(x + 48, 70, 4, x + 48, 70, 46);
+        g.addColorStop(0, pick(['#ffd8b0', '#f6a6a0', '#a8d0f0', '#c8e6a0', '#f0e0c0']));
+        g.addColorStop(1, pick(['#8a5a4a', '#4a6a8a', '#6a8a4a', '#9a4a6a', '#3a3a5a']));
+        c.fillStyle = g;
+        c.beginPath();
+        c.ellipse(x + 50, 78, 34, 44, 0, 0, 2 * PI);
+        c.fill();
+        fill(pick(['#d62828', '#ffffff', '#1e1e24', '#f2c94c']), x + 6, 10, 84, 20);
+        for (let k = 0; k < 4; k++) fill('#ffffffcc', x + 8, 40 + k * 9, 20 + rnd() * 22, 4);
+        ellipse('#e03030', x + 80, 108, 9, 9);
+        fill('#00000030', x + 94, 6, 2, h);
+      }
+    });
+    // Book spines: paperbacks in runs of one size, then old hardbacks.
+    const spines = (w, h, palettes, old) => {
+      let x = 0;
+      while (x < w) {
+        const size = pick(old ? [96, 104, 112, 120, 88] : [78, 78, 88, 96, 104, 112]),
+          n = 4 + Math.floor(rnd() * 14),
+          set = !old && rnd() < 0.25 ? pick(palettes[0]) : null;
+        for (let k = 0; k < n && x < w; k++) {
+          const bw = old ? 10 + rnd() * 14 : 6 + rnd() * 9,
+            bh = size - rnd() * (old ? 14 : 4),
+            col = set || pick(palettes[k % palettes.length]),
+            y = h - bh;
+          fill(col, x, y, bw, bh);
+          fill('#00000040', x + bw - 1, y, 1, bh);
+          fill('#ffffff30', x + 1, y, 1, bh);
+          if (old) {
+            fill('#d8b86a99', x + 1, y + 8, bw - 2, 2);
+            fill('#d8b86a99', x + 1, y + bh - 12, bw - 2, 2);
+            for (let j = 0; j < 4; j++) fill('#d8c08a88', x + bw / 2 - 1.5, y + 20 + j * 8, 3, 5);
+          } else {
+            fill(rnd() < 0.5 ? '#ffffff66' : '#00000033', x + 1, y + 10 + rnd() * 6, bw - 2, 6);
+            for (let j = 0; j < 5; j++) fill('#20202088', x + bw / 2 - 1.5, y + 22 + j * 7, 3, 4);
+            fill('#00000044', x + 1, y + bh - 14, bw - 2, 8);
+          }
+          x += bw;
+        }
+        x += rnd() < 0.3 ? 2 + rnd() * 10 : 0;
+      }
+    };
+    cell('spines', (w, h) =>
+      spines(w, h, [['#f4efe4', '#e8d9b8', '#2b4a7a', '#c83a2e', '#f2c94c', '#3f7f5f', '#ffffff', '#7a3f8f', '#e07a2e', '#1e1e24', '#8ac0e0', '#e8a0b0']], false));
+    cell('oldSpines', (w, h) =>
+      spines(w, h, [['#5a2a22', '#2a3a2a', '#3a2a1e', '#7a5a3a', '#1e2a3a', '#8a7a5a', '#4a1e1e', '#a89a7a', '#2e2a26', '#6a5a3a', '#c8b890']], true));
+    // Tea tins, canisters and stand-up pouches.
+    cell('tins', (w, h) => {
+      let x = 3;
+      const names = ['煎茶', '玉露', '抹茶', '番茶', '茶', 'ほうじ茶', '玄米茶'];
+      while (x < w - 60) {
+        const col = pick(['#2f5a3a', '#1e1e1e', '#9a2a22', '#b89a4a', '#24365a', '#e8dcc0', '#4a7a4a', '#c8a050']),
+          name = pick(names),
+          th = 64 + Math.floor(rnd() * 3) * 12,
+          pouch = rnd() < 0.25;
+        x = facings(x, 2 + Math.floor(rnd() * 2), 4, (x0) => {
+          if (pouch) {
+            rounded(col, x0, h - 92, 54, 92, 4);
+            fill('#f4ecd8', x0 + 14, h - 74, 26, 50);
+            column(name.slice(0, 2), x0 + 27, h - 64, 14, '#1e1a18', 900);
+            fill('#00000030', x0, h - 92, 54, 6);
+            return x0 + 54;
+          }
+          fill(col, x0, h - th, 46, th);
+          fill('#c8c8c0', x0, h - th - 2, 46, 8);
+          fill(col === '#e8dcc0' ? '#2f5a3a' : '#f4ecd8', x0 + 9, h - th + 14, 28, th - 24);
+          column(name.slice(0, 2), x0 + 23, h - th + 24, 15, col === '#e8dcc0' ? '#f4ecd8' : '#1e1a18', 900);
+          shade(x0, h - th - 2, 46, th + 2, 0.9);
+          return x0 + 46;
+        });
+        x += 8;
+      }
+    });
+    cell('teaBoxes', (w, h) => {
+      let x = 3;
+      const names = ['煎茶', '玉露', 'ほうじ茶', '銘茶', '粉茶'];
+      while (x < w - 120) {
+        const col = pick(['#4a7a4a', '#c8a050', '#8a3a3a', '#3a4a7a', '#e0d0a8', '#2a4a3a', '#6a2a4a']),
+          bw = 60 + rnd() * 50,
+          bh = 60 + rnd() * 50,
+          name = pick(names),
+          stack = rnd() < 0.3 ? 2 : 1;
+        x = facings(x, 1 + Math.floor(rnd() * 2), 4, (x0) => {
+          for (let k = 0; k < stack; k++) {
+            const hh = stack > 1 ? bh * 0.55 : bh,
+              y = h - hh * (k + 1);
+            fill(col, x0, y, bw, hh - 1);
+            for (let j = 0; j < 10; j++) ellipse('#ffffff30', x0 + rnd() * bw, y + rnd() * hh, 2.5, 2.5);
+            fill('#fbf6ea', x0 + bw / 2 - 9, y + 6, 18, hh - 14);
+            column(name.slice(0, Math.max(1, Math.floor((hh - 14) / 15))), x0 + bw / 2, y + 14, 13, '#1e1a18', 900);
+            fill('#00000030', x0 + bw - 3, y, 3, hh);
+          }
+          return x0 + bw;
+        });
+        x += 8;
+      }
+    });
+    // Breads seen from the side as they sit on a tray, bottom half of the strip.
+    cell('breads', (w, h) => {
+      let x = 4;
+      const crust = ['#c88a48', '#a86a30', '#d8a060', '#8a5228', '#e0b070'];
+      while (x < w - 80) {
+        const kind = Math.floor(rnd() * 6),
+          col = pick(crust);
+        x = facings(x, 2 + Math.floor(rnd() * 3), 3, (x0) => {
+          const base = h - 2;
+          if (kind === 0) {
+            ellipse(col, x0 + 26, base - 14, 26, 15);
+            ellipse('#ffffff30', x0 + 20, base - 22, 10, 4);
+            return x0 + 52;
+          }
+          if (kind === 1) {
+            ellipse('#e8c878', x0 + 28, base - 16, 28, 17);
+            for (let k = 0; k < 4; k++) fill('#c8a05888', x0 + 8 + k * 12, base - 30, 2, 26);
+            return x0 + 56;
+          }
+          if (kind === 2) {
+            ellipse('#6a3a1a', x0 + 25, base - 14, 25, 14);
+            for (let k = 0; k < 8; k++) ellipse('#f0e8d0', x0 + 14 + rnd() * 22, base - 22 + rnd() * 6, 1.5, 1);
+            return x0 + 50;
+          }
+          if (kind === 3) {
+            ellipse(col, x0 + 60, base - 11, 60, 11);
+            for (let k = 0; k < 4; k++) ellipse('#f0d8a0', x0 + 18 + k * 28, base - 16, 9, 3, -0.3);
+            return x0 + 120;
+          }
+          if (kind === 4) {
+            c.fillStyle = '#d8a060';
+            c.beginPath();
+            c.moveTo(x0, base);
+            c.quadraticCurveTo(x0 + 28, base - 40, x0 + 56, base);
+            c.fill();
+            for (let k = 0; k < 4; k++) fill('#a8703888', x0 + 12 + k * 10, base - 26 + Math.abs(k - 1.5) * 6, 2, 22);
+            return x0 + 56;
+          }
+          rounded('#e8c890', x0, base - 46, 70, 46, 12);
+          fill('#c88a48', x0, base - 46, 70, 10);
+          return x0 + 70;
+        });
+        // A price card on a pin.
+        fill('#fbfaf6', x + 2, h - 58, 30, 20);
+        fill('#c0322a', x + 6, h - 52, 22, 4);
+        fill('#20202088', x + 6, h - 45, 16, 3);
+        fill('#9a9a9a', x + 16, h - 38, 2, 36);
+        x += 40;
+      }
+    });
+    // Bagged rolls and sliced loaves, jars of jam, boxes of biscuits (1 m).
+    cell('bagged', (w, h) => {
+      let x = 3;
+      while (x < w - 70) {
+        const kind = Math.floor(rnd() * 4),
+          tie = pick(['#d8282e', '#f2c230', '#2f9a48', '#2a64b8']);
+        x = facings(x, 1 + Math.floor(rnd() * 2), 4, (x0) => {
+          if (kind === 0) {
+            rounded('#f4f0e6cc', x0, h - 96, 74, 92, 8);
+            for (let k = 0; k < 2; k++) for (let j = 0; j < 2; j++) bun(x0 + 20 + k * 34, h - 24 - j * 32, 15, 14, '#c88a48');
+            fill(tie, x0 + 30, h - 104, 14, 10);
+            fill('#ffffff88', x0 + 6, h - 90, 6, 70);
+            return x0 + 74;
+          }
+          if (kind === 1) {
+            rounded('#f4f0e6cc', x0, h - 84, 110, 80, 10);
+            rounded('#e8c890', x0 + 6, h - 74, 98, 66, 12);
+            fill('#c88a48', x0 + 6, h - 74, 98, 12);
+            fill('#ffffffcc', x0 + 30, h - 52, 50, 18);
+            fill(tie, x0 + 104, h - 60, 10, 12);
+            return x0 + 112;
+          }
+          if (kind === 2) {
+            const col = pick(['#b8102a', '#e86a1a', '#6a1a4a', '#d8a020']);
+            for (let k = 0; k < 2; k++) {
+              rounded(col, x0 + k * 40, h - 56, 36, 54, 6);
+              fill('#d8d4cc', x0 + 2 + k * 40, h - 64, 32, 10);
+              fill('#fbf6ea', x0 + 6 + k * 40, h - 42, 24, 18);
+              shade(x0 + k * 40, h - 64, 36, 64, 0.8);
+            }
+            return x0 + 78;
+          }
+          const col = pick(['#f4ecd8', '#c83a2e', '#2b4a7a', '#3f7f5f']);
+          fill(col, x0, h - 70, 84, 68);
+          bun(x0 + 42, h - 34, 22, 14, '#d8a060');
+          fill(pick(['#ffffff', '#f2c230']), x0 + 8, h - 64, 68, 10);
+          return x0 + 84;
+        });
+        x += 8;
+      }
+    });
+    // The side of a pile of books: page edges between thin covers.
+    cell('stack', (w, h) => {
+      for (let y = h; y > 0; ) {
+        const t = 4 + rnd() * 7,
+          col = pick(['#2b4a7a', '#c83a2e', '#f2c94c', '#3f7f5f', '#1e1e24', '#e8a0b0', '#7a5a3a', '#f4efe4']);
+        fill(col, 0, y - t, w, t);
+        fill('#f4ecd8', 0, y - t + 1, w, t - 2);
+        fill('#00000018', 0, y - t + 1, w, 1);
+        fill(col, rnd() * w * 0.5, y - t, w * 0.6, 1);
+        y -= t + 0.5;
+      }
+    });
+    // Cakes and pastries on doilies, for the lit case.
+    cell('cakes', (w, h) => {
+      fill('#fff8ee', 0, h - 6, w, 6);
+      let x = 6;
+      while (x < w - 50) {
+        const kind = Math.floor(rnd() * 4);
+        x = facings(x, 2 + Math.floor(rnd() * 2), 6, (x0) => {
+          const base = h - 6;
+          ellipse('#ffffff', x0 + 24, base - 2, 26, 4);
+          if (kind === 0) {
+            fill('#fbf4ea', x0 + 4, base - 44, 40, 42);
+            fill('#f0d8a0', x0 + 4, base - 30, 40, 6);
+            fill('#f0d8a0', x0 + 4, base - 16, 40, 6);
+            ellipse('#d8202a', x0 + 24, base - 50, 8, 7);
+          } else if (kind === 1) {
+            fill('#5a2e1a', x0 + 4, base - 40, 40, 38);
+            fill('#3a1a0a', x0 + 4, base - 42, 40, 6);
+            fill('#c89a6a', x0 + 4, base - 22, 40, 4);
+          } else if (kind === 2) {
+            ellipse('#e8b860', x0 + 24, base - 12, 22, 10);
+            for (let k = 0; k < 6; k++) ellipse(pick(['#d8202a', '#f2c230', '#8a3ab0', '#f07a1a']), x0 + 10 + k * 5.5, base - 22, 4, 4);
+          } else {
+            rounded('#f0d070', x0 + 8, base - 34, 32, 32, 6);
+            fill('#7a3a10', x0 + 8, base - 34, 32, 8);
+          }
+          fill('#fbfaf6', x0 + 10, base - 4, 20, 8);
+          return x0 + 48;
+        });
+        x += 10;
+      }
+    });
+    // A hot snack case: fried chicken, croquettes, buns, skewers.
+    cell('hot', (w, h) => {
+      const g = c.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#ffd890');
+      g.addColorStop(1, '#e89a48');
+      c.fillStyle = g;
+      c.fillRect(0, 0, w, h);
+      for (const y of [58, 124]) {
+        fill('#c8ccd0', 0, y, w, 4);
+        for (let x = 8; x < w - 30; x += 26 + rnd() * 10) {
+          const kind = Math.floor(rnd() * 4);
+          if (kind === 0) ellipse('#b8682a', x + 12, y - 12, 13, 10);
+          else if (kind === 1) ellipse('#d89a48', x + 12, y - 10, 13, 9);
+          else if (kind === 2) ellipse('#f8f4ec', x + 12, y - 14, 13, 13);
+          else {
+            fill('#d8c8a0', x + 11, y - 40, 2, 38);
+            for (let k = 0; k < 3; k++) ellipse('#a8582a', x + 12, y - 34 + k * 10, 6, 5);
+          }
+          fill('#fbfaf6', x + 2, y - 4, 16, 5);
+        }
+      }
+      fill('#ffffff40', 0, 0, w, 6);
+    });
+    // Cut flowers, eight bunches: stems below, heads above, clear around.
+    const blooms = [
+      ['#c8102e', '#e0283c', '#a50d22'],
+      ['#f07aa0', '#f9a8c4', '#e0508a'],
+      ['#ffd43a', '#ffc21a', '#fff07a'],
+      ['#ff7a1a', '#ff9a3c', '#f26419'],
+      ['#ffffff', '#f4f1e8', '#ece6f4'],
+      ['#7b4bb0', '#9a6fd0', '#5e3a8c'],
+      ['#ffcc1a', '#ffd84a', '#f2b600'],
+      ['#c8102e', '#ffd43a', '#ffffff', '#9a6fd0', '#f07aa0'],
+    ];
+    cell('flowers', (w, h) => {
+      blooms.forEach((cols, b) => {
+        c.save();
+        c.beginPath();
+        c.rect(b * 128, 0, 128, h);
+        c.clip();
+        const x0 = b * 128 + 64;
+        c.strokeStyle = '#3f6b2a';
+        c.lineWidth = 3;
+        for (let k = 0; k < 12; k++) {
+          c.beginPath();
+          c.moveTo(x0 + (rnd() - 0.5) * 16, h);
+          c.lineTo(x0 + (rnd() - 0.5) * 80, 50 + rnd() * 60);
+          c.stroke();
+        }
+        for (let k = 0; k < 10; k++) ellipse('#4f8a3a', x0 + (rnd() - 0.5) * 70, 80 + rnd() * 70, 5, 15, rnd() * 2 - 1);
+        const big = b === 6 ? 15 : 10;
+        for (let k = 0; k < (b === 6 ? 7 : 16); k++) {
+          const x = x0 + (rnd() - 0.5) * 84,
+            y = 20 + rnd() * 70,
+            rad = big + rnd() * 5;
+          ellipse(pick(cols), x, y, rad, rad * 0.88);
+          ellipse('#ffffff40', x - rad * 0.25, y - rad * 0.25, rad * 0.45, rad * 0.4);
+          ellipse(b === 6 ? '#5a3a1a' : '#00000030', x, y, rad * (b === 6 ? 0.45 : 0.25), rad * (b === 6 ? 0.45 : 0.25));
+        }
+        if (b === 4) for (let k = 0; k < 60; k++) ellipse('#ffffff', x0 + (rnd() - 0.5) * 90, 14 + rnd() * 90, 2.4, 2.4);
+        c.restore();
+      });
+    });
+    // Two fridge doors from inside: lit shelves of drinks.
+    cell('cooler', (w, h) => {
+      for (let v = 0; v < 2; v++) {
+        c.save();
+        c.beginPath();
+        c.rect(v * 128, 0, 128, h);
+        c.clip();
+        c.translate(v * 128, 0);
+        const g = c.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, '#f4f8fa');
+        g.addColorStop(1, '#c8d4da');
+        c.fillStyle = g;
+        c.fillRect(0, 0, 128, h);
+        for (let k = 0; k < 6; k++) {
+          const y = 18 + (k + 1) * 50;
+          c.save();
+          c.beginPath();
+          c.rect(0, y - 50, 128, 50);
+          c.clip();
+          drinksRow(128, y, 0.42 + (v ? 0.04 : 0), 1);
+          c.restore();
+          fill('#f8f8f6', 0, y, 128, 3);
+          fill('#e8e0c8', 0, y + 3, 128, 2);
+        }
+        fill('#ffffff', 0, 0, 128, 14);
+        c.restore();
+      }
+      // A sheen on the glass.
+      c.save();
+      c.globalAlpha = 0.12;
+      c.fillStyle = '#ffffff';
+      for (let v = 0; v < 2; v++) {
+        c.beginPath();
+        c.moveTo(v * 128 + 10, h);
+        c.lineTo(v * 128 + 60, 0);
+        c.lineTo(v * 128 + 84, 0);
+        c.lineTo(v * 128 + 34, h);
+        c.fill();
+      }
+      c.restore();
+    });
+    // A plain steel door with a wired window, kick plate and a notice.
+    cell('staff', (w, h) => {
+      fill('#f2f0ec', 0, 0, w, h);
+      fill('#00000018', 4, 4, w - 8, h - 8);
+      fill('#f2f0ec', 8, 8, w - 16, h - 16);
+      fill('#4a5058', 40, 26, 48, 40);
+      c.strokeStyle = '#9aa0a8';
+      c.lineWidth = 1;
+      for (let k = 0; k < 6; k++) {
+        c.beginPath();
+        c.moveTo(40 + k * 8, 26);
+        c.lineTo(40, 26 + k * 8);
+        c.stroke();
+      }
+      fill('#c8c4bc', 12, h - 40, w - 24, 30);
+      fill('#a0a4a8', 96, 130, 20, 6);
+      fill('#787c80', 98, 124, 6, 18);
+      fill('#ffffff', 36, 84, 56, 22);
+      c.strokeStyle = '#3a3a3a';
+      c.strokeRect(37, 85, 54, 20);
+      text('STAFF ONLY', 64, 95, 9, '#2a2a2a', 800);
+    });
+    // Foliage of a potted plant, broad leaves on stems.
+    cell('leaves', (w, h) => {
+      c.translate(64, 0);
+      for (let k = 0; k < 18; k++) {
+        const a = -1.3 + rnd() * 2.6,
+          len = 50 + rnd() * 50,
+          x = Math.sin(a) * len * 0.6,
+          y = h - Math.cos(a) * len * 1.6 - 10;
+        c.strokeStyle = '#3a5a2a';
+        c.lineWidth = 2;
+        c.beginPath();
+        c.moveTo(0, h);
+        c.lineTo(x * 0.8, y + 12);
+        c.stroke();
+        ellipse(pick(['#2f6b2a', '#3f7f32', '#4f8f3a', '#26592a']), x, y, 12, 26, a);
+        c.strokeStyle = '#a8d08a55';
+        c.lineWidth = 1;
+        c.beginPath();
+        c.moveTo(x - Math.sin(a) * 22, y + Math.cos(a) * 22);
+        c.lineTo(x + Math.sin(a) * 22, y - Math.cos(a) * 22);
+        c.stroke();
+      }
+    });
+    // Book covers from above, four.
+    cell('tops', (w, h) => {
+      for (let i = 0; i < 4; i++) {
+        const x = (i % 2) * 64,
+          y = Math.floor(i / 2) * 64,
+          base = pick(['#f4efe4', '#2b4a7a', '#c83a2e', '#f2c94c', '#3f7f5f', '#1e1e24', '#e8a0b0', '#8ac0e0']);
+        fill(base, x, y, 64, 64);
+        fill(pick(['#ffffff', '#1e1e24', '#d62828', '#f2c94c']), x + 6, y + 6, 52, 12);
+        ellipse(pick(['#ffd8b0', '#a8d0f0', '#c8e6a0', '#f6a6a0']), x + 32, y + 40, 16, 14);
+        for (let k = 0; k < 2; k++) fill('#00000055', x + 10, y + 22 + k * 5, 30, 2);
+        fill('#00000030', x + 62, y, 2, 64);
+        fill('#00000030', x, y + 62, 64, 2);
+      }
+    });
+    // Trays of bread from above, four kinds, on paper.
+    cell('loaves', (w, h) => {
+      for (let i = 0; i < 4; i++) {
+        const x = (i % 2) * 64,
+          y = Math.floor(i / 2) * 64;
+        fill('#7a5232', x, y, 64, 64);
+        fill('#efe2c6', x + 3, y + 3, 58, 58);
+        for (let a = 0; a < 3; a++)
+          for (let b = 0; b < 3; b++) {
+            const cx = x + 12 + a * 20 + (rnd() - 0.5) * 3,
+              cy = y + 12 + b * 20 + (rnd() - 0.5) * 3;
+            if (i === 0) bun(cx, cy, 9, 9, '#c88a48');
+            else if (i === 1) {
+              bun(cx, cy, 9.5, 9.5, '#e8c070');
+              c.strokeStyle = '#c8a05888';
+              c.lineWidth = 1;
+              for (const d of [-4, 0, 4]) {
+                c.beginPath();
+                c.moveTo(cx + d - 5, cy - 6);
+                c.lineTo(cx + d + 5, cy + 6);
+                c.stroke();
+              }
+            } else if (i === 2) {
+              bun(cx, cy, 8.5, 8.5, '#7a4218');
+              for (let k = 0; k < 4; k++) ellipse('#f4ecd0', cx - 3 + rnd() * 6, cy - 3 + rnd() * 6, 1, 0.7);
+            } else bun(cx, cy, 9.5, 6, '#d8a060', 0.5);
+          }
+      }
+    });
+    // Rice balls, boxed meals, sandwiches and salads from above, 4 by 4.
+    cell('bento', (w, h) => {
+      fill('#e8eef0', 0, 0, w, h);
+      for (let j = 0; j < 4; j++)
+        for (let i = 0; i < 4; i++) {
+          const x = i * 32,
+            y = j * 32,
+            kind = (i + j * 3) % 4;
+          if (kind === 0) {
+            fill('#20242a', x + 2, y + 3, 28, 26);
+            fill('#f6f4ee', x + 4, y + 5, 12, 22);
+            ellipse('#c87a3a', x + 23, y + 11, 5, 4);
+            ellipse('#a8c860', x + 23, y + 21, 4, 3);
+          } else if (kind === 1) {
+            for (let a = 0; a < 2; a++) {
+              c.fillStyle = '#f6f4ee';
+              c.beginPath();
+              c.moveTo(x + 2 + a * 15, y + 28);
+              c.lineTo(x + 9 + a * 15, y + 4);
+              c.lineTo(x + 16 + a * 15, y + 28);
+              c.fill();
+              fill('#1e3020', x + 5 + a * 15, y + 18, 8, 10);
+            }
+          } else if (kind === 2) {
+            fill('#e8d0a0', x + 2, y + 4, 28, 24);
+            fill(pick(['#f2c230', '#88c060', '#e86a4a']), x + 4, y + 8, 24, 5);
+            fill('#ffffff66', x + 2, y + 4, 28, 3);
+          } else {
+            ellipse('#ffffffcc', x + 16, y + 16, 13, 12);
+            ellipse(pick(['#88c060', '#e8503a', '#f0d070']), x + 16, y + 16, 10, 9);
+          }
+        }
+    });
+    // A glazed tea jar, wrapped once around: two paper labels with 茶.
+    cell('jar', (w, h) => {
+      const g = c.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#5a3e2a');
+      g.addColorStop(0.45, '#9a6e48');
+      g.addColorStop(1, '#6a4a32');
+      c.fillStyle = g;
+      c.fillRect(0, 0, w, h);
+      for (let k = 0; k < 40; k++) fill('#3a241830', rnd() * w, rnd() * h * 0.7, 1.5, 6 + rnd() * 14);
+      fill('#24365a', 0, 0, w, 14);
+      fill('#c8b89a', 0, 14, w, 3);
+      for (const x of [8, 72]) {
+        fill('#f4ecd8', x, 34, 48, 62);
+        c.strokeStyle = '#9a2a22';
+        c.lineWidth = 2;
+        c.strokeRect(x + 3, 37, 42, 56);
+        text('茶', x + 24, 66, 30, '#1e1a18', 900);
+      }
+    });
+    // Plain white, wood grain, felt, kraft paper.
+    cell('plain', (w, h) => {
+      fill('#ffffff', 0, 0, w, h);
+      for (let k = 0; k < 60; k++) fill('#00000008', rnd() * w, rnd() * h, 2, 2);
+    });
+    cell('wood', (w, h) => {
+      fill('#e8d4b8', 0, 0, w, h);
+      for (let k = 0; k < 26; k++) fill(`rgba(120,80,40,${0.08 + rnd() * 0.14})`, 0, rnd() * h, w, 1 + rnd() * 2);
+    });
+    cell('felt', (w, h) => {
+      fill('#ffffff', 0, 0, w, h);
+      for (let k = 0; k < 300; k++) fill('#00000014', rnd() * w, rnd() * h, 1, 1);
+    });
+    cell('paper', (w, h) => {
+      fill('#ffffff', 0, 0, w, h);
+      for (let k = 0; k < 80; k++) fill('#8a6a4018', rnd() * w, rnd() * h, 6 + rnd() * 10, 1);
+    });
+    // A register screen.
+    cell('register', (w, h) => {
+      fill('#1a2a3a', 0, 0, w, h);
+      fill('#3a8ad8', 4, 4, w - 8, 14);
+      for (let k = 0; k < 4; k++) fill('#e8f0f8', 6, 24 + k * 8, 30 + rnd() * 20, 4);
+      fill('#f2c230', 6, h - 14, 52, 9);
+    });
+    // A coffee machine front: buttons, a lit panel and the cup slot.
+    cell('coffee', (w, h) => {
+      fill('#2c2a28', 0, 0, w, h);
+      fill('#e8e4dc', 6, 8, w - 12, 34);
+      for (let k = 0; k < 4; k++) ellipse(['#c8a070', '#8a5a3a', '#f4f0e8', '#3a2a1a'][k], 14 + (k % 2) * 26, 18 + Math.floor(k / 2) * 14, 7, 5);
+      fill('#101010', 12, 60, w - 24, 46);
+      ellipse('#f0f0ea', 32, 100, 10, 4);
+      fill('#f0f0ea', 23, 86, 18, 14);
+      fill('#f2c230', 6, 48, w - 12, 5);
+    });
+    // A wooden price board of teas, per 100 g.
+    cell('board', (w, h) => {
+      fill('#6a4a30', 0, 0, w, h);
+      fill('#f4ecd8', 5, 5, w - 10, h - 10);
+      fill('#2f5a3a', 5, 5, w - 10, 24);
+      text('お茶', w / 2, 18, 16, '#f4ecd8', 900);
+      ['煎茶', '玉露', '番茶', '抹茶'].forEach((s, i) => {
+        text(s, 34, 44 + i * 21, 15, '#1e1a18', 900);
+        text(['800', '1500', '500', '1200'][i], 92, 44 + i * 21, 14, '#9a2a22', 800);
+      });
+    });
+    // Hanging cards: recommended, freshly baked, new tea, seasonal flowers.
+    cell('pop', (w, h) => {
+      retailPopWords.forEach((s, i) => {
+        const x = (i % 2) * 64,
+          y = Math.floor(i / 2) * 64;
+        fill(['#f2c230', '#fbf2e0', '#2f5a3a', '#f8e0e8'][i], x + 1, y + 1, 62, 62);
+        fill(['#d8282e', '#c0322a', '#e8dcc0', '#c8406a'][i], x + 4, y + 4, 56, 4);
+        text(s, x + 32, y + 34, s.length > 3 ? 13 : 16, ['#1e1a18', '#5a2a12', '#f4ecd8', '#5a1a2a'][i], 900);
+      });
+    });
+    // Shelf labels for the bookshops.
+    cell('labels', (w, h) => {
+      retailLabelWords.forEach((s, i) => {
+        const x = (i % 4) * 64,
+          y = Math.floor(i / 4) * 64;
+        fill('#fbf8f0', x + 2, y + 14, 60, 36);
+        c.strokeStyle = '#3a3a3a';
+        c.lineWidth = 2;
+        c.strokeRect(x + 4, y + 16, 56, 32);
+        text(s, x + 32, y + 33, 20, '#1e1a18', 900);
+      });
+    });
+    cell('mat', (w, h) => {
+      fill('#3a3a3a', 0, 0, w, h);
+      for (let y = 4; y < h - 4; y += 4) fill('#555555', 4, y, w - 8, 2);
+    });
+    // Shelf edges: price strips with tags; the last quarter is one bread card.
+    cell('rails', (w, h) => {
+      fill('#ffffff', 0, 0, w * 0.75, h);
+      for (let x = 4; x < w * 0.75 - 20; x += 22 + rnd() * 18) {
+        fill('#fffef6', x, 14, 18, 36);
+        fill(pick(['#d8282e', '#f2c230', '#20242a']), x + 2, 20, 14, 6);
+        fill('#20242a88', x + 3, 32, 10, 4);
+      }
+      fill('#fbfaf6', w * 0.75, 0, w * 0.25, h);
+      fill('#c0322a', w * 0.75 + 4, 8, w * 0.25 - 8, 10);
+      text('¥220', w * 0.875, 42, 16, '#1e1a18', 800);
+    });
+  });
+}
+// Indoors under a ceiling, the furniture casts no sun shadow and stays out
+// of the street reflections.
+function retailMaterials() {
+  const sheet = retailSheet();
+  material('retailAtlas', sheet, { alphaTest: 0.5 });
+  material('retailLit', sheet, { alphaTest: 0.5, emissive: 0xffffff, emissiveMap: sheet, emissiveIntensity: 0.5 });
+  materials.retailAtlas.userData.noShadow = materials.retailLit.userData.noShadow = true;
+}
+// Fridges, cases and screens glow a little by day and brightly at night.
+function retailLights(n) {
+  materials.retailLit.emissiveIntensity = [0.55, 0.75, 1.0][n];
+}
+
+// The shell of a walk-in shop (storeRoom in shop-kinds.js): floor, walls,
+// ceiling and its lights, the bulkhead over the glazing, and the glass. It is
+// drawn with the city layer, so a lit room shows through the glass from afar;
+// the shop front comes with the detail layer and the furniture with the
+// retail and dining layers. While the sector registers, the room is cut out
+// of the building's solid outline and the glass on either side of the door
+// becomes an obstacle.
+//
+// One painted sheet, 'storeShell', holds the floor, wall and ceiling finishes
+// as cells of 1 m (floors), 1.2 m (ceilings) or one whole wall, so every room
+// of a sector is one draw call. Ceiling lights use 'storeLamp', which glows
+// the same by day and night, and the glass uses 'storeGlass'.
+
+// Cells of the 4 × 4 sheet, by name.
+const storeCells = {
+  vinyl: 0, oak: 1, slate: 2, terracotta: 3,
+  boards: 4, cedar: 5, plaster: 6, wainscot: 7,
+  tiles: 8, paint: 9,
+};
+// Per kind: floor cell and tint, wall cell and tint, ceiling cell and tint,
+// lights ('tubes' or 'down') and their colour, and the power of the light the
+// room casts on its floor and out through the glass (luminaire).
+const storeShells = {
+  tea: ['slate', 0xa39a8c, 'plaster', 0xf0e6d2, 'cedar', 0x9a7a5a, 'down', 0xffe0b4, 0.5],
+  ramen: ['slate', 0x77706a, 'tiles', 0xf4f2ec, 'boards', 0xf2f0ea, 'tubes', 0xfff3e2, 0.55],
+  mart: ['vinyl', 0xf4f3ee, 'plaster', 0xf7f7f3, 'boards', 0xf6f6f2, 'tubes', 0xf2f7ff, 0.8],
+  cafe: ['oak', 0x94704f, 'plaster', 0xe4d8c6, 'paint', 0x4a4038, 'down', 0xffd6a2, 0.45],
+  izakaya: ['oak', 0x6e5440, 'wainscot', 0xb89470, 'cedar', 0x6e5440, 'down', 0xffcb90, 0.5],
+  books: ['oak', 0xbfa27c, 'plaster', 0xf0ebe0, 'boards', 0xf2f0ea, 'tubes', 0xfff3de, 0.6],
+  florist: ['terracotta', 0xbcae9e, 'plaster', 0xf4f3ee, 'boards', 0xf4f4f0, 'down', 0xfff2e2, 0.55],
+  bakery: ['terracotta', 0xd8a882, 'plaster', 0xf6ecd8, 'boards', 0xf8f4ea, 'down', 0xffe4c0, 0.55],
+};
+function storeSheet() {
+  const rnd = random(5521);
+  return paint(1024, 1024, (c) => {
+    const cell = (i, draw) => {
+      c.save();
+      c.translate((i % 4) * 256, Math.floor(i / 4) * 256);
+      c.beginPath();
+      c.rect(0, 0, 256, 256);
+      c.clip();
+      draw();
+      c.restore();
+    };
+    const speckle = (n, alpha, size = 2) => {
+      for (let k = 0; k < n; k++) {
+        c.fillStyle = (rnd() < 0.5 ? 'rgba(0,0,0,' : 'rgba(255,255,255,') + alpha * rnd() + ')';
+        c.fillRect(rnd() * 256, rnd() * 256, size, size);
+      }
+    };
+    const grid = (n, line, colour) => {
+      c.fillStyle = colour;
+      for (let k = 0; k <= n; k++) {
+        const t = Math.round((k * 256) / n);
+        c.fillRect(t - line / 2, 0, line, 256);
+        c.fillRect(0, t - line / 2, 256, line);
+      }
+    };
+    // Vinyl floor tiles, three to the metre, a little worn.
+    cell(storeCells.vinyl, () => {
+      c.fillStyle = '#e9e8e3';
+      c.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 3; i++)
+        for (let j = 0; j < 3; j++) {
+          c.fillStyle = `rgba(${(i + j) % 2 ? '0,0,0' : '255,255,255'},0.035)`;
+          c.fillRect((i * 256) / 3, (j * 256) / 3, 256 / 3, 256 / 3);
+        }
+      speckle(900, 0.12);
+      grid(3, 2, 'rgba(90,90,90,0.35)');
+    });
+    // Oak boards, eight to the metre, staggered.
+    cell(storeCells.oak, () => {
+      c.fillStyle = '#d7c3a5';
+      c.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 8; i++) {
+        const shift = rnd() * 256;
+        for (const y0 of [-256, 0]) {
+          const tone = 0.88 + rnd() * 0.2;
+          c.fillStyle = `rgba(${Math.round(150 * tone)},${Math.round(110 * tone)},${Math.round(70 * tone)},0.32)`;
+          c.fillRect(i * 32, shift + y0, 32, 256);
+          c.fillStyle = 'rgba(60,40,20,0.45)';
+          c.fillRect(i * 32, shift + y0 - 1, 32, 2);
+        }
+        c.fillStyle = 'rgba(70,45,25,0.5)';
+        c.fillRect(i * 32, 0, 1.5, 256);
+        for (let k = 0; k < 14; k++) {
+          c.fillStyle = 'rgba(90,60,30,' + 0.12 * rnd() + ')';
+          c.fillRect(i * 32 + 2 + rnd() * 28, 0, 1, 256);
+        }
+      }
+    });
+    // Slate tiles, two to the metre.
+    cell(storeCells.slate, () => {
+      c.fillStyle = '#b4aea6';
+      c.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 2; i++)
+        for (let j = 0; j < 2; j++) {
+          c.fillStyle = `rgba(0,0,0,${0.03 + rnd() * 0.07})`;
+          c.fillRect(i * 128, j * 128, 128, 128);
+        }
+      speckle(1400, 0.16, 3);
+      grid(2, 3, 'rgba(40,40,40,0.5)');
+    });
+    // Small terracotta tiles, four to the metre.
+    cell(storeCells.terracotta, () => {
+      c.fillStyle = '#e2c9b0';
+      c.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 4; i++)
+        for (let j = 0; j < 4; j++) {
+          c.fillStyle = `rgba(150,70,30,${0.05 + rnd() * 0.12})`;
+          c.fillRect(i * 64, j * 64, 64, 64);
+        }
+      speckle(700, 0.1);
+      grid(4, 3, 'rgba(235,230,220,0.85)');
+    });
+    // Ceiling boards, two to the 1.2 m cell, pinholed.
+    cell(storeCells.boards, () => {
+      c.fillStyle = '#f2f1ec';
+      c.fillRect(0, 0, 256, 256);
+      for (let k = 0; k < 1600; k++) {
+        c.fillStyle = 'rgba(0,0,0,' + (0.05 + 0.08 * rnd()) + ')';
+        c.fillRect(rnd() * 256, rnd() * 256, 1.5, 1.5);
+      }
+      grid(2, 3, 'rgba(150,150,150,0.7)');
+    });
+    // Cedar ceiling boards.
+    cell(storeCells.cedar, () => {
+      c.fillStyle = '#e1c9a6';
+      c.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 10; i++) {
+        c.fillStyle = `rgba(150,100,55,${0.15 + rnd() * 0.2})`;
+        c.fillRect(0, i * 25.6, 256, 25.6);
+        c.fillStyle = 'rgba(70,45,25,0.5)';
+        c.fillRect(0, i * 25.6, 256, 1.5);
+        for (let k = 0; k < 6; k++) {
+          c.fillStyle = 'rgba(120,70,30,' + 0.2 * rnd() + ')';
+          c.fillRect(0, i * 25.6 + 3 + rnd() * 20, 256, 1);
+        }
+      }
+    });
+    // Plaster, near flat.
+    cell(storeCells.plaster, () => {
+      c.fillStyle = '#efede8';
+      c.fillRect(0, 0, 256, 256);
+      speckle(2600, 0.035, 2);
+    });
+    // Wood wainscot below plaster.
+    cell(storeCells.wainscot, () => {
+      c.fillStyle = '#efe6d8';
+      c.fillRect(0, 0, 256, 256);
+      speckle(500, 0.05, 3);
+      c.fillStyle = '#b58e66';
+      c.fillRect(0, 150, 256, 106);
+      for (let i = 0; i < 16; i++) {
+        c.fillStyle = 'rgba(80,50,25,0.45)';
+        c.fillRect(i * 16, 150, 1.5, 106);
+      }
+      c.fillStyle = '#7a5838';
+      c.fillRect(0, 146, 256, 8);
+    });
+    // White wall tiles, ten to the metre.
+    cell(storeCells.tiles, () => {
+      c.fillStyle = '#f7f6f2';
+      c.fillRect(0, 0, 256, 256);
+      grid(10, 2, 'rgba(170,170,165,0.8)');
+      for (let k = 0; k < 30; k++) {
+        c.fillStyle = 'rgba(255,255,255,0.5)';
+        c.fillRect(rnd() * 256, rnd() * 256, 8, 2);
+      }
+    });
+    // Dark painted ceiling or wall.
+    cell(storeCells.paint, () => {
+      c.fillStyle = '#d8d4ce';
+      c.fillRect(0, 0, 256, 256);
+      speckle(900, 0.06, 3);
+    });
+  });
+}
+function storeMaterials() {
+  surface('storeShell', storeSheet(), 0.86);
+  materials.storeShell.map.anisotropy = 4;
+  materials.storeLamp = new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide });
+  surface('storeGlass', null, 0.05, { transparent: true, opacity: 0.16, depthWrite: false, envMapIntensity: 0.9 });
+  materials.storeGlass.userData.noShadow = true;
+}
+// The lamps of a lit shop are the brightest thing in the street at night.
+function storeLights(n) {
+  materials.storeLamp.color.setScalar([1, 1.15, 1.35][n]);
+  materials.storeGlass.opacity = [0.16, 0.12, 0.08][n];
+}
+// [u, v, offset u, offset v] of a cell, inset so mipmaps do not bleed.
+function storeCell(name, fu = 1, fv = 1) {
+  const i = storeCells[name],
+    inset = 3 / 1024,
+    size = 256 / 1024 - 2 * inset;
+  return [size * fu, size * fv, (i % 4) * 0.25 + inset, 1 - (Math.floor(i / 4) + 1) * 0.25 + inset];
+}
+// A horizontal surface from x0 to x1 and z0 to z1 at height y, tiled with a
+// cell that stands for tile metres.
+function storeTiled(x0, x1, z0, z1, y, name, tile, tint) {
+  for (let x = x0; x < x1 - 0.01; x += tile)
+    for (let z = z0; z < z1 - 0.01; z += tile) {
+      const X = Math.min(x + tile, x1),
+        Z = Math.min(z + tile, z1);
+      quad(pos(x, y, Z), pos(X, y, Z), pos(X, y, z), pos(x, y, z), tint, 'storeShell', ...storeCell(name, (X - x) / tile, (Z - z) / tile));
+    }
+}
+// A wall from (x0, z0) to (x1, z1) and y0 to y1, tiled with a cell that
+// stands for tile metres.
+function storeWall(x0, z0, x1, z1, y0, y1, name, tile, tint) {
+  const len = Math.hypot(x1 - x0, z1 - z0);
+  for (let s = 0; s < len - 0.01; s += tile)
+    for (let y = y0; y < y1 - 0.01; y += tile) {
+      const S = Math.min(s + tile, len),
+        Y = Math.min(y + tile, y1),
+        a = x0 + ((x1 - x0) * s) / len,
+        b = z0 + ((z1 - z0) * s) / len,
+        c = x0 + ((x1 - x0) * S) / len,
+        e = z0 + ((z1 - z0) * S) / len;
+      quad(pos(a, y, b), pos(c, y, e), pos(c, Y, e), pos(a, Y, b), tint, 'storeShell', ...storeCell(name, (S - s) / tile, (Y - y) / tile));
+    }
+}
+function storeShell(room, path) {
+  const { w, d, h, bw, head, doorTop } = room,
+    [d0, d1] = room.door,
+    [floorCell, floorTint, wallCell, wallTint, ceilCell, ceilTint, lamps, lampTint, power] = storeShells[room.kind],
+    L = -bw / 2,
+    R = bw / 2,
+    x0 = -w / 2,
+    x1 = w / 2;
+  // Floor and ceiling.
+  storeTiled(x0, x1, -d, 0, 0.012, floorCell, 1, floorTint);
+  storeTiled(x0, x1, -d, 0, h, ceilCell, 1.2, ceilTint);
+  // Side walls, back wall and the bulkhead over the glazing, facing in. The
+  // wainscot cell is one storey of wall; the others tile every 1.5 m.
+  const tile = wallCell === 'wainscot' ? h : 1.5;
+  storeWall(x0, 0, x0, -d, 0, h, wallCell, tile, wallTint);
+  storeWall(x1, -d, x1, 0, 0, h, wallCell, tile, wallTint);
+  storeWall(x0, -d, x1, -d, 0, h, wallCell, tile, wallTint);
+  if (h > head) storeWall(x1, -0.012, x0, -0.012, head, h, wallCell === 'wainscot' ? 'plaster' : wallCell, 1.5, wallTint);
+  // Skirting along the walls.
+  for (const [a, b, c, e] of [[x0, -d, x0, 0], [x1, -d, x1, 0], [x0, -d, x1, -d]]) {
+    const inX = a === c ? (a < 0 ? 0.012 : -0.012) : 0,
+      inZ = a === c ? 0 : 0.012;
+    quad(pos(a + inX, 0.012, b + inZ), pos(c + inX, 0.012, e + inZ), pos(c + inX, 0.09, e + inZ), pos(a + inX, 0.09, b + inZ), 0x5b5652, 'storeShell', ...storeCell('paint', 0.2, 0.2));
+  }
+  // Outside, a plain band from the glazing up to the floor above, and the
+  // pillars; the shop front of the detail layer covers both near by.
+  quad(pos(L, head, 0.004), pos(R, head, 0.004), pos(R, room.first, 0.004), pos(L, room.first, 0.004), 0x6c6660, 'storeShell', ...storeCell('paint', 0.3, 0.3));
+  for (const [a, b] of [[L, L + 0.15], [R - 0.15, R]])
+    quad(pos(a, 0, 0.006), pos(b, 0, 0.006), pos(b, head, 0.006), pos(a, head, 0.006), 0x8b8783, 'storeShell', ...storeCell('paint', 0.1, 0.5));
+  // Glass beside and above the door.
+  const glass = (a, b, y0, y1) => {
+    if (b - a > 0.04 && y1 - y0 > 0.03) quad(pos(a, y0, 0.04), pos(b, y0, 0.04), pos(b, y1, 0.04), pos(a, y1, 0.04), 0xdde6ea, 'storeGlass');
+  };
+  glass(L + 0.15, d0 + 0.01, 0, head);
+  glass(d1 + 0.05, R - 0.15, 0, head);
+  glass(d0 + 0.01, d1 + 0.05, doorTop, head);
+  // Ceiling lights: rows of tubes, or a grid of round downlights.
+  const y = h - 0.004;
+  if (lamps === 'tubes') {
+    const rows = Math.max(1, Math.round(w / 1.7)),
+      runs = Math.max(1, Math.floor((d - 0.6) / 1.9));
+    for (let i = 0; i < rows; i++)
+      for (let j = 0; j < runs; j++) {
+        const x = x0 + ((i + 0.5) * w) / rows,
+          z = -0.3 - ((j + 0.5) * (d - 0.6)) / runs;
+        box(x, y - 0.035, z, 0.2, 0.035, 1.25, 0xd9d9d4);
+        quad(pos(x - 0.07, y - 0.037, z + 0.6), pos(x + 0.07, y - 0.037, z + 0.6), pos(x + 0.07, y - 0.037, z - 0.6), pos(x - 0.07, y - 0.037, z - 0.6), lampTint, 'storeLamp');
+      }
+  } else {
+    const across = Math.max(1, Math.round(w / 1.4)),
+      along = Math.max(1, Math.round((d - 0.4) / 1.5));
+    for (let i = 0; i < across; i++)
+      for (let j = 0; j < along; j++)
+        pole(x0 + ((i + 0.5) * w) / across, y - 0.006, -0.2 - ((j + 0.5) * (d - 0.4)) / along, 0.065, 0.006, lampTint, 8, 0.065, 'storeLamp');
+  }
+  luminaire(0, -d / 2, power, h - 0.05);
+  if (!path) return;
+  // The room is open floor; the glass beside the door is not.
+  opening(path, [...world(x0, 0.3), ...world(x1, 0.3), ...world(x1, -d), ...world(x0, -d)]);
+  if (d0 + 0.02 - L > 0.05) obstacle((L + d0 + 0.02) / 2, 0.01, d0 + 0.02 - L, 0.18);
+  if (R - d1 - 0.02 > 0.05) obstacle((d1 + 0.02 + R) / 2, 0.01, R - d1 - 0.02, 0.18);
+  storeBlocks(room);
 }
 
 // Street furniture planned once for the whole ward: stop markings and curve

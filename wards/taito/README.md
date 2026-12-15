@@ -44,6 +44,7 @@ WebSocket attempt.
 | `tests/pond-reflection/` | Pond reflection fades finish while standing still. Travel, light and aspect changes snap. |
 | `tests/taito-seam/` | The walk from the Sumida River stop ends at the recorded water edge and returns. The seam records match the map. |
 | `tests/river-approach/` | Paving, curbs, paint, lamps, cars and signals on the Sumida approach stand on land, the same after unloading and reloading the area. |
+| `tests/walk-in/` | You can walk into shops near Iriya and Kaminarimon through the door and back out, but not through the glass, the walls or solid furniture. The shops are the same whatever loads first. |
 | `tests/frame-draws/` | The frame time display's draw and triangle counts match WebGL's, on desktop and phone. |
 | `tests/credit-idle/` | The Hall of Fame pages only while in view: no drawing at the pond, every page shown for 8 s in front of the board. |
 | `multiplayer/client/two-players.cjs` | Two local players meet through the loopback relay. |
