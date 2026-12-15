@@ -63,3 +63,22 @@ The budget uses the hypothetical rates in `tools/resident_budget.py`: USD 1 per 
 - Acceptable line latency (`timeoutMs`) and whether a slow line ends the talk or falls back to a script.
 - Whether lines are moderated or filtered before delivery, and how long, if at all, room logs are kept.
 - Where the server runs. It goes with the relay hosting decision in [multiplayer/HOSTING.md](../multiplayer/HOSTING.md).
+
+## One allowance shared by all rooms
+
+`shared-budget.mjs` wraps the injected provider in a single call counter that
+every room in a simulation shares. A slot is reserved before the provider is
+awaited, so two rooms racing for the last slot never both reach it. A denied
+turn gets the room's scripted failure line, heard once by every listener in
+that room. Recreating a room keeps the count; only a new `sharedBudget()`
+resets it. The wrapper keeps counters (attempted, admitted, denied, failed)
+and never prompts, histories or listener IDs.
+
+```
+node --test simulation/shared-budget.test.mjs
+node simulation/shared-budget.test.mjs --tables
+```
+
+With two rooms running twelve four-line conversations each, the fake got 80
+calls and 16 scripted lines before (each room capped itself at 40). With a
+shared allowance of 40 it gets 40 calls, and 56 turns are scripted.

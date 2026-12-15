@@ -33,7 +33,7 @@ jobs:
         with:
           node-version: '22'
       - name: Test multiplayer modules and the resident simulation
-        run: node --test multiplayer/protocol.test.mjs multiplayer/walker.test.mjs multiplayer/relay/relay.test.mjs simulation/residents.test.mjs simulation/room-dialogue.test.mjs
+        run: node --test multiplayer/protocol.test.mjs multiplayer/walker.test.mjs multiplayer/relay/relay.test.mjs simulation/residents.test.mjs simulation/room-dialogue.test.mjs simulation/shared-budget.test.mjs
 
   # The browser checks render in software and take minutes each, so they run
   # as parallel jobs after the quick checks pass.
