@@ -87,11 +87,23 @@ const prompt = (page) =>
     const b = document.getElementById('inspectBtn');
     return b.hidden ? null : b.lastChild.textContent.trim();
   });
-// The prompt updates on the next drawn frame; nudge one by looking 0°.
+// The prompt updates on the next drawn frame. Force one and wait for a few
+// animation frames, which adapts to slow software rendering in CI.
 async function settle(page) {
   await page.evaluate(() => dispatchEvent(new Event('resize')));
-  await page.waitForTimeout(600);
+  await page.evaluate(
+    () => new Promise((r) => { let n = 0; const s = () => (++n >= 4 ? r() : requestAnimationFrame(s)); requestAnimationFrame(s); }),
+  );
 }
+// Wait for an expected prompt rather than sampling it once.
+const promptIs = (page, text) =>
+  page
+    .waitForFunction(
+      (t) => !document.getElementById('inspectBtn').hidden && document.getElementById('inspectBtn').lastChild.textContent.trim() === t,
+      text,
+      { timeout: 60000, polling: 100 },
+    )
+    .then(() => text, () => prompt(page));
 const panel = (page) =>
   page.evaluate(() => (document.getElementById('overlay').hidden ? null : document.getElementById('panelTitle').textContent));
 const until = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 60000, polling: 100 }).then(() => true, () => false);
@@ -128,7 +140,7 @@ async function restored(page, problems, before, how) {
     problems.push(`${how}: focus did not return to the view`);
   if ((await prompt(page)) === null) {
     await settle(page);
-    if ((await prompt(page)) === null) problems.push(`${how}: the prompt did not come back after closing`);
+    if ((await promptIs(page, 'Inspect kettle')) === null) problems.push(`${how}: the prompt did not come back after closing`);
   }
 }
 
@@ -162,8 +174,7 @@ async function desktop(browser) {
   if (!(await walkTo(page, INSIDE))) problems.push('Could not reach the counter');
   const at = await where(page);
   await place(page, at, heading(at, KETTLE));
-  await settle(page);
-  const shown = await prompt(page);
+  const shown = await promptIs(page, 'Inspect kettle');
   log.push(`inside at ${at.slice(0, 2).map((v) => v.toFixed(2))}, ${dist(at, KETTLE).toFixed(2)} m from the kettle: "${shown}"`);
   if (shown !== 'Inspect kettle') problems.push(`Facing the kettle shows "${shown}"`);
   if (captureDir) {
@@ -199,7 +210,7 @@ async function desktop(browser) {
   await restored(page, problems, before, 'Escape after holding W');
 
   // Gamepad A opens, B closes.
-  await settle(page);
+  await promptIs(page, 'Inspect kettle');
   before = await where(page);
   await padTap(page, 0);
   if (!(await opened(page))) problems.push('Gamepad A did not open the kettle note');
@@ -247,8 +258,7 @@ async function desktop(browser) {
     const sign = gate(s * 8.82, 0.5),
       stand = gate(s * 8.82, 2.3);
     await place(page, stand, heading(stand, sign));
-    await settle(page);
-    const p = await prompt(page);
+    const p = await promptIs(page, 'Inspect sign');
     if (p !== 'Inspect sign') problems.push(`Gate sign ${s} shows "${p}"`);
     await page.keyboard.press('KeyE');
     const title = (await opened(page).then(() => panel(page))) || (await panel(page));
@@ -265,8 +275,7 @@ async function touch(browser) {
   const { defaultBrowserType, ...phone } = devices['iPhone 13'];
   const { ctx, page, problems } = await open(browser, phone);
   await place(page, INSIDE, heading(INSIDE, KETTLE));
-  await settle(page);
-  if ((await prompt(page)) !== 'Inspect kettle') problems.push(`Touch: facing the kettle shows "${await prompt(page)}"`);
+  if ((await promptIs(page, 'Inspect kettle')) !== 'Inspect kettle') problems.push(`Touch: facing the kettle shows "${await prompt(page)}"`);
   const before = await where(page);
   await page.locator('#inspectBtn').tap();
   if (!(await opened(page))) problems.push('Touch: tapping Inspect did not open the note');
