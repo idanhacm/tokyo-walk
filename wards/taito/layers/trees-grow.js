@@ -177,7 +177,8 @@ function growTree(x, z, h, detail = 1, planted = true) {
       [X, 0.45, Z, girth],
       [(X + fork[0]) / 2, fork[1] * 0.55, (Z + fork[2]) / 2, girth * 0.9],
       [...fork, girth * 0.78],
-      ...(kind.leader ? [[...top, girth * 0.2]] : []),
+      // Close the trunk just above the fork, where the limbs hide its tip.
+      kind.leader ? [...top, girth * 0.2] : [fork[0], fork[1] + girth * 2.5, fork[2], girth * 0.15],
     ],
     7,
   );
@@ -303,8 +304,12 @@ function sectorTrees(s, distance) {
     s.treeFar = s.treeNear = null;
   }
   if (!s.trees.length) return;
+  s.shrubs ||= s.trees.map(([x, z]) => treeShrub(x, z)).filter(Boolean);
   const adopt = (detail) => {
-    const g = combine(() => s.trees.forEach(([x, z, h]) => growTree(x, z, h, detail, false))),
+    const g = combine(() => {
+        s.trees.forEach(([x, z, h]) => growTree(x, z, h, detail, false));
+        if (detail) s.shrubs.forEach(azaleaDome);
+      }),
       meshes = [...g.children];
     scene.remove(g);
     for (const m of meshes) s.group.add(m);
