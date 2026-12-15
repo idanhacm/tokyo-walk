@@ -142,7 +142,7 @@ function reflectionShader(shader, water) {
     float validO=smoothstep(0.,.06,min(min(uvO.x,1.-uvO.x),min(uvO.y,1.-uvO.y)));
     // Reuse the normal map sample. Puddles and open water mirror sharply.
     vec3 bumps=vec3(mapN.xy/max(normalScale,vec2(.01)),mapN.z);
-    float mirrorLod=${water ? '1.2' : 'mix(2.4,.3,puddleMask)'};
+    float mirrorLod=${water ? '.6' : 'mix(2.4,.3,puddleMask)'};
     vec2 wobble=bumps.xy*vec2(.009,.035)*${water ? '1.' : '(1.-.9*puddleMask)'};
     vec3 imageN=textureLod(mirrorImage,uvR+wobble,mirrorLod).rgb;
     vec3 imageO=textureLod(mirrorImageOld,uvO+wobble,mirrorLod).rgb;
@@ -151,7 +151,7 @@ function reflectionShader(shader, water) {
     float fresnel=.02+.98*pow(1.-max(dot(normalize(vViewPosition),normal),0.),5.);
     ${
       water
-        ? `outgoingLight=mix(outgoingLight,imageR,valid*(.11+.47*glint));`
+        ? `outgoingLight=mix(outgoingLight,imageR*mix(.62,1.,waterShore),valid*min(1.,.06+1.05*fresnel));`
         : `float sheen=.074+.08*clamp(bumps.y+.4,0.,1.);
     float night=min(1.,lampPower);
     outgoingLight+=imageR*valid*night*((.08+glint)*sheen*(1.-wetAmount)+wetAmount*(.04+.42*fresnel));
