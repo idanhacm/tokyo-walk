@@ -5,7 +5,7 @@
 // Usage:
 //   node tools/smoke.cjs taito.html [more.html ...]   short check for each ward
 //   node tools/smoke.cjs --full preview.html          every map stop, stop search,
-//                                                     photo, lighting, reset,
+//                                                     photo, guide, lighting, reset,
 //                                                     Hall of Fame and a
 //                                                     phone-sized touch pass
 //   node tools/smoke.cjs --self-test preview.html     expect a deliberately broken
@@ -139,6 +139,18 @@ async function fullRoute(page, problems) {
   if (!(await closed(page)) || !(await titled(page, wanted)))
     problems.push(`Enter in the stop search did not travel to ${wanted}`);
   await takePhoto(page, problems);
+  // Guide me there on foot: a stop becomes a waypoint with a distance instead of a jump.
+  const goal = names[0];
+  await page.locator('#mapBtn').click();
+  await page.locator('#guideMe').check();
+  await page.locator('#destinations button').first().click();
+  if (!(await closed(page))) problems.push('Choosing a guided stop did not close the map');
+  if (!(await until(page, (g) => new RegExp('^' + g + ' · [\\d.]+ k?m$').test(document.getElementById('street').textContent), goal)))
+    problems.push(`Guiding to ${goal} shows "${await page.textContent('#street')}"`);
+  if ((await title(page)) === goal) problems.push('Guide mode jumped to the stop instead of guiding');
+  await page.locator('#mapBtn').click();
+  await page.locator('#guideMe').uncheck();
+  await page.locator('#closeBtn').click();
   for (const mode of ['Golden hour', 'Night', 'Daylight']) {
     await page.locator('#lightBtn').click();
     if (!(await hinted(page, mode))) problems.push(`The light button did not switch to ${mode}`);
@@ -154,7 +166,7 @@ async function fullRoute(page, problems) {
   if (!(await until(page, (before) => document.getElementById('mini').toDataURL() !== before, facingGate)))
     problems.push('The Hall of Fame button did not turn the player toward the wall');
   if ((await title(page)) !== names[0]) problems.push('The Hall of Fame is not at spawn');
-  return `visited ${visited}/${names.length} stops, searched, photo, cycled light, reset, Hall of Fame`;
+  return `visited ${visited}/${names.length} stops, searched, photo, guide, cycled light, reset, Hall of Fame`;
 }
 
 // Phone-sized touch pass: tap the minimap, travel to the second stop, move with
