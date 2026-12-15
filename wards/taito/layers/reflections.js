@@ -1,5 +1,10 @@
 // Capture the scene above street level. Reproject the same image between small
 // steps. A wider field of view gives the reflection room to move during a turn.
+// Reprojection is exact for a turn but not for a step: the old capture was
+// seen from elsewhere, so reflected lights drag behind and then jump. A device
+// that draws faster than 20 frames a second therefore captures again after
+// every 5 cm and shows each capture at once; slower ones (software rendering)
+// keep the steps of 62 cm and the cross-fade below.
 // Two low-resolution targets alternate: after each refresh the new image fades
 // in over the old one, so a refresh never pops. The capture leads the turn
 // direction so the edge being revealed is already covered. Travel, a lighting
@@ -48,6 +53,8 @@ function nearWater(x, z) {
 function prepareReflection() {
   const make = () =>
     new T.WebGLRenderTarget(512, 320, {
+      // Multisampling keeps small lights from crawling between captures.
+      samples: 4,
       minFilter: T.LinearMipmapLinearFilter,
       generateMipmaps: true,
       type: renderer.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType,
@@ -70,7 +77,12 @@ function reflectWard() {
     return false;
   }
   // Smoothed turn rate, used to aim the capture ahead of the turn.
-  const dt = r.seen ? Math.min(0.25, Math.max(1e-3, now - r.seen.t)) : 0;
+  const gap = r.seen ? now - r.seen.t : Infinity,
+    dt = r.seen ? Math.min(0.25, Math.max(1e-3, gap)) : 0;
+  // Typical interval between drawn frames while moving; an idle pause says
+  // nothing about the device.
+  if (gap < 0.2) r.pace = r.pace ? r.pace * 0.8 + gap * 0.2 : gap;
+  const fast = r.pace < 0.05;
   const turnRate = dt ? (yaw - r.seen.yaw) / dt : 0;
   r.rate = (r.rate || 0) * 0.6 + turnRate * 0.4;
   r.seen = { t: now, yaw };
@@ -84,7 +96,7 @@ function reflectWard() {
     Math.hypot(x - r.last.x, z - r.last.z) > TELEPORT_METRES;
   if (
     !snap &&
-    Math.hypot(x - r.last.x, z - r.last.z) < 0.62 &&
+    Math.hypot(x - r.last.x, z - r.last.z) < (fast ? 0.05 : 0.62) &&
     Math.abs(yaw - r.last.aim) < 0.11 &&
     Math.abs(pitch - r.last.pitch) < 0.09
   )
@@ -107,14 +119,20 @@ function reflectWard() {
   r.matrix.value.multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse);
   const update = renderer.shadowMap.needsUpdate;
   renderer.shadowMap.needsUpdate = false;
+  // Stars are a pixel wide: in a low-resolution capture, bent by the ripples,
+  // they become specks that flicker from one capture to the next.
+  const stars = typeof skyUniforms === 'object' ? skyUniforms.skyNight.value.x : 0;
+  if (stars) skyUniforms.skyNight.value.x = 0;
   renderer.setRenderTarget(r.targets[r.front]);
   renderer.render(scene, eye);
   renderer.setRenderTarget(null);
+  if (stars) skyUniforms.skyNight.value.x = stars;
   renderer.shadowMap.needsUpdate = update;
   r.image.value = r.targets[r.front].texture;
   r.updates++;
-  if (snap) {
-    // Nothing from the previous place or lighting survives.
+  if (snap || fast) {
+    // Nothing from the previous place or lighting survives, and a fast
+    // device's capture is close enough to the last one to need no fade.
     r.matrixOld.value.copy(r.matrix.value);
     r.imageOld.value = r.image.value;
     r.blend.value = 1;

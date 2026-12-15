@@ -120,7 +120,11 @@ function waterShader(shader, head) {
     vec3 mapN = texture2D(normalMap, vNormalMapUv).xyz * 2. - 1.;
     vec3 swell = texture2D(normalMap, mat2(.6, -.8, .8, .6) * vNormalMapUv * .23 + .17).xyz * 2. - 1.;
     mapN.xy = (mapN.xy * .8 + swell.xy * .45) * normalScale * mix(1., .4, smoothstep(10., 150., length(vViewPosition)));
-    normal = normalize(tbn * mapN);`,
+    normal = normalize(tbn * mapN);
+    // Specular anti-aliasing: where the ripples turn faster than a pixel, widen
+    // the highlight instead of letting the moon and lamps sparkle and crawl.
+    vec3 rippleDx = dFdx(normal), rippleDy = dFdy(normal);
+    roughnessFactor = sqrt(roughnessFactor * roughnessFactor + min(4. * (dot(rippleDx, rippleDx) + dot(rippleDy, rippleDy)), .35));`,
     );
 }
 // Atlas: two floating pad clusters (top), one raised leaf and one flower (bottom).

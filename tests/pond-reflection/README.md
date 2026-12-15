@@ -35,3 +35,11 @@ release. Software frames take 200–300 ms here, so the fade spans one or two of
 them. The slow pan refreshed the reflection on 10 of 13 frames with a median
 interval of 283 ms. The short step refreshed it on none of 7 frames (183 ms),
 and the rapid turn on 6 of 18 (200 ms).
+
+Since 15 December 2026 (evening) a device that draws faster than 20 frames a
+second captures the reflection again after every 5 cm of walking and shows
+each capture at once, because reprojecting an older capture is exact for a
+turn but drags reflected lights behind a step and then jumps. Software
+rendering stays on the 62 cm steps and the fade above, so this test still
+covers them. Stars are left out of the capture, and water and wet streets
+widen their highlights where the ripples change faster than a pixel.

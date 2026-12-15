@@ -224,7 +224,10 @@ function asphaltShader(shader, head) {
     .replace(
       '#include <normal_fragment_maps>',
       `#include <normal_fragment_maps>
-    normal = normalize(mix(normal, nonPerturbedNormal, puddleMask * .9));`,
+    normal = normalize(mix(normal, nonPerturbedNormal, puddleMask * .9));
+    // Specular anti-aliasing for wet grain, as on open water.
+    vec3 grainDx = dFdx(normal), grainDy = dFdy(normal);
+    roughnessFactor = sqrt(roughnessFactor * roughnessFactor + min(2. * (dot(grainDx, grainDx) + dot(grainDy, grainDy)), .3));`,
     );
 }
 // Worn paint: chips show the asphalt beneath and wheels polish whole patches thin.
