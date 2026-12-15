@@ -16,13 +16,18 @@ export const DEFAULTS = {
   presenceMs: 5000, // repeat presence this often
   moveRate: 10, // moves per second per client, steady state
   moveBurst: 5, // extra moves allowed in a burst
+  // Interest management: walkers within nearMetres get every move; farther
+  // ones get at most one move per farMs from each sender, and a withheld
+  // final pose is delivered with the next presence round. 0 disables it.
+  nearMetres: 60,
+  farMs: 1000,
 };
 
 export function startRelay(options = {}) {
   const o = { ...DEFAULTS, ...options };
   if (!['127.0.0.1', '::1', 'localhost'].includes(o.host)) throw new Error('The development relay binds to loopback only');
   const rooms = new Map(); // room -> Map(id -> client)
-  const stats = { messagesIn: 0, messagesOut: 0, bytesIn: 0, bytesOut: 0, dropped: 0, rejected: 0 };
+  const stats = { messagesIn: 0, messagesOut: 0, bytesIn: 0, bytesOut: 0, dropped: 0, rejected: 0, thinned: 0 };
   const server = createServer((req, res) => res.writeHead(426, { 'content-type': 'text/plain' }).end('WebSocket only\n'));
 
   const send = (client, text) => {
@@ -32,6 +37,35 @@ export function startRelay(options = {}) {
   };
   const broadcast = (room, text, except) => {
     for (const c of rooms.get(room)?.values() ?? []) if (c !== except) send(c, text);
+  };
+  // Sends a mover's latest pose to the rest of its room, thinning updates to
+  // walkers more than nearMetres away. Moves to near walkers are never held.
+  const forward = (mover, now) => {
+    const text = P.move(mover.seq, mover.pose, mover.id);
+    for (const c of rooms.get(mover.room)?.values() ?? []) {
+      if (c === mover) continue;
+      const far = o.nearMetres > 0 && c.pose && Math.hypot(c.pose.x - mover.pose.x, c.pose.z - mover.pose.z) > o.nearMetres;
+      if (far && now - (mover.farSent.get(c) ?? -Infinity) < o.farMs) {
+        mover.withheld.add(c);
+        stats.thinned++;
+        continue;
+      }
+      mover.farSent.set(c, now);
+      mover.withheld.delete(c);
+      send(c, text);
+    }
+  };
+  // Delivers withheld poses that are at least farMs old, so a distant walker
+  // who stopped is shown where they stopped by the next presence round.
+  const flush = (mover, now) => {
+    for (const c of mover.withheld) {
+      if (c.room !== mover.room) mover.withheld.delete(c);
+      else if (now - (mover.farSent.get(c) ?? -Infinity) >= o.farMs) {
+        send(c, P.move(mover.seq, mover.pose, mover.id));
+        mover.farSent.set(c, now);
+        mover.withheld.delete(c);
+      }
+    }
   };
   const presence = (room) => {
     const members = rooms.get(room);
@@ -47,6 +81,7 @@ export function startRelay(options = {}) {
     if (!client.room) return;
     const members = rooms.get(client.room);
     members.delete(client.id);
+    for (const c of members.values()) c.farSent.delete(client), c.withheld.delete(client);
     broadcast(client.room, P.leave(client.id));
     presence(client.room);
     if (!members.size) rooms.delete(client.room);
@@ -56,7 +91,19 @@ export function startRelay(options = {}) {
   server.on('upgrade', (req, socket, head) => {
     const ws = accept(req, socket, P.MAX_BYTES, head);
     if (!ws) return;
-    const client = { ws, id: null, room: null, ward: null, seq: -1, pose: null, tokens: o.moveBurst, refill: Date.now(), seen: Date.now() };
+    const client = {
+      ws,
+      id: null,
+      room: null,
+      ward: null,
+      seq: -1,
+      pose: null,
+      tokens: o.moveBurst,
+      refill: Date.now(),
+      seen: Date.now(),
+      farSent: new Map(), // recipient -> when it last got a move from this client
+      withheld: new Set(), // recipients whose latest move from this client was thinned
+    };
     const fail = (reason) => {
       stats.rejected++;
       send(client, P.encode({ t: 'error', reason }));
@@ -102,7 +149,7 @@ export function startRelay(options = {}) {
         const { seq, x, z, yaw, pitch } = m;
         client.seq = seq;
         client.pose = { x, z, yaw, pitch };
-        broadcast(client.room, P.move(seq, client.pose, client.id), client);
+        forward(client, now);
         return;
       }
       if (m.t === 'leave') {
@@ -124,6 +171,7 @@ export function startRelay(options = {}) {
   const timer = setInterval(() => {
     const now = Date.now();
     for (const c of clients) if (now - c.seen > o.idleMs) c.ws.closed();
+    for (const c of clients) if (c.room) flush(c, now);
     for (const room of rooms.keys()) presence(room);
   }, o.presenceMs);
   timer.unref();

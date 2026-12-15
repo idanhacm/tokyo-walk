@@ -47,6 +47,7 @@ relay → B  {"v":1,"t":"move","id":"p1","seq":2,"x":-19.74,"z":-112,"yaw":0.076
 - **Unknown version:** drop the message. A relay answers a client with `error` `version` and closes the connection. Version 2 will use a new `v` and must not reuse fields with a different meaning.
 - **Invalid or oversized:** drop it. Invalid covers non-finite or out-of-range numbers, malformed IDs, unknown fields and non-integer sequence numbers. JSON cannot carry NaN or Infinity, so they arrive as `null` and fail. A relay may answer with `error` `invalid` or `size`.
 - **Stale or duplicate:** for each peer, keep the highest `seq` seen and ignore any `move` with an equal or lower one. Every receiver then converges on the same last valid pose, whatever the delivery order.
+- **Gaps in `seq`:** a relay may skip moves for receivers far from the sender (interest management), so sequence numbers can jump. Receivers keep the highest one seen, as above; nothing needs to be re-requested.
 - **New session:** a rejoining client receives a new temporary ID, so its sequence starts again at 0 without colliding with the old one. IDs are never stored and never reused within a room's lifetime.
 
 ## Update rate and traffic

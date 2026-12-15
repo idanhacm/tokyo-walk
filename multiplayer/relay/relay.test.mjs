@@ -100,6 +100,54 @@ test('updates are rate-limited per client', async () => {
   await relay.close();
 });
 
+test('distant walkers get thinned moves, then the final pose; near walkers get every move', async () => {
+  const relay = startRelay({ port: 0, moveRate: 100, moveBurst: 100, nearMetres: 60, farMs: 1000, presenceMs: 400 });
+  const port = await relay.ready;
+  const a = await client(port).join('walk');
+  const near = await client(port).join('walk');
+  const far = await client(port).join('walk');
+  near.send(P.move(1, { ...kaminarimon, x: -20 }));
+  far.send(P.move(1, { ...kaminarimon, x: 400 }));
+  await sleep(100);
+  for (let i = 1; i <= 20; i++) {
+    a.send(P.move(i, { ...kaminarimon, z: -34.9 - i * 0.1 }));
+    await sleep(20);
+  }
+  await near.wait((m) => m.t === 'move' && m.id === a.id && m.seq === 20);
+  const nearSeqs = near.inbox.filter((m) => m.t === 'move' && m.id === a.id).map((m) => m.seq);
+  assert.deepEqual(nearSeqs, [...Array(20).keys()].map((i) => i + 1), 'a near walker gets every move in order');
+  const farFirst = far.inbox.filter((m) => m.t === 'move' && m.id === a.id).map((m) => m.seq);
+  assert.deepEqual(farFirst, [1], 'a distant walker gets one move per second');
+  const final = await far.wait((m) => m.t === 'move' && m.id === a.id && m.seq === 20, 2500);
+  assert.equal(final.z, +(-34.9 - 2).toFixed(2), 'the final pose arrives with the next presence round');
+  assert.ok(relay.stats.thinned >= 18);
+  // Walking up to the group restores full-rate updates.
+  far.send(P.move(2, { ...kaminarimon, x: -24 }));
+  await sleep(100);
+  far.inbox.length = 0;
+  for (let i = 21; i <= 25; i++) a.send(P.move(i, kaminarimon));
+  await far.wait((m) => m.t === 'move' && m.id === a.id && m.seq === 25);
+  assert.equal(far.inbox.filter((m) => m.t === 'move' && m.id === a.id).length, 5);
+  for (const c of [a, near, far]) c.ws.close();
+  await relay.close();
+});
+
+test('interest management can be turned off', async () => {
+  const relay = startRelay({ port: 0, moveRate: 100, moveBurst: 100, nearMetres: 0 });
+  const port = await relay.ready;
+  const a = await client(port).join('walk');
+  const far = await client(port).join('walk');
+  far.send(P.move(1, { ...kaminarimon, x: 900 }));
+  await sleep(100);
+  for (let i = 1; i <= 5; i++) a.send(P.move(i, kaminarimon));
+  await far.wait((m) => m.t === 'move' && m.id === a.id && m.seq === 5);
+  assert.equal(far.inbox.filter((m) => m.t === 'move').length, 5);
+  assert.equal(relay.stats.thinned, 0);
+  a.ws.close();
+  far.ws.close();
+  await relay.close();
+});
+
 test('abrupt disconnect, idle cleanup, full rooms and a clean rejoin', async () => {
   const relay = startRelay({ port: 0, idleMs: 300, presenceMs: 100 });
   const port = await relay.ready;

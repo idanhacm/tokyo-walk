@@ -1,6 +1,8 @@
 // Measures relay traffic for simulated walkers on loopback.
 //   node multiplayer/relay/bench.mjs [seconds=10] [rate=10]
-// Each walker moves continuously and sends at the given rate. Reports
+// Each walker moves continuously and sends at the given rate. The last two
+// rows split 8 walkers into two groups 400 m apart, with and without the
+// relay's interest management. Reports
 // messages and bytes (WebSocket frames included) seen by the relay, and
 // loopback latency from send to receipt by another walker.
 import * as P from '../protocol.mjs';
@@ -10,8 +12,8 @@ const seconds = Number(process.argv[2] ?? 10),
   rate = Number(process.argv[3] ?? 10);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function run(walkers) {
-  const relay = startRelay({ port: 0 });
+async function run(walkers, groups = 1, options = {}) {
+  const relay = startRelay({ port: 0, ...options });
   const port = await relay.ready;
   const sent = new Map(),
     latencies = [];
@@ -41,7 +43,7 @@ async function run(walkers) {
     for (const c of clients) {
       c.seq++;
       // Four-digit coordinates and a varying heading give realistic sizes.
-      const pose = { x: -1979.37 + c.i * 1.13 + tick * 0.14, z: 1482.61 - tick * 0.07, yaw: -2.031 + (tick % 50) * 0.01, pitch: 0.11 };
+      const pose = { x: -1979.37 + c.i * 1.13 + (c.i % groups) * 400 + tick * 0.14, z: 1482.61 - tick * 0.07, yaw: -2.031 + (tick % 50) * 0.01, pitch: 0.11 };
       sent.set(c.id + ':' + c.seq, performance.now());
       c.ws.send(P.move(c.seq, pose));
     }
@@ -56,6 +58,8 @@ async function run(walkers) {
   const d = (k) => after[k] - before[k];
   return {
     walkers,
+    groups,
+    thinning: options.nearMetres === 0 ? 'off' : 'on',
     rateHz: rate,
     inMsgPerS: +(d('messagesIn') / elapsed).toFixed(1),
     outMsgPerS: +(d('messagesOut') / elapsed).toFixed(1),
@@ -63,11 +67,16 @@ async function run(walkers) {
     outBytesPerS: Math.round(d('bytesOut') / elapsed),
     outMBPerRoomHour: +((d('bytesOut') / elapsed) * 3600 / 1e6).toFixed(1),
     dropped: d('dropped'),
+    thinned: d('thinned'),
     medianLatencyMs: +latencies[latencies.length >> 1].toFixed(2),
     p95LatencyMs: +latencies[Math.floor(latencies.length * 0.95)].toFixed(2),
   };
 }
 
+// Groups stand 400 m apart: walkers in the same group are within the relay's
+// near distance, walkers in different groups are not.
 const rows = [];
 for (const n of [2, 8]) rows.push(await run(n));
+rows.push(await run(8, 2, { nearMetres: 0 }));
+rows.push(await run(8, 2));
 console.table(rows);
