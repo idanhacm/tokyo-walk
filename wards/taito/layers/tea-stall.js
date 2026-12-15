@@ -26,6 +26,7 @@ function teaStall() {
     box(s * 2.46, 0, -2, 0.09, 3.4, 4, 0xb68b65, 'weathered_brown_planks');
     obstacle(s * 2.46, -2, 0.13, 4);
     box(s * 2.35, 0, 0.15, 0.17, 3.55, 0.2, red);
+    obstacle(s * 2.35, 0.15, 0.17, 0.2); // outer post, solid timber (tests/tea-doorway)
   }
   box(0, 3.14, -1.58, 5, 0.24, 5.85, timber);
   nakamiseRoof();
@@ -40,7 +41,10 @@ function teaStall() {
   floor(0, 0.053, -0.75, 1.3, 0.7, 0x3a3029);
   // Recess lintel and posts that frame the opening.
   box(0, 2.42, -0.26, 4.7, 0.16, 0.22, lacquer);
-  for (const s of [-1, 1]) box(s * 1.1, 0, -0.26, 0.14, 2.42, 0.14, lacquer);
+  for (const s of [-1, 1]) {
+    box(s * 1.1, 0, -0.26, 0.14, 2.42, 0.14, lacquer);
+    obstacle(s * 1.1, -0.26, 0.14, 0.14); // the curtain between them stays passable
+  }
 
   // Fabric curtain (noren) with real thickness: three hanging panels with a
   // split in the middle, a rolled hem and a pole. Walk through the split.
