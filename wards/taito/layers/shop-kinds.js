@@ -30,19 +30,85 @@ function shopDoor(bw) {
 // the general goods layer: Kappabashi Kitchen Town and the Ameyoko lane.
 const kitchenTown = (x, z) => Math.abs(x + 736) < 35 && z > -720 && z < 160;
 const ameyokoLane = (x, z) => Math.abs(x + 1980) < 30 && z > -260 && z < 330;
-// Runs in buildingDetail's wall frame for a shop edge: each bay in turn, in
-// its own frame centred on the bay. Each hook is optional.
-function shopBayDetail(w, first, seed) {
+// True when the wall of the current frame looks onto a road: walking out 2 to
+// 11 m from its middle reaches a road (nearRoad in src/city.js) before any
+// other building. house() puts shops only on such walls, and the house layer
+// puts front doors there. Only building outlines stop the walk: obstacles are
+// registered sector by sector, so they would make the answer depend on the
+// order in which sectors load.
+let streetOutlines = null;
+function streetFacing() {
+  if (!streetOutlines) {
+    streetOutlines = new Set();
+    for (const s of sectors.values()) for (const b of s.buildings) streetOutlines.add(b.p);
+  }
+  for (const out of [2, 5, 8, 11]) {
+    const [u, v] = world(0, out);
+    for (const path of solids.get(hash(u, v)) || [])
+      if (streetOutlines.has(path) && inside(u, v, path)) return false;
+    if (nearRoad(u, v)) return true;
+  }
+  return false;
+}
+// Calls fn(bw, picture, bay, market, vend) for each bay of a shop edge, in a
+// frame centred on the bay (local x along the wall, +z towards the street).
+// bay is the seed for that bay, market is 'kitchen', 'ameyoko' or null, and
+// vend is true when house() stands a vending machine (1.04 m wide, 0.64 m
+// deep) at the right-hand end of the bay, centred on x = bw / 2 - 0.67, z = 0.39.
+function eachShopBay(w, seed, fn) {
   const n = shopBays(w);
   for (let i = 0; i < n; i++)
     at(((i + 0.5) * w) / n - w * 0.5, 0, 0, () => {
-      const bw = w / n,
-        picture = shopPicture(seed, i),
-        [u, v] = world(0, 0);
-      if (typeof shopFrontBay === 'function') shopFrontBay(bw, first, picture, seed + i);
-      const market = kitchenTown(u, v) ? 'kitchen' : ameyokoLane(u, v) ? 'ameyoko' : null;
-      if (market) {
-        if (typeof marketBay === 'function') marketBay(bw, first, picture, seed + i, market);
-      } else if (typeof shopGoodsBay === 'function') shopGoodsBay(bw, first, picture, seed + i);
+      const [u, v] = world(0, 0),
+        market = kitchenTown(u, v) ? 'kitchen' : ameyokoLane(u, v) ? 'ameyoko' : null;
+      fn(w / n, shopPicture(seed, i), seed + i, market, seed % 5 === 0 && w > 5.5 && i === n - 1);
     });
+}
+// Runs in buildingDetail's wall frame for a shop edge (detail layer, within
+// 121 m). Every hook is optional. A market bay is left wholly to marketBay,
+// which can call shopFrontBay(bw, first, picture, bay, true, vend) for an open
+// front.
+function shopBayDetail(w, first, seed) {
+  eachShopBay(w, seed, (bw, picture, bay, market, vend) => {
+    if (market && typeof marketBay === 'function') return marketBay(bw, first, picture, bay, market, vend);
+    if (typeof shopFrontBay === 'function') shopFrontBay(bw, first, picture, bay, false, vend);
+    if (typeof shopGoodsBay === 'function') shopGoodsBay(bw, first, picture, bay, vend);
+  });
+}
+// Runs in house()'s wall frame in the city layer, once per edge, only while a
+// sector registers its obstacles. The detail layer cannot register obstacles,
+// so a layer that puts something solid in front of a wall registers it here
+// with obstacle(x, z, w, d), placed by the same seeded plan it draws from.
+function edgeBlocks(w, h, first, floors, f, seed, shop) {
+  if (!shop) {
+    if (typeof homeBlocks === 'function') homeBlocks(w, h, first, floors, f, seed);
+    return;
+  }
+  eachShopBay(w, seed, (bw, picture, bay, market, vend) => {
+    if (market && typeof marketBay === 'function') {
+      if (typeof marketBlocks === 'function') marketBlocks(bw, first, picture, bay, market, vend);
+    } else if (typeof goodsBlocks === 'function') goodsBlocks(bw, first, picture, bay, vend);
+  });
+}
+// Material and light hooks for the detail layers, called by configureWard and
+// illuminateWard in materials.js. A material made here also gets lightShader.
+function detailMaterials() {
+  for (const make of [
+    typeof roomMaterials === 'function' && roomMaterials,
+    typeof frontMaterials === 'function' && frontMaterials,
+    typeof goodsMaterials === 'function' && goodsMaterials,
+    typeof homeMaterials === 'function' && homeMaterials,
+    typeof marketMaterials === 'function' && marketMaterials,
+  ])
+    if (make) make();
+}
+function detailLights(n) {
+  for (const light of [
+    typeof roomLights === 'function' && roomLights,
+    typeof frontLights === 'function' && frontLights,
+    typeof goodsLights === 'function' && goodsLights,
+    typeof homeLights === 'function' && homeLights,
+    typeof marketLights === 'function' && marketLights,
+  ])
+    if (light) light(n);
 }

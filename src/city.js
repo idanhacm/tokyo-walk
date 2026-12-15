@@ -302,7 +302,11 @@ function house(building, details) {
     (a, b, c, d) => {
       // Rings face inwards along +z. Reverse each edge to face the street.
       segment(c, d, a, b, (w) => {
-        const shop = w > 3.3 && (rand() < 0.48 || shoppingArea(x, z));
+        // Shops only open onto streets. rand() is drawn first, as before.
+        const shop =
+          w > 3.3 &&
+          (rand() < 0.48 || shoppingArea(x, z)) &&
+          (typeof streetFacing !== 'function' || streetFacing());
         if (look) facadeFace(w, h, first, floors, shop, look);
         else if (floors > 1)
           wall(
@@ -326,8 +330,11 @@ function house(building, details) {
               box(center, 2.43, 0.27, w / bays, 0.17, 0.58, seed % 2 ? red : jade);
           }
         } else if (!look) wall(0, -0.08, 0, w, first + 0.08, white, 'facade' + f, Math.max(1, Math.round(w / 5)), 0.5);
-        if (typeof buildingDetail === 'function' && w > 3)
+        if (typeof buildingDetail === 'function' && w > 3) {
           details.push([c, d, a, b, h, first, floors, look ? look.f : f, seed, shop]);
+          if (registering && typeof edgeBlocks === 'function')
+            edgeBlocks(w, h, first, floors, look ? look.f : f, seed, shop);
+        }
         if (!look) box(0, h - 0.18, 0, w, 0.22, 0.23, 0x686566);
         else {
           parapet(w, h, look);

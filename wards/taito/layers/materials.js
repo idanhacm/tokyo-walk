@@ -203,6 +203,7 @@ function configureWard() {
   material('leaves', textures.zelkova, { alphaTest: 0.52 });
   materials.leaves.shadowSide = T.DoubleSide;
   if (typeof prepareSurfaces === 'function') prepareSurfaces();
+  if (typeof detailMaterials === 'function') detailMaterials();
   const field = paint(1024, 1024, () => {});
   field.generateMipmaps = false;
   field.minFilter = T.LinearFilter;
@@ -290,6 +291,7 @@ function illuminateWard(n) {
                   ? [0.19, 0.31, 0.7][n]
                   : [0.1, 0.31, 0.74][n];
   }
+  if (typeof detailLights === 'function') detailLights(n);
 }
 // A player-centered light field adds soft contact and shop spill without a light per shop.
 // Red stores ambient visibility. Green stores irradiance for the evening pass.
