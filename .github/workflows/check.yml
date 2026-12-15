@@ -16,7 +16,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -24,6 +24,36 @@ jobs:
           python-version: '3.12'
       - name: Validate maps, credits and offline builds
         run: python3 tools/check.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test multiplayer modules and the resident simulation
+        run: node --test multiplayer/protocol.test.mjs multiplayer/walker.test.mjs multiplayer/relay/relay.test.mjs simulation/residents.test.mjs simulation/room-dialogue.test.mjs
+
+  # The browser checks render in software and take minutes each, so they run
+  # as parallel jobs after the quick checks pass.
+  browser:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Load each ward and replay two remote walkers
+            run: |
+              node tools/smoke.cjs build/*.html
+              node tests/remote-walker/replay.cjs
+          - name: Meet another player through the local relay
+            run: node multiplayer/client/two-players.cjs build/taito.html
+          - name: Confirm the smoke test catches a broken build
+            run: node tools/smoke.cjs --self-test build/taito.html
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Build every present ward
         run: |
           mkdir -p build
@@ -34,17 +64,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Test multiplayer modules and the resident simulation
-        run: node --test multiplayer/protocol.test.mjs multiplayer/walker.test.mjs multiplayer/relay/relay.test.mjs simulation/residents.test.mjs simulation/room-dialogue.test.mjs
       - name: Install headless Chromium
         run: |
           npm install --no-save --no-package-lock playwright
           npx playwright install --with-deps chromium
-      - name: Load each ward and fail on errors or network use
-        run: node tools/smoke.cjs build/*.html
-      - name: Replay two remote walkers
-        run: node tests/remote-walker/replay.cjs
-      - name: Meet another player through the local relay
-        run: node multiplayer/client/two-players.cjs build/taito.html
-      - name: Confirm the smoke test catches a broken build
-        run: node tools/smoke.cjs --self-test build/taito.html
+      - name: ${{ matrix.name }}
+        run: ${{ matrix.run }}
