@@ -169,7 +169,7 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>M</kbd> &nbsp; <kbd>R</kbd></dt><dd>Open the map or return to Tokyo Walk</dd>
     <dt><kbd>F</kbd> &nbsp; <kbd>H</kbd></dt><dd>Toggle fullscreen or hide the display</dd>
     <dt><kbd>N</kbd> &nbsp; <kbd>?</kbd></dt><dd>Change light or show controls</dd>
-    <dt>Map</dt><dd>Type to find a stop, tick "Guide me there on foot" to walk there, or copy a link to your spot</dd>
+    <dt>Map</dt><dd>Type to find a stop, tick "Guide me there on foot" to walk to a stop or a tapped street, or copy a link to your spot</dd>
     <dt><kbd>P</kbd></dt><dd>Save a photo of the view. Press H first to hide the display</dd>
     <dt><kbd>E</kbd></dt><dd>Inspect a sign when a prompt appears</dd>
     <dt><kbd>J</kbd></dt><dd>Walk together with another window on this computer</dd>
@@ -3711,6 +3711,15 @@ function bigMap() {
     c.fillStyle = '#13232b';
     c.fillText(i + 1, u, v + 9);
   });
+  if (guide && !stops.includes(guide)) {
+    c.beginPath();
+    c.arc(px(guide[2]), pz(guide[3]), 16, 0, PI * 2);
+    c.fillStyle = '#ff8f5c';
+    c.fill();
+    c.strokeStyle = '#fff';
+    c.lineWidth = 5;
+    c.stroke();
+  }
   arrow(c, px(player.x), pz(player.z), 1.12);
 }
 function hud() {
@@ -3808,7 +3817,7 @@ function hud() {
   if (guide) {
     const left = Math.hypot(guide[2] - x, guide[3] - z);
     if (left < 15) {
-      hint('You reached ' + guide[0]);
+      hint('You reached ' + (stops.includes(guide) ? guide[0] : 'the map pin'));
       guide = null;
     } else $('street').textContent = guide[0] + ' · ' + (left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
   }
@@ -3945,7 +3954,7 @@ function safe(x, z, limit = 50) {
 function setGuide(s) {
   guide = guide === s ? null : s;
   menu();
-  hint(guide ? 'Walk to ' + s[0] + '. Follow the orange mark on the compass' : 'Guide cleared');
+  hint(guide ? 'Walk to ' + (stops.includes(s) ? s[0] : 'the map pin') + '. Follow the orange mark on the compass' : 'Guide cleared');
 }
 function travel([name, area, x, z, yaw, pitch]) {
   const p = safe(x, z);
@@ -4055,7 +4064,8 @@ function bind() {
     let nearest = stops
       .map((s, i) => [Math.hypot(marker(i)[0] - px(x), marker(i)[1] - pz(z)), s])
       .sort((a, b) => a[0] - b[0])[0];
-    if (nearest[0] < 26) return travel(nearest[1]);
+    const guiding = $('guideMe').checked;
+    if (nearest[0] < 26) return guiding ? setGuide(nearest[1]) : travel(nearest[1]);
     if (!inside(x, z, data.border)) return;
     let best = Infinity,
       target;
@@ -4070,7 +4080,8 @@ function bind() {
           best = dist;
         }
       });
-    if (target) travel(target);
+    // With the guide box ticked, a street tap drops a pin to walk to.
+    if (target) guiding ? setGuide(['Map pin', '', target[2], target[3]]) : travel(target);
   };
   $('mapBtn').onclick = $('minimap').onclick = () => menu('map');
   $('helpBtn').onclick = () => menu('help');
