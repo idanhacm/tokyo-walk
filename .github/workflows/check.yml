@@ -47,12 +47,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Load each ward, replay two remote walkers, check the frame time readout and an idle Hall of Fame
+          - name: Load each ward, replay two remote walkers, check the frame time readout, an idle Hall of Fame and freed effect buffers
             run: |
               node tools/smoke.cjs build/*.html
               node tests/remote-walker/replay.cjs
               node tests/frame-draws/draws.cjs build/taito.html
               node tests/credit-idle/idle.cjs build/taito.html
+              node tests/post-resources/resources.cjs build/taito.html
           - name: Resume a map pin after reload on desktop and touch
             run: node tests/pin-resume/pin.cjs build/taito.html
           - name: Meet another player through the local relay

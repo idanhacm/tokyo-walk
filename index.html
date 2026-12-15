@@ -903,11 +903,13 @@ function postSetup() {
     postFx.failed = true;
     return false;
   }
-  const s = postFx.shared;
   for (let i = 0; i < 6; i++) {
     postFx.down.push(postTarget(1, 1));
     if (i < 5) postFx.up.push(postTarget(1, 1));
   }
+  postFx.width = 0; // postResize() sizes the targets and points the passes at them
+  if (postFx.passes.length) return true; // rebuilt after postRelease(): the passes remain
+  const s = postFx.shared;
   // Each pass keeps its own material, so its textures and texel size are set
   // only when the view changes size. Passes with the same shader share a program.
   postFx.passes.push(
@@ -936,7 +938,23 @@ function postSetup() {
   postFx.screen = new T.Mesh(triangle, postFx.final);
   postFx.screen.frustumCulled = false;
   postFx.scene.add(postFx.screen);
-  postFx.width = 0;
+  return true;
+}
+// With Rich effects off, free the view and bloom targets (the largest
+// buffers, a multisampled float view among them) on the first direct draw.
+// The passes, their uniforms and the screen mesh stay, so turning effects on
+// again only rebuilds the targets. Returns whether anything was released.
+function postRelease() {
+  if (!postFx.view) return false;
+  for (const t of [postFx.view, ...postFx.down, ...postFx.up]) t.dispose();
+  postFx.view = null;
+  postFx.down.length = 0;
+  postFx.up.length = 0;
+  // Drop references to the freed textures until postResize() sets new ones.
+  for (const pass of postFx.passes)
+    for (const k of ['source', 'base', 'view', 'bloom']) if (pass.uniforms[k]) pass.uniforms[k].value = null;
+  postFx.width = postFx.height = 0;
+  postFx.held = null;
   return true;
 }
 // Match the targets to the drawing buffer, which fit() sizes with its pixel
@@ -1029,6 +1047,7 @@ function postFog(color, exposure) {
 // are added back so the frame time readout sees one whole frame.
 function renderView(ahead = false) {
   if (!look.rich || !postSetup()) {
+    if (!look.rich) postRelease();
     if (!ahead) renderer.render(scene, camera);
     return;
   }
