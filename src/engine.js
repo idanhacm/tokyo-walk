@@ -188,7 +188,7 @@ function combine(build) {
       'cover',
       'drain',
       'tactile',
-    ].includes(key);
+    ].includes(key) && !materials[key]?.userData.noShadow;
     if (m.castShadow && typeof reflectWard === 'function') m.layers.enable(1);
     m.receiveShadow = true;
     group.add(m);
@@ -311,8 +311,12 @@ function inside(x, z, path) {
   return hit;
 }
 const solids = new Map(),
+  // Outlines and landmarks, blocked before any sector is built. A plan that
+  // must not depend on which sectors loaded first looks only at these.
+  fixedSolids = new Set(),
   hash = (x, z, size = 16) => Math.floor(x / size) * 10000 + Math.floor(z / size);
 function block(path) {
+  if (!registering) fixedSolids.add(path);
   const xs = path.filter((_, i) => !(i % 2)),
     zs = path.filter((_, i) => i % 2);
   for (let x = Math.floor((Math.min(...xs) - 0.3) / 16); x <= Math.floor((Math.max(...xs) + 0.3) / 16); x++)
@@ -334,15 +338,27 @@ function obstacle(x, z, w, d) {
     ...world(x - w / 2, z + d / 2),
   ]);
 }
+// Rooms cut into a solid outline, such as a shop you can walk into: a point
+// inside one of the rooms of a path is not blocked by that path.
+const openings = new Map();
+function opening(path, room) {
+  if (!openings.has(path)) openings.set(path, []);
+  openings.get(path).push(room);
+}
+function solidAt(x, z, path) {
+  if (!inside(x, z, path)) return false;
+  const rooms = openings.get(path);
+  return !rooms || !rooms.some((room) => inside(x, z, room));
+}
 function clear(x, z, r = 0.21) {
   if (!inside(x, z, data.border)) return false;
   for (const path of solids.get(hash(x, z)) || []) {
     if (
-      inside(x, z, path) ||
-      inside(x - r, z, path) ||
-      inside(x + r, z, path) ||
-      inside(x, z + r, path) ||
-      inside(x, z - r, path)
+      solidAt(x, z, path) ||
+      solidAt(x - r, z, path) ||
+      solidAt(x + r, z, path) ||
+      solidAt(x, z + r, path) ||
+      solidAt(x, z - r, path)
     )
       return false;
   }

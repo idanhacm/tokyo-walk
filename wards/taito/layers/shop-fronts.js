@@ -302,6 +302,20 @@ function frontOpenHead(first) {
     fh = clamp(0.42 + (top - 2.9) * 0.55, 0.42, 0.68);
   return top - fh - clamp(top - fh - 2.05 - 0.12, 0.2, 0.3);
 }
+// The heights of a closed bay's front as shopFrontBay draws it: the top of
+// the glazing (head) and of the door opening (doorTop), for walk-in rooms.
+function frontFrame(bw, first, picture, bay) {
+  const r = random(bay * 31 + 7);
+  r();
+  const look = frontLook(shopKind(picture), r),
+    top = Math.min(first - 0.07, 3.48),
+    fh = clamp(0.42 + (top - 2.9) * 0.55, 0.42, 0.68),
+    D = 2.05,
+    boardY = top - fh,
+    boxH = look.box ? clamp(top - fh - D - 0.12, 0.2, 0.3) : 0,
+    head = look.eave ? Math.max(D + 0.1, boardY - 0.36) : boardY - boxH;
+  return { head, doorTop: head - D > 0.18 ? D : head - 0.07 };
+}
 // A flat cell of the sheet facing the street, from x0 to x1 and y0 to y1.
 function frontPanel(x0, y0, x1, y1, z, rect, key = 'frontAtlas', tint = white, cut = [0, 1]) {
   const [px, py, pw, ph] = rect,
@@ -452,7 +466,9 @@ function frontAwning(x0, x1, y, colourway) {
   for (const x of [x0 + 0.12, x1 - 0.12]) strut([x, y - 0.16, 0.1], [x, y - drop - 0.03, out - 0.05], 0.035, 0x77797c);
 }
 // Hooked in by shopBayDetail (and by the market layer with open = true).
-function shopFrontBay(bw, first, picture, bay, open, vend) {
+// room is the walk-in room behind the bay (storeRoom in shop-kinds.js), if
+// any: its door stands open.
+function shopFrontBay(bw, first, picture, bay, open, vend, room = null) {
   const kind = shopKind(picture),
     r = random(bay * 31 + 7);
   r();
@@ -561,11 +577,34 @@ function shopFrontBay(bw, first, picture, bay, open, vend) {
   const split = head - D > 0.18,
     transom = split ? D : head - 0.07;
   if (split) frontSlab(g0, g1, D, D + 0.06, 0, 0.08, ft, fk);
-  // The door leaf or leaves.
+  // The door leaf or leaves. The door of a walk-in shop stands open: a hinged
+  // door swings in against the side wall, sliding leaves stand on the outer
+  // track in front of the glazing beside the door.
   const dx0 = d0 + 0.01,
     dx1 = d1,
     dTop = transom;
-  if (look.door === 'glass') {
+  if (room) {
+    const span = dx1 - dx0;
+    if (look.door === 'glass')
+      at(dx0 + 0.035, 0.03, -PI / 2, () => {
+        frontSlab(0, 0.07, 0.035, dTop, -0.025, 0.025, ft, fk);
+        frontSlab(span - 0.07, span, 0.035, dTop, -0.025, 0.025, ft, fk);
+        frontSlab(0.07, span - 0.07, dTop - 0.08, dTop, -0.025, 0.025, ft, fk);
+        frontSlab(0.07, span - 0.07, 0.035, 0.24, -0.025, 0.025, kt, kk);
+      });
+    else
+      for (const [a, b, z] of look.door === 'auto'
+        ? [[dx1 + 0.02, dx1 + 0.02 + span / 2, 0.13], [dx1 + 0.06, dx1 + 0.06 + span / 2, 0.17]]
+        : [[dx1 + 0.02, dx1 + 0.04 + span / 2, 0.13], [dx1 + 0.06, dx1 + 0.08 + span / 2, 0.17]]) {
+        if (b > R - pw) continue;
+        frontSlab(a, a + 0.045, 0.035, dTop, z, z + 0.035, ft, fk);
+        frontSlab(b - 0.045, b, 0.035, dTop, z, z + 0.035, ft, fk);
+        frontSlab(a + 0.045, b - 0.045, dTop - 0.06, dTop, z, z + 0.035, ft, fk);
+        frontSlab(a + 0.045, b - 0.045, 0.035, 0.16, z, z + 0.035, ft, fk);
+        if (look.door === 'lattice')
+          frontPanel(a + 0.045, 0.16, b - 0.045, dTop - 0.06, z + 0.03, frontRects.lattice, 'frontAtlas', 0xd8c8b8);
+      }
+  } else if (look.door === 'glass') {
     frontSlab(dx0, dx0 + 0.07, 0.035, dTop, 0.02, 0.07, ft, fk);
     frontSlab(dx1 - 0.07, dx1, 0.035, dTop, 0.02, 0.07, ft, fk);
     frontSlab(dx0 + 0.07, dx1 - 0.07, dTop - 0.08, dTop, 0.02, 0.07, ft, fk);

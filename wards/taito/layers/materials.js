@@ -407,6 +407,20 @@ function lightNeighborhood(x, z) {
   }
   c.fillStyle = '#4a0000';
   c.fill();
+  // Rooms cut into an outline (walk-in shops) are open floor again, a little
+  // darker along their walls.
+  c.beginPath();
+  for (const r of shapes)
+    for (const room of openings.get(r) || []) {
+      c.moveTo(room[0], room[1]);
+      for (let i = 2; i < room.length; i += 2) c.lineTo(room[i], room[i + 1]);
+      c.closePath();
+    }
+  c.fillStyle = '#e80000';
+  c.fill();
+  c.strokeStyle = 'rgba(0,0,0,0.22)';
+  c.lineWidth = 0.5;
+  c.stroke();
   c.globalCompositeOperation = 'lighter';
   const close = [];
   for (const entry of fixtures.values()) {

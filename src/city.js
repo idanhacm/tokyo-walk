@@ -291,7 +291,9 @@ function house(building, details) {
     k = Math.floor(rand() * 16);
   const base = [0xece4db, 0xfff6eb, 0xe6d9ca, 0xf4e8d1, 0xe5eaf0][seed % 5];
   // A ward can choose the wall finish, roof line and signs per building.
-  const look = typeof facadeLook === 'function' ? facadeLook(building) : null;
+  const look = typeof facadeLook === 'function' ? facadeLook(building) : null,
+    // Guards of the walk-in rooms on walls already built (storeRoom).
+    taken = [];
   if (look) buildingTop(building, look);
   else {
     horizontal([p], h, 0x827e78);
@@ -321,15 +323,29 @@ function house(building, details) {
             (floors - 1) / 2,
           );
         if (shop) {
-          const bays = Math.max(1, Math.round(w / 5.6));
+          const bays = Math.max(1, Math.round(w / 5.6)),
+            guards = [];
           for (let i = 0; i < bays; i++) {
             const center = ((i + 0.5) * w) / bays - w * 0.5;
             const picture = (k + i * 7) % 16;
-            wall(center, -0.08, 0, w / bays, first + 0.08, white, 'shop' + (typeof shopWallPicture === 'function' ? shopWallPicture(center, picture) : picture));
+            // A bay you can walk into gets a room behind glass; the others
+            // keep the painted storefront.
+            let room = null;
+            if (typeof storeRoom === 'function')
+              at(center, 0, 0, () => {
+                room = storeRoom(p, w / bays, first, picture, seed + i, taken);
+                if (room) {
+                  guards.push(room.guard);
+                  storeShell(room, registering ? p : null);
+                }
+              });
+            if (!room)
+              wall(center, -0.08, 0, w / bays, first + 0.08, white, 'shop' + (typeof shopWallPicture === 'function' ? shopWallPicture(center, picture) : picture));
             box(center - w / (2 * bays) + 0.06, 0, 0.05, 0.125, first, 0.16, dark);
             if (typeof buildingDetail !== 'function' && i % 3 === 1)
               box(center, 2.43, 0.27, w / bays, 0.17, 0.58, seed % 2 ? red : jade);
           }
+          taken.push(...guards);
         } else if (!look) wall(0, -0.08, 0, w, first + 0.08, white, 'facade' + f, Math.max(1, Math.round(w / 5)), 0.5);
         if (typeof buildingDetail === 'function' && w > 3) {
           details.push([c, d, a, b, h, first, floors, look ? look.f : f, seed, shop]);

@@ -54,11 +54,15 @@ const ameyokoLane = (x, z) => marketStreet(x, z, marketStreets.ameyoko, 9);
 // registered sector by sector, so they would make the answer depend on the
 // order in which sectors load.
 let streetOutlines = null;
-function streetFacing() {
+function buildingOutlines() {
   if (!streetOutlines) {
     streetOutlines = new Set();
     for (const s of sectors.values()) for (const b of s.buildings) streetOutlines.add(b.p);
   }
+  return streetOutlines;
+}
+function streetFacing() {
+  buildingOutlines();
   for (const out of [2, 5, 8, 11]) {
     const [u, v] = world(0, out);
     for (const path of solids.get(hash(u, v)) || [])
@@ -95,8 +99,10 @@ function shopWallPicture(x, picture) {
 function shopBayDetail(w, first, seed) {
   eachShopBay(w, seed, (bw, picture, bay, market, vend) => {
     if (market && typeof marketBay === 'function') return marketBay(bw, first, picture, bay, market, vend);
-    if (typeof shopFrontBay === 'function') shopFrontBay(bw, first, picture, bay, false, vend);
+    const room = storeRooms.get(storeKeyHere()) || null;
+    if (typeof shopFrontBay === 'function') shopFrontBay(bw, first, picture, bay, false, vend, room);
     if (typeof shopGoodsBay === 'function') shopGoodsBay(bw, first, picture, bay, vend);
+    if (room) storeFurnish(room);
   });
 }
 // Runs in house()'s wall frame in the city layer, once per edge, only while a
@@ -123,6 +129,9 @@ function detailMaterials() {
     typeof goodsMaterials === 'function' && goodsMaterials,
     typeof homeMaterials === 'function' && homeMaterials,
     typeof marketMaterials === 'function' && marketMaterials,
+    typeof storeMaterials === 'function' && storeMaterials,
+    typeof retailMaterials === 'function' && retailMaterials,
+    typeof diningMaterials === 'function' && diningMaterials,
   ])
     if (make) make();
 }
@@ -133,6 +142,115 @@ function detailLights(n) {
     typeof goodsLights === 'function' && goodsLights,
     typeof homeLights === 'function' && homeLights,
     typeof marketLights === 'function' && marketLights,
+    typeof storeLights === 'function' && storeLights,
+    typeof retailLights === 'function' && retailLights,
+    typeof diningLights === 'function' && diningLights,
   ])
     if (light) light(n);
+}
+
+// Walk-in shops. Most open shop bays are rooms you can walk into. While
+// house() (src/city.js) builds a shop edge it asks storeRoom() about each bay;
+// for a bay that gets a room it draws the room's shell and glass (storeShell,
+// store-rooms.js) instead of the flat storefront picture, and while the
+// sector registers it cuts the room out of the building's solid outline
+// (opening in src/engine.js) and blocks the glass beside the door and the
+// furniture (storeBlocks). The detail layer then draws the shop front with
+// its door open (shopFrontBay) and the furniture (storeFurnish).
+//
+// A room is described in the bay frame of eachShopBay: x along the wall with
+// the bay centred on 0, +z out to the street, y up.
+//   key            where the bay is, the same in both layers
+//   kind, picture  as shopKind(picture); bay is the seed of the bay
+//   bw             the bay width
+//   w, d, h        the inside: x from -w/2 to w/2, z from -d to 0, y 0 to h
+//   door           [x0, x1], the door opening in the front at z = 0, open up
+//                  to doorTop; glass fills the rest of the front up to head
+//   head, doorTop  from frontFrame (shop-fronts.js); a bulkhead closes the
+//                  front from head up to the ceiling
+//   first          the storey height of the building
+// The glass stands at z = 0.04, inside the shop front frame. Furniture keeps
+// clear of the entry, x from door[0] - 0.1 to door[1] + 0.2 and z from -1.4
+// to 0, and leaves an aisle at least 0.9 m wide from it to every part of the
+// room a visitor should reach. Things lower than 1 m keep 0.15 m off the glass.
+const storeKinds = ['tea', 'ramen', 'mart', 'cafe', 'izakaya', 'books', 'florist', 'bakery'],
+  storeRetailKinds = ['tea', 'mart', 'books', 'florist', 'bakery'],
+  // The depth each trade would like, in metres; shallower buildings get less.
+  storeDepth = { tea: 5, ramen: 6, mart: 8, cafe: 6.5, izakaya: 6.5, books: 7, florist: 4.5, bakery: 5.5 },
+  storeRooms = new Map();
+function storeKeyHere() {
+  const [u, v] = world(0, 0);
+  return Math.round(u * 20) + ',' + Math.round(v * 20);
+}
+// In house()'s frame for one bay (centred on 0): the bay's room, or null when
+// the bay keeps its painted storefront. taken lists the guards (room.guard:
+// a room grown by 0.3 m, and 0.6 m at the back) of rooms already cut into
+// other walls of this building, so rooms on two walls never meet. Bays of one
+// wall sit side by side with a 0.24 m partition between their rooms.
+function storeRoom(p, bw, first, picture, bay, taken) {
+  const kind = shopKind(picture),
+    [u, v] = world(0, 0);
+  if (!storeKinds.includes(kind) || first < 2.9 || bw < 2.8 || kitchenTown(u, v) || ameyokoLane(u, v)) return null;
+  // Other buildings and landmarks (fixedSolids in src/engine.js) must keep
+  // out of the room and of the way in from the street.
+  const w = bw - 0.24,
+    free = (x, z) => {
+      const [a, b] = world(x, z);
+      for (const path of solids.get(hash(a, b)) || [])
+        if (path !== p && fixedSolids.has(path) && inside(a, b, path)) return false;
+      return true;
+    },
+    fits = (x, z) => {
+      const [a, b] = world(x, z);
+      return inside(a, b, p) && !taken.some((ring) => inside(a, b, ring)) && free(x, z);
+    },
+    mid = (shopDoor(bw)[0] + shopDoor(bw)[1]) / 2;
+  for (const [x, z] of [[mid, 0.45], [mid - 0.35, 0.9], [mid + 0.35, 0.9], [mid, 1.5], [mid, 2.2]])
+    if (!free(x, z) || inside(...world(x, z), p)) return null;
+  let depth = 0;
+  for (let d = storeDepth[kind]; d >= 3; d -= 0.5) {
+    // The walls and a margin behind the back wall must be inside too.
+    const back = d + 0.3,
+      nx = Math.ceil(bw / 0.5),
+      nz = Math.ceil(back / 0.5);
+    let ok = true;
+    for (let i = 0; i <= nx && ok; i++)
+      for (let j = 0; j <= nz && ok; j++) ok = fits(-bw / 2 + 0.02 + ((bw - 0.04) * i) / nx, -0.05 - ((back - 0.05) * j) / nz);
+    if (ok) {
+      depth = d;
+      break;
+    }
+  }
+  if (!depth) return null;
+  const front = typeof frontFrame === 'function' ? frontFrame(bw, first, picture, bay) : { head: 2.3, doorTop: 2.05 },
+    h = clamp(first - 0.28, Math.max(2.55, front.head + 0.12), 3.2),
+    // at is the bay frame in the world, [x, z, cos, sin] as used by at().
+    room = { key: storeKeyHere(), kind, picture, bay, bw, w, d: depth, h, door: shopDoor(bw), head: front.head, doorTop: front.doorTop, first, at: [...frame] };
+  room.guard = [...world(-bw / 2 - 0.3, 0.3), ...world(bw / 2 + 0.3, 0.3), ...world(bw / 2 + 0.3, -depth - 0.6), ...world(-bw / 2 - 0.3, -depth - 0.6)];
+  storeRooms.set(room.key, room);
+  return room;
+}
+// The furniture of a room, as boxes in the bay frame ({ x, z, w, d, solid }
+// and whatever the drawing needs), from the retail or dining layer. The plan
+// is seeded by the bay, so both layers get the same one.
+const storePlans = new Map();
+function storePlan(room) {
+  if (!storePlans.has(room.key)) {
+    const plan = storeRetailKinds.includes(room.kind)
+      ? typeof retailPlan === 'function' && retailPlan(room)
+      : typeof diningPlan === 'function' && diningPlan(room);
+    storePlans.set(room.key, plan || []);
+  }
+  return storePlans.get(room.key);
+}
+// City layer, while the sector registers: solid furniture becomes obstacles.
+function storeBlocks(room) {
+  for (const it of storePlan(room)) if (it.solid) obstacle(it.x, it.z, it.w, it.d);
+}
+// Detail layer: the furniture and goods inside.
+function storeFurnish(room) {
+  const plan = storePlan(room);
+  if (storeRetailKinds.includes(room.kind)) {
+    if (typeof retailRoom === 'function') retailRoom(room, plan);
+  } else if (typeof diningRoom === 'function') diningRoom(room, plan);
 }
