@@ -319,6 +319,7 @@ function menu(name) {
   $('panelTitle').textContent = { map: ward.name + ' Ward', together: 'Walk together' }[name] || 'How to walk';
   $('mapLayout').hidden = name !== 'map';
   $('help').hidden = name !== 'help';
+  if (name === 'help') showWalked();
   $('inspect').hidden = name !== 'inspect';
   $('together').hidden = name !== 'together';
   if (name === 'map') {
@@ -650,12 +651,15 @@ function step(t) {
       n = Math.ceil(dist / 0.13) || 1;
     const dx = ((forward * c + side * s) * dist) / (Math.max(1, len) * n),
       dz = ((side * c - forward * s) * dist) / (Math.max(1, len) * n);
+    const x0 = player.x,
+      z0 = player.z;
     for (let i = 0; i < n; i++) {
       const { x, z } = player;
       if (clear(x + dx, z)) player.x += dx;
       if (clear(player.x, z + dz)) player.z += dz;
       if (!inside(x + dx, z + dz, data.border)) hint(ward.name + ' ward boundary');
     }
+    walked += Math.hypot(player.x - x0, player.z - z0);
     stride += dist * 4.19;
     dirty = true;
   }
@@ -689,7 +693,18 @@ function tick(now) {
   }
   requestAnimationFrame(tick);
 }
-const savedKey = 'tokyo-walk:' + ward.code;
+const savedKey = 'tokyo-walk:' + ward.code,
+  walkedKey = savedKey + ':walked';
+// Metres walked on foot in this ward, kept in this browser. Travel by map
+// does not count.
+let walked = 0;
+try {
+  walked = Math.max(0, +localStorage.getItem(walkedKey) || 0);
+} catch {}
+function showWalked() {
+  $('walked').textContent =
+    'Walked in ' + ward.name + ': ' + (walked < 1000 ? Math.round(walked) + ' m' : (walked / 1000).toFixed(1) + ' km');
+}
 // A spot link carries the position in the hash, e.g. #at=12.3,-45.6,90 with
 // x and z in metres and the heading in degrees clockwise from north.
 function spotLink() {
@@ -718,6 +733,7 @@ function savePlace() {
   if (linked && Math.hypot(linked.x - x, linked.z - z) > 3) history.replaceState(null, '', location.href.split('#')[0]);
   try {
     localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode, guide: stops.indexOf(guide) }));
+    localStorage.setItem(walkedKey, walked.toFixed(1));
   } catch {}
 }
 function savedPlace() {
