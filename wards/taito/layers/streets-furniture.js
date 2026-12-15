@@ -181,13 +181,13 @@ function furnitureDraw(item) {
     steel = 0x8f9396;
   switch (item.type) {
     case 'stopMark': {
-      const y = -0.017 + item.k * 0.003 + 0.012,
+      const y = -0.017 + item.k * 0.003 + 0.014,
         h = Math.min(0.55, item.w * 0.24);
       const e = item.w / 2 - 0.15;
-      kerbQuad(pos(-0.21, y, e), pos(0.21, y, e), pos(0.21, y, -e), pos(-0.21, y, -e), 'solid', 'roadPaint');
+      kerbQuad(pos(-0.21, y, e), pos(0.21, y, e), pos(0.21, y, -e), pos(-0.21, y, -e), 'solid');
       const x0 = 1.1,
         x1 = 1.1 + 4.4;
-      kerbQuad(pos(x1, y, h), pos(x1, y, -h), pos(x0, y, -h), pos(x0, y, h), 'stopText', 'roadPaint');
+      kerbQuad(pos(x1, y, h), pos(x1, y, -h), pos(x0, y, -h), pos(x0, y, h), 'stopText');
       return;
     }
     case 'stopSign':
@@ -216,9 +216,9 @@ function furnitureDraw(item) {
     case 'guardrail': {
       const L = item.length,
         white = 0xf1f1ed;
-      box(0, 0.76, 0, L, 0.05, 0.05, white, 'iron');
-      box(0, 0.4, 0, L, 0.04, 0.04, white, 'iron');
-      for (let x = -L / 2; x <= L / 2 + 0.01; x += 2) box(x, 0, 0, 0.055, 0.81, 0.055, white, 'iron');
+      box(0, 0.76, 0, L, 0.05, 0.05, white);
+      box(0, 0.4, 0, L, 0.04, 0.04, white);
+      for (let x = -L / 2; x <= L / 2 + 0.01; x += 2) box(x, 0, 0, 0.055, 0.81, 0.055, white);
       return;
     }
     case 'busStop': {
@@ -252,11 +252,8 @@ function furnitureDraw(item) {
           pot = [0xa65f3c, 0x6f7479, 0x3f4a55, 0xc9c3b6][Math.floor(r() * 4)];
         pole(x, 0, 0, 0.17 + big, 0.36 + big, pot, 7, 0.2 + big);
         pole(x, 0.3 + big, 0, 0.17 + big, 0.04, 0x4a3a2c, 7, 0.17 + big);
-        const green = [0x5f8f3e, 0x4c7a35, 0x7aa04a][Math.floor(r() * 3)];
-        for (const t of [0, PI / 2])
-          at(x, 0, t + r(), () =>
-            wall(0, 0.3 + big, 0, 0.55 + big, 0.5 + r() * 0.35, green, materials.shrub ? 'shrub' : 'leaves'),
-          );
+        const green = [0xffffff, 0xe4f0d8, 0xf4ffe0][Math.floor(r() * 3)];
+        for (const t of [0, PI / 2]) at(x, 0, t + r(), () => kerbPanel(0, 0.26 + big, 0, 0.6 + big, 0.55 + r() * 0.35, 'foliage', green));
       }
       return;
     case 'nobori': {
@@ -290,7 +287,7 @@ function furnitureDraw(item) {
       box(-0.32, 0.74, 0, 0.62, 0.09, 0.3, 0x1e1e21);
       box(0.55, 0.3, 0, 0.18, 0.75, 0.32, paint);
       box(0.62, 1.04, 0, 0.08, 0.05, 0.62, 0x2a2a2d);
-      box(0.66, 0.9, 0, 0.06, 0.16, 0.2, cream, 'glow');
+      box(0.66, 0.9, 0, 0.06, 0.16, 0.2, 0xfff6e4);
       return;
     }
     case 'net': {
@@ -301,8 +298,8 @@ function furnitureDraw(item) {
       return;
     }
     case 'vending':
-      vending(-0.56, 0.05, item.seed % 3);
-      vending(0.56, 0.05, (item.seed >> 2) % 3);
+      furnitureVending(-0.56, item.seed % 3);
+      furnitureVending(0.56, (item.seed >> 2) % 3);
       return;
   }
 }
@@ -322,5 +319,20 @@ function furnitureBike(x, r) {
     box(0, 0.33, 0.48, 0.03, 0.62, 0.03, paint);
     box(0, 0.94, 0.48, 0.5, 0.03, 0.03, 0x2a2a2d);
     box(0, 0.68, 0.7, 0.34, 0.24, 0.28, 0x6f7276);
+  });
+}
+// A drinks machine like vending(), in tints that stay on the shared plain
+// and glow materials, so a pair on a quiet lane adds no draw calls.
+function furnitureVending(x, k) {
+  at(x, 0.05, 0, () => {
+    box(0, 0, 0, 1.04, 1.89, 0.64, [0xab2c26, 0xf4f2e9, 0x215281][k]);
+    box(0, 0.87, 0.326, 0.95, 0.92, 0.026, 0xd2e2eb, 'glow');
+    for (let j = 0; j < 3; j++) {
+      box(0, 0.88 + j * 0.302, 0.36, 0.97, 0.055, 0.09, 0x344254);
+      for (let i = 0; i < 8; i += 2)
+        box(-0.35 + i * 0.117, 0.943 + j * 0.302, 0.37, 0.2, 0.183, 0.067, [0xc4352a, 0x354885, 0xfff1d6, 0x709441, 0xe0b050][(k + j + i * 3) % 5]);
+    }
+    box(0, 0.15, 0.33, 0.81, 0.19, 0.04, 0x2c2b33);
+    box(0.32, 0.53, 0.34, 0.27, 0.26, 0.03, 0x2c2b33);
   });
 }

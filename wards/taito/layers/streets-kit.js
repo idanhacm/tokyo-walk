@@ -25,6 +25,7 @@ const kerbCells = {
   mirrorBack: [896, 256, 128, 128],
   timetable: [512, 384, 128, 128],
   solid: [640, 384, 128, 128],
+  foliage: [768, 384, 128, 128],
   stopText: [0, 512, 128, 384],
   speedText: [128, 512, 128, 256],
 };
@@ -313,6 +314,18 @@ function kerbAtlas() {
       c.fillStyle = '#f4f2ea';
       c.fillRect(0, 0, w, h);
     });
+    cell('foliage', (w, h) => {
+      for (let i = 0; i < 260; i++) {
+        const x = 14 + rnd() * (w - 28),
+          y = 10 + rnd() * (h - 20),
+          d = Math.hypot((x - w / 2) / w, (y - h * 0.62) / h);
+        if (d > 0.42) continue;
+        c.fillStyle = ['#3f6b2c', '#55823a', '#6f9a45', '#2f5323', '#86ad55'][Math.floor(rnd() * 5)];
+        c.beginPath();
+        c.ellipse(x, y, 4 + rnd() * 5, 2 + rnd() * 3, rnd() * PI, 0, 2 * PI);
+        c.fill();
+      }
+    });
     cell('stopText', (w) => {
       ['止', 'ま', 'れ'].forEach((ch, i) => {
         c.save();
@@ -331,14 +344,7 @@ function kerbAtlas() {
     });
   });
   material('streetKit', atlas, { alphaTest: 0.5 });
-  material('roadPaint', atlas, {
-    alphaTest: 0.5,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -4,
-  });
-  if (typeof lightShader === 'function')
-    for (const key of ['streetKit', 'roadPaint']) lightShader(materials[key], key);
+  if (typeof lightShader === 'function') lightShader(materials.streetKit, 'streetKit');
 }
 // Texture coordinates of one atlas cell, inset to keep mipmaps from bleeding.
 function kerbUV(name) {

@@ -103,26 +103,26 @@ function utilityPoles(id) {
     at(p.x, p.z, p.yaw, () => {
       if (registering) obstacle(0, 0, 0.42, 0.42);
       const road = -p.side;
-      pole(0, -0.06, 0, 0.19, p.h + 0.06, 0xbdb4a5, 8, 0.115);
+      pole(0, -0.06, 0, 0.19, p.h + 0.06, 0xbcb6ab, 8, 0.115);
       if (p.hv) {
-        box(0, p.h - 1.0, 0, 0.09, 0.09, 1.95, utilitySteel, 'iron');
-        box(0, p.h - 1.33, 0.32, 0.05, 0.05, 0.62, utilitySteel, 'iron');
+        box(0, p.h - 1.0, 0, 0.09, 0.09, 1.95, utilitySteel);
+        box(0, p.h - 1.33, 0.32, 0.05, 0.05, 0.62, utilitySteel);
       }
-      box(0, p.h - 2.55, 0, 0.08, 0.08, 1.15, utilitySteel, 'iron');
-      box(0, 6.72, 0, 0.07, 0.06, 0.62, utilitySteel, 'iron');
+      box(0, p.h - 2.55, 0, 0.08, 0.08, 1.15, utilitySteel);
+      box(0, 6.72, 0, 0.07, 0.06, 0.62, utilitySteel);
       if (p.transformer) {
-        box(0.2, p.h - 3.05, 0, 0.26, 0.1, 0.16, utilitySteel, 'iron');
-        box(0.2, p.h - 4.15, 0, 0.26, 0.1, 0.16, utilitySteel, 'iron');
-        pole(0.5, p.h - 4.35, 0, 0.27, 1.2, 0xa9aeb1, 6, 0.27, 'iron');
-        if (p.transformer > 1) pole(-0.5, p.h - 4.2, 0, 0.22, 0.98, 0xa9aeb1, 6, 0.22, 'iron');
+        box(0.2, p.h - 3.05, 0, 0.26, 0.1, 0.16, utilitySteel);
+        box(0.2, p.h - 4.15, 0, 0.26, 0.1, 0.16, utilitySteel);
+        pole(0.5, p.h - 4.35, 0, 0.27, 1.2, 0xa9aeb1, 6, 0.27);
+        if (p.transformer > 1) pole(-0.5, p.h - 4.2, 0, 0.22, 0.98, 0xa9aeb1, 6, 0.22);
       }
       if (p.lamp) {
-        box(0, 4.98, road * 0.48, 0.05, 0.05, 0.9, utilitySteel, 'iron');
-        box(0, 4.9, road * 0.95, 0.19, 0.08, 0.44, 0xd9dadb, 'iron');
-        box(0, 4.885, road * 0.95, 0.15, 0.02, 0.36, cream, 'glow');
+        box(0, 4.98, road * 0.48, 0.05, 0.05, 0.9, utilitySteel);
+        box(0, 4.9, road * 0.95, 0.19, 0.08, 0.44, 0xd9dadb);
+        box(0, 4.885, road * 0.95, 0.15, 0.02, 0.36, 0xfff6e4);
         luminaire(0, road * 0.95, 0.62, 4.85);
       }
-      if (p.sign) box(0, 3.17, road * 0.14, 0.05, 0.05, 0.24, utilitySteel, 'iron');
+      if (p.sign) box(0, 3.17, road * 0.14, 0.05, 0.05, 0.24, utilitySteel);
     });
 }
 // Where a pole slot sits in the world: z across the crossarm, at height y.
@@ -186,7 +186,7 @@ function utilityWires(id) {
       for (const z of [-0.45, 0.45]) box(0, p.h - 2.51, z, 0.07, 0.09, 0.07, 0xe9e6de);
       if (p.transformer) {
         for (const z of [-0.09, 0.09]) box(0.5 + z, p.h - 3.1, 0, 0.045, 0.16, 0.045, 0xe9e6de);
-        box(0.5, p.h - 3.18, 0, 0.36, 0.035, 0.36, 0x8e9396, 'iron');
+        box(0.5, p.h - 3.18, 0, 0.36, 0.035, 0.36, 0x8e9396);
       }
       // Step bolts, alternating sides up to the crossarms.
       for (let y = 2.55, i = 0; y < p.h - 2.9; y += 0.43, i++) {
@@ -222,7 +222,7 @@ function utilityWires(id) {
         L = Math.hypot(x - A[0], z - A[2]);
       if (y < 2.6) continue;
       utilityWire(A, [x, y, z], 0.016 * L + 0.12, 0.022, 4);
-      box(x, y - 0.06, z, 0.07, 0.12, 0.07, 0x3a3a3c, 'iron');
+      box(x, y - 0.06, z, 0.07, 0.12, 0.07, 0x3a3a3c);
     }
   }
 }
