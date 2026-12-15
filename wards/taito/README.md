@@ -28,3 +28,46 @@ The 2026-12-14 import chose the polygon with the highest ratio of intersection a
 The December 2026 build was checked offline in Chromium 145 with WebGL 2. At 1440 × 900 the test visited all 16 stops and exercised walking, looking, map travel, help, HUD, light cycling and reset. At an emulated 390 × 844 it used touch movement, travel and the lighting controls. A separate collision test followed the central path from the first gate to the temple steps. No external request was needed.
 
 A short 1280 × 800 hardware-accelerated walk on Apple M4 took 1.7 seconds to load and 1.26 seconds for 100 animation frames. These timings are specific to a warmed browser and one view. A previous run while profiling under other load was closer to 44 frames per second. Software rendering was too slow for comfortable navigation. Test on physical mobile devices before assuming comparable performance.
+
+### Automated checks, 15 December 2026
+
+Every push runs these checks offline in headless Chromium with software
+WebGL (SwiftShader). A check fails on any script error, HTTP request or
+WebSocket attempt.
+
+| Check | What it covers |
+| --- | --- |
+| `tools/smoke.cjs --full` | All 16 stops at 1440 × 900: stop search, photo, on-foot guide, light, reset, Hall of Fame and gamepad. Then map travel, stick, light and photo on an emulated iPhone 13. |
+| `tools/smoke.cjs --self-test` | A deliberately broken copy must fail. |
+| `tests/pin-resume/` | A street pin on the guide survives a reload, clears cleanly, and bad saved pins are rejected. |
+| `tests/tea-kettle/` | The tea stall kettle prompt with E and Escape, gamepad and touch. No stray prompts. The gate signs still work. |
+| `tests/pond-reflection/` | Pond reflection fades finish while standing still. Travel, light and aspect changes snap. |
+| `tests/taito-seam/` | The walk from the Sumida River stop ends at the recorded water edge and returns. The seam records match the map. |
+| `multiplayer/client/two-players.cjs` | Two local players meet through the loopback relay. |
+
+The last two checks need no GPU, but they are slow. The pin check takes about
+20 minutes on GitHub's runners.
+
+`node tools/perf.cjs` gave these results on a 4-core cloud container at
+960 × 540 in software rendering:
+
+- **Load.** 8.0 s.
+- **Frame time.** The median frame at a stop was 500 ms, from 183 ms at Yanaka
+  to 817 ms at Nakamise.
+- **Reflections.** The reflection pass adds 215–678 offscreen draws per frame,
+  but only near water: Sensō-ji and the pagoda (temple ponds), Sumida River,
+  Shinobazu Pond, Ueno Park, the National Museum and Kuramae.
+
+`tests/mobile-route/bench.cjs` is not part of CI. It measures phone-sized touch
+travel between Nakamise and Shinobazu Pond.
+
+These numbers come from software rendering and only compare one build with
+another. They do not show how the game feels on real hardware.
+
+Known gaps:
+
+- No physical phone has been tested since the hardware run above.
+- The roads that cross the Sumida stop at open water, because the map has no
+  bridge decks (see [seams](seams/README.md)).
+- Street furniture collision is only checked in the game, not in the seam
+  survey.
