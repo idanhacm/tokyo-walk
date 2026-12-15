@@ -84,8 +84,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(2500);
   await b.page.keyboard.up('KeyS');
   await sleep(800);
-  fs.writeFileSync(path.join(out, 'b-before.jpg'), await view(b));
+  // Each WebGL screenshot costs tens of seconds in CI's software renderer, so
+  // take each view once, and A's own view only when a frames folder is given.
   const before = await view(b);
+  fs.writeFileSync(path.join(out, 'b-before.jpg'), before);
   await a.page.locator('#view').focus();
   const sent = Date.now();
   await a.page.keyboard.down('KeyW');
@@ -94,7 +96,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(800);
   const after = await view(b);
   fs.writeFileSync(path.join(out, 'b-after.jpg'), after);
-  fs.writeFileSync(path.join(out, 'a-after.jpg'), await view(a));
+  if (process.argv[3]) fs.writeFileSync(path.join(out, 'a-after.jpg'), await view(a));
   if (Buffer.compare(before, after) === 0) problems.push('The idle viewer B did not see A move');
   phase('B watched A walk');
 
