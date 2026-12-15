@@ -1772,7 +1772,7 @@ function pagoda(x, z) {
           box(0, y + 0.3, w * 0.58, w * 1.2, 0.17, 0.2, scarlet);
           for (let i = -10; i <= 10; i++) box(w * i * 0.057, y, w * 0.58, 0.09, 1, 0.09, red);
         });
-      tier(y + 5.5, w + 8);
+      tier(y + 5.5, w + 8, j === 4);
     }
     pole(0, 35, 0, 0.45, 12, gold, 12, 0.11);
     for (let i = 0; i < 10; i++) pole(0, 36 + i * 0.77, 0, 1.25 - i * 0.069, 0.28, gold);
@@ -1960,7 +1960,9 @@ function landmarks() {
 }
 
 // A four-sided pagoda tier rises from a swept eave to the next storey.
-function tier(y, d) {
+function tier(y, d, crown) {
+  // Only the highest tier has no storey filling its inner tile ring.
+  if (crown) floor(0, y + 3.44, 0, d * 0.47, d * 0.47, white, 'kawara', 3.2);
   for (let n = 0; n < 4; n++)
     at(0, 0, (n * PI) / 2, () => {
       function p(i, j, dy = 0) {
@@ -1969,6 +1971,29 @@ function tier(y, d) {
           r = d * (0.5 - 0.265 * v);
         return pos(r * u, y + 3.44 * (0.54 * v + 0.46 * v * v) + 0.88 * u ** 6 * (1 - v) + dy, r);
       }
+      // Split each straight segment of the fascia at the rafter edges.
+      // Use those same points on the lining so even the steep hips meet.
+      function strip(a, b) {
+        const atWidth = (t) => a.map((v, k) => v + (b[k] - v) * t);
+        return [a, atWidth(0.38), atWidth(0.62), b];
+      }
+      const lower = ([x, h, z]) => [x, h - 0.19, z];
+      function rank(front, back) {
+        const [l, a, b, r] = front, [L, e, c, R] = back;
+        quad(l, L, e, a, wood);
+        quad(b, c, R, r, wood);
+        quad(lower(a), a, e, lower(e), red);
+        quad(lower(b), lower(c), c, b, red);
+        quad(lower(a), lower(e), lower(c), lower(b), red);
+        quad(lower(a), lower(b), b, a, cream);
+      }
+      // Step down at the second row, then run into the wall four metres
+      // inside the lip. The four faces share matching diagonal edges.
+      const shoulder = (k) => {
+        const u = k / 16 - 1, r = d / 2 - 1.04;
+        return pos(r * u, y - 0.31 + 0.5 * u ** 6, r);
+      };
+      const wallTop = (k) => pos((d / 2 - 4.04) * (k / 16 - 1), y - 0.32, d / 2 - 4.04);
       for (let i = 0; i < 32; i++) {
         for (let j = 0; j < 5; j++) {
           quad(
@@ -1983,12 +2008,14 @@ function tier(y, d) {
             i * 0.18,
             j * 0.2,
           );
-          quad(p(i, j, -0.23), p(i, j + 1, -0.23), p(i + 1, j + 1, -0.23), p(i + 1, j, -0.23), wood);
         }
-        quad(p(i, 0, -0.23), p(i + 1, 0, -0.23), p(i + 1, 0), p(i, 0), ridge);
-        const u = (i + 0.5) / 16 - 1;
-        box(u * d * 0.5, y + 0.88 * u ** 6 - 0.42, d * 0.444, 0.13, 0.19, d * 0.114, red);
-        box(u * d * 0.5, y + 0.88 * u ** 6 - 0.414, d * 0.501, 0.118, 0.17, 0.042, cream);
+        const lip = strip(p(i, 0, -0.23), p(i + 1, 0, -0.23)),
+          step = strip(shoulder(i), shoulder(i + 1)),
+          sill = step.map(lower);
+        quad(lip[0], lip[3], p(i + 1, 0), p(i, 0), ridge);
+        rank(lip, step);
+        for (const k of [0, 2]) quad(sill[k], sill[k + 1], step[k + 1], step[k], wood);
+        rank(sill, strip(wallTop(i), wallTop(i + 1)));
       }
     });
 }
