@@ -46,6 +46,8 @@ jobs:
               node tests/remote-walker/replay.cjs
           - name: Meet another player through the local relay
             run: node multiplayer/client/two-players.cjs build/taito.html
+          - name: Walk every Taitō stop on desktop and phone
+            run: node tools/smoke.cjs --full build/taito.html
           - name: Confirm the smoke test catches a broken build
             run: node tools/smoke.cjs --self-test build/taito.html
     name: ${{ matrix.name }}
