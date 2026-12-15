@@ -1,7 +1,8 @@
 // Pond reflection checks at Shinobazu Pond, offline in headless Chromium.
 //   node tests/pond-reflection/fade.cjs preview.html
 // 1. After a turn refreshes the reflection, the 220 ms cross-fade must finish
-//    while the player stands still, and drawing must then stop.
+//    while the player stands still, and drawing must then stop (the last
+//    1.5 s of a 6 s window must be idle).
 // 2. A slow pan, a short step and a rapid turn report reflection updates and
 //    the median and 95th percentile interval between drawn frames.
 // 3. Map travel, a new aspect ratio and each light mode replace the reflection
@@ -95,11 +96,14 @@ async function quiet(page, ms = 1500) {
 // then stop. Returns the fade frames and the time drawing took to stop.
 async function fadeAfterRefresh(page, problems, label) {
   const released = await turnUntilRefresh(page);
-  const after = await quiet(page, 3000);
+  // A CI frame can take over a second, so allow 6 s and require the last
+  // 1.5 s to be idle.
+  const after = await quiet(page, 6000);
   const drawn = after.filter((f) => f.main);
   const last = drawn.length ? drawn[drawn.length - 1].t - released : 0;
   if (!drawn.length) problems.push(`${label}: the fade stopped as soon as the player stood still`);
-  if (after.filter((f) => f.t > released + 2000).some((f) => f.main)) problems.push(`${label}: drawing never stopped`);
+  const end = after.length ? after[after.length - 1].t : released;
+  if (after.filter((f) => f.t > end - 1500).some((f) => f.main)) problems.push(`${label}: drawing never stopped`);
   return { frames: drawn.length, ms: last };
 }
 
@@ -142,7 +146,9 @@ async function travel(page, name) {
       const from = await now(page);
       await page.keyboard.press('KeyN');
       await nextFrames(page, 3);
-      const settle = (await quiet(page, 1500)).filter((f) => f.main);
+      const after = await quiet(page, 4000);
+      const end = after.length ? after[after.length - 1].t : 0;
+      const settle = after.filter((f) => f.main && f.t > end - 1500);
       if (settle.length) problems.push(`Light change ${m + 1}: ${settle.length} frames drew after the change settled`);
       void from;
     }

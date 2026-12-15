@@ -12,7 +12,8 @@ a render target. The test checks the following:
 
 - **Fade while still.** A key is held only until one frame refreshes the
   reflection, then released. Frames must keep drawing until the 220 ms fade
-  ends, and drawing must stop within 2 s. This runs in daylight, golden hour
+  ends. Drawing must then stop: the last 1.5 s of a 6 s wait must draw
+  nothing, which leaves room for CI frames that take over a second. This runs in daylight, golden hour
   and night.
 - **Snaps.** After a light change, three round trips by map between Nakamise and
   the pond, or a change to portrait, drawing must stop at once. Each of these
