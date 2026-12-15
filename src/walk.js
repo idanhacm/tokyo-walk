@@ -162,6 +162,36 @@ function hud() {
   if (title.textContent !== place) title.textContent = place;
   $('street').textContent = nearest < 175 ? stop[1] : 'Tokyo · ' + ward.japanese;
 }
+// Save the current view as a PNG named after the ward, the nearest stop and
+// the local time. The frame is rendered and read in the same task, so the
+// drawing buffer is still intact without preserveDrawingBuffer.
+function photo() {
+  const { x, z, yaw, pitch } = player;
+  camera.position.set(x, 1.664 + bob, z);
+  camera.rotation.set(pitch, -yaw, 0, 'YXZ');
+  renderer.render(scene, camera);
+  const url = renderer.domElement.toDataURL('image/png'),
+    place = document.querySelector('h1').textContent,
+    slug = (t) =>
+      t
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, ''),
+    d = new Date(),
+    two = (n) => String(n).padStart(2, '0'),
+    stamp = d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + '-' + two(d.getHours()) + two(d.getMinutes()),
+    a = document.createElement('a');
+  a.href = url;
+  const where = slug(place).startsWith(slug(ward.name)) ? slug(place) : slug(ward.name) + '-' + slug(place);
+  a.download = 'tokyo-walk-' + where + '-' + stamp + '.png';
+  document.body.append(a);
+  a.click();
+  a.remove();
+  hint('Photo saved · ' + place);
+  return a.download;
+}
 function hint(text) {
   clearTimeout(hintTimer);
   $('hint').textContent = text;
@@ -385,6 +415,7 @@ function bind() {
       if (k === 'KeyJ') return menu(overlay.hidden ? 'together' : null);
       if (k === 'KeyC') return seeCredits();
       if (k === 'KeyR') return travel(stops[0]);
+      if (k === 'KeyP' && overlay.hidden) return photo();
       if (k === 'KeyH') $('hud').hidden = !$('hud').hidden;
       if (k === 'KeyN') light();
       if (k === 'KeyF')
