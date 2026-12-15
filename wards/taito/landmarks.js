@@ -324,7 +324,7 @@ function stall(k, nakamise = false) {
     tea = nakamise && k % 6 === 5;
   const timber = k % 2 ? wood : 0x663321,
     wares = 'wares' + (k % 6);
-  const category = ['漆器', '扇子', '米菓', '菓子', '染物', 'お茶'][k % 6];
+  const category = stallCategories[k % 6];
   const rnd = random(k * 93 + 14);
   luminaire(-1.88, 0.84, 0.64, 2.67);
   luminaire(0.51, -1.44, 0.59, 2.85);
@@ -376,16 +376,12 @@ function stall(k, nakamise = false) {
   for (let j = 0; j < 4; j++) box(0, 3.59 + j * 0.29, -1.7, 5, 0.14, 5.8 - 0.63 * j, 0x485463);
   box(0, 2.97, -1.55, 2.3, 0.09, 0.22, cream, 'glow');
   box(0, 3.39, -1.55, 5, 0.22, 6.08, jade);
-  for (let j = 0; j < 7; j++)
-    wall(
-      (j - 3) * 0.69,
-      2.36 + 0.06 * (k % 3),
-      0.17,
-      0.658,
-      0.77 - 0.06 * (k % 3),
-      white,
-      'noren' + (k % 4),
-    );
+  if (nakamise) hangNoren(k);
+  else {
+    const lift = 0.06 * (k % 3);
+    for (let j = -3; j <= 3; j++)
+      wall(j * 0.69, 2.36 + lift, 0.17, 0.658, 0.77 - lift, white, 'noren' + (k % 4));
+  }
   for (let sign of [-1, 1]) box(sign * 2.29, 3.61, 1.31, 0.049, 1.18, 0.059, gold);
   wall(0, 3.68, 1.27, 4.54, 1.06, white, 'sign' + category);
   box(0, 3.58, 1.12, 4.78, 1.27, 0.27, wood);

@@ -124,6 +124,7 @@ function configureWard() {
   templeSurfaces();
   gardenMaterials();
   marketTextiles();
+  surface('noren', norenSheet(), 0.92);
   skies = eveningSkies();
   material(
     'shrub',
@@ -534,7 +535,7 @@ function templeSurfaces() {
     });
     material('lantern' + label, paper);
   }
-  for (const [i, name] of ['漆器', '扇子', '米菓', '菓子', '染物', 'お茶'].entries()) {
+  for (const [i, name] of stallCategories.entries()) {
     sign(
       name,
       name,
