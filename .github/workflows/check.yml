@@ -67,7 +67,9 @@ jobs:
               node tests/river-approach/fixtures.cjs build/taito.html
               node tests/river-south/fixtures.cjs build/taito.html
           - name: Inspect the tea stall kettle on desktop, gamepad and touch
-            run: node tests/tea-kettle/kettle.cjs build/taito.html
+            run: |
+              node tests/tea-kettle/kettle.cjs build/taito.html
+              node tests/tea-doorway/doorway.cjs build/taito.html
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
