@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id),
   PI = Math.PI,
   clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const scene = new T.Scene(),
-  camera = new T.PerspectiveCamera(58, 1, 0.063, 640);
+  camera = new T.PerspectiveCamera(58, 1, 0.063, 9000);
 const sun = new T.DirectionalLight(0xffebca, 2.2),
   ambient = new T.HemisphereLight(0xe4f1ff, 0xffdfc6, 1.7);
 const player = { x: 0, z: 0, yaw: 0, pitch: 0 },
@@ -97,6 +97,7 @@ async function setup() {
     }
   makeSurfaces();
   if (typeof configureWard === 'function') configureWard();
+  configureSky();
   setLight(0);
 }
 function setLight(n) {
@@ -121,6 +122,7 @@ function setLight(n) {
       m.emissiveIntensity = (k.startsWith('facade') ? 0.15 : 0.83) * glow;
     }
   if (typeof illuminateWard === 'function') illuminateWard(n);
+  skyLight(n);
   shadowX = Infinity;
   dirty = true;
 }
