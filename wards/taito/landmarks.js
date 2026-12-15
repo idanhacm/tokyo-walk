@@ -1,34 +1,65 @@
 const tile = 0x464854,
   ridge = 0x666773,
   jade = 0x467558;
-function roof(y, w, d, h, detail = false) {
+
+// Two ranks of exposed rafters follow the sweep of each Hōzōmon eave.
+function gateRafters(x, y, z) {
+  wall(x, y - 0.139, z + 0.022, 0.218, 0.218, white, 'medallion');
+  for (let row = 0; row < 2; row++) {
+    const tip = z - 0.09 - row * 0.44,
+      base = y - 0.37 - row * 0.18;
+    box(x, base, tip - 0.52, 0.154, 0.19, 1.04, row ? red : wood);
+    wall(x, base + 0.023, tip + 0.006, 0.127, 0.14, cream);
+  }
+}
+
+function gateBrackets(y, w, h, upper) {
+  // The lower stacks straddle the central plaque. The upper ones align
+  // with the divisions between the nine doors on the gallery.
+  for (const side of [-1, 1])
+    for (const offset of upper ? [1.125, 3.375, 5.625, 7.875, 10.125] : [2.05, 4.1, 7.3, 10.5]) {
+      const x = side * offset,
+        rise = h * 0.22 * ((2 * x) / w) ** 6;
+      for (let step = 0; step < 3; step++) {
+        const z = 3.33 + step * 0.34,
+          base = y - 1.46 + step * (0.31 + rise / 2);
+        box(x, base, z - 0.63, 0.34, 0.24 + rise / 2, 1.26, red);
+        box(x, base + 0.18, z - 0.35, 0.67 + step * 0.32, 0.15 + rise / 2, 0.46, wood);
+        wall(x, base + 0.026, z + 0.009, 0.27, 0.183, wood);
+        wall(x, base + 0.052, z + 0.018, 0.096, 0.13, gold);
+      }
+    }
+}
+
+function roof(y, w, d, h, style = '') {
   // Each course rises at the hips and flattens towards the eave.
-  const count = detail ? 64 : 24;
-  function point(i, j, dy = 0) {
+  const hozomon = style === 'lower' || style === 'upper',
+    count = hozomon ? 90 : style === 'kaminarimon' ? 64 : 24;
+  function point(i, j, dy = 0, across = 1) {
     const u = (i / count) * 2 - 1,
       v = j / 6;
     return pos(
       u * (w - d * v * 0.72) * 0.5,
       y + h * (0.48 * v + 0.52 * v * v + 0.22 * u ** 6 * (1 - 0.56 * v)) + dy,
-      (1 - v) * d * 0.5,
+      (1 - v) * d * 0.5 * across,
     );
   }
   for (let angle of [0, PI])
     at(0, 0, angle, () => {
+      if (hozomon) gateBrackets(y, w, h, style === 'upper');
       for (let i = 0; i < count; i++) {
         for (let j = 0; j < 6; j++) {
-          quad(
-            point(i, j),
-            point(i + 1, j),
-            point(i + 1, j + 1),
-            point(i, j + 1),
-            white,
-            'kawara',
-            1 / 9,
-            1 / 6,
-            i / 9,
-            j / 6,
-          );
+          // Fold each column of the nine-wide sheet around its raised cap.
+          const strips = hozomon ? 2 : 1;
+          for (let k = 0; k < strips; k++) {
+            const left = i + k / strips, right = i + (k + 1) / strips,
+              a = k ? 0.066 : 0, b = right < i + 1 ? 0.066 : 0;
+            quad(
+              point(left, j, a), point(right, j, b),
+              point(right, j + 1, b), point(left, j + 1, a),
+              white, 'kawara', 1 / (9 * strips), 1 / 6, left / 9, j / 6,
+            );
+          }
           quad(
             point(i, j, -0.19),
             point(i + 1, j, -0.19),
@@ -36,7 +67,7 @@ function roof(y, w, d, h, detail = false) {
             point(i, j + 1, -0.19),
             wood,
           );
-          if (detail) {
+          if (style === 'kaminarimon') {
             quad(
               point(i, j),
               point(i + 0.21, j, 0.098),
@@ -54,7 +85,21 @@ function roof(y, w, d, h, detail = false) {
           }
         }
         quad(point(i, 0, -0.22), point(i + 1, 0, -0.22), point(i + 1, 0), point(i, 0), ridge);
-        if (detail) {
+        if (hozomon) {
+          const u = ((i + 0.5) / count) * 2 - 1;
+          gateRafters(u * w * 0.5, y + h * 0.22 * u ** 6, d / 2);
+          // Continuous timber beneath the second rank, including the lifted corners.
+          const beam = (k, dy, z) => {
+            const t = (k / count) * 2 - 1;
+            return pos(t * w * 0.5, y + h * 0.22 * t ** 6 + dy, d / 2 - z);
+          };
+          quad(beam(i, -0.49, 0.94), beam(i + 1, -0.49, 0.94),
+            beam(i + 1, -0.16, 0.94), beam(i, -0.16, 0.94), wood);
+          quad(beam(i, -0.68, 0.94), beam(i + 1, -0.68, 0.94),
+            beam(i + 1, -0.49, 0.94), beam(i, -0.49, 0.94), red);
+          quad(beam(i, -0.68, 1.26), beam(i + 1, -0.68, 1.26),
+            beam(i + 1, -0.68, 0.94), beam(i, -0.68, 0.94), wood);
+        } else if (style === 'kaminarimon') {
           const u = (i / count) * 2 - 1;
           const level = y + h * 0.22 * u ** 6;
           const x = (u + 0.007) * w * 0.5;
@@ -69,7 +114,13 @@ function roof(y, w, d, h, detail = false) {
         for (let j = 0; j < 6; j++) {
           const a = point(i, j),
             b = point(i, j + 1);
-          quad(a, b, [b[0], y - 0.17, b[2]], [a[0], y - 0.17, a[2]], tile);
+          if (hozomon) {
+            // Close the hip back to the centre plane on both sides of the ridge.
+            const mid = (k, dy = 0) => point(i, k, dy - h * 0.16 * (1 - k / 6), 0);
+            quad(a, mid(j), mid(j + 1), b, white, 'kawara', 1.7, 1 / 6, 0, j / 6);
+            quad(point(i, j, -0.19), mid(j, -0.19), mid(j + 1, -0.19), point(i, j + 1, -0.19), wood);
+            if (!j) quad(a, mid(0), mid(0, -0.19), point(i, 0, -0.19), ridge);
+          } else quad(a, b, [b[0], y - 0.17, b[2]], [a[0], y - 0.17, a[2]], tile);
         }
     });
   box(0, y + h, 0, w - d * 0.65, 0.42, 0.57, ridge);
@@ -186,9 +237,9 @@ function gate(large) {
         for (let l of [2.43, 2.88, 3.34]) box(0, h + l, 3.69, w, 0.116, 0.13, scarlet);
         box(0, h + 2.12, 3.37, w + 0.32, 0.22, 1.36, wood);
       });
-    roof(h + 0.98, w + 5, 10, 2.7);
-    roof(h + 5.75, w + 4.5, 10, 4.5);
-  } else roof(h + 0.94, 19, 7.7, 3.22, true);
+    roof(h + 0.98, w + 5, 10, 2.7, 'lower');
+    roof(h + 5.75, w + 4.5, 10, 4.5, 'upper');
+  } else roof(h + 0.94, 19, 7.7, 3.22, 'kaminarimon');
   lantern(large ? 4.35 : 2.24, large ? 1.35 : 1.59, large ? 3.58 : 3.06, large ? '小舟町' : '雷門');
   for (const side of [-1, 1]) luminaire(side * 1.69, 0.5, 0.85, large ? 5.5 : 3.72);
   if (large)
@@ -417,8 +468,8 @@ function landmarks() {
         }
       }),
     );
+  combine(() => at(axis(-341), -341, 0.076, () => gate(true)));
   combine(() => {
-    at(axis(-341), -341, 0.076, () => gate(true));
     hall(8, -453, 0.08, 44, 41, 14, 'temple');
     pagoda(-56, -373);
     floor(3, 0.012, -386, 76, 94, white, 'paving', 7);
