@@ -192,7 +192,9 @@ const rows = [];
           if (early) problems.push(`trip ${trip}: a page turned within ${(READ_MS - 1500) / 1000} s of coming back`);
           if (s.paints.length !== 1) problems.push(`trip ${trip}: expected one page turn after a full read, saw ${s.paints.length}`);
           if (away.board !== left.board) problems.push(`trip ${trip}: the board uploaded ${away.board - left.board} textures while away`);
-          if (s.board - away.board > 1) problems.push(`trip ${trip}: ${s.board - away.board} board uploads for one page turn`);
+          // A page that turned just before leaving may only upload when the
+          // board is next drawn, on return, if CI's slow frames never drew it.
+          if (s.board - away.board > 2) problems.push(`trip ${trip}: ${s.board - away.board} board uploads for one page turn`);
         }
       }
       await context.close();
