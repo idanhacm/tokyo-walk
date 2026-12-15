@@ -6,7 +6,7 @@
 //   node tools/smoke.cjs taito.html [more.html ...]   short check for each ward
 //   node tools/smoke.cjs --full preview.html          every map stop, stop search,
 //                                                     photo, guide, lighting, reset,
-//                                                     Hall of Fame and a
+//                                                     Hall of Fame, gamepad and a
 //                                                     phone-sized touch pass
 //   node tools/smoke.cjs --self-test preview.html     expect a deliberately broken
 //                                                     temporary copy to fail
@@ -78,6 +78,26 @@ async function takePhoto(page, problems) {
   ]);
   if (!photo || !/^tokyo-walk-[a-z0-9-]+-\d{8}-\d{4}\.png$/.test(photo.suggestedFilename()))
     problems.push(`P did not save a photo (${photo?.suggestedFilename() ?? 'no download'})`);
+}
+
+// Hold a gamepad button until the game's next frames have read it, then release.
+async function padTap(page, i) {
+  await page.evaluate((i) => (window.__smokePad.buttons[i] = { pressed: true }), i);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.evaluate((i) => (window.__smokePad.buttons[i] = { pressed: false }), i);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+}
+
+// Gamepad: Start opens the map, B closes it, Y changes the light, X saves a photo.
+async function gamepadRoute(page, problems) {
+  await padTap(page, 9);
+  if (!(await shown(page, 'mapLayout'))) problems.push('Gamepad Start did not open the map');
+  await padTap(page, 1);
+  if (!(await closed(page))) problems.push('Gamepad B did not close the map');
+  await padTap(page, 3);
+  if (!(await hinted(page, 'Golden hour'))) problems.push('Gamepad Y did not change the light');
+  const [photo] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }).catch(() => null), padTap(page, 2)]);
+  if (!photo) problems.push('Gamepad X did not save a photo');
 }
 
 // Short check: spawn, walk forward, open the map, travel to the last stop, return.
@@ -179,7 +199,8 @@ async function fullRoute(page, problems) {
   if (!(await until(page, (before) => document.getElementById('mini').toDataURL() !== before, facingGate)))
     problems.push('The Hall of Fame button did not turn the player toward the wall');
   if ((await title(page)) !== names[0]) problems.push('The Hall of Fame is not at spawn');
-  return `visited ${visited}/${names.length} stops, searched, photo, guide, visited, cycled light, reset, Hall of Fame`;
+  await gamepadRoute(page, problems);
+  return `visited ${visited}/${names.length} stops, searched, photo, guide, visited, cycled light, reset, Hall of Fame, gamepad`;
 }
 
 // Phone-sized touch pass: tap the minimap, travel to the second stop, move with
@@ -209,6 +230,12 @@ async function touchRoute(page, problems) {
 
 async function check(browser, file, route, context = {}) {
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 }, ...context });
+  // A stand-in standard gamepad with every button up, pressed by padTap().
+  await ctx.addInitScript(() => {
+    const pad = { mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false })) };
+    window.__smokePad = pad;
+    navigator.getGamepads = () => [pad];
+  });
   const page = await ctx.newPage();
   page.setDefaultTimeout(120000);
   const problems = [];
