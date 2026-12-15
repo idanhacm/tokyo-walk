@@ -121,6 +121,7 @@ function setLight(n) {
       m.emissiveIntensity = (k.startsWith('facade') ? 0.15 : 0.83) * glow;
     }
   if (typeof illuminateWard === 'function') illuminateWard(n);
+  postLights(n);
   shadowX = Infinity;
   dirty = true;
 }

@@ -421,6 +421,7 @@ function bindLook() {
   $('stats').hidden = !look.stats;
   show();
   const save = () => {
+    const rich = look.rich;
     look = {
       speed: +speed.value,
       invert: invert.checked,
@@ -430,6 +431,8 @@ function bindLook() {
       rich: richBox.checked,
     };
     $('stats').hidden = !look.stats;
+    // The practical lights burn brighter with the effects on.
+    if (rich !== look.rich) setLight(mode);
     dirty = true;
     show();
     followClock();

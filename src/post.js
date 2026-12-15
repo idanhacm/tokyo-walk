@@ -21,22 +21,31 @@
 const postLooks = [
   {
     exposure: 1.02, threshold: 2.2, knee: 0.5, bloom: 0.04, scatter: 0.6, sharpen: 0.3,
-    balance: [1, 1, 1.01], contrast: 1.1, pivot: 0.18, saturation: 1.05, vibrance: 0.14, polarizer: 0.36,
-    lift: [-0.014, -0.012, -0.008], gamma: [1, 1, 1], gain: [1.01, 1.01, 1.01],
+    balance: [1, 1, 1.01], contrast: 1.06, pivot: 0.18, saturation: 1.05, vibrance: 0.16, polarizer: 0.45,
+    lift: [-0.016, -0.014, -0.01], gamma: [1, 1, 1], gain: [1.01, 1.01, 1.01],
     shadows: [-0.004, 0, 0.006], highlights: [0.006, 0.003, -0.003], vignette: 0.16,
   },
   {
-    exposure: 1, threshold: 1.1, knee: 0.5, bloom: 0.18, scatter: 0.7, sharpen: 0.25,
-    balance: [1.05, 1, 0.92], contrast: 1.08, pivot: 0.12, saturation: 1.06, vibrance: 0.1, polarizer: 0.12,
+    exposure: 1, threshold: 1.5, knee: 0.5, bloom: 0.16, scatter: 0.72, sharpen: 0.25,
+    balance: [1.05, 1, 0.92], contrast: 1.1, pivot: 0.14, saturation: 1.06, vibrance: 0.1, polarizer: 0.12,
     lift: [0.002, -0.004, -0.012], gamma: [1.02, 1, 0.97], gain: [1.03, 1, 0.96],
     shadows: [-0.008, 0, 0.012], highlights: [0.028, 0.01, -0.018], vignette: 0.2,
   },
   {
-    exposure: 1, threshold: 0.8, knee: 0.5, bloom: 0.5, scatter: 0.76, sharpen: 0.15,
-    balance: [0.95, 1, 1.02], contrast: 1.12, pivot: 0.04, saturation: 1.04, vibrance: 0.08, polarizer: 0,
-    lift: [-0.008, -0.004, 0.002], gamma: [0.98, 1, 1.02], gain: [1.02, 1, 0.98],
-    shadows: [-0.012, 0.008, 0.02], highlights: [0.03, 0.012, -0.016], vignette: 0.22,
+    exposure: 1.04, threshold: 0.75, knee: 0.5, bloom: 0.62, scatter: 0.8, sharpen: 0.15,
+    balance: [0.95, 1.01, 0.98], contrast: 1.06, pivot: 0.02, saturation: 1.02, vibrance: 0.08, polarizer: 0,
+    lift: [-0.004, -0.002, 0.004], gamma: [0.98, 1, 1.02], gain: [1.02, 1, 0.98],
+    shadows: [-0.014, 0.01, 0.022], highlights: [0.03, 0.012, -0.016], vignette: 0.2,
   },
+];
+// Practical lights burn brighter at golden hour and night with the effects
+// on, which gives the bloom its light: a multiplier per light mode for the
+// emissive materials whose names match. The direct render keeps the ward's
+// own levels.
+const postPractical = [
+  [/^lantern/, [1, 1.3, 1.45]],
+  [/^(sign|shop|wares)/, [1, 1.12, 1.3]],
+  [/^glow$/, [1, 1.15, 1.35]],
 ];
 // The tone curve from three.js: ACESFilmic, AgX or Neutral.
 const postCurve = 'ACESFilmic';
@@ -274,4 +283,16 @@ function renderView() {
     renderer.setRenderTarget(targets[i] || null);
     renderer.render(postFx.scene, postFx.camera);
   });
+}
+// Called by setLight() after the ward sets its levels. Several keys can share
+// one material, so each is scaled once.
+function postLights(n) {
+  if (!look.rich) return;
+  const seen = new Set();
+  for (const [k, m] of Object.entries(materials)) {
+    const rule = postPractical.find(([test]) => test.test(k));
+    if (!rule || seen.has(m) || !m.emissiveIntensity) continue;
+    seen.add(m);
+    m.emissiveIntensity *= rule[1][n];
+  }
 }
