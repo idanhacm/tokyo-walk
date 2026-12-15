@@ -38,6 +38,15 @@ function counter() {
     wrap('drawElementsInstanced', 1, 4);
     wrap('drawArraysInstanced', 2, 3);
   }
+  // Note when the readout text is written, so a check can tell whether it was
+  // refreshed after the last drawn frame (it refreshes at most every 500 ms).
+  b.readAt = -Infinity;
+  const watch = () => {
+    const el = document.getElementById('stats');
+    if (!el) return setTimeout(watch, 50);
+    new MutationObserver(() => (b.readAt = performance.now())).observe(el, { childList: true, characterData: true, subtree: true });
+  };
+  watch();
   const step = (now) => {
     if (b.cur.on || b.cur.off) b.frames.push({ t: now, ...b.cur });
     b.cur = { on: 0, off: 0, tris: 0 };
@@ -46,23 +55,26 @@ function counter() {
   requestAnimationFrame(step);
 }
 
-const lastDrawn = (page) => page.evaluate(() => window.__draws.frames.filter((f) => f.on).at(-1));
 const readout = (page) => page.evaluate(() => document.getElementById('stats').textContent);
-// Wait until nothing has been drawn for 2.5 s and the readout says Still.
+// Wait until nothing has been drawn for 2.5 s, the readout says Still and it
+// was rewritten after the last drawn frame. Returns that frame and the text,
+// read together so a frame drawn in between cannot pair with an old readout.
 async function still(page) {
-  await page.waitForFunction(
+  const handle = await page.waitForFunction(
     () => {
-      const f = window.__draws.frames.filter((x) => x.on).at(-1);
-      return (!f || performance.now() - f.t > 2500) && /^Still · /.test(document.getElementById('stats').textContent);
+      const b = window.__draws,
+        f = b.frames.filter((x) => x.on).at(-1),
+        text = document.getElementById('stats').textContent;
+      const idle = !f || performance.now() - f.t > 2500;
+      return idle && /^Still · /.test(text) && (!f || b.readAt > f.t) && { f, text };
     },
     null,
     { timeout: 120000, polling: 100 },
   );
+  return handle.jsonValue();
 }
 async function compare(page, label, rows, problems) {
-  await still(page);
-  const f = await lastDrawn(page);
-  const text = await readout(page);
+  const { f, text } = await still(page);
   const m = /^Still · (\d+) draws · (\d+)k triangles$/.exec(text);
   const calls = f.on + f.off;
   rows.push([label, text.replace(/^Still · /, ''), `${calls} (${f.on} on screen, ${f.off} offscreen)`, `${(f.tris / 1000).toFixed(1)}k`]);
