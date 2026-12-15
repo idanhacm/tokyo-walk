@@ -540,9 +540,12 @@ function arch(x, z, a, w, label) {
       at(0, 0, b, () => wall(0, 4.3, 0.2, Math.min(w, 6), 1.36, white, 'sign' + label));
   });
 }
-function landmarks() {
+// The loader awaits this; pauses between the larger pieces let the loading
+// card repaint.
+async function landmarks() {
   inspectGateSigns();
   combine(waterfront);
+  await loadPause();
   combine(plazaGardens);
   if (typeof waterEdges === 'function') waterEdges();
   combine(() =>
@@ -580,6 +583,7 @@ function landmarks() {
         }
       }),
     );
+  await loadPause();
   hozomon(axis(-341), -341, 0.076);
   mainHall(8, -453, 0.08);
   combine(() => {

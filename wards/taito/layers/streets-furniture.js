@@ -17,8 +17,9 @@ function furnitureWall(seg, x, s, from, reach) {
   for (let z = from; z < reach; z += 0.25) if (kerbBuilt(...furnitureAt(seg, x, s * z))) return z;
   return null;
 }
-function furniturePlan() {
-  data.roads.forEach(([k, ...p], row) => {
+// It yields after each road, so the loader can pause between roads.
+function* furniturePlan() {
+  for (const [row, [k, ...p]] of data.roads.entries()) {
     const rnd = random(row * 4889 + 3);
     // Stop markings, signs and mirrors where a lane meets another road.
     if (k <= 1)
@@ -76,7 +77,8 @@ function furniturePlan() {
       if (k >= 3) furnitureMain(seg, len, w, k, row, seed, angle);
       furnitureKerb(seg, len, w, k, row, rnd, angle);
     });
-  });
+    yield;
+  }
 }
 function furnitureMain(seg, len, w, k, row, seed, angle) {
   // White guardrails along the kerb, broken at lamps, signals, crossings,

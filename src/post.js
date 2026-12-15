@@ -58,6 +58,8 @@ const postFx = {
   up: [],
   passes: [],
   failed: false,
+  // The first view, drawn ahead by the loader up to its last pass.
+  held: null,
   shared: {
     exposure: { value: 1 },
     threshold: { value: 1 },
@@ -303,25 +305,61 @@ function postFog(color, exposure) {
 }
 // Draw the player's view: through the effects when they are on and
 // available, otherwise straight to the canvas.
-function renderView() {
+// The loader draws the first view ahead (ahead = true): every pass but the
+// last, which stays in the targets while the GPU catches up behind the
+// loading card. The next call only adds the last pass, if the camera, the
+// size and the light are still the same; the draw counts of the held passes
+// are added back so the frame time readout sees one whole frame.
+function renderView(ahead = false) {
   if (!look.rich || !postSetup()) {
-    renderer.render(scene, camera);
+    if (!ahead) renderer.render(scene, camera);
     return;
   }
   postResize();
   postGrade(postLooks[mode]);
-  const fog = scene.fog && postCurve === 'ACESFilmic' ? scene.fog.color : null,
-    haze = fog && fog.clone();
-  if (fog) fog.copy(postFog(haze, renderer.toneMappingExposure * postLooks[mode].exposure));
-  renderer.setRenderTarget(postFx.view);
-  renderer.render(scene, camera);
-  if (fog) fog.copy(haze);
+  const count = renderer.info.render,
+    sign = [camera.position.toArray(), camera.quaternion.toArray(), camera.projectionMatrix.elements, postFx.width, postFx.height, mode].join(),
+    held = postFx.held?.sign === sign && postFx.held;
+  postFx.held = null;
+  if (held) for (const k of ['calls', 'triangles', 'points', 'lines']) count[k] += held[k];
+  else {
+    const fog = scene.fog && postCurve === 'ACESFilmic' ? scene.fog.color : null,
+      haze = fog && fog.clone();
+    if (fog) fog.copy(postFog(haze, renderer.toneMappingExposure * postLooks[mode].exposure));
+    renderer.setRenderTarget(postFx.view);
+    renderer.render(scene, camera);
+    if (fog) fog.copy(haze);
+  }
   const targets = [...postFx.down, ...postFx.up.slice().reverse()];
   postFx.passes.forEach((pass, i) => {
+    if ((held && targets[i]) || (ahead && !targets[i])) return;
     postFx.screen.material = pass;
     renderer.setRenderTarget(targets[i] || null);
     renderer.render(postFx.scene, postFx.camera);
   });
+  if (!ahead) return;
+  renderer.setRenderTarget(null);
+  postFx.held = { sign, calls: count.calls, triangles: count.triangles, points: count.points, lines: count.lines };
+}
+// Compiles the programs that the next renderView() draws with, each for the
+// target it draws into, without drawing. Resolves when three.js can tell they
+// are ready; where the browser cannot report that, the loader waits for the
+// GPU instead. The shadow map's own programs still compile on first use.
+function compileView() {
+  const rich = look.rich && postSetup();
+  if (rich) postResize();
+  renderer.setRenderTarget(rich ? postFx.view : null);
+  const ready = renderer.compileAsync ? renderer.compileAsync(scene, camera) : renderer.compile(scene, camera);
+  if (rich) {
+    const targets = [...postFx.down, ...postFx.up.slice().reverse()];
+    postFx.passes.forEach((pass, i) => {
+      postFx.screen.material = pass;
+      renderer.setRenderTarget(targets[i] || null);
+      renderer.compile(postFx.scene, postFx.camera);
+    });
+  }
+  renderer.setRenderTarget(null);
+  return ready;
 }
 // Called by setLight() after the ward sets its levels. Several keys can share
 // one material, so each is scaled once.

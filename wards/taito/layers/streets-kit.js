@@ -476,6 +476,12 @@ function kerbOpen(u, v, r, row = -1, margin = 0) {
 }
 const kerbKey = (x, z) => Math.round(x * 10) + ',' + Math.round(z * 10);
 function kerbPlan() {
+  for (const _ of kerbPlanning());
+}
+// The plan in pieces. The loader makes it as a step of its own (planWard)
+// and pauses at each yield; streetSector() makes it in one go if the first
+// sector loads without it.
+function* kerbPlanning() {
   if (kerb.ready) return;
   kerb.ready = true;
   for (const paths of solids.values()) for (const p of paths) kerb.still.add(p);
@@ -517,8 +523,16 @@ function kerbPlan() {
         if (k >= 3 && len > 32) kerbTake(...world(len * 0.5 - 4, -w * 0.5 - 0.12), 0.6);
       });
     }
+  yield;
   if (typeof utilityPlan === 'function') utilityPlan();
-  if (typeof furniturePlan === 'function') furniturePlan();
+  yield;
+  if (typeof furniturePlan === 'function') yield* furniturePlan();
+}
+// Called by the loader just before the first sector loads, so the plan sees
+// the same footprints and landmarks as it would from streetSector().
+async function planWard() {
+  kerbAtlas();
+  for (const _ of kerbPlanning()) await loadPause();
 }
 // The other roads meeting the start (at = 0) or end of a polyline.
 function kerbJoin(p, row, end) {
