@@ -1177,7 +1177,8 @@ function seeCredits() {
 // that advance on their own, so the board never outgrows the spawn area.
 const creditColumns = 3,
   creditRows = 8,
-  creditPageSeconds = 8;
+  creditPageSeconds = 8,
+  creditViewMetres = 90; // beyond this the names are too small to read
 function creditPages(names) {
   const size = creditColumns * creditRows,
     pages = [];
@@ -1226,16 +1227,33 @@ function hallOfFame() {
     pages = creditPages(credits),
     rows = Math.max(1, Math.ceil(pages[0].length / creditColumns));
   const height = Math.max(2.2, 1.36 + rows * 0.32 + (pages.length > 1 ? 0.3 : 0));
-  let page = 0;
+  let page = 0,
+    shownAt = null, // when the current page last came into view
+    bounds = null;
   const board = paint(1536, Math.round(height * 256), (c, w, h) => drawCredits(c, w, h, pages[0], 0, pages.length));
+  // Pages turn only while the board can be seen, so a player resting far away
+  // costs no texture uploads or redraws. Coming back restarts the reading time.
+  const view = new T.Frustum(),
+    viewMatrix = new T.Matrix4();
+  const inView = () => {
+    if (!bounds || camera.position.distanceTo(bounds.getCenter(new T.Vector3())) > creditViewMetres) return false;
+    camera.updateMatrixWorld();
+    viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    return view.setFromProjectionMatrix(viewMatrix).intersectsBox(bounds);
+  };
   if (pages.length > 1)
     setInterval(() => {
+      const t = performance.now();
+      if (!inView()) return void (shownAt = null);
+      shownAt ??= t;
+      if (t - shownAt < creditPageSeconds * 1000) return;
+      shownAt = t;
       page = (page + 1) % pages.length;
       const canvas = board.image;
       drawCredits(canvas.getContext('2d'), canvas.width, canvas.height, pages[page], page, pages.length);
       board.needsUpdate = true;
       dirty = true;
-    }, creditPageSeconds * 1000);
+    }, 500);
   material('signCredits', board, { emissive: 0xffffff, emissiveMap: board, emissiveIntensity: 0.5 });
   combine(() =>
     at(x, z, yaw, () =>
@@ -1245,6 +1263,8 @@ function hallOfFame() {
         box(0, 0.85 + height, 0, 6.77, 0.17, 0.72, dark);
         wall(0, 0.6, 0.201, 6, height, white, 'signCredits');
         obstacle(0, 0, 6.6, 0.7);
+        const [u, v] = world(0, 0);
+        bounds = new T.Box3(new T.Vector3(u - 3.4, 0, v - 3.4), new T.Vector3(u + 3.4, 1.4 + height, v + 3.4));
       }),
     ),
   );
