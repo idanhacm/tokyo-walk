@@ -885,6 +885,7 @@ function savedPlace() {
 async function start() {
   await setup();
   prepare();
+  farCity();
   landmarks();
   hallOfFame();
   makeMap();
