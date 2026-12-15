@@ -593,8 +593,10 @@ function landmarks() {
   combine(() => {
     pagoda(-56, -373);
     floor(3, 0.012, -386, 76, 94, white, 'paving', 7);
-    for (let i = 0; i < 9; i++)
-      for (let s of [-1, 1]) lamp(axis(-354 - i * 8) + s * 11, -354 - i * 8, true);
+    for (let i = 0; i < 9; i++) {
+      const z = -354 - i * 8;
+      for (const s of [-1, 1]) at(axis(z) + s * 11, z, 0.076, courtLantern);
+    }
   });
   combine(() => {
     hall(-2310, -170, -2.06, 16, 15, 7, 'benten');
