@@ -76,6 +76,7 @@ function museumEntrance() {
   }
 }
 function clippedHedge(x, z, w, d, h) {
+  if (typeof hedgeMass === 'function') return hedgeMass(x, z, w, d, h);
   box(x, 0, z, w, 0.32, d, 0x898782);
   for (const a of [0, PI / 2])
     at(x, z, a, () => {
