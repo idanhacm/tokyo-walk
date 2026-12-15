@@ -127,7 +127,7 @@ function roof(y, w, d, h, style = '') {
   box(0, y + h + 0.38, 0, w - d * 0.61, 0.11, 0.66, tile);
   for (let s of [-1, 1]) box(s * (w - d * 0.65) * 0.48, y + h, 0, 0.27, 0.63, 0.68, gold);
 }
-function lantern(y, r, h, label) {
+function lantern(y, r, h, label, carved = false) {
   const profile = [0.62, 0.76, 0.88, 0.95, 0.98, 1, 1, 1, 0.98, 0.95, 0.88, 0.76, 0.62],
     n = 48;
   function vertex(i, j) {
@@ -149,9 +149,11 @@ function lantern(y, r, h, label) {
         j / 12,
       );
   for (let b of [y - 0.08, y + h - 0.08]) pole(0, b, 0, r * 0.66, 0.17, dark, 32);
+  pole(0, y + h - 0.102, 0, r * 0.677, 0.038, gold, 36);
+  if (carved) return gateLanternBase(y, r);
   pole(0, y - 0.44, 0, r * 0.42, 0.39, gold, 24);
   pole(0, y - 0.46, 0, r * 0.46, 0.07, 0xb47024, 24);
-  for (let dy of [-0.39, -0.29, -0.14, -0.058, h - 0.102])
+  for (let dy of [-0.39, -0.29, -0.14, -0.058])
     pole(0, y + dy, 0, r * (dy < -0.11 ? 0.445 : 0.677), 0.038, gold, 36);
   for (let j = 0; j < 16; j++)
     at(0, 0, (j * PI) / 8, () => box(0, y - 0.41, r * 0.42, 0.05, 0.29, 0.04, wood));
@@ -280,7 +282,8 @@ function gate(large) {
     roof(h + 0.98, w + 5, 10, 2.7, 'lower');
     roof(h + 5.75, w + 4.5, 10, 4.5, 'upper');
   } else roof(h + 0.94, 19, 7.7, 3.22, 'kaminarimon');
-  lantern(large ? 4.35 : 2.24, large ? 1.35 : 1.59, large ? 3.58 : 3.06, large ? '小舟町' : '雷門');
+  // Keep the top fixed and leave two metres of clearance under the low gate.
+  lantern(large ? 4.35 : 2.4, large ? 1.35 : 1.59, large ? 3.58 : 2.9, large ? '小舟町' : '雷門', true);
   if (large) {
     pole(0, 7.99, 0, 0.27, 0.19, dark, 16);
     for (const side of [-1, 1]) at(side * 2.67, 0, 0, bronzeLantern);
