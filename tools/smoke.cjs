@@ -150,6 +150,17 @@ async function fullRoute(page, problems) {
   if ((await title(page)) === goal) problems.push('Guide mode jumped to the stop instead of guiding');
   await page.locator('#mapBtn').click();
   await page.locator('#guideMe').uncheck();
+  // Every stop has now been visited: the list ticks them all, the next-stop
+  // button says so, and Help counts them.
+  const ticked = await page.locator('#destinations button.visited').count();
+  if (ticked !== names.length) problems.push(`The map ticks ${ticked} of ${names.length} visited stops`);
+  await page.locator('#nextStopBtn').click();
+  if (!(await until(page, () => /visited every stop/.test(document.getElementById('hint').textContent))))
+    problems.push(`The next-stop button says "${await page.textContent('#hint')}" after every stop`);
+  await page.locator('#closeBtn').click();
+  await page.locator('#helpBtn').click();
+  const counted = `${names.length} of ${names.length}`;
+  if (!(await page.textContent('#walked')).includes(counted)) problems.push(`Help shows "${await page.textContent('#walked')}"`);
   await page.locator('#closeBtn').click();
   for (const mode of ['Golden hour', 'Night', 'Daylight']) {
     await page.locator('#lightBtn').click();
@@ -166,7 +177,7 @@ async function fullRoute(page, problems) {
   if (!(await until(page, (before) => document.getElementById('mini').toDataURL() !== before, facingGate)))
     problems.push('The Hall of Fame button did not turn the player toward the wall');
   if ((await title(page)) !== names[0]) problems.push('The Hall of Fame is not at spawn');
-  return `visited ${visited}/${names.length} stops, searched, photo, guide, cycled light, reset, Hall of Fame`;
+  return `visited ${visited}/${names.length} stops, searched, photo, guide, visited, cycled light, reset, Hall of Fame`;
 }
 
 // Phone-sized touch pass: tap the minimap, travel to the second stop, move with
