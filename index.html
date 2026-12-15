@@ -309,6 +309,9 @@ async function setup() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
+  // Count every pass of a drawn frame (shadow map, reflection and main view)
+  // together: shadow() resets the totals once at the start of each drawn tick.
+  renderer.info.autoReset = false;
   fit();
   const loader = new T.TextureLoader();
   await Promise.all(
@@ -368,6 +371,7 @@ function setLight(n) {
   dirty = true;
 }
 function shadow() {
+  renderer.info.reset();
   const { x, z } = player;
   if (Math.hypot(x - shadowX, z - shadowZ) < 12) return;
   if (typeof lightNeighborhood === 'function') lightNeighborhood(x, z);
