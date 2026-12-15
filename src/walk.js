@@ -11,7 +11,8 @@ let mapImage,
   clock = 0,
   lastX,
   lastZ,
-  hintTimer;
+  hintTimer,
+  guide = null;
 const overlay = $('overlay'),
   view = $('view'),
   locked = () => document.pointerLockElement === view;
@@ -137,6 +138,26 @@ function hud() {
     if (i % 4 === 0 && X > 15 && X < 597)
       ctx.fillText(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][(((i / 4) % 8) + 8) % 8], X, 34);
   }
+  if (guide) {
+    // Bearing to the guided stop, clockwise from north (z points south).
+    const b = (Math.atan2(guide[2] - x, -(guide[3] - z)) * 180) / PI,
+      off = ((((b - d) % 360) + 540) % 360) - 180,
+      gx = 306 + clamp(off, -98, 98) * 2.97;
+    ctx.fillStyle = '#ff8f5c';
+    ctx.beginPath();
+    if (Math.abs(off) <= 98) {
+      ctx.moveTo(gx, 40);
+      ctx.lineTo(gx + 8, 49);
+      ctx.lineTo(gx, 58);
+      ctx.lineTo(gx - 8, 49);
+    } else {
+      const s = Math.sign(off);
+      ctx.moveTo(gx + s * 6, 49);
+      ctx.lineTo(gx - s * 6, 40);
+      ctx.lineTo(gx - s * 6, 58);
+    }
+    ctx.fill();
+  }
   ctx.fillStyle = '#ffcb6c';
   ctx.beginPath();
   ctx.moveTo(306, 64);
@@ -161,6 +182,13 @@ function hud() {
   const title = document.querySelector('h1');
   if (title.textContent !== place) title.textContent = place;
   $('street').textContent = nearest < 175 ? stop[1] : 'Tokyo · ' + ward.japanese;
+  if (guide) {
+    const left = Math.hypot(guide[2] - x, guide[3] - z);
+    if (left < 15) {
+      hint('You reached ' + guide[0]);
+      guide = null;
+    } else $('street').textContent = guide[0] + ' · ' + (left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
+  }
 }
 // Save the current view as a PNG named after the ward, the nearest stop and
 // the local time. The frame is rendered and read in the same task, so the
@@ -281,6 +309,13 @@ function safe(x, z, limit = 50) {
       if (clear(a, b)) return [a, b];
     }
 }
+// Guide mode marks a stop on the compass and counts down the distance
+// instead of jumping there. Choosing the same stop again, or R, clears it.
+function setGuide(s) {
+  guide = guide === s ? null : s;
+  menu();
+  hint(guide ? 'Walk to ' + s[0] + '. Follow the orange mark on the compass' : 'Guide cleared');
+}
 function travel([name, area, x, z, yaw, pitch]) {
   const p = safe(x, z);
   if (!p) return;
@@ -342,7 +377,7 @@ function bind() {
     let button = document.createElement('button');
     button.innerHTML =
       '<span class="number">' + (i + 1) + '</span><span>' + s[0] + '<small>' + s[1] + '</small></span>';
-    button.onclick = () => travel(s);
+    button.onclick = () => ($('guideMe').checked ? setGuide(s) : travel(s));
     $('destinations').append(button);
   });
   // Filter stops by name or area; Enter travels to the first match and the
@@ -423,7 +458,10 @@ function bind() {
       if (k === 'KeyE' && overlay.hidden) return inspect();
       if (k === 'KeyJ') return menu(overlay.hidden ? 'together' : null);
       if (k === 'KeyC') return seeCredits();
-      if (k === 'KeyR') return travel(stops[0]);
+      if (k === 'KeyR') {
+        guide = null;
+        return travel(stops[0]);
+      }
       if (k === 'KeyP' && overlay.hidden) return photo();
       if (k === 'KeyH') $('hud').hidden = !$('hud').hidden;
       if (k === 'KeyN') light();

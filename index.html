@@ -57,6 +57,7 @@ h2{font-size:28px;letter-spacing:-.03em;margin:3px 0}
 .number{display:grid;place-items:center;background:#ffbc63;color:#1a2830;width:23px;height:23px;border-radius:50%;flex-shrink:0;font-weight:700;font-size:13px}
 #stopSearch{padding:7px 10px;border-radius:9px;border:1px solid #ffffff3a;background:#0d181e;color:#fff;font:14px inherit}
 #destinations button[hidden]{display:none}
+#guideRow{display:flex;gap:8px;align-items:center;font-size:14px;margin:0 0 2px}#guideRow input{accent-color:var(--gold);width:16px;height:16px}
 #share{grid-column:1/-1;margin:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px;color:#d3d9d7}#share .back{margin:0;padding:8px 14px;font-size:14px;background:var(--gold);color:var(--ink);border-radius:10px;font-weight:650;cursor:pointer}
 #destinations small{font-size:12px;color:#d3d9d7;display:block;font-weight:400}
 #panel p,footer{color:#c2cfce;font-size:13px;line-height:1.5;margin:0 0 10px}
@@ -142,7 +143,7 @@ dt{text-align:right}dd{margin:0}
   <button class="glass icon" id="closeBtn" aria-label="Return to walk"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></header>
   <div id="mapLayout">
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
-   <div id="destinations"><p>Select a stop or tap any street on the map.</p><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
+   <div id="destinations"><p>Select a stop or tap any street on the map.</p><label id="guideRow"><input type="checkbox" id="guideMe"> Guide me there on foot</label><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
    <p id="share"><button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
@@ -3262,7 +3263,8 @@ let mapImage,
   clock = 0,
   lastX,
   lastZ,
-  hintTimer;
+  hintTimer,
+  guide = null;
 const overlay = $('overlay'),
   view = $('view'),
   locked = () => document.pointerLockElement === view;
@@ -3388,6 +3390,26 @@ function hud() {
     if (i % 4 === 0 && X > 15 && X < 597)
       ctx.fillText(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][(((i / 4) % 8) + 8) % 8], X, 34);
   }
+  if (guide) {
+    // Bearing to the guided stop, clockwise from north (z points south).
+    const b = (Math.atan2(guide[2] - x, -(guide[3] - z)) * 180) / PI,
+      off = ((((b - d) % 360) + 540) % 360) - 180,
+      gx = 306 + clamp(off, -98, 98) * 2.97;
+    ctx.fillStyle = '#ff8f5c';
+    ctx.beginPath();
+    if (Math.abs(off) <= 98) {
+      ctx.moveTo(gx, 40);
+      ctx.lineTo(gx + 8, 49);
+      ctx.lineTo(gx, 58);
+      ctx.lineTo(gx - 8, 49);
+    } else {
+      const s = Math.sign(off);
+      ctx.moveTo(gx + s * 6, 49);
+      ctx.lineTo(gx - s * 6, 40);
+      ctx.lineTo(gx - s * 6, 58);
+    }
+    ctx.fill();
+  }
   ctx.fillStyle = '#ffcb6c';
   ctx.beginPath();
   ctx.moveTo(306, 64);
@@ -3412,6 +3434,13 @@ function hud() {
   const title = document.querySelector('h1');
   if (title.textContent !== place) title.textContent = place;
   $('street').textContent = nearest < 175 ? stop[1] : 'Tokyo · ' + ward.japanese;
+  if (guide) {
+    const left = Math.hypot(guide[2] - x, guide[3] - z);
+    if (left < 15) {
+      hint('You reached ' + guide[0]);
+      guide = null;
+    } else $('street').textContent = guide[0] + ' · ' + (left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
+  }
 }
 // Save the current view as a PNG named after the ward, the nearest stop and
 // the local time. The frame is rendered and read in the same task, so the
@@ -3532,6 +3561,13 @@ function safe(x, z, limit = 50) {
       if (clear(a, b)) return [a, b];
     }
 }
+// Guide mode marks a stop on the compass and counts down the distance
+// instead of jumping there. Choosing the same stop again, or R, clears it.
+function setGuide(s) {
+  guide = guide === s ? null : s;
+  menu();
+  hint(guide ? 'Walk to ' + s[0] + '. Follow the orange mark on the compass' : 'Guide cleared');
+}
 function travel([name, area, x, z, yaw, pitch]) {
   const p = safe(x, z);
   if (!p) return;
@@ -3593,7 +3629,7 @@ function bind() {
     let button = document.createElement('button');
     button.innerHTML =
       '<span class="number">' + (i + 1) + '</span><span>' + s[0] + '<small>' + s[1] + '</small></span>';
-    button.onclick = () => travel(s);
+    button.onclick = () => ($('guideMe').checked ? setGuide(s) : travel(s));
     $('destinations').append(button);
   });
   // Filter stops by name or area; Enter travels to the first match and the
@@ -3674,7 +3710,10 @@ function bind() {
       if (k === 'KeyE' && overlay.hidden) return inspect();
       if (k === 'KeyJ') return menu(overlay.hidden ? 'together' : null);
       if (k === 'KeyC') return seeCredits();
-      if (k === 'KeyR') return travel(stops[0]);
+      if (k === 'KeyR') {
+        guide = null;
+        return travel(stops[0]);
+      }
       if (k === 'KeyP' && overlay.hidden) return photo();
       if (k === 'KeyH') $('hud').hidden = !$('hud').hidden;
       if (k === 'KeyN') light();
