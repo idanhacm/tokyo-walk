@@ -21,7 +21,7 @@
 const postLooks = [
   {
     exposure: 1.02, threshold: 2.2, knee: 0.5, bloom: 0.04, scatter: 0.6, sharpen: 0.3,
-    balance: [1, 1, 1.01], contrast: 1.06, pivot: 0.18, saturation: 1.05, vibrance: 0.16, polarizer: 0.45,
+    balance: [1, 1, 1.01], contrast: 1.06, pivot: 0.18, saturation: 1.05, vibrance: 0.16, polarizer: 0.35,
     lift: [-0.016, -0.014, -0.01], gamma: [1, 1, 1], gain: [1.01, 1.01, 1.01],
     shadows: [-0.004, 0, 0.006], highlights: [0.006, 0.003, -0.003], vignette: 0.16,
   },
@@ -266,6 +266,41 @@ function postGrade(look) {
   for (const k of ['sharpen', 'contrast', 'pivot', 'saturation', 'vibrance', 'polarizer', 'vignette']) f[k].value = look[k];
   for (const k of ['balance', 'lift', 'gamma', 'gain', 'shadows', 'highlights']) f[k].value.fromArray(look[k]);
 }
+// three.js mixes fog in after the tone curve when it draws to the canvas but
+// before it when it draws into a target, which would turn the haze paler and
+// the distance washed out. For the view, swap in the fog colour that leaves the
+// curve as bright as the canvas shows it, found by iterating the ACES fit.
+function postAces([r, g, b], e) {
+  const k = e / 0.6,
+    v = [
+      (0.59719 * r + 0.35458 * g + 0.04823 * b) * k,
+      (0.076 * r + 0.90834 * g + 0.01566 * b) * k,
+      (0.0284 * r + 0.13383 * g + 0.83777 * b) * k,
+    ].map((x) => (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.432951) + 0.238081));
+  return [
+    1.60475 * v[0] - 0.53108 * v[1] - 0.07367 * v[2],
+    -0.10208 * v[0] + 1.10813 * v[1] - 0.00605 * v[2],
+    -0.00327 * v[0] - 0.07276 * v[1] + 1.07602 * v[2],
+  ].map((x) => clamp(x, 0, 1));
+}
+function postFog(color, exposure) {
+  const key = color.r + ',' + color.g + ',' + color.b + ',' + exposure;
+  if (postFx.fogKey === key) return postFx.fog;
+  // The canvas shows the linear fog values as display values.
+  const want = [color.r, color.g, color.b].map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)),
+    x = want.slice();
+  for (let i = 0; i < 40; i++) {
+    const got = postAces(x, exposure);
+    for (let c = 0; c < 3; c++) x[c] = Math.min(16, x[c] * clamp(want[c] / Math.max(got[c], 1e-5), 0.6, 1.6));
+  }
+  // Keep the hue of the fog and match only its brightness: mixing the full
+  // inverse in before the curve tints nearby fogged walls too strongly.
+  const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2],
+    k = lum(x) / Math.max(lum([color.r, color.g, color.b]), 1e-5);
+  postFx.fogKey = key;
+  postFx.fog = new T.Color().setRGB(color.r * k, color.g * k, color.b * k);
+  return postFx.fog;
+}
 // Draw the player's view: through the effects when they are on and
 // available, otherwise straight to the canvas.
 function renderView() {
@@ -275,8 +310,12 @@ function renderView() {
   }
   postResize();
   postGrade(postLooks[mode]);
+  const fog = scene.fog && postCurve === 'ACESFilmic' ? scene.fog.color : null,
+    haze = fog && fog.clone();
+  if (fog) fog.copy(postFog(haze, renderer.toneMappingExposure * postLooks[mode].exposure));
   renderer.setRenderTarget(postFx.view);
   renderer.render(scene, camera);
+  if (fog) fog.copy(haze);
   const targets = [...postFx.down, ...postFx.up.slice().reverse()];
   postFx.passes.forEach((pass, i) => {
     postFx.screen.material = pass;
