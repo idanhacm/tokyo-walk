@@ -406,7 +406,8 @@ function landmarks() {
           const z = -16 - 5 * i;
           if (i % 6 === 1) marketSpan(z, i);
           if ([12, 13, 25, 26, 34, 35, 39, 40].includes(i)) continue;
-          for (let s of [-1, 1]) at(s * 3.86, z, (s * PI) / 2, () => stall(i + (s > 0 ? 6 : 1)));
+          for (let s of [-1, 1])
+            at(s * 3.86, z, (s * PI) / 2, () => (s < 0 && i === 9 ? teaStall() : stall(i + (s > 0 ? 6 : 1))));
         }
       }),
     );
