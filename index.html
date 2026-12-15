@@ -4918,9 +4918,18 @@ function savePlace() {
   const linked = linkedPlace();
   if (linked && Math.hypot(linked.x - x, linked.z - z) > 3) history.replaceState(null, '', location.href.split('#')[0]);
   try {
-    localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode, guide: stops.indexOf(guide) }));
+    // A street pin is kept as its own field; stop guides stay an index.
+    const pin = guide && !stops.includes(guide) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
+    localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode, guide: stops.indexOf(guide), ...pin }));
     localStorage.setItem(walkedKey, walked.toFixed(1));
   } catch {}
+}
+// A saved street pin, if it is a finite point inside the ward that a walker
+// could stand on; otherwise none, leaving the saved viewpoint usable.
+function savedPin(pin) {
+  if (!Array.isArray(pin) || pin.length !== 2 || !pin.every(Number.isFinite)) return null;
+  const [x, z] = pin;
+  return inside(x, z, data.border) && clear(x, z) ? ['Map pin', '', x, z] : null;
 }
 function savedPlace() {
   try {
@@ -4944,8 +4953,9 @@ async function start() {
   else if (saved) {
     if ([0, 1, 2].includes(saved.mode) && saved.mode !== mode) setLight(saved.mode);
     travel([null, null, saved.x, saved.z, saved.yaw, saved.pitch]);
-    // Keep guiding to the stop you were walking to before the reload.
-    if (stops[saved.guide]) guide = stops[saved.guide];
+    // Keep guiding to the stop or street pin you were walking to before the reload.
+    if (Number.isInteger(saved.guide) && stops[saved.guide]) guide = stops[saved.guide];
+    else guide = savedPin(saved.pin);
   } else travel(stops[0]);
   followClock();
   setInterval(followClock, 60000);
@@ -4959,7 +4969,11 @@ async function start() {
   });
   if (linked) hint('Arrived at a shared spot. Press R to return to ' + stops[0][0]);
   else if (saved)
-    hint(guide ? 'Welcome back. Still walking to ' + guide[0] : 'Welcome back. Press R to return to ' + stops[0][0]);
+    hint(
+      guide
+        ? 'Welcome back. Still walking to ' + (stops.includes(guide) ? guide[0] : 'the map pin')
+        : 'Welcome back. Press R to return to ' + stops[0][0],
+    );
 }
 start().catch((err) => {
   console.error(err);
