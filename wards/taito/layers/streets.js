@@ -58,6 +58,8 @@ function buildingDetail(w, h, first, floors, f, seed, shop) {
     }
   }
   if (typeof wallClutter === 'function') wallClutter(w, h, first, floors, f, seed, shop);
+  if (shop) shopBayDetail(w, first, seed);
+  else if (typeof houseFront === 'function') houseFront(w, h, first, floors, f, seed);
 }
 function streetDetail(len, w, k, y) {
   if (len < 6) return;
