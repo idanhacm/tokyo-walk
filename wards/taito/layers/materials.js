@@ -181,6 +181,10 @@ function configureWard() {
   });
   for (let i = 0; i < 2; i++) material('guardian' + i, sheet('guardians', 2, 1, i));
   for (let i = 0; i < 6; i++) material('wares' + i, sheet('stalls', 3, 2, i));
+  surface('teaTin', teaSheet(), 0.38, { metalness: 0.16 });
+  surface('teaStock', materials.wares5.map, 0.73, {
+    emissiveMap: materials.wares5.map, emissive: 0xffdeb6, emissiveIntensity: 0.09,
+  });
   surface('bakery', bakerySheet(), 0.68);
   surface('bakeryShelf', materials.wares3.map, 0.78, {
     emissiveMap: materials.wares3.map, emissive: 0xffdeb6, emissiveIntensity: 0.12,
