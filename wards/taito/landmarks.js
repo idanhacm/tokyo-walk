@@ -319,8 +319,9 @@ function stall(k, nakamise = false) {
   const bowls = nakamise && k % 6 === 0,
     fans = nakamise && k % 6 === 1,
     senbei = nakamise && k % 6 === 2,
+    sweets = nakamise && k % 6 === 3,
     textiles = nakamise && k % 6 === 4,
-    custom = bowls || fans || senbei || textiles;
+    custom = bowls || fans || senbei || sweets || textiles;
   const timber = k % 2 ? wood : 0x663321,
     wares = 'wares' + (k % 6);
   const category = ['漆器', '扇子', '米菓', '菓子', '染物', 'お茶'][k % 6];
@@ -362,6 +363,7 @@ function stall(k, nakamise = false) {
   if (fans) combine(() => fanDisplay(k));
   else if (bowls) bowlDisplay(k);
   else if (senbei) senbeiDisplay(k);
+  else if (sweets) sweetDisplay(k);
   else if (textiles) textileDisplay(k);
   else {
     wall(0, 0.16, -3.76, 4.92, 2.99, white, wares);

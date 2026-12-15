@@ -181,6 +181,10 @@ function configureWard() {
   });
   for (let i = 0; i < 2; i++) material('guardian' + i, sheet('guardians', 2, 1, i));
   for (let i = 0; i < 6; i++) material('wares' + i, sheet('stalls', 3, 2, i));
+  surface('bakery', bakerySheet(), 0.68);
+  surface('bakeryShelf', materials.wares3.map, 0.78, {
+    emissiveMap: materials.wares3.map, emissive: 0xffdeb6, emissiveIntensity: 0.12,
+  });
   surface('packet', senbeiSheet(), 0.37);
   surface('urushi', bowlFinish(), 0.24);
   // Share the print sheet, but let folds and rolls respond to the shop lights.
