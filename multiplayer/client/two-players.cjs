@@ -53,14 +53,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }
   const view = (p) => p.page.locator('#view').screenshot({ type: 'jpeg', quality: 70 });
 
-  const a = await open('A');
-  const b = await open('B');
+  // Load the three pages side by side: each load is minutes of software
+  // rendering on CI, and the pages do not depend on each other until they join.
+  const t0 = Date.now(),
+    phase = (what) => console.log(`${((Date.now() - t0) / 1000).toFixed(1)} s  ${what}`);
+  const [a, b, c] = await Promise.all([open('A'), open('B'), open('C')]);
+  phase('three pages loaded');
   await sleep(1500);
-  if (a.requests.length || b.requests.length) problems.push(`Solo mode connected: ${[...a.requests, ...b.requests]}`);
+  const solo = [...a.requests, ...b.requests, ...c.requests];
+  if (solo.length) problems.push(`Solo mode connected: ${solo}`);
 
   const joinA = await join(a);
   const joinB = await join(b);
-  const c = await open('C');
   await join(c, 'elsewhere');
   await a.page.keyboard.press('KeyJ');
   if (!(await until(a, 'with 1 other walker'))) problems.push(`A sees: ${await status(a)}`);
@@ -71,6 +75,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await c.page.keyboard.press('KeyJ');
   if (!(await until(c, 'with 0 other walkers'))) problems.push(`C in another room sees: ${await status(c)}`);
   await c.ctx.close();
+  phase('joined rooms');
 
   // B turns to face A's spawn view: both start at the same spot, so B steps
   // back to watch A walk north toward Nakamise while B stays still.
@@ -91,6 +96,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   fs.writeFileSync(path.join(out, 'b-after.jpg'), after);
   fs.writeFileSync(path.join(out, 'a-after.jpg'), await view(a));
   if (Buffer.compare(before, after) === 0) problems.push('The idle viewer B did not see A move');
+  phase('B watched A walk');
 
   // Map travel and reset on A; B keeps exactly one walker.
   await a.page.keyboard.press('KeyM');
@@ -110,6 +116,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   if (!(await until(b, 'with 0 other walkers'))) problems.push(`After A left B sees: ${await status(b)}`);
   await b.page.click('#closeBtn');
 
+  phase('travelled and left');
   // The relay restarts on the same port: B reconnects with a fresh identity.
   await relay.close();
   await b.page.keyboard.press('KeyJ');
@@ -122,6 +129,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await b.page.keyboard.press('KeyJ');
   if (!(await until(b, 'with 1 other walker'))) problems.push(`After rejoin B sees: ${await status(b)}`);
 
+  phase('reconnected');
   const frame = await b.page.evaluate(
     () =>
       new Promise((resolve) => {
