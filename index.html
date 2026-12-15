@@ -3830,6 +3830,10 @@ function shareSpot() {
 }
 function savePlace() {
   const { x, z, yaw, pitch } = player;
+  // Drop a spot link from the address bar once you walk away, so a reload
+  // resumes where you are rather than where the link pointed.
+  const linked = linkedPlace();
+  if (linked && Math.hypot(linked.x - x, linked.z - z) > 3) history.replaceState(null, '', location.href.split('#')[0]);
   try {
     localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode }));
   } catch {}

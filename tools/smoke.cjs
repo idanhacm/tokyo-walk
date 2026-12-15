@@ -90,9 +90,22 @@ async function shortRoute(page, problems) {
   await visit(page, problems, names.length - 1, () => page.keyboard.press('KeyM'));
   const arrived = await title(page);
   await takePhoto(page, problems);
+  // Copy a link to this spot, return to spawn, then follow the link's hash back.
+  await page.keyboard.press('KeyM');
+  await page.locator('#shareBtn').click();
+  const spot = new URL(page.url()).hash;
+  if (!/^#at=-?[\d.]+,-?[\d.]+,\d+$/.test(spot)) problems.push(`Copy link to this spot wrote "${spot}"`);
+  await page.keyboard.press('Escape');
+  await page.locator('#view').focus();
   await page.keyboard.press('KeyR');
   if (!(await titled(page, spawn))) problems.push('R did not return to spawn');
-  return `walked ${spawn} → ${arrived} (photo) → back`;
+  await page.evaluate(() => (location.hash = ''));
+  await page.evaluate((h) => (location.hash = h), spot);
+  if (!(await titled(page, arrived))) problems.push(`The spot link ${spot} did not lead back to ${arrived}`);
+  await page.locator('#view').focus();
+  await page.keyboard.press('KeyR');
+  if (!(await titled(page, spawn))) problems.push('R did not return to spawn');
+  return `walked ${spawn} → ${arrived} (photo, spot link) → back`;
 }
 
 // Full desktop check: every stop by map, three lighting modes, reset, Hall of Fame.
