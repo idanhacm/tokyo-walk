@@ -48,6 +48,8 @@ kbd{background:#ffffff12;border-radius:5px;border:1px solid #e6edf36b;box-shadow
 #loading{background:linear-gradient(#889dab,#b7bbb3 42%,#576863 55%,#282f2a);flex-direction:column;gap:15px}
 #loading strong{font-size:46px;letter-spacing:-.03em}
 #loading p{text-align:center;max-width:400px}
+#loadBar{position:relative;width:min(280px,64vw);height:4px;margin-top:6px;border-radius:4px;background:#ffffff21;overflow:hidden}
+#loadBar i{position:absolute;inset:0;border-radius:inherit;background:var(--gold);transform-origin:left;transform:scaleX(var(--done,0))}
 #panel{width:min(685px,95vw);padding:25px 27px;background:#111f27f5;border-radius:22px;border:1px solid #ffffff38;box-shadow:0 9px 40px #101a1c52;max-height:95vh;overflow:auto}
 #panel header{display:flex;align-items:center;justify-content:space-between;gap:30px;margin-bottom:18px}
 h2{font-size:28px;letter-spacing:-.03em;margin:3px 0}
@@ -190,7 +192,7 @@ dt{text-align:right}dd{margin:0}
   <footer>Adapted from the <a href="https://github.com/gsi-cyberjapan/gsimaps-vector-experiment" target="_blank" rel="noopener">GSI Vector Tile Experiment</a> and <a href="https://github.com/niiyz/JapanCityGeoJson" target="_blank" rel="noopener">MLIT administrative boundaries via JapanCityGeoJson</a>. Heights adapted from <a href="https://www.geospatial.jp/ckan/dataset/plateau-13106-taito-ku-2024" target="_blank" rel="noopener">MLIT PLATEAU Taitō 2024</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) or estimated. Façades and landmarks are interpreted. Sky and surfaces by Poly Haven.</footer>
  </section>
 </div>
-<div id="loading"><div class="eyebrow">Tokyo · 台東区</div><strong>Taitō Ward</strong><p id="loadText">Opening Tokyo…</p></div>
+<div id="loading"><div class="eyebrow">Tokyo · 台東区</div><strong>Taitō Ward</strong><div id="loadBar" role="progressbar" aria-labelledby="loadText" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div><p id="loadText" role="status">Opening Tokyo…</p></div>
 
 <!-- The MIT License
 
@@ -300,7 +302,101 @@ function fit() {
   renderer.setSize(innerWidth, innerHeight, false);
   dirty = true;
 }
+// The loading card names each step and fills its bar by the step's share of
+// the whole load. Shares are the time each step took in a headless,
+// software-rendered load of Taitō at 1280 × 720, in tenths of a second; a
+// step that a ward does not have is skipped along with its share. A real GPU
+// makes the last steps much quicker, so the bar then ends early instead of
+// waiting near the end.
+const loadSteps = {
+  open: ['Opening Tokyo', 3],
+  paint: ['Painting streets', 17],
+  sky: ['Painting the sky', 2],
+  blocks: ['Laying out blocks', 2],
+  skyline: ['Raising the skyline', 3],
+  landmarks: ['Building landmarks', 10],
+  map: ['Drawing the map', 5],
+  furniture: ['Placing street furniture', 19],
+  buildings: ['Raising buildings', 9],
+  shaders: ['Preparing shaders', 3],
+  textures: ['Unpacking textures', 11],
+  light: ['Lighting the ward', 53],
+};
+const loadTotal = Object.values(loadSteps).reduce((sum, step) => sum + step[1], 0),
+  loading = { start: 0, share: 0, began: 0, shown: 0, rested: 0 };
+// Starts a step: shows its name, moves the bar to where the step begins and
+// lets the page paint before the step's work runs.
+function loadStep(key) {
+  let start = 0;
+  for (const k in loadSteps) {
+    if (k === key) break;
+    start += loadSteps[k][1];
+  }
+  Object.assign(loading, { start, share: loadSteps[key][1], began: performance.now() });
+  $('loadText').textContent = loadSteps[key][0] + '…';
+  loadShow(0);
+  return loadRest(true);
+}
+// Fills the bar to a fraction of the current step, in whole percent, so the
+// page repaints only when the bar visibly moves. It never moves back.
+function loadShow(done) {
+  const value = Math.floor((100 * (loading.start + loading.share * clamp(done, 0, 1))) / loadTotal),
+    bar = $('loadBar');
+  if (value <= loading.shown || !bar) return;
+  loading.shown = value;
+  bar.style.setProperty('--done', value / 100);
+  bar.setAttribute('aria-valuenow', value);
+}
+// The part of the current step that its time so far would fill.
+const loadElapsed = () => Math.min(0.95, (performance.now() - loading.began) / (100 * loading.share));
+// Called between pieces of a long step. Fills the bar to the given fraction
+// of the step, or by time, and lets the browser in once the step has kept
+// the page busy for 50 ms.
+function loadPause(done = loadElapsed()) {
+  loadShow(done);
+  return performance.now() - loading.rested > 50 ? loadRest(false) : null;
+}
+// Hands the main thread to the browser for input, painting and anything else
+// waiting, then resumes through a posted message. With paint set, as a step
+// begins, it first waits for the next frame so the step's name shows, but no
+// more than 50 ms: a hidden tab runs no frames, and a busy GPU can hold them.
+function loadRest(paint) {
+  return new Promise((resume) => {
+    const channel = new MessageChannel(),
+      go = () => {
+        clearTimeout(timer);
+        channel.port2.postMessage(0);
+      },
+      timer = paint && setTimeout(go, 50);
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      loading.rested = performance.now();
+      resume();
+    };
+    if (paint && !document.hidden) requestAnimationFrame(go);
+    else go();
+  });
+}
+// Waits until the GPU has finished all the work sent to it so far (shader
+// programs, uploads and draws) without blocking the page. A WebGL 2 fence
+// reports through the event loop, so it is checked every 40 ms while the bar
+// moves on by time. A GPU that never reports is given up on after 30 s. In a
+// hidden tab nobody sees the card and timers run late, so it stops waiting.
+async function loadGpu() {
+  const gl = renderer.getContext(),
+    fence = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!fence) return;
+  gl.flush();
+  const given = performance.now();
+  while (!gl.isContextLost() && gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED) {
+    if (document.hidden || performance.now() - given > 30000) break;
+    loadShow(loadElapsed());
+    await new Promise((wake) => setTimeout(wake, 40));
+  }
+  gl.deleteSync(fence);
+}
 async function setup() {
+  await loadStep('open');
   renderer = new T.WebGLRenderer({
     canvas: $('view'),
     antialias: true,
@@ -313,6 +409,9 @@ async function setup() {
   // together: shadow() resets the totals once at the start of each drawn tick.
   renderer.info.autoReset = false;
   fit();
+  // Keep the view sized to the window while the ward loads. bind() adds the
+  // same listener again, which the browser keeps only once.
+  addEventListener('resize', fit);
   const loader = new T.TextureLoader();
   await Promise.all(
     Object.entries(images).map(async ([k, v]) => (textures[k] = await loader.loadAsync(v))),
@@ -341,8 +440,11 @@ async function setup() {
       material(k, t, foliage ? { alphaTest: 0.46 } : {});
       if (foliage) materials[k].shadowSide = T.DoubleSide;
     }
+  await loadStep('paint');
   makeSurfaces();
-  if (typeof configureWard === 'function') configureWard();
+  // A ward may pause between its own pieces of work (loadPause).
+  if (typeof configureWard === 'function') await configureWard();
+  await loadStep('sky');
   configureSky();
   setLight(0);
 }
@@ -657,6 +759,8 @@ const postFx = {
   up: [],
   passes: [],
   failed: false,
+  // The first view, drawn ahead by the loader up to its last pass.
+  held: null,
   shared: {
     exposure: { value: 1 },
     threshold: { value: 1 },
@@ -902,25 +1006,61 @@ function postFog(color, exposure) {
 }
 // Draw the player's view: through the effects when they are on and
 // available, otherwise straight to the canvas.
-function renderView() {
+// The loader draws the first view ahead (ahead = true): every pass but the
+// last, which stays in the targets while the GPU catches up behind the
+// loading card. The next call only adds the last pass, if the camera, the
+// size and the light are still the same; the draw counts of the held passes
+// are added back so the frame time readout sees one whole frame.
+function renderView(ahead = false) {
   if (!look.rich || !postSetup()) {
-    renderer.render(scene, camera);
+    if (!ahead) renderer.render(scene, camera);
     return;
   }
   postResize();
   postGrade(postLooks[mode]);
-  const fog = scene.fog && postCurve === 'ACESFilmic' ? scene.fog.color : null,
-    haze = fog && fog.clone();
-  if (fog) fog.copy(postFog(haze, renderer.toneMappingExposure * postLooks[mode].exposure));
-  renderer.setRenderTarget(postFx.view);
-  renderer.render(scene, camera);
-  if (fog) fog.copy(haze);
+  const count = renderer.info.render,
+    sign = [camera.position.toArray(), camera.quaternion.toArray(), camera.projectionMatrix.elements, postFx.width, postFx.height, mode].join(),
+    held = postFx.held?.sign === sign && postFx.held;
+  postFx.held = null;
+  if (held) for (const k of ['calls', 'triangles', 'points', 'lines']) count[k] += held[k];
+  else {
+    const fog = scene.fog && postCurve === 'ACESFilmic' ? scene.fog.color : null,
+      haze = fog && fog.clone();
+    if (fog) fog.copy(postFog(haze, renderer.toneMappingExposure * postLooks[mode].exposure));
+    renderer.setRenderTarget(postFx.view);
+    renderer.render(scene, camera);
+    if (fog) fog.copy(haze);
+  }
   const targets = [...postFx.down, ...postFx.up.slice().reverse()];
   postFx.passes.forEach((pass, i) => {
+    if ((held && targets[i]) || (ahead && !targets[i])) return;
     postFx.screen.material = pass;
     renderer.setRenderTarget(targets[i] || null);
     renderer.render(postFx.scene, postFx.camera);
   });
+  if (!ahead) return;
+  renderer.setRenderTarget(null);
+  postFx.held = { sign, calls: count.calls, triangles: count.triangles, points: count.points, lines: count.lines };
+}
+// Compiles the programs that the next renderView() draws with, each for the
+// target it draws into, without drawing. Resolves when three.js can tell they
+// are ready; where the browser cannot report that, the loader waits for the
+// GPU instead. The shadow map's own programs still compile on first use.
+function compileView() {
+  const rich = look.rich && postSetup();
+  if (rich) postResize();
+  renderer.setRenderTarget(rich ? postFx.view : null);
+  const ready = renderer.compileAsync ? renderer.compileAsync(scene, camera) : renderer.compile(scene, camera);
+  if (rich) {
+    const targets = [...postFx.down, ...postFx.up.slice().reverse()];
+    postFx.passes.forEach((pass, i) => {
+      postFx.screen.material = pass;
+      renderer.setRenderTarget(targets[i] || null);
+      renderer.compile(postFx.scene, postFx.camera);
+    });
+  }
+  renderer.setRenderTarget(null);
+  return ready;
 }
 // Called by setLight() after the ward sets its levels. Several keys can share
 // one material, so each is scaled once.
@@ -1388,6 +1528,12 @@ function dropDetail(s) {
   s.detailGroup = null;
 }
 function updateCity(force = false) {
+  for (const _ of cityWork(force));
+}
+// The work of updateCity() in pieces. The loader pauses at each yield while
+// it builds the first city, so the page can paint between sectors; walking
+// runs it straight through.
+function* cityWork(force) {
   for (const s of loaded) {
     if (Math.hypot(s.x - player.x, s.z - player.z) < 379) continue;
     if (s.detailGroup) dropDetail(s);
@@ -1417,6 +1563,7 @@ function updateCity(force = false) {
     s.registered = true;
     registering = false;
     loaded.add(s);
+    yield;
   }
   for (const s of loaded) {
     const distance = Math.hypot(s.x - player.x, s.z - player.z);
@@ -1428,6 +1575,7 @@ function updateCity(force = false) {
           segment(a, b, c, d, (w) => buildingDetail(w, ...args));
         if (typeof streetSectorDetail === 'function') streetSectorDetail(s);
       });
+      yield;
     }
   }
   if (force) shadowX = Infinity;
@@ -2887,9 +3035,12 @@ function arch(x, z, a, w, label) {
       at(0, 0, b, () => wall(0, 4.3, 0.2, Math.min(w, 6), 1.36, white, 'sign' + label));
   });
 }
-function landmarks() {
+// The loader awaits this; pauses between the larger pieces let the loading
+// card repaint.
+async function landmarks() {
   inspectGateSigns();
   combine(waterfront);
+  await loadPause();
   combine(plazaGardens);
   if (typeof waterEdges === 'function') waterEdges();
   combine(() =>
@@ -2927,6 +3078,7 @@ function landmarks() {
         }
       }),
     );
+  await loadPause();
   hozomon(axis(-341), -341, 0.076);
   mainHall(8, -453, 0.08);
   combine(() => {
@@ -8465,9 +8617,11 @@ function luminaire(x, z, power = 1, height = 3.55) {
 const glows = [],
   nearLights = [];
 let skies;
-function configureWard() {
+// Pauses between the larger pieces let the loading card repaint.
+async function configureWard() {
   streetSurfaces();
   templeSurfaces();
+  await loadPause();
   gardenMaterials();
   marketTextiles();
   surface('noren', norenSheet(), 0.92);
@@ -8542,6 +8696,7 @@ function configureWard() {
   surface('cloth', materials.wares4.map, 0.89, {
     emissiveMap: materials.wares4.map, emissive: 0xffdeb6, emissiveIntensity: 0.16,
   });
+  await loadPause();
   for (let i = 0; i < 9; i++) material('shop' + i, sheet('storefronts', 3, 3, i, 6));
   for (let i = 9; i < 16; i++) materials['shop' + i] = materials['shop' + (i - 9)];
   for (let i = 0; i < 4; i++)
@@ -8551,10 +8706,13 @@ function configureWard() {
   materials.facade4 = materials.facade0;
   materials.facade5 = materials.facade3;
   buildingSurfaces();
+  await loadPause();
   material('leaves', textures.zelkova, { alphaTest: 0.52 });
   materials.leaves.shadowSide = T.DoubleSide;
   if (typeof prepareSurfaces === 'function') prepareSurfaces();
+  await loadPause();
   if (typeof detailMaterials === 'function') detailMaterials();
+  await loadPause();
   const field = paint(1024, 1024, () => {});
   field.generateMipmaps = false;
   field.minFilter = T.LinearFilter;
@@ -9199,6 +9357,11 @@ function pavingShader(shader) {
 
 // Capture the scene above street level. Reproject the same image between small
 // steps. A wider field of view gives the reflection room to move during a turn.
+// Reprojection is exact for a turn but not for a step: the old capture was
+// seen from elsewhere, so reflected lights drag behind and then jump. A device
+// that draws faster than 20 frames a second therefore captures again after
+// every 5 cm and shows each capture at once; slower ones (software rendering)
+// keep the steps of 62 cm and the cross-fade below.
 // Two low-resolution targets alternate: after each refresh the new image fades
 // in over the old one, so a refresh never pops. The capture leads the turn
 // direction so the edge being revealed is already covered. Travel, a lighting
@@ -9247,6 +9410,8 @@ function nearWater(x, z) {
 function prepareReflection() {
   const make = () =>
     new T.WebGLRenderTarget(512, 320, {
+      // Multisampling keeps small lights from crawling between captures.
+      samples: 4,
       minFilter: T.LinearMipmapLinearFilter,
       generateMipmaps: true,
       type: renderer.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType,
@@ -9269,7 +9434,12 @@ function reflectWard() {
     return false;
   }
   // Smoothed turn rate, used to aim the capture ahead of the turn.
-  const dt = r.seen ? Math.min(0.25, Math.max(1e-3, now - r.seen.t)) : 0;
+  const gap = r.seen ? now - r.seen.t : Infinity,
+    dt = r.seen ? Math.min(0.25, Math.max(1e-3, gap)) : 0;
+  // Typical interval between drawn frames while moving; an idle pause says
+  // nothing about the device.
+  if (gap < 0.2) r.pace = r.pace ? r.pace * 0.8 + gap * 0.2 : gap;
+  const fast = r.pace < 0.05;
   const turnRate = dt ? (yaw - r.seen.yaw) / dt : 0;
   r.rate = (r.rate || 0) * 0.6 + turnRate * 0.4;
   r.seen = { t: now, yaw };
@@ -9283,7 +9453,7 @@ function reflectWard() {
     Math.hypot(x - r.last.x, z - r.last.z) > TELEPORT_METRES;
   if (
     !snap &&
-    Math.hypot(x - r.last.x, z - r.last.z) < 0.62 &&
+    Math.hypot(x - r.last.x, z - r.last.z) < (fast ? 0.05 : 0.62) &&
     Math.abs(yaw - r.last.aim) < 0.11 &&
     Math.abs(pitch - r.last.pitch) < 0.09
   )
@@ -9306,14 +9476,20 @@ function reflectWard() {
   r.matrix.value.multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse);
   const update = renderer.shadowMap.needsUpdate;
   renderer.shadowMap.needsUpdate = false;
+  // Stars are a pixel wide: in a low-resolution capture, bent by the ripples,
+  // they become specks that flicker from one capture to the next.
+  const stars = typeof skyUniforms === 'object' ? skyUniforms.skyNight.value.x : 0;
+  if (stars) skyUniforms.skyNight.value.x = 0;
   renderer.setRenderTarget(r.targets[r.front]);
   renderer.render(scene, eye);
   renderer.setRenderTarget(null);
+  if (stars) skyUniforms.skyNight.value.x = stars;
   renderer.shadowMap.needsUpdate = update;
   r.image.value = r.targets[r.front].texture;
   r.updates++;
-  if (snap) {
-    // Nothing from the previous place or lighting survives.
+  if (snap || fast) {
+    // Nothing from the previous place or lighting survives, and a fast
+    // device's capture is close enough to the last one to need no fade.
     r.matrixOld.value.copy(r.matrix.value);
     r.imageOld.value = r.image.value;
     r.blend.value = 1;
@@ -10722,8 +10898,9 @@ function furnitureWall(seg, x, s, from, reach) {
   for (let z = from; z < reach; z += 0.25) if (kerbBuilt(...furnitureAt(seg, x, s * z))) return z;
   return null;
 }
-function furniturePlan() {
-  data.roads.forEach(([k, ...p], row) => {
+// It yields after each road, so the loader can pause between roads.
+function* furniturePlan() {
+  for (const [row, [k, ...p]] of data.roads.entries()) {
     const rnd = random(row * 4889 + 3);
     // Stop markings, signs and mirrors where a lane meets another road.
     if (k <= 1)
@@ -10781,7 +10958,8 @@ function furniturePlan() {
       if (k >= 3) furnitureMain(seg, len, w, k, row, seed, angle);
       furnitureKerb(seg, len, w, k, row, rnd, angle);
     });
-  });
+    yield;
+  }
 }
 function furnitureMain(seg, len, w, k, row, seed, angle) {
   // White guardrails along the kerb, broken at lamps, signals, crossings,
@@ -11520,6 +11698,12 @@ function kerbOpen(u, v, r, row = -1, margin = 0) {
 }
 const kerbKey = (x, z) => Math.round(x * 10) + ',' + Math.round(z * 10);
 function kerbPlan() {
+  for (const _ of kerbPlanning());
+}
+// The plan in pieces. The loader makes it as a step of its own (planWard)
+// and pauses at each yield; streetSector() makes it in one go if the first
+// sector loads without it.
+function* kerbPlanning() {
   if (kerb.ready) return;
   kerb.ready = true;
   for (const paths of solids.values()) for (const p of paths) kerb.still.add(p);
@@ -11561,8 +11745,16 @@ function kerbPlan() {
         if (k >= 3 && len > 32) kerbTake(...world(len * 0.5 - 4, -w * 0.5 - 0.12), 0.6);
       });
     }
+  yield;
   if (typeof utilityPlan === 'function') utilityPlan();
-  if (typeof furniturePlan === 'function') furniturePlan();
+  yield;
+  if (typeof furniturePlan === 'function') yield* furniturePlan();
+}
+// Called by the loader just before the first sector loads, so the plan sees
+// the same footprints and landmarks as it would from streetSector().
+async function planWard() {
+  kerbAtlas();
+  for (const _ of kerbPlanning()) await loadPause();
 }
 // The other roads meeting the start (at = 0) or end of a polyline.
 function kerbJoin(p, row, end) {
@@ -12282,7 +12474,10 @@ function asphaltShader(shader, head) {
     .replace(
       '#include <normal_fragment_maps>',
       `#include <normal_fragment_maps>
-    normal = normalize(mix(normal, nonPerturbedNormal, puddleMask * .9));`,
+    normal = normalize(mix(normal, nonPerturbedNormal, puddleMask * .9));
+    // Specular anti-aliasing for wet grain, as on open water.
+    vec3 grainDx = dFdx(normal), grainDy = dFdy(normal);
+    roughnessFactor = sqrt(roughnessFactor * roughnessFactor + min(2. * (dot(grainDx, grainDx) + dot(grainDy, grainDy)), .3));`,
     );
 }
 // Worn paint: chips show the asphalt beneath and wheels polish whole patches thin.
@@ -12453,7 +12648,11 @@ function waterShader(shader, head) {
     vec3 mapN = texture2D(normalMap, vNormalMapUv).xyz * 2. - 1.;
     vec3 swell = texture2D(normalMap, mat2(.6, -.8, .8, .6) * vNormalMapUv * .23 + .17).xyz * 2. - 1.;
     mapN.xy = (mapN.xy * .8 + swell.xy * .45) * normalScale * mix(1., .4, smoothstep(10., 150., length(vViewPosition)));
-    normal = normalize(tbn * mapN);`,
+    normal = normalize(tbn * mapN);
+    // Specular anti-aliasing: where the ripples turn faster than a pixel, widen
+    // the highlight instead of letting the moon and lamps sparkle and crawl.
+    vec3 rippleDx = dFdx(normal), rippleDy = dFdy(normal);
+    roughnessFactor = sqrt(roughnessFactor * roughnessFactor + min(4. * (dot(rippleDx, rippleDx) + dot(rippleDy, rippleDy)), .35));`,
     );
 }
 // Atlas: two floating pad clusters (top), one raised leaf and one flower (bottom).
@@ -14208,13 +14407,17 @@ function hud() {
     } else $('street').textContent = guide[0] + ' · ' + (left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
   }
 }
+// Puts the camera at the player's eye.
+function placeCamera() {
+  const { x, z, yaw, pitch } = player;
+  camera.position.set(x, 1.664 + bob, z);
+  camera.rotation.set(pitch, -yaw, 0, 'YXZ');
+}
 // Save the current view as a PNG named after the ward, the nearest stop and
 // the local time. The frame is rendered and read in the same task, so the
 // drawing buffer is still intact without preserveDrawingBuffer.
 function photo() {
-  const { x, z, yaw, pitch } = player;
-  camera.position.set(x, 1.664 + bob, z);
-  camera.rotation.set(pitch, -yaw, 0, 'YXZ');
+  placeCamera();
   renderView();
   const url = renderer.domElement.toDataURL('image/png'),
     place = document.querySelector('h1').textContent,
@@ -14348,13 +14551,18 @@ function setGuide(s) {
   menu();
   hint(guide ? 'Walk to ' + (stops.includes(s) ? s[0] : 'the map pin') + '. Follow the orange mark on the compass' : 'Guide cleared');
 }
-function travel([name, area, x, z, yaw, pitch]) {
+function travel(stop) {
+  for (const _ of journey(stop));
+}
+// travel() in pieces. The loader pauses at each yield while it builds the
+// first city around the starting spot.
+function* journey([name, area, x, z, yaw, pitch]) {
   const p = safe(x, z);
   if (!p) return;
   Object.assign(player, { x: p[0], z: p[1], yaw, pitch });
   bob = stride = 0;
   menu();
-  updateCity(true);
+  yield* cityWork(true);
   const adjusted = safe(...p) || p;
   player.x = lastX = adjusted[0];
   player.z = lastZ = adjusted[1];
@@ -14767,14 +14975,13 @@ function tick(now) {
   else if (clock) gamepad(t);
   clock = now;
   if (dirty) {
-    const { x, z, yaw, pitch } = player;
+    const { x, z } = player;
     if (Math.hypot(x - lastX, z - lastZ) > 25) {
       updateCity();
       lastX = x;
       lastZ = z;
     }
-    camera.position.set(x, 1.664 + bob, z);
-    camera.rotation.set(pitch, -yaw, 0, 'YXZ');
+    placeCamera();
     shadow();
     // A reflection cross-fade keeps drawing frames until it completes.
     const fading = typeof reflectWard === 'function' && reflectWard();
@@ -14854,28 +15061,84 @@ function savedPlace() {
     return null;
   }
 }
+// Every texture the scene's materials draw with, for sending to the GPU
+// ahead of the first frame. Textures that a ward's shader changes add while
+// compiling (onBeforeCompile) are sent when they are first drawn.
+function sceneTextures() {
+  const found = new Set(),
+    add = (t) => t?.isTexture && !t.isRenderTargetTexture && t.image && found.add(t);
+  scene.traverse((o) => {
+    for (const m of [o.material].flat())
+      if (m) for (const v of [...Object.values(m), ...Object.values(m.uniforms || {}).map((u) => u?.value)]) add(v);
+  });
+  return [...found];
+}
+// Draws the first view behind the loading card. Each step waits for the GPU
+// without blocking the page: compile the shader programs, send the textures,
+// then draw every pass of the view but the last, which the first tick adds.
+async function firstView() {
+  await loadStep('shaders');
+  await compileView();
+  await loadGpu();
+  // Reading a program's uniforms waits for the GPU to finish linking it.
+  // Doing that here, one program at a time between pauses, spares the first
+  // draw from waiting on every program at once.
+  for (const program of renderer.info.programs || []) {
+    program.getUniforms?.();
+    await loadPause();
+  }
+  await loadStep('textures');
+  const list = sceneTextures();
+  for (const [i, t] of list.entries()) {
+    renderer.initTexture(t);
+    await loadPause(i / list.length);
+  }
+  await loadGpu();
+  await loadStep('light');
+  placeCamera();
+  shadow();
+  if (typeof reflectWard === 'function') reflectWard();
+  renderView(true);
+  await loadGpu();
+}
 async function start() {
   await setup();
+  await loadStep('blocks');
   prepare();
+  await loadStep('skyline');
   farCity();
-  landmarks();
+  await loadStep('landmarks');
+  await landmarks();
   hallOfFame();
+  await loadStep('map');
+  // Start compiling what the scene holds so far. The GPU works on it while
+  // the street plan and the first sectors are made; firstView() waits for it.
+  compileView();
   makeMap();
-  bind();
   const linked = linkedPlace(),
     saved = linked ? null : savedPlace();
-  if (linked) travel([null, null, linked.x, linked.z, linked.yaw, 0]);
+  let place = stops[0];
+  if (linked) place = [null, null, linked.x, linked.z, linked.yaw, 0];
   else if (saved) {
     if ([0, 1, 2].includes(saved.mode) && saved.mode !== mode) setLight(saved.mode);
-    travel([null, null, saved.x, saved.z, saved.yaw, saved.pitch]);
-    // Keep guiding to the stop or street pin you were walking to before the reload.
-    if (Number.isInteger(saved.guide) && stops[saved.guide]) guide = stops[saved.guide];
-    else guide = savedPin(saved.pin);
-  } else travel(stops[0]);
+    place = [null, null, saved.x, saved.z, saved.yaw, saved.pitch];
+  }
+  // The ward's street plan comes before the first sector registers anything.
+  if (typeof planWard === 'function') {
+    await loadStep('furniture');
+    await planWard();
+  }
+  await loadStep('buildings');
+  for (const _ of journey(place)) await loadPause();
+  // Keep guiding to the stop or street pin you were walking to before the reload.
+  if (saved) guide = Number.isInteger(saved.guide) && stops[saved.guide] ? stops[saved.guide] : savedPin(saved.pin);
   followClock();
   setInterval(followClock, 60000);
   setInterval(savePlace, 5000);
   addEventListener('pagehide', savePlace);
+  await firstView();
+  // Controls come last, so no key or click acts on a half-built ward.
+  bind();
   tick(performance.now());
   $('loading').hidden = true;
   addEventListener('hashchange', () => {
@@ -14892,6 +15155,7 @@ async function start() {
 }
 start().catch((err) => {
   console.error(err);
+  $('loadBar').hidden = true;
   $('loadText').textContent = 'Could not open the 3D view. Use a current browser with WebGL 2 enabled.';
 });
 
