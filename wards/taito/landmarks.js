@@ -529,7 +529,7 @@ function landmarks() {
         }
       }),
     );
-  combine(() => at(axis(-341), -341, 0.076, () => gate(true)));
+  hozomon(axis(-341), -341, 0.076);
   combine(() => {
     hall(8, -453, 0.08, 44, 41, 14, 'temple');
     pagoda(-56, -373);
