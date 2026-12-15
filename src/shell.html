@@ -57,6 +57,7 @@ h2{font-size:28px;letter-spacing:-.03em;margin:3px 0}
 .number{display:grid;place-items:center;background:#ffbc63;color:#1a2830;width:23px;height:23px;border-radius:50%;flex-shrink:0;font-weight:700;font-size:13px}
 #stopSearch{padding:7px 10px;border-radius:9px;border:1px solid #ffffff3a;background:#0d181e;color:#fff;font:14px inherit}
 #destinations button[hidden]{display:none}
+@media(max-width:480px){#location{max-width:calc(100vw - 228px)}#location h1{line-height:1.05}}
 #destinations button.visited::after{content:'✓';margin-left:auto;color:#9fd3a8;font-weight:700}
 #progress{margin:10px 0 0;font-size:14px;color:#d3d9d7}#progress .link{background:none;border:0;padding:0 0 0 8px;color:var(--gold);text-decoration:underline;cursor:pointer;font:inherit}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -128,6 +129,7 @@ dt{text-align:right}dd{margin:0}
   <button id="mapBtn" class="glass icon" title="Ward map (M)" aria-label="Ward map"><svg viewBox="0 0 24 24"><path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15m6-12v15"/></svg></button>
   <button id="lightBtn" class="glass icon" title="Change light (N)" aria-label="Change light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg></button>
   <button id="togetherBtn" class="glass icon" title="Walk together (J)" aria-label="Walk together"><svg viewBox="0 0 24 24"><circle cx="8.5" cy="7" r="3"/><circle cx="16.5" cy="8.5" r="2.5"/><path d="M3 20c0-3.6 2.4-6 5.5-6s5.5 2.4 5.5 6M14 14.6c.8-.4 1.6-.6 2.5-.6 2.6 0 4.5 2 4.5 5"/></svg></button>
+  <button id="photoBtn" class="glass icon" title="Save a photo (P)" aria-label="Save a photo"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></button>
   <button id="helpBtn" class="glass icon" title="Controls (?)" aria-label="Controls"><svg viewBox="0 0 24 24"><path d="M7.8 8a4.2 4.2 0 1 1 6.6 3.7c-1.7 1.1-2.4 1.5-2.4 3.1m0 4.5h.01" stroke-width="2.4"/></svg></button>
  </nav>
  <div id="reticle"></div>

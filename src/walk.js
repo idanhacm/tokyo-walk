@@ -548,6 +548,7 @@ function bind() {
   $('mapBtn').onclick = $('minimap').onclick = () => menu('map');
   $('helpBtn').onclick = () => menu('help');
   $('lightBtn').onclick = light;
+  $('photoBtn').onclick = photo;
   $('closeBtn').onclick = $('resume').onclick = $('inspectClose').onclick = () => menu();
   $('inspectBtn').onclick = inspect;
   $('togetherBtn').onclick = () => menu('together');
