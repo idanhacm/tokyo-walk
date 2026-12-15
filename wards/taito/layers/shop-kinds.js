@@ -27,9 +27,26 @@ function shopDoor(bw) {
   return [-bw / 2 + 0.15, -bw / 2 + 0.15 + d];
 }
 // Market streets, where the market layer stocks the shop fronts instead of
-// the general goods layer: Kappabashi Kitchen Town and the Ameyoko lane.
-const kitchenTown = (x, z) => Math.abs(x + 736) < 35 && z > -720 && z < 160;
-const ameyokoLane = (x, z) => Math.abs(x + 1980) < 30 && z > -260 && z < 330;
+// the general goods layer: within 21 m of the centre line of Kappabashi-dōri,
+// and within 9 m of the Ameyoko lane beside the elevated line south of Ueno
+// (centre lines from the roads in map.json).
+const marketStreets = {
+  kitchen: [-694.2, -478.1, -698.9, -423.3, -705.1, -358.9, -709.2, -334, -717.7, -287.6, -724.6, -248.6,
+    -729.8, -222.5, -736.4, -188.1, -743.4, -146.7, -747.3, -117.6, -751.5, -55.5, -754.7, -18.7, -759.2, 39.9,
+    -762.6, 107.1, -764.3, 140.2],
+  ameyoko: [-1994.8, 315.5, -1984.4, 260, -1978.5, 221.3, -1977.6, 196.1, -1979.1, 167.8, -1983.7, 133.2,
+    -1995.6, 55, -1998.7, 32.7],
+};
+function marketStreet(x, z, line, r) {
+  for (let i = 2; i < line.length; i += 2) {
+    const [a, b, c, d] = line.slice(i - 2, i + 2),
+      t = clamp(((x - a) * (c - a) + (z - b) * (d - b)) / ((c - a) ** 2 + (d - b) ** 2), 0, 1);
+    if (Math.hypot(a + t * (c - a) - x, b + t * (d - b) - z) < r) return true;
+  }
+  return false;
+}
+const kitchenTown = (x, z) => marketStreet(x, z, marketStreets.kitchen, 21);
+const ameyokoLane = (x, z) => marketStreet(x, z, marketStreets.ameyoko, 9);
 // True when the wall of the current frame looks onto a road: walking out 2 to
 // 11 m from its middle reaches a road (nearRoad in src/city.js) before any
 // other building. house() puts shops only on such walls, and the house layer
