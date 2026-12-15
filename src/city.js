@@ -397,7 +397,7 @@ function road(a, b, c, d, k) {
       car(len * 0.24, side * (w * 0.5 - 1.34), seed);
       if (len > 45) car(-len * 0.22, -side * (w * 0.5 - 1.34), seed + 3);
     }
-    if (k === 2 && len > 18 && seed % 2 === 0)
+    if (k === 2 && len > 18 && seed % 2 === 0 && typeof streetSector !== 'function')
       at(0, w * 0.5 + 0.23, 0, () => cable(-len / 2, 0, len / 2, 0));
     for (let side of [-1, 1]) {
       floor(0, y + 0.005, side * (w * 0.5 - 0.32), len, 0.115, 0xf3eee0, 'lane');
@@ -429,6 +429,7 @@ function updateCity(force = false) {
     if (s.group || Math.hypot(s.x - player.x, s.z - player.z) > 312) continue;
     registering = !s.registered;
     s.group = combine(() => {
+      if (typeof streetSector === 'function') streetSector(s);
       s.details = [];
       s.buildings.forEach((building) => house(building, s.details));
       s.roads.forEach((r) => road(...r));
@@ -447,10 +448,11 @@ function updateCity(force = false) {
   for (const s of loaded) {
     const distance = Math.hypot(s.x - player.x, s.z - player.z);
     if (s.detailGroup && distance > 156) dropDetail(s);
-    if (!s.detailGroup && distance < 121 && s.details.length) {
+    if (!s.detailGroup && distance < 121 && (s.details.length || s.roads.length)) {
       s.detailGroup = combine(() => {
         for (const [a, b, c, d, ...args] of s.details)
           segment(a, b, c, d, (w) => buildingDetail(w, ...args));
+        if (typeof streetSectorDetail === 'function') streetSectorDetail(s);
       });
     }
   }
