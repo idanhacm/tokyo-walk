@@ -70,12 +70,17 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
         }
   }
   if (shop) return;
+  // Street walls get their entrance, meters and letterboxes from houseFront
+  // (homes.js); on other walls it keeps clear of what is placed here.
+  const home = typeof homePlan === 'function';
+  if (home && homePlan(w, h, first, floors, f, seed).front) return;
   const right = w / 2 - 0.5;
   if (w > 4.2 && r() < 0.3) {
     // Roller shutter over a garage or store room.
     const sw = Math.min(w - 1.6, 2.4 + r() * 0.8),
       x = -w / 2 + 0.8 + sw / 2 + r() * (w - 1.6 - sw),
       top = Math.min(2.5, first - 0.3);
+    if (home) homeTaken(x - sw / 2, x + sw / 2);
     utilityQuad(x - sw / 2, 0, x + sw / 2, top, 0.035, 0);
     box(x, top, 0.16, sw + 0.12, 0.34, 0.32, 0x9a9d9e);
     for (const s of [-1, 1]) box(x + (s * (sw + 0.04)) / 2, 0, 0.05, 0.07, top, 0.09, 0x878a8b);
@@ -83,12 +88,14 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
   }
   if (homes && w > 3.5 && r() < 0.55) {
     // Mailbox row beside the entrance.
+    if (home) homeTaken(right - 1.2, right);
     box(right - 0.6, 0.82, 0.17, 1.2, 0.64, 0.3, 0xa9adb0);
     utilityQuad(right - 1.18, 0.85, right - 0.02, 1.43, 0.322, 1);
   }
   if (r() < 0.65) {
     // Electric meters and a yellow gas riser.
     const x = right - (homes ? 1.7 : 0.4);
+    if (home) homeTaken(x - 0.25, x + 0.47);
     box(x, 1.25, 0.09, 0.46, 0.56, 0.15, 0xd8d6cd);
     utilityQuad(x - 0.2, 1.28, x + 0.2, 1.78, 0.166, 2);
     box(x + 0.42, 0, 0.07, 0.055, Math.min(first, 2.9), 0.055, 0xd6b443);
