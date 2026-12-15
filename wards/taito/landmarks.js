@@ -156,6 +156,46 @@ function lantern(y, r, h, label) {
   for (let j = 0; j < 16; j++)
     at(0, 0, (j * PI) / 8, () => box(0, y - 0.41, r * 0.42, 0.05, 0.29, 0.04, wood));
 }
+// Hōzōmon's two metal lanterns, with eight bowed panels and a turned foot.
+// The paired mouldings meet the body at its narrow shoulders.
+function bronzeLantern() {
+  const profile = [0.49, 0.72, 0.85, 0.94, 0.99, 1.02, 1.03, 1.02, 0.99, 0.94, 0.85, 0.72, 0.49];
+  for (let panel = 0; panel < 8; panel++) {
+    const angle = (panel - 0.5) * PI / 4;
+    function edge(u, j, lift = 0) {
+      const a = angle + u * PI / 4, r = profile[j] + lift;
+      return pos(Math.sin(a) * r, 5.18 + j * 0.17, Math.cos(a) * r);
+    }
+    for (let j = 0; j < 12; j++) {
+      for (let i = 0; i < 5; i++) {
+        const u = i / 5, v = (i + 1) / 5;
+        quad(edge(u, j), edge(v, j), edge(v, j + 1), edge(u, j + 1),
+          white, 'giltPanel', 1 / 20, 1 / 12, (panel + u) / 4, j / 12);
+      }
+      quad(edge(-0.025, j, 0.01), edge(0.025, j, 0.01),
+        edge(0.025, j + 1, 0.01), edge(-0.025, j + 1, 0.01), gold);
+    }
+    at(0, 0, panel * PI / 4, () => {
+      for (const y of [4.85, 7.28]) {
+        wall(0, y, 0.505, 0.32, 0.22, gold);
+        wall(0, y + 0.025, 0.513, 0.27, 0.17, dark);
+        for (let i = -2; i <= 2; i++) wall(i * 0.052, y + 0.04, 0.521, 0.024, 0.14, gold);
+      }
+      pole(0, 4.55, 0.39, 0, 0.21, gold, 6, 0.074);
+    });
+  }
+  for (const y of [4.78, 7.21]) {
+    at(0, 0, PI / 8, () => pole(0, y, 0, 0.54, 0.42, dark, 8));
+    for (const dy of [0, 0.35]) pole(0, y + dy, 0, 0.58, 0.055, gold, 16);
+  }
+  pole(0, 7.61, 0, 0.52, 0.18, dark, 16, 0.2);
+  pole(0, 7.76, 0, 0.13, 0.42, gold, 12);
+  pole(0, 4.64, 0, 0.27, 0.16, dark, 16, 0.56);
+  pole(0, 4.6, 0, 0.29, 0.055, gold, 16);
+  pole(0, 4.59, 0, 0, 0.035, dark, 16, 0.26);
+  pole(0, 4.42, 0, 0, 0.19, gold, 12, 0.11);
+  luminaire(0, 0, 0.85, 5.7);
+}
 function gate(large) {
   const w = large ? 21 : 14,
     h = large ? 9.5 : 6.7,
@@ -241,13 +281,12 @@ function gate(large) {
     roof(h + 5.75, w + 4.5, 10, 4.5, 'upper');
   } else roof(h + 0.94, 19, 7.7, 3.22, 'kaminarimon');
   lantern(large ? 4.35 : 2.24, large ? 1.35 : 1.59, large ? 3.58 : 3.06, large ? '小舟町' : '雷門');
-  for (const side of [-1, 1]) luminaire(side * 1.69, 0.5, 0.85, large ? 5.5 : 3.72);
-  if (large)
-    for (let s of [-1, 1])
-      at(s * 2.93, 0, 0, () => {
-        pole(0, 4.77, 0, 0.62, 3.12, 0x59463b, 12, 0.62);
-        for (let j = 0; j < 9; j++) pole(0, 4.71 + j * 0.4, 0, 0.7, 0.09, gold, 12);
-      });
+  if (large) {
+    pole(0, 7.99, 0, 0.27, 0.19, dark, 16);
+    for (const side of [-1, 1]) at(side * 2.67, 0, 0, bronzeLantern);
+  } else {
+    for (const side of [-1, 1]) luminaire(side * 1.69, 0.5, 0.85, 3.72);
+  }
 }
 function paperLight(x, y, z, k, r) {
   const count = 12,

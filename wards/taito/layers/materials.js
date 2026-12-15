@@ -246,6 +246,7 @@ function illuminateWard(n) {
   ambient.intensity = ambientFill;
   sun.intensity = sunPower;
   localLighting.amount.value = local;
+  materials.giltPanel.emissiveIntensity = [0.08, 0.24, 0.82][n];
   materials.glow.emissiveIntensity = [0.66, 1.55, 3.7][n];
   scene.fog.density = [0.00595, 0.0064, 0.0081][n];
   for (const [k, m] of Object.entries(materials)) {
@@ -429,6 +430,39 @@ function lightNeighborhood(x, z) {
 }
 
 function templeSurfaces() {
+  // Four panels repeat around the metal lantern. Only the front and rear
+  // carry the gold flower inlay. Keep the fine perforations in the mipmaps.
+  const panels = paint(768, 512, (c) => {
+    c.fillStyle = '#241d19';
+    c.fillRect(0, 0, 768, 512);
+    for (let y = 6; y < 512; y += 10)
+      for (let x = 6; x < 768; x += 12) {
+        c.fillStyle = y % 80 === 6 ? '#cc9344' : '#604429';
+        c.fillRect(x, y, 3, 3);
+      }
+    c.translate(96, 256);
+    c.fillStyle = '#ffcc65';
+    c.strokeStyle = '#be8338';
+    c.lineWidth = 4;
+    for (const y of [-151, 0, 151]) {
+      c.save();
+      c.translate(0, y);
+      c.beginPath();
+      c.arc(0, 0, 73, 0, PI * 2);
+      c.stroke();
+      for (let i = 0; i < 12; i++) {
+        c.rotate(PI / 6);
+        c.beginPath();
+        c.ellipse(0, 41, 9, 25, 0, 0, PI * 2);
+        c.fill();
+      }
+      c.beginPath();
+      c.arc(0, 0, 12, 0, PI * 2);
+      c.fill();
+      c.restore();
+    }
+  });
+  surface('giltPanel', panels, 0.4, { metalness: 0.58, emissiveMap: panels, emissive: 0xffc579 });
   const script = '"Hiragino Mincho ProN","Yu Mincho","Noto Serif CJK JP",serif';
   const rnd = random(25211);
   for (const label of ['雷門', '小舟町', 'Paper']) {
