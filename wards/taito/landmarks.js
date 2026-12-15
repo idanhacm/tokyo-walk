@@ -407,17 +407,22 @@ function hall(x, z, a, w, d, h, label) {
       const dx = ((i + 0.5) * w) / 11;
       wall(dx, 1.01, d * 0.5 - 1.29, w / 11, h * 0.66, white, 'door');
       box(dx, h * 0.66 + 1, d * 0.5 - 0.86, w / 11, 0.28, 1.34, red);
-      for (let n of [-1, 0, 1]) box(dx + (n * w) / 33, h - 0.97, d * 0.5, 0.18, 0.58, 1.73, wood);
+      if (label !== 'temple')
+        for (let n of [-1, 0, 1]) box(dx + (n * w) / 33, h - 0.97, d * 0.5, 0.18, 0.58, 1.73, wood);
       if (i % 2 === 0) luminaire(dx, d * 0.5 - 0.6, 0.74, 3.79);
     }
     box(0, h - 0.4, 0, w + 0.85, 0.77, d + 1, red);
-    box(0, h, 0, w * 0.86, h * 0.72, d * 0.81, wood);
-    for (let i = -4; i <= 4; i++) box(i * w * 0.095, h + 0.5, 0, w * 0.079, h * 0.57, d * 0.825, cream);
-    roof(h + 0.48, w * 1.38, d * 1.27, h * 0.62);
-    roof(h * 1.5, w * 1.18, d * 1.12, h * 0.8);
+    if (label === 'temple') mainHallRoof();
+    else {
+      box(0, h, 0, w * 0.86, h * 0.72, d * 0.81, wood);
+      for (let i = -4; i <= 4; i++) box(i * w * 0.095, h + 0.5, 0, w * 0.079, h * 0.57, d * 0.825, cream);
+      roof(h + 0.48, w * 1.38, d * 1.27, h * 0.62);
+      roof(h * 1.5, w * 1.18, d * 1.12, h * 0.8);
+    }
     for (let j = 0; j < 3; j++) box(0, 1 + j * 0.44, d * 0.5, w, 0.125, 0.15, scarlet);
     for (let j = -16; j <= 16; j++) box((j * w) / 33, 1, d * 0.5, 0.11, 1.28, 0.11, red);
-    wall(0, h * 0.52, d * 0.5 + 0.18, w * 0.085, h * 0.52, white, 'sign' + label);
+    const plaque = label === 'temple' ? 5.55 : h * 0.52;
+    wall(0, h * 0.52, d * 0.5 + 0.18, label === 'temple' ? 2.85 : w * 0.085, plaque, white, 'sign' + label);
     for (let j = 0; j < 6; j++)
       box(0, 0, d * 0.5 + 0.25 + j * 0.48, w * 0.68, 0.96 - j * 0.15, 0.5, 0xc9c1b4);
     obstacle(0, d * 0.5 + 1.4, w * 0.68, 2.8);
