@@ -30,6 +30,32 @@ class Record(unittest.TestCase):
         self.assertTrue(any("unverified" in u for u in RECORD["uncertainty"]))
 
 
+class BorderSurvey(unittest.TestCase):
+    SURVEY = json.loads(seam.BORDER.read_text(encoding="utf-8"))
+
+    def test_survey_matches_checked_in_geometry(self):
+        self.assertEqual(self.SURVEY, seam.border_survey(), "run tests/taito-seam/seam.py --write")
+
+    def test_sumida_candidate_is_listed_consistently(self):
+        b = RECORD["crossing_candidate"]["boundary_point"]
+        rows = [r for r in self.SURVEY["roads"] if math.dist((r["east_m"], r["south_m"]), xz(b)) < 0.2]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["status"], "stops at open water")
+        self.assertAlmostEqual(rows[0]["short_of_border_m"], RECORD["last_reachable"]["gap_to_boundary_point_m"], delta=0.2)
+
+    def test_every_point_is_on_the_border_and_round_trips(self):
+        for r in self.SURVEY["roads"]:
+            with self.subTest(r["direction"], east=r["east_m"]):
+                gap, _ = seam.ring_distance(r["east_m"], r["south_m"], WARD.border)
+                self.assertLessEqual(gap, seam.ON_BORDER + 0.1)
+                self.assertLess(math.dist(seam.to_local(r["lon"], r["lat"]), (r["east_m"], r["south_m"])), 0.5)
+
+    def test_bearings_run_clockwise(self):
+        bearings = [r["bearing_from_centre_deg"] for r in self.SURVEY["roads"]]
+        self.assertEqual(bearings, sorted(bearings))
+        self.assertEqual(sum(self.SURVEY["summary"].values()), len(self.SURVEY["roads"]))
+
+
 class Projection(unittest.TestCase):
     POINTS = ("stop", "last_reachable", "viewpoint")
 

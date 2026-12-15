@@ -4,6 +4,26 @@ A seam record marks where a Taitō walk can approach a neighbouring ward today,
 so a future cross-ward walk has a precise handoff point. It changes nothing in
 the game: no ward is added, no boundary moves and no crossing opens.
 
+## Every major road at the border
+
+[border.json](border.json) lists the 24 roads 12.8 m or 19 m wide that meet the
+Taitō border, clockwise from north of the ward centre. Each entry has its
+compass direction, its local and geographic coordinates, and whether a walker
+can follow it to the border today:
+
+- **Walkable to the border (17).** These are on the north, west and south
+  sides.
+- **Stops at open water (5).** These are on the east and south-east sides. The
+  walk ends 26 to 79 m short of the border.
+- **Segment lies on open water (2).** The clipped segment is entirely on the
+  river.
+
+Each status covers only the clipped segment that touches the border. It uses
+the same model as the game: the ward border, open water and building
+footprints. Street furniture is not included. Neighbouring wards are not named,
+and the far side of every point is unverified. A future seam can start from
+one of these points and get a detailed record like the Sumida one below.
+
 ## Sumida River crossing
 
 [sumida.json](sumida.json) records the approach from stop 6, Sumida River.
@@ -54,7 +74,8 @@ python3 tools/build.py taito -o preview.html
 node tests/taito-seam/walk.cjs preview.html   # walk out and back in the game
 ```
 
-`seam.py --write` regenerates the record and the plan after a map refresh.
+`seam.py --write` regenerates the record, the plan and the border list after a
+map refresh.
 `test_seam.py` checks the following:
 
 - projection round trips;
