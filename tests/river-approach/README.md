@@ -36,5 +36,26 @@ Rebuild 1: 2999 fixtures placed, 87 at the approach (83 surfaces, 2 lamps, 0 car
   ... 54 road surfaces up to 7.5 m past the bank
 ```
 
-The fix (keeping the street on land at the bank) is tracked in issue #47.
-Until it lands the test fails, so it is not yet part of CI.
+## After the fix
+
+[`wards/taito/layers/river-approach.js`](../../wards/taito/layers/river-approach.js)
+stops this one mapped road where its centre line or either outer pavement
+edge first meets water, sampled every 0.25 m from the inland junction. The
+road now runs 17.25 m from (138.6, 14.4) instead of 90 m; the centre line
+alone stays dry for 17.5 m and the walker stops 17.2 m along it. `road()` in
+`src/city.js` asks the ward's `landRoad()` hook before laying a road, once
+per sector load, never per frame. Every other road, the map, the water, the
+border and the collision limit are unchanged.
+
+```
+Rebuild 1: 2950 fixtures placed, 38 at the approach (38 surfaces, 0 lamps, 0 cars, 0 signals); 0 over water there, 62 over water elsewhere
+Rebuild 2: 2950 fixtures placed, 38 at the approach (38 surfaces, 0 lamps, 0 cars, 0 signals); 0 over water there, 62 over water elsewhere
+OK every fixture at the Sumida approach stands on land
+```
+
+The 17 m road is too short for street lamps (18 m) or traffic signals (21 m),
+so none are placed on it; the junction's own lamps are on other roads. The
+seam walk (`node tests/taito-seam/walk.cjs preview.html --capture edge.jpg`)
+still reaches the recorded edge and returns, and its view from the edge now
+shows open water with no paving or lamps standing in it. CI runs this test
+with the seam walk.
