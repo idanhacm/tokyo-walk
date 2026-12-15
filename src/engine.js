@@ -54,7 +54,101 @@ function fit() {
   renderer.setSize(innerWidth, innerHeight, false);
   dirty = true;
 }
+// The loading card names each step and fills its bar by the step's share of
+// the whole load. Shares are the time each step took in a headless,
+// software-rendered load of Taitō at 1280 × 720, in tenths of a second; a
+// step that a ward does not have is skipped along with its share. A real GPU
+// makes the last steps much quicker, so the bar then ends early instead of
+// waiting near the end.
+const loadSteps = {
+  open: ['Opening Tokyo', 3],
+  paint: ['Painting streets', 17],
+  sky: ['Painting the sky', 2],
+  blocks: ['Laying out blocks', 2],
+  skyline: ['Raising the skyline', 3],
+  landmarks: ['Building landmarks', 10],
+  map: ['Drawing the map', 5],
+  furniture: ['Placing street furniture', 19],
+  buildings: ['Raising buildings', 9],
+  shaders: ['Preparing shaders', 3],
+  textures: ['Unpacking textures', 11],
+  light: ['Lighting the ward', 53],
+};
+const loadTotal = Object.values(loadSteps).reduce((sum, step) => sum + step[1], 0),
+  loading = { start: 0, share: 0, began: 0, shown: 0, rested: 0 };
+// Starts a step: shows its name, moves the bar to where the step begins and
+// lets the page paint before the step's work runs.
+function loadStep(key) {
+  let start = 0;
+  for (const k in loadSteps) {
+    if (k === key) break;
+    start += loadSteps[k][1];
+  }
+  Object.assign(loading, { start, share: loadSteps[key][1], began: performance.now() });
+  $('loadText').textContent = loadSteps[key][0] + '…';
+  loadShow(0);
+  return loadRest(true);
+}
+// Fills the bar to a fraction of the current step, in whole percent, so the
+// page repaints only when the bar visibly moves. It never moves back.
+function loadShow(done) {
+  const value = Math.floor((100 * (loading.start + loading.share * clamp(done, 0, 1))) / loadTotal),
+    bar = $('loadBar');
+  if (value <= loading.shown || !bar) return;
+  loading.shown = value;
+  bar.style.setProperty('--done', value / 100);
+  bar.setAttribute('aria-valuenow', value);
+}
+// The part of the current step that its time so far would fill.
+const loadElapsed = () => Math.min(0.95, (performance.now() - loading.began) / (100 * loading.share));
+// Called between pieces of a long step. Fills the bar to the given fraction
+// of the step, or by time, and lets the browser in once the step has kept
+// the page busy for 50 ms.
+function loadPause(done = loadElapsed()) {
+  loadShow(done);
+  return performance.now() - loading.rested > 50 ? loadRest(false) : null;
+}
+// Hands the main thread to the browser for input, painting and anything else
+// waiting, then resumes through a posted message. With paint set, as a step
+// begins, it first waits for the next frame so the step's name shows, but no
+// more than 50 ms: a hidden tab runs no frames, and a busy GPU can hold them.
+function loadRest(paint) {
+  return new Promise((resume) => {
+    const channel = new MessageChannel(),
+      go = () => {
+        clearTimeout(timer);
+        channel.port2.postMessage(0);
+      },
+      timer = paint && setTimeout(go, 50);
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      loading.rested = performance.now();
+      resume();
+    };
+    if (paint && !document.hidden) requestAnimationFrame(go);
+    else go();
+  });
+}
+// Waits until the GPU has finished all the work sent to it so far (shader
+// programs, uploads and draws) without blocking the page. A WebGL 2 fence
+// reports through the event loop, so it is checked every 40 ms while the bar
+// moves on by time. A GPU that never reports is given up on after 30 s. In a
+// hidden tab nobody sees the card and timers run late, so it stops waiting.
+async function loadGpu() {
+  const gl = renderer.getContext(),
+    fence = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!fence) return;
+  gl.flush();
+  const given = performance.now();
+  while (!gl.isContextLost() && gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED) {
+    if (document.hidden || performance.now() - given > 30000) break;
+    loadShow(loadElapsed());
+    await new Promise((wake) => setTimeout(wake, 40));
+  }
+  gl.deleteSync(fence);
+}
 async function setup() {
+  await loadStep('open');
   renderer = new T.WebGLRenderer({
     canvas: $('view'),
     antialias: true,
@@ -67,6 +161,9 @@ async function setup() {
   // together: shadow() resets the totals once at the start of each drawn tick.
   renderer.info.autoReset = false;
   fit();
+  // Keep the view sized to the window while the ward loads. bind() adds the
+  // same listener again, which the browser keeps only once.
+  addEventListener('resize', fit);
   const loader = new T.TextureLoader();
   await Promise.all(
     Object.entries(images).map(async ([k, v]) => (textures[k] = await loader.loadAsync(v))),
@@ -95,8 +192,11 @@ async function setup() {
       material(k, t, foliage ? { alphaTest: 0.46 } : {});
       if (foliage) materials[k].shadowSide = T.DoubleSide;
     }
+  await loadStep('paint');
   makeSurfaces();
-  if (typeof configureWard === 'function') configureWard();
+  // A ward may pause between its own pieces of work (loadPause).
+  if (typeof configureWard === 'function') await configureWard();
+  await loadStep('sky');
   configureSky();
   setLight(0);
 }

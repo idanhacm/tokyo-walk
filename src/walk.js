@@ -236,13 +236,17 @@ function hud() {
     } else $('street').textContent = guide[0] + ' · ' + (left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
   }
 }
+// Puts the camera at the player's eye.
+function placeCamera() {
+  const { x, z, yaw, pitch } = player;
+  camera.position.set(x, 1.664 + bob, z);
+  camera.rotation.set(pitch, -yaw, 0, 'YXZ');
+}
 // Save the current view as a PNG named after the ward, the nearest stop and
 // the local time. The frame is rendered and read in the same task, so the
 // drawing buffer is still intact without preserveDrawingBuffer.
 function photo() {
-  const { x, z, yaw, pitch } = player;
-  camera.position.set(x, 1.664 + bob, z);
-  camera.rotation.set(pitch, -yaw, 0, 'YXZ');
+  placeCamera();
   renderView();
   const url = renderer.domElement.toDataURL('image/png'),
     place = document.querySelector('h1').textContent,
@@ -376,13 +380,18 @@ function setGuide(s) {
   menu();
   hint(guide ? 'Walk to ' + (stops.includes(s) ? s[0] : 'the map pin') + '. Follow the orange mark on the compass' : 'Guide cleared');
 }
-function travel([name, area, x, z, yaw, pitch]) {
+function travel(stop) {
+  for (const _ of journey(stop));
+}
+// travel() in pieces. The loader pauses at each yield while it builds the
+// first city around the starting spot.
+function* journey([name, area, x, z, yaw, pitch]) {
   const p = safe(x, z);
   if (!p) return;
   Object.assign(player, { x: p[0], z: p[1], yaw, pitch });
   bob = stride = 0;
   menu();
-  updateCity(true);
+  yield* cityWork(true);
   const adjusted = safe(...p) || p;
   player.x = lastX = adjusted[0];
   player.z = lastZ = adjusted[1];
@@ -795,14 +804,13 @@ function tick(now) {
   else if (clock) gamepad(t);
   clock = now;
   if (dirty) {
-    const { x, z, yaw, pitch } = player;
+    const { x, z } = player;
     if (Math.hypot(x - lastX, z - lastZ) > 25) {
       updateCity();
       lastX = x;
       lastZ = z;
     }
-    camera.position.set(x, 1.664 + bob, z);
-    camera.rotation.set(pitch, -yaw, 0, 'YXZ');
+    placeCamera();
     shadow();
     // A reflection cross-fade keeps drawing frames until it completes.
     const fading = typeof reflectWard === 'function' && reflectWard();
@@ -882,28 +890,84 @@ function savedPlace() {
     return null;
   }
 }
+// Every texture the scene's materials draw with, for sending to the GPU
+// ahead of the first frame. Textures that a ward's shader changes add while
+// compiling (onBeforeCompile) are sent when they are first drawn.
+function sceneTextures() {
+  const found = new Set(),
+    add = (t) => t?.isTexture && !t.isRenderTargetTexture && t.image && found.add(t);
+  scene.traverse((o) => {
+    for (const m of [o.material].flat())
+      if (m) for (const v of [...Object.values(m), ...Object.values(m.uniforms || {}).map((u) => u?.value)]) add(v);
+  });
+  return [...found];
+}
+// Draws the first view behind the loading card. Each step waits for the GPU
+// without blocking the page: compile the shader programs, send the textures,
+// then draw every pass of the view but the last, which the first tick adds.
+async function firstView() {
+  await loadStep('shaders');
+  await compileView();
+  await loadGpu();
+  // Reading a program's uniforms waits for the GPU to finish linking it.
+  // Doing that here, one program at a time between pauses, spares the first
+  // draw from waiting on every program at once.
+  for (const program of renderer.info.programs || []) {
+    program.getUniforms?.();
+    await loadPause();
+  }
+  await loadStep('textures');
+  const list = sceneTextures();
+  for (const [i, t] of list.entries()) {
+    renderer.initTexture(t);
+    await loadPause(i / list.length);
+  }
+  await loadGpu();
+  await loadStep('light');
+  placeCamera();
+  shadow();
+  if (typeof reflectWard === 'function') reflectWard();
+  renderView(true);
+  await loadGpu();
+}
 async function start() {
   await setup();
+  await loadStep('blocks');
   prepare();
+  await loadStep('skyline');
   farCity();
-  landmarks();
+  await loadStep('landmarks');
+  await landmarks();
   hallOfFame();
+  await loadStep('map');
+  // Start compiling what the scene holds so far. The GPU works on it while
+  // the street plan and the first sectors are made; firstView() waits for it.
+  compileView();
   makeMap();
-  bind();
   const linked = linkedPlace(),
     saved = linked ? null : savedPlace();
-  if (linked) travel([null, null, linked.x, linked.z, linked.yaw, 0]);
+  let place = stops[0];
+  if (linked) place = [null, null, linked.x, linked.z, linked.yaw, 0];
   else if (saved) {
     if ([0, 1, 2].includes(saved.mode) && saved.mode !== mode) setLight(saved.mode);
-    travel([null, null, saved.x, saved.z, saved.yaw, saved.pitch]);
-    // Keep guiding to the stop or street pin you were walking to before the reload.
-    if (Number.isInteger(saved.guide) && stops[saved.guide]) guide = stops[saved.guide];
-    else guide = savedPin(saved.pin);
-  } else travel(stops[0]);
+    place = [null, null, saved.x, saved.z, saved.yaw, saved.pitch];
+  }
+  // The ward's street plan comes before the first sector registers anything.
+  if (typeof planWard === 'function') {
+    await loadStep('furniture');
+    await planWard();
+  }
+  await loadStep('buildings');
+  for (const _ of journey(place)) await loadPause();
+  // Keep guiding to the stop or street pin you were walking to before the reload.
+  if (saved) guide = Number.isInteger(saved.guide) && stops[saved.guide] ? stops[saved.guide] : savedPin(saved.pin);
   followClock();
   setInterval(followClock, 60000);
   setInterval(savePlace, 5000);
   addEventListener('pagehide', savePlace);
+  await firstView();
+  // Controls come last, so no key or click acts on a half-built ward.
+  bind();
   tick(performance.now());
   $('loading').hidden = true;
   addEventListener('hashchange', () => {
@@ -920,5 +984,6 @@ async function start() {
 }
 start().catch((err) => {
   console.error(err);
+  $('loadBar').hidden = true;
   $('loadText').textContent = 'Could not open the 3D view. Use a current browser with WebGL 2 enabled.';
 });

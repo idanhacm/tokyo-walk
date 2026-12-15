@@ -48,6 +48,8 @@ kbd{background:#ffffff12;border-radius:5px;border:1px solid #e6edf36b;box-shadow
 #loading{background:linear-gradient(#889dab,#b7bbb3 42%,#576863 55%,#282f2a);flex-direction:column;gap:15px}
 #loading strong{font-size:46px;letter-spacing:-.03em}
 #loading p{text-align:center;max-width:400px}
+#loadBar{position:relative;width:min(280px,64vw);height:4px;margin-top:6px;border-radius:4px;background:#ffffff21;overflow:hidden}
+#loadBar i{position:absolute;inset:0;border-radius:inherit;background:var(--gold);transform-origin:left;transform:scaleX(var(--done,0))}
 #panel{width:min(685px,95vw);padding:25px 27px;background:#111f27f5;border-radius:22px;border:1px solid #ffffff38;box-shadow:0 9px 40px #101a1c52;max-height:95vh;overflow:auto}
 #panel header{display:flex;align-items:center;justify-content:space-between;gap:30px;margin-bottom:18px}
 h2{font-size:28px;letter-spacing:-.03em;margin:3px 0}
@@ -190,4 +192,4 @@ dt{text-align:right}dd{margin:0}
   <footer>Adapted from the <a href="https://github.com/gsi-cyberjapan/gsimaps-vector-experiment" target="_blank" rel="noopener">GSI Vector Tile Experiment</a> and <a href="https://github.com/niiyz/JapanCityGeoJson" target="_blank" rel="noopener">MLIT administrative boundaries via JapanCityGeoJson</a>. @@SURVEY@@ Façades and landmarks are interpreted. Sky and surfaces by Poly Haven.</footer>
  </section>
 </div>
-<div id="loading"><div class="eyebrow">Tokyo · @@JP@@</div><strong>@@WARD@@ Ward</strong><p id="loadText">Opening Tokyo…</p></div>
+<div id="loading"><div class="eyebrow">Tokyo · @@JP@@</div><strong>@@WARD@@ Ward</strong><div id="loadBar" role="progressbar" aria-labelledby="loadText" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div><p id="loadText" role="status">Opening Tokyo…</p></div>

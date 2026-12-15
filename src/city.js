@@ -467,6 +467,12 @@ function dropDetail(s) {
   s.detailGroup = null;
 }
 function updateCity(force = false) {
+  for (const _ of cityWork(force));
+}
+// The work of updateCity() in pieces. The loader pauses at each yield while
+// it builds the first city, so the page can paint between sectors; walking
+// runs it straight through.
+function* cityWork(force) {
   for (const s of loaded) {
     if (Math.hypot(s.x - player.x, s.z - player.z) < 379) continue;
     if (s.detailGroup) dropDetail(s);
@@ -496,6 +502,7 @@ function updateCity(force = false) {
     s.registered = true;
     registering = false;
     loaded.add(s);
+    yield;
   }
   for (const s of loaded) {
     const distance = Math.hypot(s.x - player.x, s.z - player.z);
@@ -507,6 +514,7 @@ function updateCity(force = false) {
           segment(a, b, c, d, (w) => buildingDetail(w, ...args));
         if (typeof streetSectorDetail === 'function') streetSectorDetail(s);
       });
+      yield;
     }
   }
   if (force) shadowX = Infinity;

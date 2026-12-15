@@ -116,9 +116,11 @@ function luminaire(x, z, power = 1, height = 3.55) {
 const glows = [],
   nearLights = [];
 let skies;
-function configureWard() {
+// Pauses between the larger pieces let the loading card repaint.
+async function configureWard() {
   streetSurfaces();
   templeSurfaces();
+  await loadPause();
   gardenMaterials();
   marketTextiles();
   surface('noren', norenSheet(), 0.92);
@@ -193,6 +195,7 @@ function configureWard() {
   surface('cloth', materials.wares4.map, 0.89, {
     emissiveMap: materials.wares4.map, emissive: 0xffdeb6, emissiveIntensity: 0.16,
   });
+  await loadPause();
   for (let i = 0; i < 9; i++) material('shop' + i, sheet('storefronts', 3, 3, i, 6));
   for (let i = 9; i < 16; i++) materials['shop' + i] = materials['shop' + (i - 9)];
   for (let i = 0; i < 4; i++)
@@ -202,10 +205,13 @@ function configureWard() {
   materials.facade4 = materials.facade0;
   materials.facade5 = materials.facade3;
   buildingSurfaces();
+  await loadPause();
   material('leaves', textures.zelkova, { alphaTest: 0.52 });
   materials.leaves.shadowSide = T.DoubleSide;
   if (typeof prepareSurfaces === 'function') prepareSurfaces();
+  await loadPause();
   if (typeof detailMaterials === 'function') detailMaterials();
+  await loadPause();
   const field = paint(1024, 1024, () => {});
   field.generateMipmaps = false;
   field.minFilter = T.LinearFilter;
