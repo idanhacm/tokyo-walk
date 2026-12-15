@@ -258,7 +258,32 @@ function travel([name, area, x, z, yaw, pitch]) {
   player.z = lastZ = adjusted[1];
   dirty = true;
 }
+// Look preferences apply to mouse, touch, arrow keys and gamepad alike.
+const lookKey = 'tokyo-walk:look';
+let look = { speed: 1, invert: false };
+try {
+  const saved = JSON.parse(localStorage.getItem(lookKey));
+  if (saved && Number.isFinite(saved.speed)) look = { speed: clamp(saved.speed, 0.4, 2.5), invert: !!saved.invert };
+} catch {}
+function bindLook() {
+  const speed = $('lookSpeed'),
+    invert = $('invertY'),
+    show = () => ($('lookSpeedOut').textContent = look.speed.toFixed(1) + '×');
+  speed.value = look.speed;
+  invert.checked = look.invert;
+  show();
+  const save = () => {
+    look = { speed: +speed.value, invert: invert.checked };
+    show();
+    try {
+      localStorage.setItem(lookKey, JSON.stringify(look));
+    } catch {}
+  };
+  speed.oninput = invert.onchange = save;
+}
 function turn(dx, dy, speed) {
+  speed *= look.speed;
+  if (look.invert) dy = -dy;
   player.yaw += dx * speed;
   player.pitch = clamp(player.pitch - dy * speed, -1.45, 1.46);
   dirty = true;
@@ -269,6 +294,7 @@ function light() {
 }
 function bind() {
   $('creditsBtn').onclick = seeCredits;
+  bindLook();
   stops.forEach((s, i) => {
     let button = document.createElement('button');
     button.innerHTML =
@@ -316,7 +342,7 @@ function bind() {
     if (e.target.tagName === 'INPUT' && e.code !== 'Escape') return;
     const k = e.code;
     if (k === 'Tab' && !overlay.hidden) {
-      const a = [...overlay.querySelectorAll('button,a')].filter((t) => t.offsetParent);
+      const a = [...overlay.querySelectorAll('button,a,input')].filter((t) => t.offsetParent);
       a[(a.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1) + a.length) % a.length].focus();
       e.preventDefault();
       return;

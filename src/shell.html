@@ -61,6 +61,7 @@ footer{margin:19px 0 0;font-size:12px}
 a{color:inherit}
 dl{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:15px 25px;margin:24px 0 10px}
 dt{text-align:right}dd{margin:0}
+#lookPrefs{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center;margin:14px 0 4px;font-size:14px}#lookPrefs label{display:flex;gap:8px;align-items:center}#lookPrefs input[type=range]{width:140px;accent-color:var(--gold)}#lookPrefs input[type=checkbox]{accent-color:var(--gold);width:16px;height:16px}
 #together label{display:flex;gap:10px;align-items:center;margin:10px 0;font-size:15px}#together input{flex:1;max-width:320px;padding:8px 10px;border-radius:8px;border:1px solid #ffffff4a;background:#0d181e;color:#fff;font:15px ui-monospace,monospace}#together code{font-size:13px}
 #help .back,#inspect .back,#together .back{padding:12px 19px;background:var(--gold);color:var(--ink);border-radius:11px;font-weight:650;margin-top:18px}
 @media(max-height:790px){
@@ -163,6 +164,7 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>Esc</kbd></dt><dd>Release the mouse or close a menu</dd>
     <dt>Gamepad</dt><dd>Left stick walks, right stick looks, LT runs, Start opens the map, Y changes light, B closes</dd>
    </dl>
+   <div id="lookPrefs"><label>Look speed <input type="range" id="lookSpeed" min="0.4" max="2.5" step="0.1" value="1"> <output id="lookSpeedOut">1.0×</output></label> <label><input type="checkbox" id="invertY"> Invert vertical look</label></div>
    <button class="back" id="creditsBtn">Hall of Fame (C)</button> <button class="back" id="resume">Back to the street</button>
   </div>
   <footer>Adapted from the <a href="https://github.com/gsi-cyberjapan/gsimaps-vector-experiment" target="_blank" rel="noopener">GSI Vector Tile Experiment</a> and <a href="https://github.com/niiyz/JapanCityGeoJson" target="_blank" rel="noopener">MLIT administrative boundaries via JapanCityGeoJson</a>. @@SURVEY@@ Façades and landmarks are interpreted. Sky and surfaces by Poly Haven.</footer>
