@@ -20,8 +20,16 @@ const seam = JSON.parse(fs.readFileSync(path.join(__dirname, '../../wards/taito/
 const file = process.argv.slice(2).find((a) => a.endsWith('.html'));
 const TOLERANCE = 0.5; // metres a surface may overhang the mapped bank
 const c = seam.crossing_candidate;
-const A = [c.inland_end.east_m, c.inland_end.south_m],
-  B = [c.boundary_point.east_m, c.boundary_point.south_m],
+// The approach to check, inland end first. Another check can pass a polyline
+// as JSON in RIVER_APPROACH (tests/river-south does), and RIVER_STRICT=1 to
+// also fail on wet fixtures anywhere in the loaded area.
+const LINE = process.env.RIVER_APPROACH
+    ? JSON.parse(process.env.RIVER_APPROACH)
+    : [
+        [c.inland_end.east_m, c.inland_end.south_m],
+        [c.boundary_point.east_m, c.boundary_point.south_m],
+      ],
+  STRICT = process.env.RIVER_STRICT === '1',
   REACH = c.road_width_m / 2 + 4; // the road, its pavements and lamps
 
 // The game runs as a module, so its functions cannot be wrapped from outside.
@@ -60,15 +68,20 @@ function __rec(kind, ...a) {
   return html.replace(open, () => open + rec);
 }
 
-// Distance from p to the segment A-B, and how far along it p lies.
+// Whether p lies within REACH of the approach polyline.
 function nearApproach(p) {
-  const dx = B[0] - A[0],
-    dz = B[1] - A[1],
-    L = Math.hypot(dx, dz);
-  const t = ((p[0] - A[0]) * dx + (p[1] - A[1]) * dz) / L;
-  if (t < -REACH || t > L + REACH) return false;
-  const tc = Math.max(0, Math.min(L, t));
-  return Math.hypot(p[0] - (A[0] + (dx * tc) / L), p[1] - (A[1] + (dz * tc) / L)) <= REACH;
+  for (let i = 1; i < LINE.length; i++) {
+    const A = LINE[i - 1],
+      B = LINE[i],
+      dx = B[0] - A[0],
+      dz = B[1] - A[1],
+      L = Math.hypot(dx, dz);
+    const t = ((p[0] - A[0]) * dx + (p[1] - A[1]) * dz) / L;
+    if (t < -REACH || t > L + REACH) continue;
+    const tc = Math.max(0, Math.min(L, t));
+    if (Math.hypot(p[0] - (A[0] + (dx * tc) / L), p[1] - (A[1] + (dz * tc) / L)) <= REACH) return true;
+  }
+  return false;
 }
 
 async function travel(page, name) {
@@ -146,6 +159,7 @@ async function rebuild(page) {
     const sig = (s) => JSON.stringify(s.near.map((r) => [r.kind, r.at.map((v) => v.toFixed(2))]));
     if (sig(one) !== sig(two)) problems.push('Rebuilding the area placed different fixtures at the approach');
     if (one.bad.length) problems.push(`${one.bad.length} fixtures stand over water at the Sumida approach`);
+    if (STRICT && one.elsewhere.length) problems.push(`${one.elsewhere.length} fixtures stand over water elsewhere near the stop`);
     if (network.length) problems.push('Network attempts: ' + network.join(', '));
     await context.close();
   } finally {
