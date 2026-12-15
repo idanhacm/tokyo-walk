@@ -106,6 +106,7 @@ function lightShader(mat, key) {
     }
     #include <opaque_fragment>`,
       );
+    if (key === 'paving') pavingShader(shader);
     if (asphalt) reflectionShader(shader, key === 'water');
   };
   mat.customProgramCacheKey = () => (facade ? 'apartment' : asphalt ? key : 'street');
