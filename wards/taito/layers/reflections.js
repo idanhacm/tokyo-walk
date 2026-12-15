@@ -13,14 +13,38 @@ const reflection = {
   imageOld: { value: null },
   blend: { value: 1 },
   updates: 0,
-  bounds: data.water.map(([r]) => {
+  water: data.water.map(([r]) => {
     const xs = r.filter((_, i) => !(i % 2)),
       zs = r.filter((_, i) => i % 2);
-    return [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
+    return { ring: r, box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] };
   }),
 };
 const FADE_SECONDS = 0.22,
-  TELEPORT_METRES = 8;
+  TELEPORT_METRES = 8,
+  WATER_METRES = 85;
+// True when the player stands on or within WATER_METRES of open water. The
+// bounding box only rules water out quickly: a long, slanted river's box covers
+// streets far from its banks, where capturing a reflection is wasted work.
+function nearWater(x, z) {
+  const m = WATER_METRES;
+  return reflection.water.some(({ ring, box: [a, b, c, d] }) => {
+    if (x < a - m || x > c + m || z < b - m || z > d + m) return false;
+    if (inside(x, z, ring)) return true;
+    let near = false;
+    edges(
+      ring,
+      (x0, z0, x1, z1) => {
+        if (near) return;
+        const dx = x1 - x0,
+          dz = z1 - z0,
+          t = Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / (dx * dx + dz * dz || 1)));
+        near = Math.hypot(x - x0 - t * dx, z - z0 - t * dz) < m;
+      },
+      true,
+    );
+    return near;
+  });
+}
 function prepareReflection() {
   const make = () =>
     new T.WebGLRenderTarget(512, 320, {
@@ -38,8 +62,7 @@ function reflectWard() {
   const { x, z, yaw, pitch } = player;
   const r = reflection;
   const now = performance.now() / 1000;
-  const nearWater = r.bounds.some(([a, b, c, d]) => x > a - 85 && x < c + 85 && z > b - 85 && z < d + 85);
-  r.strength.value = mode === 0 && !nearWater ? 0 : 1;
+  r.strength.value = mode === 0 && !nearWater(x, z) ? 0 : 1;
   if (!r.strength.value) {
     r.last = null;
     return;

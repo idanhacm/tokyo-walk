@@ -1,7 +1,9 @@
 // Measure load time and frame time at every map stop of a built ward.
 //   node tools/perf.cjs preview.html [--width 1280 --height 720] [--frames 20]
 // Holds the right arrow so each frame renders, and reports the median and
-// slowest frame per stop.
+// slowest frame per stop, with the WebGL draw calls and triangles per frame
+// (counted by wrapping the draw functions, so the game needs no hooks).
+// "offscreen" counts the draws into render targets: shadow map and reflections.
 // Numbers from headless software rendering are only comparable with each
 // other: use them to spot regressions between builds on the same machine.
 const path = require('path');
@@ -26,6 +28,35 @@ const width = opt('width', 1280),
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const page = await browser.newPage({ viewport: { width, height } });
   page.setDefaultTimeout(180000);
+  await page.addInitScript(() => {
+    const stats = (window.__perfDraws = { calls: 0, tris: 0, offscreen: 0 });
+    let target = null;
+    const tris = (mode, count, inst = 1) => (mode === 4 ? (count / 3) * inst : 0);
+    for (const C of [window.WebGL2RenderingContext, window.WebGLRenderingContext]) {
+      if (!C) continue;
+      const p = C.prototype;
+      const bind = p.bindFramebuffer;
+      p.bindFramebuffer = function (kind, fb) {
+        if (kind !== this.READ_FRAMEBUFFER) target = fb;
+        return bind.call(this, kind, fb);
+      };
+      for (const [name, at] of [['drawElements', 1], ['drawArrays', 2]]) {
+        const f = p[name];
+        p[name] = function (...a) {
+          stats.calls++, (stats.tris += tris(a[0], a[at])), target && stats.offscreen++;
+          return f.apply(this, a);
+        };
+      }
+      for (const [name, at, inst] of [['drawElementsInstanced', 1, 4], ['drawArraysInstanced', 2, 3]]) {
+        const f = p[name];
+        if (!f) continue;
+        p[name] = function (...a) {
+          stats.calls++, (stats.tris += tris(a[0], a[at], a[inst])), target && stats.offscreen++;
+          return f.apply(this, a);
+        };
+      }
+    }
+  });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const started = Date.now();
@@ -39,11 +70,19 @@ const width = opt('width', 1280),
     await page.locator('#destinations button').nth(i).click();
     await page.locator('#view').focus();
     await page.keyboard.down('ArrowRight');
-    const times = await page.evaluate(
+    const { times, calls, tris, offscreen } = await page.evaluate(
       (n) =>
         new Promise((resolve) => {
-          const t = [];
-          const step = (now) => (t.push(now), t.length <= n ? requestAnimationFrame(step) : resolve(t));
+          const t = [],
+            s = window.__perfDraws;
+          let c0, t0, o0;
+          const step = (now) => {
+            t.push(now);
+            if (t.length === 3) (c0 = s.calls), (t0 = s.tris), (o0 = s.offscreen);
+            if (t.length <= n) return requestAnimationFrame(step);
+            const k = t.length - 3;
+            resolve({ times: t, calls: (s.calls - c0) / k, tris: (s.tris - t0) / k, offscreen: (s.offscreen - o0) / k });
+          };
           requestAnimationFrame(step);
         }),
       frames,
@@ -53,13 +92,16 @@ const width = opt('width', 1280),
       .slice(2)
       .map((v, k) => v - times[k + 1])
       .sort((a, b) => a - b);
-    rows.push([names[i], gaps[gaps.length >> 1], gaps[gaps.length - 1]]);
+    rows.push([names[i], gaps[gaps.length >> 1], gaps[gaps.length - 1], calls, tris, offscreen]);
   }
   await browser.close();
   const pad = (s, n) => String(s).padEnd(n);
   console.log(`${path.basename(file)} at ${width}×${height}: loaded in ${load.toFixed(1)} s`);
-  console.log(pad('Stop', 22) + pad('median ms', 11) + 'slowest ms');
-  for (const [name, median, worst] of rows) console.log(pad(name, 22) + pad(median.toFixed(0), 11) + worst.toFixed(0));
+  console.log(pad('Stop', 22) + pad('median ms', 11) + pad('slowest ms', 12) + pad('draws', 8) + pad('offscreen', 11) + 'triangles');
+  for (const [name, median, worst, calls, tris, offscreen] of rows)
+    console.log(
+      pad(name, 22) + pad(median.toFixed(0), 11) + pad(worst.toFixed(0), 12) + pad(calls.toFixed(0), 8) + pad(offscreen.toFixed(0), 11) + (tris / 1000).toFixed(0) + 'k',
+    );
   const all = rows.map((r) => r[1]).sort((a, b) => a - b);
   console.log(`Median of stop medians ${all[all.length >> 1].toFixed(0)} ms; slowest stop ${rows.reduce((a, b) => (b[1] > a[1] ? b : a))[0]}`);
   if (errors.length) {
