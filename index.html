@@ -985,6 +985,9 @@ function sign(key, label, bg, fg, vertical = false) {
       else c.fillText(label, w / 2, h * 0.53);
     }),
   );
+  // Signs built after the initial setLight() need the textured shader on their first draw.
+  const m = materials['sign' + key];
+  m.emissiveMap = m.map;
 }
 function makeSurfaces() {
   const rand = random(312),
