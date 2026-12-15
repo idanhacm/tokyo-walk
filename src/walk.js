@@ -449,6 +449,15 @@ function light() {
 function bind() {
   $('creditsBtn').onclick = seeCredits;
   $('shareBtn').onclick = shareSpot;
+  // Guide to the closest stop not yet visited, as the crow flies.
+  $('nextStopBtn').onclick = () => {
+    const next = stops
+      .filter((s, i) => !visited.has(i))
+      .sort((a, b) => Math.hypot(a[2] - player.x, a[3] - player.z) - Math.hypot(b[2] - player.x, b[3] - player.z))[0];
+    if (!next) return void hint('You have visited every stop in ' + ward.name);
+    guide = null;
+    setGuide(next);
+  };
   // Reset the walked distance and visited stops; the first press asks to confirm.
   $('resetProgress').onclick = () => {
     const button = $('resetProgress');
