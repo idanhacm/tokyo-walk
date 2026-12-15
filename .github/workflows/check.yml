@@ -24,6 +24,10 @@ jobs:
           python-version: '3.12'
       - name: Validate maps, credits and offline builds
         run: python3 tools/check.py
+      - name: Test credit parsing and the resident budget
+        run: |
+          python3 -m unittest discover -s tools -p "test_credits.py"
+          python3 -m unittest discover -s tools -p "test_resident_budget.py"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

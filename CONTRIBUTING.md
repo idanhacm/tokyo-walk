@@ -51,7 +51,7 @@ Each contributor receives credit at the spawn wall. Choose your own public alias
 {"anonymous":true}
 ```
 
-The alias limit is 24 letters, numbers, underscores, spaces or hyphens. Do not identify another person or add an email, business name or legal identity. The owner checks consent and duplicates at review. The game reads these files on build. It never extracts names from commit metadata. Request a credit change by editing your file. Previous public commits may still be visible.
+The alias limit is 24 letters, numbers, underscores, spaces or hyphens. Do not identify another person or add an email, business name or legal identity. The build accepts exactly one field per file: `anonymous` must be the literal `true`, and repeated fields, numeric flags, blank aliases or extra fields stop the build with a message that names the file but never its contents (`python3 -m unittest discover -s tools -p test_credits.py` covers these cases). The owner checks consent and duplicates at review. The game reads these files on build. It never extracts names from commit metadata. Request a credit change by editing your file. Previous public commits may still be visible.
 
 ## Verify and submit
 

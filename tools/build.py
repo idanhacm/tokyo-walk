@@ -17,17 +17,57 @@ def uri(path, mime):
     return f"data:{mime};base64,{data}"
 
 
-def contributors():
+ALIAS = re.compile(r"[\w -]{1,24}")
+
+
+class CreditError(ValueError):
+    """A credit file that does not state exactly one explicit choice."""
+
+
+def _unique_keys(pairs):
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise CreditError("repeats a field; keep exactly one choice")
+    return dict(pairs)
+
+
+def parse_credit(text):
+    """Return the credit line for one file's text, or raise CreditError.
+
+    A file must hold one JSON object with exactly one field: "anonymous" set to
+    the literal true, or "alias" set to a valid alias. Messages never repeat the
+    submitted value."""
+    try:
+        credit = json.loads(text, object_pairs_hook=_unique_keys)
+    except CreditError:
+        raise
+    except ValueError:
+        raise CreditError("is not valid JSON") from None
+    if not isinstance(credit, dict):
+        raise CreditError('must be a JSON object such as {"alias":"MoonlitPath"} or {"anonymous":true}')
+    if len(credit) != 1:
+        raise CreditError('must hold exactly one field, "alias" or "anonymous"')
+    (field, value), = credit.items()
+    if field == "anonymous":
+        if value is not True:
+            raise CreditError('sets "anonymous" to something other than true')
+        return "Anonymous"
+    if field == "alias":
+        if not isinstance(value, str) or not ALIAS.fullmatch(value) or not value.strip():
+            raise CreditError("has an alias that is not 1 to 24 letters, numbers, underscores, spaces or hyphens")
+        return value.strip()
+    raise CreditError('has a field other than "alias" or "anonymous"')
+
+
+def contributors(folder=None):
     names = []
-    for entry in sorted((ROOT / "credits").glob("*.json")):
-        credit = json.loads(read(entry))
-        if credit == {"anonymous": True}:
-            names.append("Anonymous")
-        elif (list(credit) == ["alias"] and isinstance(credit["alias"], str)
-              and re.fullmatch(r"[\w -]{1,24}", credit["alias"]) and credit["alias"].strip()):
-            names.append(credit["alias"].strip())
-        else:
-            raise ValueError(f"Invalid credit in {entry.name}")
+    for entry in sorted(Path(folder or ROOT / "credits").glob("*.json")):
+        try:
+            names.append(parse_credit(entry.read_text(encoding="utf-8")))
+        except CreditError as error:
+            raise CreditError(f"Credit file {entry.name} {error}") from None
+        except UnicodeDecodeError:
+            raise CreditError(f"Credit file {entry.name} is not UTF-8 text") from None
     return names
 
 
