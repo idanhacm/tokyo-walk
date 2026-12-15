@@ -45,11 +45,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Load each ward, replay walkers and resume a map pin
+          - name: Load each ward and replay two remote walkers
             run: |
               node tools/smoke.cjs build/*.html
               node tests/remote-walker/replay.cjs
-              node tests/pin-resume/pin.cjs build/taito.html
+          - name: Resume a map pin after reload on desktop and touch
+            run: node tests/pin-resume/pin.cjs build/taito.html
           - name: Meet another player through the local relay
             run: node multiplayer/client/two-players.cjs build/taito.html
           - name: Walk every Taitō stop on desktop and phone
