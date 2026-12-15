@@ -399,6 +399,7 @@ try {
       invert: !!saved.invert,
       bob: typeof saved.bob === 'boolean' ? saved.bob : !reduced,
       clock: !!saved.clock,
+      stats: !!saved.stats,
     };
 } catch {}
 function bindLook() {
@@ -406,21 +407,56 @@ function bindLook() {
     invert = $('invertY'),
     bobBox = $('headBob'),
     clockBox = $('lightClock'),
+    statsBox = $('showStats'),
     show = () => ($('lookSpeedOut').textContent = look.speed.toFixed(1) + '×');
   speed.value = look.speed;
   invert.checked = look.invert;
   bobBox.checked = look.bob;
   clockBox.checked = look.clock;
+  statsBox.checked = look.stats;
+  $('stats').hidden = !look.stats;
   show();
   const save = () => {
-    look = { speed: +speed.value, invert: invert.checked, bob: bobBox.checked, clock: clockBox.checked };
+    look = {
+      speed: +speed.value,
+      invert: invert.checked,
+      bob: bobBox.checked,
+      clock: clockBox.checked,
+      stats: statsBox.checked,
+    };
+    $('stats').hidden = !look.stats;
     show();
     followClock();
     try {
       localStorage.setItem(lookKey, JSON.stringify(look));
     } catch {}
   };
-  speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = save;
+  speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = statsBox.onchange = save;
+}
+// Optional frame time readout for checking smoothness on a real device. The
+// game draws only when something changes, so it shows the median interval
+// between drawn frames over the last two seconds, or "Still" when idle, with
+// the draw calls and triangles of the last frame.
+const frameStats = { t: [], shown: 0, calls: 0, tris: 0 };
+function showFrameStats(now, drew) {
+  if (!look.stats) return;
+  const s = frameStats;
+  if (drew) {
+    s.t.push(now);
+    s.calls = renderer.info.render.calls;
+    s.tris = renderer.info.render.triangles;
+  }
+  while (s.t.length && now - s.t[0] > 2000) s.t.shift();
+  if (now - s.shown < 500) return;
+  s.shown = now;
+  const gaps = s.t
+    .slice(1)
+    .map((v, i) => v - s.t[i])
+    .sort((a, b) => a - b);
+  const shape = s.calls + ' draws · ' + Math.round(s.tris / 1000) + 'k triangles';
+  $('stats').textContent = gaps.length
+    ? Math.round(gaps[gaps.length >> 1]) + ' ms a frame (' + Math.round(1000 / gaps[gaps.length >> 1]) + ' fps) · ' + shape
+    : 'Still · ' + shape;
 }
 // With "Light follows my clock", daylight runs 07:00-16:59, golden hour
 // 17:00-18:59 and 05:00-06:59, and night the rest, in the player's time zone.
@@ -765,7 +801,8 @@ function tick(now) {
     hud();
     promptInspect(nearInspectable());
     dirty = fading;
-  }
+    showFrameStats(now, true);
+  } else showFrameStats(now, false);
   requestAnimationFrame(tick);
 }
 const savedKey = 'tokyo-walk:' + ward.code,

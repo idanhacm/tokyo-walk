@@ -14,6 +14,9 @@ html,body{margin:0;font:15px "Segoe UI","Lato",Arial,sans-serif;color:var(--ligh
 #view:active{cursor:grabbing}
 #hud,.shade{pointer-events:none}
 .shade{background:linear-gradient(#131b233b,transparent 20%,transparent 72%,#0c12194a),radial-gradient(ellipse at 50% 43%,transparent 51%,#241d191c)}
+#stats{position:absolute;left:32px;top:104px;padding:4px 9px;border-radius:8px;background:#0f1a26a6;color:#fff;font:600 12px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none;z-index:2}
+@media(max-width:730px),(max-height:495px){#stats{left:20px;top:84px}}
+@media(max-width:480px){#stats{top:74px;font-size:11px;max-width:calc(100vw - 40px)}}
 #location{position:absolute;left:32px;top:27px;text-shadow:0 1px 12px #132330b8,0 1px 4px #101d2c57}
 .eyebrow{font-weight:700;font-size:11px;letter-spacing:.19em;line-height:18px;text-transform:uppercase;display:flex;align-items:center;gap:9px}
 .eyebrow:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 7px #ffa0365e}
@@ -123,6 +126,7 @@ dt{text-align:right}dd{margin:0}
 <canvas id="view" tabindex="0" aria-label="First-person street view. Walk with WASD. Click or drag to look around."></canvas>
 <div class="shade"></div>
 <main id="hud">
+ <div id="stats" hidden aria-hidden="true"></div>
  <header id="location"><div class="eyebrow">TOKYO <i></i> @@JP@@</div><h1>Tokyo Walk</h1></header>
  <canvas id="compass" width="612" height="100" aria-label="Compass"></canvas>
  <nav id="actions">
@@ -179,7 +183,7 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>Esc</kbd></dt><dd>Release the mouse or close a menu</dd>
     <dt>Gamepad</dt><dd>Left stick walks, right stick looks, LT runs, Start opens the map, A inspects or presses the focused button, X saves a photo, Y changes light, B closes</dd>
    </dl>
-   <div id="lookPrefs"><label>Look speed <input type="range" id="lookSpeed" min="0.4" max="2.5" step="0.1" value="1"> <output id="lookSpeedOut">1.0×</output></label> <label><input type="checkbox" id="invertY"> Invert vertical look</label> <label><input type="checkbox" id="headBob" checked> Head bob</label> <label><input type="checkbox" id="lightClock"> Light follows my clock</label></div>
+   <div id="lookPrefs"><label>Look speed <input type="range" id="lookSpeed" min="0.4" max="2.5" step="0.1" value="1"> <output id="lookSpeedOut">1.0×</output></label> <label><input type="checkbox" id="invertY"> Invert vertical look</label> <label><input type="checkbox" id="headBob" checked> Head bob</label> <label><input type="checkbox" id="lightClock"> Light follows my clock</label> <label><input type="checkbox" id="showStats"> Show frame time</label></div>
    <p id="progress"><span id="walked"></span> <button id="resetProgress" class="link">Reset</button></p>
    <button class="back" id="creditsBtn">Hall of Fame (C)</button> <button class="back" id="resume">Back to the street</button>
   </div>

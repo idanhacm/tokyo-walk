@@ -183,11 +183,19 @@ async function fullRoute(page, problems) {
   await page.locator('#helpBtn').click();
   const counted = `${names.length} of ${names.length}`;
   if (!(await page.textContent('#walked')).includes(counted)) problems.push(`Help shows "${await page.textContent('#walked')}"`);
+  // The optional frame time readout reports drawn frames while the light changes.
+  await page.locator('#showStats').check();
   await page.locator('#closeBtn').click();
   for (const mode of ['Golden hour', 'Night', 'Daylight']) {
     await page.locator('#lightBtn').click();
     if (!(await hinted(page, mode))) problems.push(`The light button did not switch to ${mode}`);
   }
+  if (!(await until(page, () => /ms a frame|^Still/.test(document.getElementById('stats').textContent))))
+    problems.push(`The frame time readout shows "${await page.textContent('#stats')}"`);
+  await page.locator('#helpBtn').click();
+  await page.locator('#showStats').uncheck();
+  await page.locator('#closeBtn').click();
+  if (!(await page.locator('#stats').isHidden())) problems.push('Unticking "Show frame time" left the readout visible');
   await page.locator('#view').focus();
   await page.keyboard.press('KeyR');
   if (!(await titled(page, names[0]))) problems.push('R did not return to spawn');
@@ -200,7 +208,7 @@ async function fullRoute(page, problems) {
     problems.push('The Hall of Fame button did not turn the player toward the wall');
   if ((await title(page)) !== names[0]) problems.push('The Hall of Fame is not at spawn');
   await gamepadRoute(page, problems);
-  return `visited ${visited}/${names.length} stops, searched, photo, guide, visited, cycled light, reset, Hall of Fame, gamepad`;
+  return `visited ${visited}/${names.length} stops, searched, photo, guide, visited, cycled light, frame time, reset, Hall of Fame, gamepad`;
 }
 
 // Phone-sized touch pass: tap the minimap, travel to the second stop, move with
