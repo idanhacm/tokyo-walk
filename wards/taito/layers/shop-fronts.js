@@ -3,29 +3,31 @@
 // with the bay centred on 0, +z out to the street, y up, and the shop glass
 // (the bay picture, or the room behind it) at z = 0. Parts stand on the wall
 // within 0.3 m, except awnings, eaves and lanterns overhead. Signs, shutter
-// slats, lattice, awning canvas, noren, tiles and lanterns are cells of one
-// painted sheet, drawn with two materials: 'frontAtlas' (paint, with cut-out
-// lattice) and 'frontLit' (box signs and paper lanterns that glow at night).
+// slats, lattice, timber grain, awning canvas, noren, tiles and lanterns are
+// cells of one painted sheet and one material, 'frontAtlas', so a sector
+// draws all its fronts in one call. Lattice is cut out by alphaTest, and a
+// second sheet with only the box signs and paper lanterns makes those glow.
 // Generic trades only: no business names, logos, numbers or addresses.
 const frontSerif = '"Hiragino Mincho ProN","Yu Mincho","Noto Serif CJK JP",serif';
-// [label, board, ink, serif]: three per kind where the sheet has room, then
-// the market trades for open stall fronts.
+// [label, board, ink, serif, lit]: three per kind, then the market trades
+// for open stall fronts. A lit sign is a box sign that glows at night; the
+// others are painted boards under a pair of lamps.
 const frontSigns = {
-  tea: [['日本茶', '#2a231d', '#e6cf96', 1], ['茶舗', '#24382c', '#f1e4c2', 1], ['銘茶', '#efe6d2', '#2b2622', 1]],
-  ramen: [['らーめん', '#b3261c', '#fff4dc'], ['中華そば', '#f3ede0', '#a8261b', 1], ['ラーメン', '#f0bf2e', '#b5231a']],
-  mart: [['MART 24', '#f6f7f4', '#2d6150'], ['コンビニ', '#ffffff', '#2c4a74'], ['24H ストア', '#fbfaf5', '#7a3b2a']],
-  cafe: [['喫茶', '#2b2421', '#efe2c8', 1], ['珈琲', '#ece3d3', '#4b2e22', 1], ['COFFEE', '#1f2c2b', '#e6d9bc', 1]],
-  izakaya: [['酒処', '#1d1a19', '#f1e8d6', 1], ['居酒屋', '#76201a', '#fff0d8'], ['やきとり', '#eee5cf', '#1f1a17', 1]],
-  books: [['古書', '#e8e3d5', '#1f2a36', 1], ['書店', '#243649', '#f3f0e6'], ['BOOKS 古本', '#f4f2ec', '#3a2e27']],
-  florist: [['生花', '#f5f2e9', '#2e5b39'], ['フラワー', '#3b6948', '#f6f2e4'], ['花', '#ebe0cd', '#7a3848', 1]],
-  bakery: [['ベーカリー', '#f2e4cc', '#6a391e'], ['BAKERY', '#56321f', '#f4e5c9', 1], ['パン', '#fff8ec', '#9e4f2b']],
-  shutter: [['金物', '#d6d0c2', '#3a3a3a'], ['履物', '#cbc2ab', '#5a2b1f', 1], ['呉服', '#e2dacb', '#2b2b42', 1]],
-  kitchen: [['食器', '#f3efe6', '#20314a'], ['厨房用品', '#1f3a5a', '#ffffff'], ['包丁', '#2b2b2b', '#f3e2b5', 1]],
-  ameyoko: [['鮮魚', '#1b4f8a', '#ffffff'], ['乾物', '#f3e9d3', '#5a2a1a', 1], ['青果', '#2f6a3a', '#fff8e6']],
+  tea: [['日本茶', '#2a231d', '#e6cf96', 1, 0], ['茶舗', '#24382c', '#f1e4c2', 1, 0], ['銘茶', '#efe6d2', '#2b2622', 1, 0]],
+  ramen: [['らーめん', '#b3261c', '#fff4dc', 0, 1], ['中華そば', '#f3ede0', '#a8261b', 1, 1], ['ラーメン', '#f0bf2e', '#b5231a', 0, 1]],
+  mart: [['MART 24', '#f6f7f4', '#2d6150', 0, 1], ['コンビニ', '#ffffff', '#2c4a74', 0, 1], ['24H ストア', '#fbfaf5', '#7a3b2a', 0, 1]],
+  cafe: [['喫茶', '#2b2421', '#efe2c8', 1, 0], ['珈琲', '#ece3d3', '#4b2e22', 1, 1], ['COFFEE', '#1f2c2b', '#e6d9bc', 1, 0]],
+  izakaya: [['酒処', '#1d1a19', '#f1e8d6', 1, 0], ['居酒屋', '#76201a', '#fff0d8', 0, 1], ['やきとり', '#eee5cf', '#1f1a17', 1, 0]],
+  books: [['古書', '#e8e3d5', '#1f2a36', 1, 1], ['書店', '#243649', '#f3f0e6', 0, 1], ['BOOKS 古本', '#f4f2ec', '#3a2e27', 0, 1]],
+  florist: [['生花', '#f5f2e9', '#2e5b39', 0, 1], ['フラワー', '#3b6948', '#f6f2e4', 0, 1], ['花', '#ebe0cd', '#7a3848', 1, 0]],
+  bakery: [['ベーカリー', '#f2e4cc', '#6a391e', 0, 1], ['BAKERY', '#56321f', '#f4e5c9', 1, 0], ['パン', '#fff8ec', '#9e4f2b', 0, 1]],
+  shutter: [['金物', '#d6d0c2', '#3a3a3a', 0, 0], ['履物', '#cbc2ab', '#5a2b1f', 1, 0], ['呉服', '#e2dacb', '#2b2b42', 1, 0]],
+  kitchen: [['食器', '#f3efe6', '#20314a', 0, 1], ['厨房用品', '#1f3a5a', '#ffffff', 0, 1], ['包丁', '#2b2b2b', '#f3e2b5', 1, 1]],
+  ameyoko: [['鮮魚', '#1b4f8a', '#ffffff', 0, 1], ['乾物', '#f3e9d3', '#5a2a1a', 1, 1], ['青果', '#2f6a3a', '#fff8e6', 0, 1]],
 };
 const frontSignOrder = Object.keys(frontSigns);
-// Pixel rectangles on the 1024 × 1024 sheet. Signs fill the top 33 rows of
-// three; the strip below holds the other cells.
+// Pixel rectangles on the 1024 × 1024 sheet. The 33 signs fill the top 11
+// rows, three to a row; timber grain and the strip below hold the rest.
 const frontRects = {
   shutter: [0, 768, 256, 256],
   lattice: [256, 768, 96, 256],
@@ -38,6 +40,8 @@ const frontRects = {
   menu: [816, 960, 48, 64],
   sticker: [896, 960, 64, 32],
   lantern: [960, 768, 64, 85],
+  grain: [342, 704, 340, 64],
+  grainUp: [683, 704, 340, 64],
 };
 // UV rectangle [u, v, offset u, offset v] of a pixel rectangle, inset so
 // mipmaps do not bleed in from the neighbours.
@@ -64,6 +68,9 @@ function frontSignRect(kind, i) {
 function frontSheet() {
   const rnd = random(8317);
   return paint(1024, 1024, (c) => {
+    // Opaque everywhere but the lattice, so mipmaps cut no holes in the edges.
+    c.fillStyle = '#8a8580';
+    c.fillRect(0, 0, 1024, 1024);
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     const text = (label, x, y, w, h, ink, serif, weight = 900) => {
@@ -115,6 +122,29 @@ function frontSheet() {
       g.addColorStop(1, '#2a201855');
       c.fillStyle = g;
       c.fillRect(x, y, w, h);
+    }
+    // Timber grain, along a rail and (turned) up a post or stile.
+    for (const [name, up] of [
+      ['grain', false],
+      ['grainUp', true],
+    ]) {
+      const [x, y, w, h] = frontRects[name];
+      c.save();
+      c.beginPath();
+      c.rect(x, y, w, h);
+      c.clip();
+      c.fillStyle = '#c9a789';
+      c.fillRect(x, y, w, h);
+      for (let i = 0; i < 46; i++) {
+        const t = rnd(),
+          shade = rnd() < 0.5 ? '#6b452c' : '#e8cbb0';
+        c.globalAlpha = 0.12 + rnd() * 0.18;
+        c.fillStyle = shade;
+        if (up) c.fillRect(x + t * w, y, 1 + rnd() * 3, h);
+        else c.fillRect(x, y + t * h, w, 1 + rnd() * 2);
+      }
+      c.globalAlpha = 1;
+      c.restore();
     }
     // Lattice (koshi): square timber bars with gaps cut out by alphaTest.
     {
@@ -248,13 +278,22 @@ function frontSheet() {
   });
 }
 function frontMaterials() {
-  const sheet = frontSheet();
-  material('frontAtlas', sheet, { alphaTest: 0.5 });
-  material('frontLit', sheet, { emissive: 0xfff1de, emissiveMap: sheet, emissiveIntensity: 0 });
+  const sheet = frontSheet(),
+    lit = [frontRect('lantern', 0).slice(0, 2).concat([64, 255])];
+  for (const kind of frontSignOrder)
+    frontSigns[kind].forEach((sign, i) => sign[4] && lit.push(frontSignRect(kind, i)));
+  // The glow sheet: black but for the box signs and lanterns.
+  const glow = paint(1024, 1024, (c) => {
+    c.fillStyle = '#000';
+    c.fillRect(0, 0, 1024, 1024);
+    for (const [x, y, w, h] of lit) c.drawImage(sheet.image, x, y, w, h, x, y, w, h);
+  });
+  glow.colorSpace = T.SRGBColorSpace;
+  material('frontAtlas', sheet, { alphaTest: 0.5, emissive: 0xfff1de, emissiveMap: glow, emissiveIntensity: 0 });
 }
 // Box signs and lanterns: dark by day, lit at golden hour and night.
 function frontLights(n) {
-  materials.frontLit.emissiveIntensity = [0.06, 0.5, 1.05][n];
+  materials.frontAtlas.emissiveIntensity = [0.06, 0.5, 1.05][n];
 }
 // A flat cell of the sheet facing the street, from x0 to x1 and y0 to y1.
 function frontPanel(x0, y0, x1, y1, z, rect, key = 'frontAtlas', tint = white, cut = [0, 1]) {
@@ -266,6 +305,11 @@ function frontPanel(x0, y0, x1, y1, z, rect, key = 'frontAtlas', tint = white, c
 // against the wall, the top when it is above eye level or the bottom when it
 // is low down.
 function frontSlab(x0, x1, y0, y1, z0, z1, tint, key = 'plain') {
+  let uv = [];
+  if (key === 'frontWood') {
+    key = 'frontAtlas';
+    uv = frontCell(...frontRects[y1 - y0 > x1 - x0 ? 'grainUp' : 'grain'], 4);
+  }
   const p = pos(x0, y0, z1),
     q = pos(x1, y0, z1),
     s = pos(x1, y0, z0),
@@ -274,23 +318,23 @@ function frontSlab(x0, x1, y0, y1, z0, z1, tint, key = 'plain') {
     Q = pos(x1, y1, z1),
     S = pos(x1, y1, z0),
     U = pos(x0, y1, z0);
-  quad(p, q, Q, P, tint, key);
-  quad(q, s, S, Q, tint, key);
-  quad(u, p, P, U, tint, key);
-  if (y1 < 2) quad(P, Q, S, U, tint, key);
-  if (y0 > 1.2) quad(u, s, q, p, tint, key);
+  quad(p, q, Q, P, tint, key, ...uv);
+  quad(q, s, S, Q, tint, key, ...uv);
+  quad(u, p, P, U, tint, key, ...uv);
+  if (y1 < 2) quad(P, Q, S, U, tint, key, ...uv);
+  if (y0 > 1.2) quad(u, s, q, p, tint, key, ...uv);
 }
-// Frame finishes: [tint, key]. Tints that name a finish in materials.js
-// (wood, dark) pick up its texture on the 'plain' key.
+// Frame finishes: [tint, key]. Metal uses the shared 'iron' surface and
+// timber the grain cells of the sheet ('frontWood', only in frontSlab).
 const frontFinish = {
   silver: [0xc3c7ca, 'iron'],
   steel: [0x9a9ea2, 'iron'],
   black: [0x2b2b2f, 'iron'],
   bronze: [0x6a5442, 'iron'],
   white: [0xf0efea, 'plain'],
-  timber: [0x8c6a54, 'joinery'],
-  darkTimber: [0x5e4436, 'joinery'],
-  lightTimber: [0xe2bd98, 'joinery'],
+  timber: [0x9a7660, 'frontWood'],
+  darkTimber: [0x6e5444, 'frontWood'],
+  lightTimber: [0xf2d2b2, 'frontWood'],
   tile: [0xbdb4a5, 'plain'],
   stone: [0xc2bbb1, 'plain'],
   render: [0xa49d94, 'plain'],
@@ -300,13 +344,13 @@ function frontLook(kind, r) {
   const pick = (list) => list[Math.floor(r() * list.length)],
     chance = (p) => r() < p;
   const look = {
-    frame: 'silver', pillar: 'tile', kick: 'steel', door: 'glass', lit: true, kickH: 0.34,
+    frame: 'silver', pillar: 'tile', kick: 'steel', door: 'glass', kickH: 0.34,
     awning: -1, noren: -1, lanterns: 0, eave: false, lattice: false, muntins: false,
     box: true, pane: 1.5, handle: 'steel', sign: Math.floor(r() * 3),
   };
   if (kind === 'tea')
     Object.assign(look, {
-      frame: 'darkTimber', pillar: 'darkTimber', kick: 'darkTimber', door: 'lattice', lit: false,
+      frame: 'darkTimber', pillar: 'darkTimber', kick: 'darkTimber', door: 'lattice',
       noren: 2, eave: true, box: false, lattice: chance(0.5), pane: 0.9, kickH: 0.45,
     });
   else if (kind === 'ramen') {
@@ -321,24 +365,24 @@ function frontLook(kind, r) {
   else if (kind === 'cafe')
     Object.assign(look, {
       frame: pick(['black', 'bronze']), pillar: pick(['render', 'black', 'tile']), kick: pick(['black', 'timber']),
-      lit: chance(0.4), awning: chance(0.6) ? pick([2, 3, 1]) : -1, handle: 'brass', pane: 1.1, kickH: 0.4,
+      awning: chance(0.6) ? pick([2, 3, 1]) : -1, handle: 'brass', pane: 1.1, kickH: 0.4,
     });
   else if (kind === 'izakaya')
     Object.assign(look, {
       frame: 'timber', pillar: pick(['darkTimber', 'timber']), kick: 'darkTimber', door: 'lattice',
-      lit: chance(0.3), noren: chance(0.8) ? 1 : 3, lanterns: 2, lattice: chance(0.65), pane: 0.9, kickH: 0.5,
+      noren: chance(0.8) ? 1 : 3, lanterns: 2, lattice: chance(0.65), pane: 0.9, kickH: 0.5,
     });
   else if (kind === 'books')
     Object.assign(look, { frame: 'silver', pillar: pick(['tile', 'render']), box: false, pane: 1.4, kickH: 0.45 });
   else if (kind === 'florist')
     Object.assign(look, {
       frame: pick(['silver', 'white']), pillar: pick(['white', 'tile']), awning: chance(0.6) ? 1 : -1,
-      lit: chance(0.5), pane: 1.3, kickH: 0.25,
+      pane: 1.3, kickH: 0.25,
     });
   else if (kind === 'bakery')
     Object.assign(look, {
       frame: pick(['lightTimber', 'bronze']), pillar: pick(['lightTimber', 'stone']), kick: 'lightTimber',
-      awning: chance(0.7) ? pick([0, 3]) : -1, lit: chance(0.4), muntins: true, handle: 'brass', pane: 1.2,
+      awning: chance(0.7) ? pick([0, 3]) : -1, muntins: true, handle: 'brass', pane: 1.2,
       kickH: 0.5,
     });
   return look;
@@ -360,10 +404,10 @@ function frontLantern(x, y, z, radius, height, i) {
     for (let k = 0; k < n; k++) {
       const a0 = (k / n) * 2 * PI,
         a1 = ((k + 1) / n) * 2 * PI,
-        at = (a, r, t) => pos(x + Math.sin(a) * r * radius, y - t * height, z + Math.cos(a) * r * radius);
+        ring = (a, r, t) => pos(x + Math.sin(a) * r * radius, y - t * height, z + Math.cos(a) * r * radius);
       // Twice round, with the middle of the lettering facing the street.
       const [u, v, ou, ov] = frontCell(px + pw * (((2 * k) / n + 0.5) % 1), py + ph * t0, pw * (2 / n), ph * (t1 - t0), 0.5);
-      quad(at(a0, r1, t1), at(a1, r1, t1), at(a1, r0, t0), at(a0, r0, t0), white, 'frontLit', u, v, ou, ov);
+      quad(ring(a0, r1, t1), ring(a1, r1, t1), ring(a1, r0, t0), ring(a0, r0, t0), white, 'frontAtlas', u, v, ou, ov);
     }
   }
   pole(x, y - 0.01, z, radius * 0.68, 0.06, dark, 6);
@@ -373,7 +417,7 @@ function frontLantern(x, y, z, radius, height, i) {
 }
 // A short split curtain (noren) on a rod across the doorway.
 function frontNoren(x0, x1, y, z, design, panels) {
-  box((x0 + x1) / 2, y, z, x1 - x0 + 0.12, 0.035, 0.035, wood);
+  box((x0 + x1) / 2, y, z, x1 - x0 + 0.12, 0.035, 0.035, 0x4a3328);
   const w = (x1 - x0) / panels,
     drop = 0.62,
     rect = frontRect('noren', design);
@@ -419,21 +463,22 @@ function shopFrontBay(bw, first, picture, bay, open, vend) {
   // Above a tall single-storey front, plain wall up to the beam.
   if (first - 0.07 > top + 0.02) wall(0, top, 0.02, bw, first - 0.07 - top, 0xd6d1c8);
   // Fascia board and its sign, lit as a box sign or painted on timber.
-  const lit = open || (look && look.lit && !shut),
+  const signKind = open ? market : kind,
+    signIndex = open ? Math.floor(r() * 3) : look.sign,
+    lit = open || (!shut && frontSigns[signKind][signIndex][4]),
     fd = lit ? 0.26 : 0.16,
     boardY = top - fh;
-  const [trimTint, trimKey] = frontFinish[open ? 'steel' : shut ? 'render' : look.lit ? look.frame : look.pillar];
+  const [trimTint, trimKey] = frontFinish[open ? 'steel' : shut ? 'render' : lit ? look.frame : look.pillar];
   frontSlab(L, R, boardY, top, 0, fd, trimTint, trimKey);
   {
-    const signKind = open ? market : kind,
-      rect = frontSignRect(signKind, open ? Math.floor(r() * 3) : look.sign),
+    const rect = frontSignRect(signKind, signIndex),
       y0 = boardY + 0.05,
       y1 = top - 0.05,
       x0 = L + 0.06,
       x1 = R - 0.06,
       sw = Math.min(x1 - x0, (y1 - y0) * 6.2),
       shift = (x1 - x0 - sw) * (r() < 0.6 ? 0.5 : r() < 0.5 ? 0.12 : 0.88),
-      key = lit ? 'frontLit' : 'frontAtlas',
+      key = 'frontAtlas',
       tint = shut ? 0xc9c4bb : white;
     // Lettering in the middle, plain board on either side of it.
     frontPanel(x0 + shift, y0, x0 + shift + sw, y1, fd + 0.004, rect, key, tint);
@@ -575,7 +620,7 @@ function shopFrontBay(bw, first, picture, bay, open, vend) {
         frontPanel(k0 + ((k1 - k0) * i) / n, kickH + 0.04, k0 + ((k1 - k0) * (i + 1)) / n, transom, 0.085, frontRects.lattice, 'frontAtlas', 0xd8c8b8);
     // A framed menu by the door, clear of a vending machine.
     if (['ramen', 'izakaya', 'cafe', 'bakery', 'tea'].includes(kind) && k0 + 0.6 < (vend ? R - 1.25 : R - pw)) {
-      box(k0 + 0.35, 1.05, 0.1, 0.4, 0.52, 0.04, ft, fk);
+      frontSlab(k0 + 0.15, k0 + 0.55, 1.05, 1.57, 0.08, 0.12, ft, fk);
       frontPanel(k0 + 0.18, 1.09, k0 + 0.52, 1.53, 0.121, frontRects.menu);
     }
   }
