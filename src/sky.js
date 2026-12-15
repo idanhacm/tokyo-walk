@@ -12,10 +12,12 @@
 
 const skyHaze = {
   // Shared by reference with every built-in material (see configureSky): the
-  // horizon colour toward the sun with the haze height scale in metres, and
-  // the direction to the sun or moon with the forward-scattering exponent.
+  // horizon colour toward the sun with the haze height scale in metres, the
+  // direction to the sun or moon with the forward-scattering exponent, and the
+  // sky above the horizon band with the band's sharpness.
   toward: { x: 1, y: 1, z: 1, w: 320 },
   sun: { x: 0, y: 1, z: 0, w: 8 },
+  dome: { x: 0, y: 0, z: 0, w: 6 },
 };
 // Per light: the sun or moon offset used by shadow(), colours in linear light
 // (zenith, mid sky, horizon away from and toward the sun), haze density per
@@ -44,10 +46,10 @@ const skyUniforms = {
   skyPhoto: { value: null },
   skyTurn: { value: 0 },
   skyZenith: { value: new T.Color() },
-  skyMid: { value: new T.Color() },
   skyAway: { value: new T.Color() },
   hazeToward: { value: skyHaze.toward },
   hazeSun: { value: skyHaze.sun },
+  hazeDome: { value: skyHaze.dome },
   skyDisc: { value: new T.Vector4() },
   skyGlow: { value: new T.Vector4() },
   skyCloud: { value: new T.Vector4() },
@@ -66,12 +68,16 @@ let skyDome = null,
   farMaterial = null,
   farLoadedSig = '';
 
-// GLSL shared by the haze and the sky: the colour of the horizon haze seen in
-// direction d. Away from the sun it is the fog colour.
+// GLSL shared by the haze and the sky: the colour of the horizon seen in
+// direction d (away from the sun it is the fog colour), and the plain sky
+// behind a distant object, so a fully hazed tower melts into the sky.
 const skyHazeColor = `
 vec3 hazeHorizon(vec3 d, vec3 away) {
   float forward = pow(max(dot(d, hazeSun.xyz), 0.), max(hazeSun.w, 1.));
   return mix(away, hazeToward.rgb, forward);
+}
+vec3 hazeSky(vec3 d, vec3 away) {
+  return mix(hazeDome.rgb, hazeHorizon(d, away), exp(-max(d.y, 0.) * max(hazeDome.w, .5)));
 }`;
 
 // Replace three's fog with aerial perspective, before any material compiles.
@@ -93,6 +99,7 @@ uniform float fogFar;
 #endif
 uniform vec4 hazeToward;
 uniform vec4 hazeSun;
+uniform vec4 hazeDome;
 ${skyHazeColor}
 vec3 hazeMix(vec3 color) {
   // World-space offset from the eye: the view rotation is orthonormal.
@@ -107,7 +114,7 @@ vec3 hazeMix(vec3 color) {
   #else
   float fade = smoothstep(fogNear, fogFar, dist);
   #endif
-  return mix(color, hazeHorizon(rel / max(dist, 1e-4), fogColor), fade);
+  return mix(color, hazeSky(rel / max(dist, 1e-4), fogColor), fade);
 }
 #endif`;
   C.opaque_fragment =
@@ -119,6 +126,7 @@ vec3 hazeMix(vec3 color) {
     if (lib.uniforms && 'fogDensity' in lib.uniforms) {
       lib.uniforms.hazeToward = { value: skyHaze.toward };
       lib.uniforms.hazeSun = { value: skyHaze.sun };
+      lib.uniforms.hazeDome = { value: skyHaze.dome };
     }
 }
 
@@ -137,8 +145,8 @@ void main() {
 }`,
     fragmentShader: `uniform sampler2D skyPhoto;
 uniform float skyTurn;
-uniform vec3 skyZenith, skyMid, skyAway;
-uniform vec4 hazeToward, hazeSun, skyDisc, skyGlow, skyCloud, skyShade, skyNight;
+uniform vec3 skyZenith, skyAway;
+uniform vec4 hazeToward, hazeSun, hazeDome, skyDisc, skyGlow, skyCloud, skyShade, skyNight;
 varying vec3 vSkyDir;
 ${skyHazeColor}
 float skyHash(vec3 p) {
@@ -151,8 +159,7 @@ void main() {
   float up = max(d.y, 0.);
   float mu = dot(d, hazeSun.xyz);
   vec3 horizon = hazeHorizon(d, skyAway);
-  vec3 dome = mix(skyMid, skyZenith, smoothstep(.1, .95, up));
-  vec3 sky = mix(dome, horizon, exp(-up * skyNight.w));
+  vec3 sky = mix(hazeSky(d, skyAway), skyZenith, smoothstep(.1, .95, up));
   float m = max(mu, 0.);
   sky += skyGlow.rgb * (pow(m, skyGlow.w) + .08 * pow(m, 6.) * smoothstep(-.1, .2, d.y));
   // Clouds from the photo, turned so its sun stands where the light comes from.
@@ -231,8 +238,8 @@ function skyUniformsFor(n, forEnvironment = false) {
     d = new T.Vector3(...s.sun).normalize();
   Object.assign(skyHaze.sun, { x: d.x, y: d.y, z: d.z, w: s.forward });
   Object.assign(skyHaze.toward, { x: s.toward[0], y: s.toward[1], z: s.toward[2], w: s.height });
+  Object.assign(skyHaze.dome, { x: s.mid[0], y: s.mid[1], z: s.mid[2], w: s.band });
   u.skyZenith.value.setRGB(...s.zenith);
-  u.skyMid.value.setRGB(...s.mid);
   u.skyAway.value.setRGB(...s.away);
   // Clamp the disc in the prefiltered map, so glossy surfaces do not sparkle.
   const disc = forEnvironment ? Math.min(1, 8 / s.disc[0]) : 1;
@@ -240,7 +247,7 @@ function skyUniformsFor(n, forEnvironment = false) {
   u.skyGlow.value.set(...s.glow);
   u.skyCloud.value.set(...s.cloud);
   u.skyShade.value.set(...s.shade);
-  u.skyNight.value.set(s.stars, n === 2 ? 1 : 0, s.photo, s.band);
+  u.skyNight.value.set(s.stars, n === 2 ? 1 : 0, s.photo, 0);
   // Turn the photo so its sun (at u 0.598) lies in the direction of the light.
   u.skyTurn.value = 0.598 - (Math.atan2(d.z, d.x) / (2 * PI) + 0.5);
 }
@@ -263,7 +270,10 @@ function skyLight(n) {
 // share vertices around each footprint; the shader takes flat normals from
 // screen derivatives. A building whose sector is streamed in detail is folded
 // away in the vertex shader, so nothing is drawn twice.
-const farChunk = 1760;
+// Chunk sizes per tier: low buildings (drawn only near the eye), the rest of
+// the ward, and the rest of the generated city outside it.
+const farChunks = [660, 1760, 3520],
+  farNear = [];
 function farCity() {
   const chunks = new Map(),
     beacons = [];
@@ -286,13 +296,13 @@ function farCity() {
   const map = new T.DataTexture(new Uint8Array(cols * rows), cols, rows, T.RedFormat, T.UnsignedByteType);
   map.needsUpdate = true;
   farUniforms.farSectors.value = map;
-  const chunk = (x, z) => {
-    const key = Math.floor(x / farChunk) * 1000 + Math.floor(z / farChunk);
-    if (!chunks.has(key)) chunks.set(key, { p: [], a: [], i: [] });
+  const chunk = (x, z, tier) => {
+    const key = tier * 1e6 + Math.floor(x / farChunks[tier]) * 1000 + Math.floor(z / farChunks[tier]);
+    if (!chunks.has(key)) chunks.set(key, { p: [], a: [], i: [], tier });
     return chunks.get(key);
   };
   // One footprint ring as walls from y0 to y1. Seeds pick tone and lit windows.
-  const walls = (ring, y0, y1, floorHeight, seed, sector) => {
+  const walls = (ring, y0, y1, floorHeight, seed, sector, tier = 1) => {
     const n = ring.length / 2;
     let area = 0;
     for (let i = 0; i < n; i++) {
@@ -305,7 +315,7 @@ function farCity() {
       cx += ring[2 * i] / n;
       cz += ring[2 * i + 1] / n;
     }
-    const c = chunk(cx, cz),
+    const c = chunk(cx, cz, tier),
       base = c.p.length / 3;
     let u = 0;
     for (let k = 0; k <= n; k++) {
@@ -328,7 +338,7 @@ function farCity() {
   for (const s of sectors.values()) {
     const sector = Math.floor(s.x / size) - sx0 + (Math.floor(s.z / size) - sz0) * cols;
     for (const b of s.buildings) {
-      walls(b.p, 0, b.height, b.height / b.floors, (b.seed % 9973) / 9973, sector);
+      walls(b.p, 0, b.height, b.height / b.floors, (b.seed % 9973) / 9973, sector, b.height < 12 ? 0 : 1);
       if (b.height > 44) farBeacons(beacons, b.p, b.height);
     }
   }
@@ -344,6 +354,7 @@ function farCity() {
     g.computeBoundingSphere();
     const mesh = new T.Mesh(g, farMaterial);
     mesh.matrixAutoUpdate = false;
+    if (!c.tier) farNear.push(mesh);
     scene.add(mesh);
   }
   farGround();
@@ -400,14 +411,28 @@ vec3 farTone(float s) {
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-  float share = farWindows.x * (.15 + 1.7 * fract(vFarInfo.z * 7.13) * fract(vFarInfo.z * 3.71));
-  float lit = mix(share, step(1. - share, lot), sharp);
+  float share = farWindows.x * (.1 + 1.3 * fract(vFarInfo.z * 7.13) * fract(vFarInfo.z * 3.71));
+  // Unresolved windows glow at less than their average: most of a far
+  // facade is dark wall and frame.
+  float lit = mix(share * .4, step(1. - share, lot), sharp);
   vec3 lamp = mix(vec3(1., .6, .3), vec3(.62, .7, .82), step(.75, fract(lot * 9.7)));
   totalEmissiveRadiance += lamp * pane * lit * farWindows.y;`,
       );
 }
-// Fold away the far massing of every sector the city has streamed in detail.
-function farSync() {
+// Before each render: leave out batches beyond 640 m, as the old far plane
+// did, and low far buildings away from the eye; then fold away the far
+// massing of every sector the city has streamed in detail.
+function farSync(renderer, scene, camera) {
+  const eye = camera.position;
+  for (const child of scene.children) {
+    // Only static batches from combine(): moving figures keep their own state.
+    if (!child.isGroup || child.position.lengthSq() || !child.children.every((m) => m.isMesh)) continue;
+    for (const m of child.children) {
+      const sphere = m.geometry.boundingSphere;
+      if (sphere) m.visible = sphere.distanceToPoint(eye) < 640;
+    }
+  }
+  for (const m of farNear) m.visible = m.geometry.boundingSphere.distanceToPoint(eye) < 380;
   const map = farUniforms.farSectors.value;
   if (!map) return;
   let sig = '';
@@ -543,7 +568,7 @@ function farOuterCity(walls, beacons) {
         h = clamp((dist < 450 ? 10.5 : dist < 1500 ? 14 : 17) * Math.exp(0.5 * (rand() + rand() + rand() - 1.5)), 4, 58),
         ring = box(x, z, w, d, street(x, z), h);
       if (!clearOf(ring, 8)) continue;
-      walls(ring, -0.3, h, 3.3, rand(), -1);
+      walls(ring, -0.3, h, 3.3, rand(), -1, h < 12 && dist < 1500 ? 0 : 2);
     }
   for (const [cx, cz, radius, count, low, high] of districts)
     for (let k = 0; k < count; k++) {
@@ -558,8 +583,8 @@ function farOuterCity(walls, beacons) {
         ring = box(x, z, w, d, angle, h),
         seed = rand();
       if (!clearOf(ring, 30)) continue;
-      walls(ring, -0.3, h, 3.6, seed, -1);
-      if (rand() < 0.55) walls(box(x, z, w * 0.62, d * 0.62, angle, h), h, h + 6 + rand() * 14, 3.6, seed, -1);
+      walls(ring, -0.3, h, 3.6, seed, -1, 2);
+      if (rand() < 0.55) walls(box(x, z, w * 0.62, d * 0.62, angle, h), h, h + 6 + rand() * 14, 3.6, seed, -1, 2);
       farBeacons(beacons, ring, h);
     }
 }
