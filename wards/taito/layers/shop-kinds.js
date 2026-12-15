@@ -81,6 +81,13 @@ function eachShopBay(w, seed, fn) {
       fn(w / n, shopPicture(seed, i), seed + i, market, seed % 5 === 0 && w > 5.5 && i === n - 1);
     });
 }
+// The picture house() puts on the shop bay centred at x of the wall frame.
+// Market bays show the mart variant, a stock room of shelves, whatever trade
+// the market layer gives their open front.
+function shopWallPicture(x, picture) {
+  const [u, v] = world(x, 0);
+  return typeof marketBay === 'function' && (kitchenTown(u, v) || ameyokoLane(u, v)) ? 11 : picture;
+}
 // Runs in buildingDetail's wall frame for a shop edge (detail layer, within
 // 121 m). Every hook is optional. A market bay is left wholly to marketBay,
 // which can call shopFrontBay(bw, first, picture, bay, true, vend) for an open

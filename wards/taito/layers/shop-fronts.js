@@ -293,7 +293,14 @@ function frontMaterials() {
 }
 // Box signs and lanterns: dark by day, lit at golden hour and night.
 function frontLights(n) {
-  materials.frontAtlas.emissiveIntensity = [0.06, 0.5, 1.05][n];
+  materials.frontAtlas.emissiveIntensity = [0.06, 0.45, 0.72][n];
+}
+// The underside of an open front's shutter case (shopFrontBay with open set),
+// for the layers that hang lights or tarps under it. The case is 0.24 m deep.
+function frontOpenHead(first) {
+  const top = Math.min(first - 0.07, 3.48),
+    fh = clamp(0.42 + (top - 2.9) * 0.55, 0.42, 0.68);
+  return top - fh - clamp(top - fh - 2.05 - 0.12, 0.2, 0.3);
 }
 // A flat cell of the sheet facing the street, from x0 to x1 and y0 to y1.
 function frontPanel(x0, y0, x1, y1, z, rect, key = 'frontAtlas', tint = white, cut = [0, 1]) {

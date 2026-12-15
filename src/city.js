@@ -324,7 +324,8 @@ function house(building, details) {
           const bays = Math.max(1, Math.round(w / 5.6));
           for (let i = 0; i < bays; i++) {
             const center = ((i + 0.5) * w) / bays - w * 0.5;
-            wall(center, -0.08, 0, w / bays, first + 0.08, white, 'shop' + ((k + i * 7) % 16));
+            const picture = (k + i * 7) % 16;
+            wall(center, -0.08, 0, w / bays, first + 0.08, white, 'shop' + (typeof shopWallPicture === 'function' ? shopWallPicture(center, picture) : picture));
             box(center - w / (2 * bays) + 0.06, 0, 0.05, 0.125, first, 0.16, dark);
             if (typeof buildingDetail !== 'function' && i % 3 === 1)
               box(center, 2.43, 0.27, w / bays, 0.17, 0.58, seed % 2 ? red : jade);

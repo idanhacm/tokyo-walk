@@ -726,7 +726,7 @@ function marketMaterials() {
   surface('marketSteel', null, 0.36, { metalness: 0.86 });
 }
 function marketLights(n) {
-  if (materials.marketAtlas) materials.marketAtlas.emissiveIntensity = [0.07, 0.24, 0.6][n];
+  if (materials.marketAtlas) materials.marketAtlas.emissiveIntensity = [0.03, 0.12, 0.26][n];
 }
 
 // Atlas geometry. UVs are inset half a texel from each cell edge.
@@ -925,16 +925,17 @@ function marketBay(bw, first, picture, bay, market, vend) {
   // rail at Kappabashi. A board names the trade above the back shelves.
   const cx = (x0 + x1) / 2,
     span = x1 - x0 + 0.3,
-    roof = Math.min(first - 0.3, 3.05);
-  if (ame && roof > 2.6) {
+    // Tarps and lights hang from under the open front's shutter case.
+    roof = typeof frontOpenHead === 'function' ? frontOpenHead(first) : Math.min(first - 0.3, 3.05);
+  if (ame && roof > 2.1) {
     const tarp = [0x2f5d8c, 0x3f7a4a, 0xd9792b, 0xe9e6dc, 0xb83a2e, 0xe0b52c][Math.floor(draw() * 6)],
       out = depth + 0.25,
-      low = roof - 0.55;
-    quad(pos(cx - span / 2, low, out), pos(cx + span / 2, low, out), pos(cx + span / 2, roof, 0.03), pos(cx - span / 2, roof, 0.03), tarp);
+      low = roof - 0.22;
+    quad(pos(cx - span / 2, low, out), pos(cx + span / 2, low, out), pos(cx + span / 2, roof, 0.24), pos(cx - span / 2, roof, 0.24), tarp);
     wall(cx, low - 0.2, out, span, 0.2, tarp);
     for (const s of [-1, 1]) box(cx + (s * span) / 2, low - 0.02, out / 2, 0.025, 0.025, out, 0x2a2826);
     const bulbs = Math.max(2, Math.round(span / 0.9));
-    for (let i = 0; i < bulbs; i++) marketBulb(cx - span / 2 + ((i + 0.5) * span) / bulbs, low - 0.04, out - 0.1, 0.18 + draw() * 0.22);
+    for (let i = 0; i < bulbs; i++) marketBulb(cx - span / 2 + ((i + 0.5) * span) / bulbs, low - 0.04, out - 0.1, 0.08 + draw() * 0.12);
     // Price cards hang on strings from the tarp's edge.
     for (let i = 0; i < bulbs * 2; i++) {
       if (draw() < 0.35) continue;
@@ -946,7 +947,7 @@ function marketBay(bw, first, picture, bay, market, vend) {
     if (draw() < 0.4) marketCard(cx, low - 0.16, out + 0.01, Math.min(span * 0.4, 1.1), 0.3, 'sign' + [4, 7][Math.floor(draw() * 2)]);
     luminaire(cx, out - 0.2, 0.72, low - 0.3);
   } else {
-    box(cx, roof - 0.1, 0.32, Math.min(span, 1.8), 0.04, 0.08, cream, 'glow');
+    box(cx, roof - 0.035, 0.12, Math.min(span, 1.8), 0.035, 0.07, cream, 'glow');
     luminaire(cx, 0.8, 0.6, roof - 0.2);
   }
   if (top + 0.62 < first - 0.3)
