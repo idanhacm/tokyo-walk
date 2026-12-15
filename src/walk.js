@@ -243,7 +243,7 @@ function photo() {
   const { x, z, yaw, pitch } = player;
   camera.position.set(x, 1.664 + bob, z);
   camera.rotation.set(pitch, -yaw, 0, 'YXZ');
-  renderer.render(scene, camera);
+  renderView();
   const url = renderer.domElement.toDataURL('image/png'),
     place = document.querySelector('h1').textContent,
     slug = (t) =>
@@ -390,8 +390,9 @@ function travel([name, area, x, z, yaw, pitch]) {
 }
 // Look preferences apply to mouse, touch, arrow keys and gamepad alike.
 const lookKey = 'tokyo-walk:look';
-// Head bob starts off when the system asks for reduced motion.
-let look = { speed: 1, invert: false, bob: !reduced, clock: false };
+// Head bob starts off when the system asks for reduced motion. Rich effects
+// (bloom and grading, src/post.js) start on.
+let look = { speed: 1, invert: false, bob: !reduced, clock: false, rich: true };
 try {
   const saved = JSON.parse(localStorage.getItem(lookKey));
   if (saved && Number.isFinite(saved.speed)) look = {
@@ -400,6 +401,7 @@ try {
       bob: typeof saved.bob === 'boolean' ? saved.bob : !reduced,
       clock: !!saved.clock,
       stats: !!saved.stats,
+      rich: saved.rich !== false,
     };
 } catch {}
 function bindLook() {
@@ -408,12 +410,14 @@ function bindLook() {
     bobBox = $('headBob'),
     clockBox = $('lightClock'),
     statsBox = $('showStats'),
+    richBox = $('richEffects'),
     show = () => ($('lookSpeedOut').textContent = look.speed.toFixed(1) + '×');
   speed.value = look.speed;
   invert.checked = look.invert;
   bobBox.checked = look.bob;
   clockBox.checked = look.clock;
   statsBox.checked = look.stats;
+  richBox.checked = look.rich;
   $('stats').hidden = !look.stats;
   show();
   const save = () => {
@@ -423,15 +427,17 @@ function bindLook() {
       bob: bobBox.checked,
       clock: clockBox.checked,
       stats: statsBox.checked,
+      rich: richBox.checked,
     };
     $('stats').hidden = !look.stats;
+    dirty = true;
     show();
     followClock();
     try {
       localStorage.setItem(lookKey, JSON.stringify(look));
     } catch {}
   };
-  speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = statsBox.onchange = save;
+  speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = statsBox.onchange = richBox.onchange = save;
 }
 // Optional frame time readout for checking smoothness on a real device. The
 // game draws only when something changes, so it shows the median interval
@@ -797,7 +803,7 @@ function tick(now) {
     shadow();
     // A reflection cross-fade keeps drawing frames until it completes.
     const fading = typeof reflectWard === 'function' && reflectWard();
-    renderer.render(scene, camera);
+    renderView();
     hud();
     promptInspect(nearInspectable());
     dirty = fading;

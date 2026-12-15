@@ -93,7 +93,7 @@ def build(slug):
     client = (read("multiplayer/client/client.mjs").replace("'../protocol.mjs'", "'tokyo-protocol'")
               .replace("'../walker.mjs'", "'tokyo-walker'"))
     together = b64encode(client.encode()).decode()
-    engine = ["src/engine.js", "src/city.js", "src/community.js"]
+    engine = ["src/engine.js", "src/post.js", "src/city.js", "src/community.js"]
     local = [folder / "scene.js", folder / "landmarks.js"]
     local.extend(sorted((ROOT / folder / "layers").glob("*.js")))
     js = "\n".join(read(p) for p in engine + local + ["src/walk.js"])
