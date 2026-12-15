@@ -30,9 +30,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     page.on('pageerror', (e) => problems.push(`${name}: ${e.message}`));
     page.on('request', (r) => !/^(file|data|blob):/.test(r.url()) && requests.push(r.url()));
     page.on('websocket', (ws) => requests.push(ws.url()));
-    // CI renders in software, so a three-context run loads slowly.
-    await page.goto(pathToFileURL(file).href, { waitUntil: 'domcontentloaded', timeout: 240000 });
-    await page.waitForSelector('#loading', { state: 'hidden', timeout: 240000 });
+    // CI renders in software and the three pages load at once, sharing the
+    // runner's cores, so one load can take several minutes.
+    await page.goto(pathToFileURL(file).href, { waitUntil: 'domcontentloaded', timeout: 480000 });
+    await page.waitForSelector('#loading', { state: 'hidden', timeout: 480000 });
     return { name, ctx, page, requests };
   }
   const status = (p) => p.page.locator('#togetherStatus').textContent();
