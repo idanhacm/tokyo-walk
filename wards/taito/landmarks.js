@@ -630,7 +630,10 @@ function landmarks() {
             box(s * 1.47, 8.15, j * 1.59, 0.07, 1.14, j % 3 ? 1.32 : 0.89, 0x344857);
         }
       });
-    for (let i = 0; i < 10; i++) at(-1974.6 - i * 0.76, 149 - i * 5.14, PI / 2 - 0.145, () => stall(3 + i));
+    for (let i = 0; i < 10; i++)
+      at(-1974.6 - i * 0.76, 149 - i * 5.14, PI / 2 - 0.145, () =>
+        typeof ameyokoStall === 'function' ? ameyokoStall(i) : stall(3 + i),
+      );
   });
   combine(() => {
     for (let i = 0; i < 48; i++)
