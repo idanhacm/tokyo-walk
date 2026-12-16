@@ -28,6 +28,13 @@ const kerbCells = {
   foliage: [768, 384, 128, 128],
   stopText: [0, 512, 128, 384],
   speedText: [128, 512, 128, 256],
+  shutter: [256, 512, 128, 256],
+  fence: [384, 512, 128, 128],
+  grate: [512, 512, 128, 128],
+  treeGrate: [640, 512, 128, 128],
+  hydrant: [768, 512, 128, 128],
+  vent: [896, 512, 128, 128],
+  kerbJoint: [384, 640, 128, 128],
 };
 const kerb = {
   ready: false,
@@ -335,6 +342,133 @@ function kerbAtlas() {
         c.restore();
       });
     });
+    // Roller shutter: pressed steel slats with a bottom rail and grime.
+    cell('shutter', (w, h) => {
+      c.fillStyle = '#c3c7c9';
+      c.fillRect(0, 0, w, h);
+      for (let y = 0; y < h - 10; y += 7) {
+        c.fillStyle = '#8b9093';
+        c.fillRect(0, y + 5, w, 2);
+        c.fillStyle = '#e4e7e8';
+        c.fillRect(0, y, w, 1);
+      }
+      const g = c.createLinearGradient(0, h * 0.55, 0, h);
+      g.addColorStop(0, '#00000000');
+      g.addColorStop(1, '#3a332a55');
+      c.fillStyle = g;
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = '#5d6164';
+      c.fillRect(0, h - 10, w, 10);
+      c.fillRect(w / 2 - 9, h - 22, 18, 6);
+      for (let i = 0; i < 500; i++) {
+        c.fillStyle = rnd() < 0.5 ? '#00000012' : '#ffffff14';
+        c.fillRect(rnd() * w, rnd() * h, 2, 1);
+      }
+    });
+    // Chain-link mesh; the gaps are cut out by the alpha test.
+    cell('fence', (w, h) => {
+      c.strokeStyle = '#a3a9ad';
+      c.lineWidth = 2.2;
+      for (let i = -h; i < w + h; i += 16) {
+        c.beginPath();
+        c.moveTo(i, 0);
+        c.lineTo(i + h, h);
+        c.moveTo(i + h, 0);
+        c.lineTo(i, h);
+        c.stroke();
+      }
+    });
+    // A steel drain grate: bearing bars in a frame.
+    cell('grate', (w, h) => {
+      c.fillStyle = '#4a4744';
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = '#121112';
+      for (let x = 12; x < w - 10; x += 9) c.fillRect(x, 10, 5, h - 20);
+      c.fillStyle = '#4a4744';
+      for (let y = 10; y < h - 10; y += 36) c.fillRect(10, y, w - 20, 3);
+      c.strokeStyle = '#6c6965';
+      c.lineWidth = 3;
+      c.strokeRect(5, 5, w - 10, h - 10);
+    });
+    // A cast-iron tree grate with the trunk hole cut out.
+    cell('treeGrate', (w, h) => {
+      c.fillStyle = '#34302d';
+      c.fillRect(0, 0, w, h);
+      c.strokeStyle = '#141212';
+      c.lineWidth = 4;
+      for (let r = 22; r < 64; r += 9) {
+        for (let i = 0; i < 24; i++) {
+          const a0 = (i / 24) * 2 * PI + (r % 2) * 0.1;
+          c.beginPath();
+          c.arc(64, 64, r, a0, a0 + 0.17);
+          c.stroke();
+        }
+      }
+      c.strokeStyle = '#57514b';
+      c.lineWidth = 3;
+      c.strokeRect(3, 3, w - 6, h - 6);
+      c.globalCompositeOperation = 'destination-out';
+      disc(17, '#000');
+      c.globalCompositeOperation = 'source-over';
+    });
+    // The red fire-hydrant marker plate.
+    cell('hydrant', () => {
+      c.fillStyle = '#ffffff';
+      c.fillRect(0, 0, 128, 128);
+      c.fillStyle = '#c8211f';
+      c.fillRect(6, 6, 116, 116);
+      c.save();
+      c.translate(64, 64);
+      c.scale(0.8, 1);
+      text('消火栓', 0, 0, 40, '#ffffff');
+      c.restore();
+    });
+    // Louvred door of a pad-mounted transformer, with a warning sticker.
+    cell('vent', (w, h) => {
+      c.fillStyle = '#7f8b80';
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = '#5d675e';
+      for (let y = 14; y < 70; y += 8) c.fillRect(14, y, w - 28, 4);
+      c.fillStyle = '#9aa69b';
+      for (let y = 18; y < 70; y += 8) c.fillRect(14, y, w - 28, 1);
+      c.fillStyle = '#f2c22e';
+      c.beginPath();
+      c.moveTo(64, 80);
+      c.lineTo(82, 112);
+      c.lineTo(46, 112);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#1c1b1d';
+      c.beginPath();
+      c.moveTo(66, 88);
+      c.lineTo(58, 101);
+      c.lineTo(64, 101);
+      c.lineTo(61, 109);
+      c.lineTo(70, 96);
+      c.lineTo(64, 96);
+      c.closePath();
+      c.fill();
+      c.strokeStyle = '#4c554d';
+      c.lineWidth = 3;
+      c.strokeRect(4, 4, w - 8, h - 8);
+    });
+    // Kerb stone face: pale concrete with dark joints at the cell edges.
+    cell('kerbJoint', (w, h) => {
+      c.fillStyle = '#d4cfc6';
+      c.fillRect(0, 0, w, h);
+      for (let i = 0; i < 700; i++) {
+        c.fillStyle = rnd() < 0.5 ? '#00000014' : '#ffffff18';
+        c.fillRect(rnd() * w, rnd() * h, 2, 2);
+      }
+      c.fillStyle = '#6f6a63';
+      c.fillRect(0, 0, 3, h);
+      c.fillRect(w - 2, 0, 2, h);
+      const g = c.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#00000000');
+      g.addColorStop(1, '#2a241c40');
+      c.fillStyle = g;
+      c.fillRect(0, 0, w, h);
+    });
     cell('speedText', (w, h) => {
       c.save();
       c.translate(w / 2, h / 2);
@@ -557,4 +691,5 @@ function streetSectorDetail(s) {
   const id = hash(s.x, s.z, size);
   if (typeof utilityWires === 'function') utilityWires(id);
   if (typeof furnitureSector === 'function') furnitureSector(id, true);
+  if (typeof viaductDetail === 'function') viaductDetail(s);
 }
