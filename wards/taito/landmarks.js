@@ -264,23 +264,17 @@ function gate(large) {
         box(0, 0.35, 1.55, span - 0.2, 1.18, 0.95, 0x20453a);
         for (let j = 0; j < 19; j++) {
           const dx = ((j - 9) * (span - 0.45)) / 19;
-          box(dx, 0.35, 2.04, 0.105, 1.72, 0.1, jade);
+          box(dx, 0.35, 2.04, 0.105, 1.18, 0.1, jade);
           box(dx, h - 1.98, 1.97, 0.09, 0.92, 0.12, jade);
         }
         for (let yy of [0.22, 1.44, h - 2.44, h - 1.37]) box(0, yy, 2, span, 0.23, 0.34, red);
         box(0, h - 1.1, 1.82, span, 1.34, 0.27, cream);
-        // Set the figures behind the outer screen. Side returns hide the panel edges.
-        wall(0, 1.58, 1.37, span - 0.22, h - 3.84, white, side < 0 ? 'guardian0' : 'guardian1');
-        for (const end of [-1, 1]) box(end * (span / 2 - 0.29), 1.61, 1.59, 0.21, h - 3.94, 0.89, wood);
+        guardianBay(span, h, side);
         for (let j = 0; j < 7; j++) {
           const dx = ((j - 3) * span) / 8;
           box(dx, 1.46, 2.19, 0.065, 0.071, 0.046, gold);
           box(dx, h - 1.21, 2.25, 0.075, 0.075, 0.057, gold);
         }
-        luminaire(0, 1.78, 0.44, 2.32);
-        for (let i = 0; i < 32; i++)
-          box(((i - 15.5) * (span - 0.4)) / 32, 1.7, 2.01, 0.009, h - 4.1, 0.009, 0x362320);
-        for (let j = 1.8; j < h - 2.4; j += 0.155) box(0, j, 2, span - 0.45, 0.009, 0.011, 0x33211a);
       });
     for (let u of [bay, w / 2])
       for (let v of [-2, 2]) {

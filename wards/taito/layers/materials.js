@@ -179,6 +179,7 @@ async function configureWard() {
     normalMap: rough,
     normalScale: new T.Vector2(0.26, 0.67),
   });
+  gateWire();
   for (let i = 0; i < 2; i++) material('guardian' + i, sheet('guardians', 2, 1, i));
   for (let i = 0; i < 6; i++) material('wares' + i, sheet('stalls', 3, 2, i));
   surface('teaTin', teaSheet(), 0.38, { metalness: 0.16 });
@@ -293,7 +294,7 @@ function illuminateWard(n) {
           : k.startsWith('lantern')
             ? [0.34, 0.64, 1.56][n]
             : k.startsWith('guardian')
-              ? [0.21, 0.27, 0.39][n]
+              ? [0.19, 0.30, 0.63][n]
               : k.startsWith('wares')
                 ? [0.45, 0.53, 0.76][n]
                 : k.startsWith('shop')
