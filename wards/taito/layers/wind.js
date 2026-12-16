@@ -209,7 +209,8 @@ lifeMovers.push({ move: windInView });
 // edges across and down as local [x, y, z] offsets, the texture rectangle
 // [u, v] at the top left and [u, v] at the bottom right, and mark(u, v) for
 // the wind bytes of each vertex (u across, v down, both 0 to 1). shape(u, v)
-// may add a local offset, such as a fold or a lean.
+// may add a local offset, such as a fold or a lean. Like quad(), it faces
+// the side from which across runs to the right and down runs down.
 function windSheet(key, o, across, down, cols, rows, uv, tint, mark, shape) {
   const g = buf(key),
     col = color(tint);
@@ -223,7 +224,7 @@ function windSheet(key, o, across, down, cols, rows, uv, tint, mark, shape) {
       g.c.push(col.r, col.g, col.b);
       g.u.push(uv[0] + (uv[2] - uv[0]) * u, uv[1] + (uv[3] - uv[1]) * v);
       windSet(g, k, ...mark(u, v));
-      if (i && j) g.i.push(k - cols - 2, k - cols - 1, k, k - cols - 2, k, k - 1);
+      if (i && j) g.i.push(k - cols - 2, k, k - cols - 1, k - cols - 2, k - 1, k);
     }
 }
 // A garment hanging from a pole in the plain material, centred on x with its

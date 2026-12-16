@@ -418,7 +418,9 @@ function frontLantern(x, y, z, radius, height, i) {
       [0.86, 0.92],
       [1, 0.66],
     ],
-    [px, py, pw, ph] = frontRect('lantern', i);
+    [px, py, pw, ph] = frontRect('lantern', i),
+    g = buf('frontAtlas'),
+    from = g.p.length / 3;
   for (let j = 0; j < 4; j++) {
     const [t0, r0] = rings[j],
       [t1, r1] = rings[j + 1];
@@ -431,15 +433,14 @@ function frontLantern(x, y, z, radius, height, i) {
       quad(ring(a0, r1, t1), ring(a1, r1, t1), ring(a1, r0, t0), ring(a0, r0, t0), white, 'frontAtlas', u, v, ou, ov);
     }
   }
-  // The black rims are drawn on a dark corner of the sheet, so that they swing
-  // with the paper on the lantern's cord (wind.js).
-  const g = buf('frontAtlas'),
-    from = g.p.length / 3,
-    rim = from + n * 4 * 4;
+  // The black rims are drawn on the plain margin of a dark painted board on
+  // the sheet, so that they swing with the paper on the lantern's cord.
+  const rim = from + n * 4 * 4,
+    [bx, by] = frontSignRect('izakaya', 0);
   for (const top of [y - 0.01, y - height - 0.05]) pole(x, top, z, radius * 0.68, 0.06, white, 6, radius * 0.68, 'frontAtlas');
   for (let k = rim * 2; k < g.u.length; k += 2) {
-    g.u[k] = 648 / 1024;
-    g.u[k + 1] = 16 / 1024;
+    g.u[k] = (bx + 24) / 1024;
+    g.u[k + 1] = 1 - (by + 32) / 1024;
   }
   if (typeof windSet === 'function') {
     const [wx, , wz] = pos(x, 0, z),
