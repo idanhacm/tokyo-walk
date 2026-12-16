@@ -1,73 +1,86 @@
 # Phone touch benchmark
 
-An opt-in check of the pauses a phone player feels while travelling between a
-dense market and reflective water. It is not part of CI and does not change the
-game or `tools/smoke.cjs`.
+This opt-in test measures pauses while walking and turning at Nakamise,
+Shinobazu Pond and Kaminarimon. It runs outside CI. Install Playwright as
+described in CONTRIBUTING.md, then run from the repository root.
 
-```
+```sh
 python3 tools/build.py taito -o preview.html
-node tests/mobile-route/bench.cjs preview.html            # 3 passes at device scale 3
-node tests/mobile-route/bench.cjs preview.html --passes 1 --scale 1 --json bench.json
-node tests/mobile-route/bench.cjs --fixture preview.html  # a broken copy must fail
+node tests/mobile-route/bench.cjs preview.html
 ```
 
-Install Playwright first as described in CONTRIBUTING.md.
+The default is three passes in headless Chromium with SwiftShader. On macOS,
+add `--metal` to request GPU rendering. Check the printed renderer before
+comparing runs. For the example below, use the following command with an
+empty output directory outside the repository.
 
-## What it does
+```sh
+node tests/mobile-route/bench.cjs preview.html --metal --capture ../shots --json ../bench.json
+```
 
-The page opens with empty storage in a 390 × 844 portrait viewport with touch
-input and a phone pixel ratio. This is **emulation in headless Chromium**, not a
-phone. The load time runs until the touch stick is visible.
+Use `--passes 1 --scale 1` for a shorter run. Add `--fixture` to run one pass
+on a temporary broken copy. The fixture must report movement after release,
+a WebSocket attempt and a script error. The test intercepts socket construction
+so even a browser that rejects the port before connecting reports the attempt.
 
-Each pass uses only visible controls. It taps the minimap and a stop to travel
-from spawn to Nakamise, then to Shinobazu Pond, then back to the first stop. At
-each destination it holds the stick forward for 2.5 s and swipes to look. After
-release the minimap must stay still for 1.5 s. At the pond it rotates to
-landscape and taps the light button, then returns to portrait. In every
-orientation the canvas must fill the screen, and the stick, minimap and action
-buttons must be on screen and topmost. Travelling back to the first stop is the
-reset, and each pass must end there.
+## Route
 
-The run fails on a script error, a stuck control, an unreachable control, or any
-HTTP or WebSocket attempt. `--fixture` builds a temporary copy that keeps the
-stick held after release, opens a WebSocket and throws. It passes only if all
-three are reported.
+Start with empty storage in a 390 × 844 portrait viewport at device scale 3.
+Load time ends when the controls are available. This is touch emulation.
+It does not measure a physical phone.
 
-## Reading the table
+1. Tap the minimap and travel to Nakamise, then Shinobazu Pond, then
+   Kaminarimon. At **each** stop, hold the stick forward for 2.5 seconds,
+   release and swipe to turn. The minimap must change for each gesture and
+   stay still after release. Each gesture must yield at least one interval
+   between drawn frames. Script errors and HTTP or WebSocket attempts fail
+   the run.
+2. Before leaving the pond, rotate to landscape, tap the light control and
+   return to portrait. Check the canvas size and touch targets in both
+   orientations. The three gate visits cover golden hour, night and daylight.
+3. After the gate walk, `--capture` saves `gate-1.jpg`, `gate-2.jpg` and
+   `gate-3.jpg` with touch controls visible, one per pass. Tap Kaminarimon
+   again on the map. Its title can stay the same while walking, so compare
+   the minimap and heading arrow with the fresh spawn image. The capture
+   and reset stay outside the timed leg. Keep captures and JSON out of Git.
 
-- **travel ms**: from tapping a stop until the first frame is drawn there.
-- **drawn n, median, p95, worst**: intervals between frames that WebGL drew while
-  the stick or a swipe was active. The game draws only when something changes,
-  so idle frames are left out of these columns.
-- **idle n, idle median**: all animation frames during 1.5 s with no input,
-  after the motion test.
+## Reading the results
 
-Pass 1 and the last pass run on the same renderer, so compare those two
-for regressions such as caches that grow during repeated travel. Numbers from
-software rendering are only comparable on the same machine.
+Travel includes the stop tap and the wait for the destination to draw.
+The motion columns count intervals between animation frames with WebGL
+draws during each gesture. They exclude the gap between gestures. Swipe
+steps are sent about 80 ms apart, so a long gap can include time waiting
+for input. The worst interval alone cannot establish a GPU stall. Idle
+counts all animation frames for 1.5 seconds without input. The per-pass
+summary pools the motion intervals across all three stops. Compare the
+same legs on the same renderer and remember that lighting cycles each pass.
 
-Sample on a 4-core cloud container, 15 December 2026: headless Chromium
-158.0.8127.88, renderer ANGLE SwiftShader (software, no GPU), device scale 3.
-Load to controls took 8.2 s.
+Sample from 16 December 2026 using headless Chromium 145.0.7632.6,
+ANGLE Metal on Apple M4, scale 3. Load to controls took 3.08 s.
+Times below are milliseconds. Each row covers the stick and swipe together.
 
-| Pass | Leg | travel ms | drawn n | median | p95 | worst | idle median |
-|---|---|---|---|---|---|---|---|
-| 1 | Nakamise | 1528 | 16 | 767 | 967 | 967 | 17 |
-| 1 | Shinobazu Pond | 2088 | 21 | 383 | 433 | 450 | 17 |
-| 1 | Kaminarimon | 2078 | 0 | – | – | – | 17 |
-| 3 | Nakamise | 1266 | 16 | 750 | 1050 | 1050 | 17 |
-| 3 | Shinobazu Pond | 613 | 20 | 367 | 500 | 500 | 17 |
-| 3 | Kaminarimon | 1829 | 0 | – | – | – | 17 |
+| Pass | Stop | Travel | Drawn n | Median | p95 | Worst | Idle n | Idle median |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | Nakamise | 178 | 232 | 10.3 | 29.2 | 128.4 | 115 | 11.2 |
+| 1 | Shinobazu Pond | 192 | 239 | 10.8 | 27.2 | 106.6 | 118 | 10.9 |
+| 1 | Kaminarimon | 443 | 245 | 10.6 | 27.2 | 117.8 | 113 | 11.4 |
+| 2 | Nakamise | 184 | 241 | 10.5 | 27.6 | 108.5 | 121 | 10.8 |
+| 2 | Shinobazu Pond | 136 | 231 | 10.9 | 35.3 | 120.6 | 125 | 10.5 |
+| 2 | Kaminarimon | 455 | 240 | 10.8 | 27.5 | 110.1 | 113 | 11.5 |
+| 3 | Nakamise | 189 | 239 | 10.6 | 27.2 | 92.5 | 118 | 11.1 |
+| 3 | Shinobazu Pond | 150 | 236 | 10.8 | 27.7 | 98.4 | 125 | 10.3 |
+| 3 | Kaminarimon | 460 | 218 | 10.9 | 29.2 | 110.5 | 115 | 10.9 |
 
-The median motion interval was 575 ms in pass 1 and 558 ms in pass 3. The
-first trip to the pond is slower than later ones because its buildings are
-loaded then.
+Pass 1 had a median of 10.6 ms and p95 of 27.2 ms across all three stops.
+Pass 3 had a median of 10.8 ms and p95 of 27.2 ms. The old benchmark
+accepted zero intervals at Kaminarimon. A temporary test with the gate
+draws omitted and the last reset skipped reported both missing gestures
+and the wrong spawn view. The normal run had no HTTP or WebSocket attempts.
 
-## The same check on a real phone
+## Physical phone check
 
-Open the offline build on the phone in airplane mode, from a clear browser
-profile. Repeat the route above three times: map to Nakamise, stick and swipe,
-map to Shinobazu Pond, stick and swipe, rotate, tap the light, rotate back, map
-to the first stop. Note any pause you can feel while moving or after a tap. In
-desktop Chrome remote debugging, a Performance recording of the phone tab shows
-the same frame intervals. Keep recordings and traces out of Git.
+Open a fresh copy of the offline game in airplane mode. Repeat the route
+three times, including the stick and swipe at the gate and the final map
+reset. Check for pauses, lingering movement, blocked controls and a shifted
+spawn arrow. Use a remote browser performance recording for frame intervals.
+Keep the recording private.

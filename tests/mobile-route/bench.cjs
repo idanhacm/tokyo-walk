@@ -1,6 +1,6 @@
 // Opt-in phone-sized touch benchmark: measures the pauses a player feels while
 // travelling between a dense market and reflective water. Not run in CI.
-//   node tests/mobile-route/bench.cjs preview.html [--passes 3] [--scale 3] [--json out.json]
+//   node tests/mobile-route/bench.cjs preview.html [--passes 3] [--scale 3] [--metal] [--json out.json] [--capture dir]
 //   node tests/mobile-route/bench.cjs --fixture preview.html   expect a broken copy to fail
 // Needs Playwright with its Chromium (see CONTRIBUTING.md). See README.md here.
 const { chromium } = require('playwright');
@@ -19,6 +19,7 @@ const file = args.find((a) => a.endsWith('.html'));
 const passes = fixture ? 1 : Math.max(1, +opt('passes', 3));
 const scale = +opt('scale', 3);
 const jsonOut = opt('json', null);
+const capture = opt('capture', null);
 const PORTRAIT = { width: 390, height: 844 },
   LANDSCAPE = { width: 844, height: 390 };
 const MARKET = 'Nakamise',
@@ -39,6 +40,15 @@ const title = (page) => page.evaluate(() => document.querySelector('#location h1
 // so motion is measured between drawn frames and idle between all frames.
 function recorder() {
   const b = (window.__bench = { t: [], drew: [], stored: localStorage.length });
+  // Chromium can reject a port before Playwright sees a socket event.
+  // Count the attempt at construction and keep the test entirely local.
+  b.sockets = 0;
+  window.WebSocket = class extends WebSocket {
+    constructor() {
+      b.sockets++;
+      throw new DOMException('Offline benchmark', 'NetworkError');
+    }
+  };
   let drew = false;
   for (const C of [window.WebGL2RenderingContext, window.WebGLRenderingContext])
     for (const name of ['drawElements', 'drawArrays'])
@@ -100,6 +110,7 @@ async function move(page, problems, place) {
   await send('touchStart', [{ x, y, id: 1 }]);
   await send('touchMove', [{ x, y: y - 40, id: 1 }]);
   await page.waitForTimeout(2500);
+  const walkedAt = await stamp(page);
   const walked = (await mini(page)) !== before;
   await send('touchEnd', []);
   if (!walked) problems.push(`The stick did not move the player at ${place}`);
@@ -107,6 +118,7 @@ async function move(page, problems, place) {
   const sx = view.width * 0.3,
     sy = view.height * 0.35;
   const looked = await mini(page);
+  const turning = await stamp(page);
   await send('touchStart', [{ x: sx, y: sy, id: 2 }]);
   for (let i = 1; i <= 10; i++) {
     await send('touchMove', [{ x: sx + i * 14, y: sy, id: 2 }]);
@@ -121,7 +133,10 @@ async function move(page, problems, place) {
   const still = await mini(page);
   await page.waitForTimeout(1500);
   if ((await mini(page)) !== still) problems.push(`The player kept moving after release at ${place}`);
-  return gapsBetween(page, from, to, true);
+  // Exclude the pause between gestures. Neither can mask a missing sample.
+  const stick = await gapsBetween(page, from, walkedAt, true);
+  const swipe = await gapsBetween(page, turning, to, true);
+  return { stick, swipe };
 }
 
 async function idle(page) {
@@ -173,24 +188,36 @@ async function route(page, problems) {
   const names = await page.$$eval('#destinations button', (b) => b.map((x) => x.lastChild.firstChild.textContent.trim()));
   for (const n of [MARKET, WATER]) if (!names.includes(n)) throw new Error(`No "${n}" stop in this ward`);
   await reachable(page, problems, 'portrait');
-  const legs = [];
+  const spawn = await mini(page);
+  const legs = [],
+    timings = [];
   for (let pass = 1; pass <= passes; pass++) {
+    const intervals = [];
     for (const [place, extra] of [
       [MARKET, null],
       [WATER, rotate],
       [names[0], null],
     ]) {
       const travelMs = await travel(page, problems, place);
-      const motion = place === names[0] ? [] : await move(page, problems, place);
+      const { stick, swipe } = await move(page, problems, place);
+      if (!stick.length) problems.push(`Pass ${pass}: No stick intervals at ${place}`);
+      if (!swipe.length) problems.push(`Pass ${pass}: No swipe intervals at ${place}`);
+      const motion = stick.concat(swipe);
+      intervals.push(...motion);
       if (extra) await extra(page, problems);
       legs.push({ pass, place, travelMs, motion: summarise(motion), idle: summarise(await idle(page)) });
     }
-    if ((await title(page)) !== names[0]) problems.push(`Pass ${pass} did not reset to spawn at ${names[0]}`);
+    timings.push(summarise(intervals));
+    if (capture) await page.screenshot({ path: path.join(capture, `gate-${pass}.jpg`) });
+    // Walking near the gate leaves the same title. Return by map and compare
+    // both position and heading with the fresh page, outside the timed leg.
+    await travel(page, problems, names[0]);
+    if ((await mini(page)) !== spawn) problems.push(`Pass ${pass} did not reset to spawn at ${names[0]}`);
   }
-  return legs;
+  return { legs, timings };
 }
 
-// A temporary copy that keeps the stick held after release, opens a WebSocket
+// A temporary copy that keeps the stick held after release, tries a WebSocket
 // and throws, so each failure kind must be reported.
 function brokenCopy(source) {
   const html = fs.readFileSync(source, 'utf8');
@@ -208,11 +235,13 @@ const pad = (s, n) => String(s).padEnd(n);
 
 (async () => {
   if (!file) {
-    console.error('Usage: node tests/mobile-route/bench.cjs preview.html [--passes 3] [--scale 3] [--json out.json] [--fixture]');
+    console.error('Usage: node tests/mobile-route/bench.cjs preview.html [--passes 3] [--scale 3] [--metal] [--json out.json] [--capture dir] [--fixture]');
     process.exit(2);
   }
   const target = fixture ? brokenCopy(file) : file;
-  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const browser = await chromium.launch(args.includes('--metal')
+    ? { args: ['--use-angle=metal'] }
+    : { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const ctx = await browser.newContext({ viewport: PORTRAIT, deviceScaleFactor: scale, isMobile: true, hasTouch: true });
   await ctx.addInitScript(recorder);
   const page = await ctx.newPage();
@@ -227,6 +256,7 @@ const pad = (s, n) => String(s).padEnd(n);
     return r.abort();
   });
   let legs = [],
+    timings = [],
     loadMs = NaN,
     renderer = '';
   const started = Date.now();
@@ -242,11 +272,12 @@ const pad = (s, n) => String(s).padEnd(n);
       const info = gl && gl.getExtension('WEBGL_debug_renderer_info');
       return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown';
     });
-    legs = await route(page, problems);
+    ({ legs, timings } = await route(page, problems));
   } catch (e) {
     problems.push(`Route failed: ${e.message.split('\n')[0]}`);
   }
   await page.waitForTimeout(500);
+  if (await page.evaluate(() => window.__bench?.sockets)) problems.push('WebSocket attempt');
   const version = browser.version();
   await browser.close();
   if (fixture) fs.rmSync(path.dirname(target), { recursive: true, force: true });
@@ -265,17 +296,13 @@ const pad = (s, n) => String(s).padEnd(n);
         pad(l.pass, 6) + pad(l.place, 18) + pad(ms(l.travelMs), 11) + pad(l.motion.samples, 10) + pad(ms(l.motion.median), 8) +
           pad(ms(l.motion.p95), 8) + pad(ms(l.motion.worst), 8) + pad(l.idle.samples, 8) + ms(l.idle.median),
       );
-    const passMedian = (p) => {
-      const g = legs.filter((l) => l.pass === p && l.motion.samples).map((l) => l.motion.median);
-      return g.reduce((a, b) => a + b, 0) / (g.length || 1);
-    };
     if (passes > 1)
       console.log(
-        `Motion median, pass 1 vs pass ${passes}: ${ms(passMedian(1))} ms vs ${ms(passMedian(passes))} ms on the same renderer`,
+        `Motion median, pass 1 vs pass ${passes}: ${ms(timings[0].median)} ms vs ${ms(timings[passes - 1].median)} ms on the same renderer`,
       );
   }
   if (jsonOut)
-    fs.writeFileSync(jsonOut, JSON.stringify({ browser: version, renderer, scale, loadMs, legs, problems }, null, 2));
+    fs.writeFileSync(jsonOut, JSON.stringify({ browser: version, renderer, scale, loadMs, legs, timings, problems }, null, 2));
   if (fixture) {
     const kinds = ['kept moving after release', 'WebSocket attempt', 'Uncaught'];
     const missed = kinds.filter((k) => !problems.some((p) => p.includes(k)));
