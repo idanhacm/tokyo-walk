@@ -57,7 +57,7 @@ function dataTexture(bytes, size, format = T.RGBAFormat) {
   tex.needsUpdate = true;
   return tex;
 }
-// R: tone, G: cracks and seams (dark), B: repairs (dark), A: puddles and stains.
+// R: tone, G: cracks and seams (dark), B: oil drops (dark), A: puddles and stains.
 // One texel is 4.7 cm when the sheet spans 48 m.
 function groundDetailTexture() {
   const S = 1024,
@@ -79,23 +79,33 @@ function groundDetailTexture() {
           c.restore();
         }
     };
-    // Utility cuts and resurfaced rectangles with dark seams.
+    // The draws of the world-space repair patches these sheets once had,
+    // so the cracks below (which façades sample too) stay where they were.
     for (let n = 0; n < 34; n++) {
-      const x = rnd() * S,
-        y = rnd() * S,
-        w = 24 + rnd() * 120,
-        h = 16 + rnd() * 70,
-        a = rnd() < 0.6 ? Math.round(rnd() * 4) * (PI / 2) + (rnd() - 0.5) * 0.1 : rnd() * PI,
-        v = rnd() < 0.62 ? 70 + rnd() * 60 : 150 + rnd() * 60;
-      tiled(() => {
-        c.translate(x, y);
-        c.rotate(a);
+      rnd(), rnd(), rnd(), rnd();
+      if (rnd() < 0.6) rnd(), rnd();
+      else rnd();
+      rnd(), rnd();
+    }
+    // Oil drops in loose clusters, 4 to 30 cm across (blue). The asphalt
+    // shader shows them in the lane centres, densest where cars queue.
+    const oil = random(8822),
+      drop = (x, y, r, v) => {
         c.fillStyle = `rgb(255,255,${v | 0})`;
-        c.fillRect(-w / 2, -h / 2, w, h);
-        c.strokeStyle = 'rgb(255,110,255)';
-        c.lineWidth = 1.3;
-        c.strokeRect(-w / 2, -h / 2, w, h);
-      });
+        for (const dx of x < r ? [0, S] : x > S - r ? [0, -S] : [0])
+          for (const dy of y < r ? [0, S] : y > S - r ? [0, -S] : [0]) {
+            c.beginPath();
+            c.ellipse(x + dx, y + dy, r, r * (0.6 + 0.4 * oil()), oil() * PI, 0, 2 * PI);
+            c.fill();
+          }
+      };
+    for (let n = 0; n < 1100; n++) {
+      const x = oil() * S,
+        y = oil() * S,
+        count = 1 + Math.floor(oil() * 6);
+      // A faint old stain under some clusters.
+      if (oil() < 0.3) drop(x, y, 3 + oil() * 4, 185 + oil() * 40);
+      for (let i = 0; i < count; i++) drop(x + (oil() - 0.5) * 14, y + (oil() - 0.5) * 9, 0.6 + oil() * oil() * 2.6, 40 + oil() * 110);
     }
     // Long branching cracks and small crazed clusters.
     const crack = (x, y, a, steps, width, alpha) => {
@@ -155,6 +165,9 @@ function groundDetailTexture() {
 function prepareSurfaces() {
   surfaceTextures.detail = groundDetailTexture();
   if (typeof prepareWater === 'function') prepareWater();
+  // Road paint lies a few millimetres above the asphalt; pull it forward in
+  // depth too, so wide markings do not flicker with it far down the street.
+  Object.assign(materials.lane, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
 }
 // GLSL shared by the ground shaders: two samples of the detail sheet, one at
 // 48 m and one at 397 m on a rotated grid, so neither repeat lines up.
@@ -183,11 +196,14 @@ function surfaceShader(shader, key) {
   else if (key === 'dirty_concrete') bareGroundShader(shader);
 }
 function asphaltShader(shader, head) {
+  // roadsAsphalt() puts data in the vertex colours, so the tint is constant.
+  const tint = color(0xe1edf7),
+    rgb = [tint.r, tint.g, tint.b].map((v) => v.toFixed(4)).join(', ');
   shader.fragmentShader = shader.fragmentShader
     .replace(
       '#include <color_fragment>',
-      `#include <color_fragment>
-    ${head}float trackMask = 0., coverMask = 0., sealMask = 0., freshFlat = 0.;
+      `diffuseColor.rgb *= vec3(${rgb});
+    ${head}float trackMask = 0., coverMask = 0., sealMask = 0., freshFlat = 0., drip = 0., patchFresh = 0., mainRoad = 0.;
     {
     ${groundSamples}
     // road() stores the width rank in whole multiples of 16 across the road.
@@ -196,45 +212,79 @@ function asphaltShader(shader, head) {
     float halfW = rank < .5 ? 1.225 : rank < 1.5 ? 2.275 : rank < 2.5 ? 3.825 : rank < 3.5 ? 6.4 : 9.5;
     float laneW = rank < 1.5 ? 2. * halfW : halfW / max(1., rank - 1.);
     float lx = rank < 1.5 ? across : mod(abs(across), laneW) - .5 * laneW;
-    trackMask = exp(-pow((abs(lx) - .78) / .21, 2.));
-    float drip = exp(-lx * lx * 9.);
     float kerb = smoothstep(halfW - 1.2, halfW - .1, abs(across));
+    // Main roads are newer and darker; lanes greyer, older and patched.
+    mainRoad = step(2.5, rank);
+    float lane = 1. - step(1.5, rank);
+    // Whole numbers: the hashes below would turn interpolation error into noise.
+    float seed = floor(vColor.b + .5);
+    // Metres behind the stop line, for traffic heading to the nearer end.
+    float queue = across < 0. ? vColor.r : vColor.g;
+    float waiting = smoothstep(.2, 1.5, queue) * (1. - smoothstep(9., 22., queue));
+    trackMask = exp(-pow((abs(lx) - .78) / .2, 2.)) * (1. - kerb);
+    float centre = exp(-lx * lx * 7.) * (1. - kerb);
     float crack = 1. - gFine.g;
-    float repair = 1. - gFine.b;
     // Each 38 m stretch of a road was resurfaced at its own time: fresh
     // stretches are blacker and smoother with few cracks, old ones grey and
     // crazed. A sealed transverse joint marks where two stretches meet.
     float alongM = vMapUv.x * 6.;
     float stretch = floor(alongM / 38.);
-    float ageR = fract(sin(stretch * 91.17 + rank * 7.31) * 43758.5453);
+    float ageR = clamp(fract(sin(stretch * 91.17 + rank * 7.31 + seed * 1.93) * 43758.5453) + .3 * lane - .2 * mainRoad, 0., 1.);
     float fresh = 1. - smoothstep(.22, .34, ageR), aged = smoothstep(.66, .8, ageR);
     float jointD = abs(alongM - stretch * 38.);
     float joint = (1. - smoothstep(.03, .08, jointD)) * step(1., stretch);
-    crack *= mix(1., .25, fresh) * mix(1., 1.35, aged);
-    repair *= 1. - .7 * fresh;
+    crack *= mix(1., .25, fresh) * mix(1., 1.35, aged) * (1. + .3 * lane - .45 * mainRoad);
     freshFlat = fresh * .45;
-    sealMask = max(smoothstep(.25, .6, crack), joint);
-    vec3 c = diffuseColor.rgb * (1. + .2 * macroTone + .16 * (gFine.r - .5));
-    c *= mix(1., .7, fresh) * mix(1., 1.1, aged);
-    c = mix(c, vec3(dot(c, vec3(.3333))), .35 * aged);
-    c *= 1. - .55 * joint;
-    c *= 1. - .13 * trackMask * (.6 + .8 * gWide.a);
-    c = mix(c, c * vec3(.5, .52, .56), smoothstep(.04, .14, repair) * (1. - smoothstep(.4, .48, repair)));
-    c = mix(c, c * 1.3 + .008, smoothstep(.46, .56, repair));
-    float stain = smoothstep(.58, .82, gFine.a * .55 + gFine.r * .7 - .12) * max(drip * (1. - kerb), kerb * .7);
-    c *= (1. - .5 * stain) * (1. - .62 * crack) * (1. - .2 * kerb);
-    wetAmount = wetness;
-    float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerb + .1 * trackMask - .08 * crack;
-    float level = mix(1.5, .73, wetAmount);
-    puddleMask = smoothstep(level, level + .035, field);
     // Generic manhole covers in the lane centres: a frame, a gap, a plain rim
     // and a field of diamond studs (no emblem).
     float coverCell = floor(alongM / 23.);
-    float coverH = fract(sin(coverCell * 12.9898 + rank * 78.233) * 43758.5453);
+    float coverH = fract(sin(coverCell * 12.9898 + rank * 78.233 + seed * 3.71) * 43758.5453);
     float coverAcross = rank < 1.5 ? (coverH - .5) * .6 : sign(coverH - .5) * min(halfW * .5, laneW * .5);
     vec2 coverD = vec2(alongM - (coverCell + .25 + .5 * fract(coverH * 7.7)) * 23., across - coverAcross);
     float coverR = length(coverD);
-    coverMask = step(coverH, .55) * (1. - smoothstep(.335, .345, coverR));
+    float hasCover = step(coverH, .55);
+    // Utility cuts, saw-cut straight and sealed, slightly wavy at the seams:
+    // trenches across the road or along a lane, small squares, and squares
+    // round some of the covers.
+    float pCell = floor(alongM / 14.);
+    vec3 ph = fract(sin(vec3(pCell * 1.731 + seed * .917, pCell * 2.393 + rank * 5.1 + seed * .37, pCell * .617 + seed * 1.21)) * vec3(43758.55, 22578.15, 19642.35));
+    float often = mix(1., .45, mainRoad) + .35 * lane;
+    vec4 box = vec4(1e3, 0., 0., 0.);
+    if (ph.x < .2 * often) box = fract(ph.z * 7.) < .45 ? vec4((pCell + .2 + .6 * ph.y) * 14., 0., .28 + .3 * ph.z, halfW + .3)
+      : vec4((pCell + .2 + .6 * ph.y) * 14., sign(ph.z - .5) * halfW * .5, .28 + .3 * ph.z, halfW * .5 + .15);
+    else if (ph.x < .36 * often) box = vec4((pCell + .5) * 14., (ph.z * 2. - 1.) * max(halfW - .9, .2), 3.5 + 3. * ph.y, .24 + .2 * fract(ph.y * 11.));
+    else if (ph.x < .5 * often) box = vec4((pCell + .2 + .6 * ph.y) * 14., (ph.z * 2. - 1.) * max(halfW - 1., .2), .45 + .5 * fract(ph.z * 13.), .4 + .45 * fract(ph.y * 5.));
+    vec2 pq = abs(vec2(alongM - box.x, across - box.y)) - box.zw;
+    float wavy = (gFine.r - .5) * .05;
+    float pd = max(pq.x, pq.y) + wavy;
+    float coverSq = max(abs(coverD.x), abs(coverD.y)) - .6 - .25 * fract(coverH * 31.);
+    if (hasCover > 0. && fract(coverH * 17.) < .65) pd = min(pd, coverSq + wavy * .6);
+    float fw = max(fwidth(alongM), fwidth(across)) + 1e-4;
+    float inPatch = 1. - smoothstep(-fw, fw, pd);
+    float seam = (1. - smoothstep(.035, .035 + fw, abs(pd))) * min(1., .07 / fw);
+    float newer = step(.35, fract(ph.y * 3.7 + coverH * step(coverSq, 0.)));
+    patchFresh = inPatch * newer;
+    crack *= 1. - inPatch * mix(.45, .9, newer);
+    freshFlat = max(freshFlat, .55 * patchFresh);
+    sealMask = max(max(smoothstep(.25, .6, crack), joint), seam);
+    vec3 c = diffuseColor.rgb * (1. + .2 * macroTone + .16 * (gFine.r - .5));
+    c *= mix(1., .7, fresh) * mix(1., 1.05, aged) * (1. - .1 * mainRoad + .04 * lane);
+    // Old surfaces fade to a warm grey (the lighting adds a cool cast).
+    c = mix(c, vec3(dot(c, vec3(.3333))), .35 * aged + .2 * lane) * mix(vec3(1.), vec3(1.07, 1., .9), .5 * aged + .4 * lane);
+    // Patches: blacker and finer when new, bleached and greyer when old.
+    c = mix(c, mix(vec3(dot(c, vec3(.3333))) * 1.12, c * (.72 + .1 * gFine.a), newer) * (1. + .06 * (gWide.a - .5)), inPatch);
+    c *= (1. - .55 * joint) * (1. - .6 * seam);
+    // Tyres polish the wheel tracks darker, most on busy roads and where cars
+    // wait at the lights; they drip oil in the lane centres.
+    c *= 1. - (.1 + .1 * mainRoad + .1 * waiting) * trackMask * (.6 + .8 * gWide.a);
+    drip = (1. - smoothstep(.3, .8, gFine.b)) * centre * (.2 + .8 * waiting);
+    float stain = smoothstep(.58, .82, gFine.a * .55 + gFine.r * .7 - .12) * max(centre * (.35 + .65 * waiting), kerb * .7);
+    c *= (1. - .45 * stain) * (1. - .62 * crack) * (1. - .2 * kerb) * (1. - .6 * drip);
+    wetAmount = wetness;
+    float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerb + .1 * trackMask - .08 * crack + .05 * inPatch * (1. - newer);
+    float level = mix(1.5, .73, wetAmount);
+    puddleMask = smoothstep(level, level + .035, field);
+    coverMask = hasCover * (1. - smoothstep(.335, .345, coverR));
     if (coverMask > 0.) {
       vec2 g = mat2(.7071, .7071, -.7071, .7071) * coverD * 18.;
       vec2 gf = abs(fract(g) - .5);
@@ -253,7 +303,7 @@ function asphaltShader(shader, head) {
     .replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
-    roughnessFactor *= (1. - .07 * trackMask) * mix(1., .5, wetAmount) * (1. - .4 * sealMask);
+    roughnessFactor *= (1. - (.07 + .13 * mainRoad) * trackMask) * mix(1., .5, wetAmount) * (1. - .25 * sealMask) * (1. - .35 * drip) * (1. - .1 * patchFresh);
     roughnessFactor = mix(roughnessFactor, .04, puddleMask);
     roughnessFactor = mix(roughnessFactor, mix(.42, .16, wetAmount), coverMask);`,
     )
@@ -266,16 +316,26 @@ function asphaltShader(shader, head) {
     roughnessFactor = sqrt(roughnessFactor * roughnessFactor + min(2. * (dot(grainDx, grainDx) + dot(grainDy, grainDy)), .3));`,
     );
 }
-// Worn paint: chips show the asphalt beneath and wheels polish whole patches thin.
+// Worn paint: chips show the asphalt beneath and wheels polish whole patches
+// thin. Markings laid by roads-paint.js carry their wear in the texture
+// coordinates (100 plus 0 for crisp to 1 for worn through); others are midway.
 function laneShader(shader) {
-  shader.fragmentShader = shader.fragmentShader.replace(
+  shader.vertexShader = 'varying float laneWear;\n' + shader.vertexShader.replace(
+    '#include <uv_vertex>',
+    `#include <uv_vertex>
+    laneWear = uv.y > 50. ? uv.y - 100. : .5;`,
+  );
+  shader.fragmentShader = 'varying float laneWear;\n' + shader.fragmentShader.replace(
     '#include <color_fragment>',
     `#include <color_fragment>
     {
     vec4 gFine = texture2D(groundDetail, site.xz * .0208333);
     vec4 gChip = texture2D(groundDetail, site.xz * .17 + .31);
-    float wear = gFine.r * .55 + gChip.a * .75 - .18;
-    if (wear > .74 || gChip.g < .6) discard;
+    // Worn chunks, from two sheets on unrelated grids so long lines do not
+    // wear through in step every 6 m.
+    float loose = texture2D(groundDetail, mat2(.8, .6, -.6, .8) * site.xz * .067 + .17).a;
+    float wear = gFine.r * .55 + (gChip.a * .6 + loose * .4) * .75 - .18 + (laneWear - .5) * .75;
+    if (wear > .74 || gChip.g < .6 + .3 * (laneWear - .5)) discard;
     float thin = smoothstep(.32, .74, wear);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.06, .062, .07), thin * .75) * (.86 + .14 * gFine.g);
     diffuseColor.rgb *= 1. - .35 * wetness;

@@ -35,6 +35,7 @@ const kerbCells = {
   hydrant: [768, 512, 128, 128],
   vent: [896, 512, 128, 128],
   kerbJoint: [384, 640, 128, 128],
+  tactileDots: [512, 640, 128, 128],
 };
 const kerb = {
   ready: false,
@@ -469,6 +470,39 @@ function kerbAtlas() {
       c.fillStyle = g;
       c.fillRect(0, 0, w, h);
     });
+    // Four yellow warning blocks (30 cm, 5 by 5 raised dots each), worn and
+    // grimy at the joints.
+    cell('tactileDots', (w, h) => {
+      c.fillStyle = '#c3913a';
+      c.fillRect(0, 0, w, h);
+      for (let bx = 0; bx < 2; bx++)
+        for (let by = 0; by < 2; by++) {
+          const x0 = bx * 64,
+            y0 = by * 64;
+          c.fillStyle = rnd() < 0.5 ? '#c99a3e' : '#bd8c36';
+          c.fillRect(x0 + 1, y0 + 1, 62, 62);
+          for (let i = 0; i < 5; i++)
+            for (let j = 0; j < 5; j++) {
+              const x = x0 + 6.4 + i * 12.8,
+                y = y0 + 6.4 + j * 12.8;
+              for (const [dx, dy, r, fill] of [[1, 1.2, 4.2, '#8a6527'], [0, 0, 4, '#e8b748'], [-1, -1, 2, '#fbe28f']]) {
+                c.beginPath();
+                c.arc(x + dx, y + dy, r, 0, 2 * PI);
+                c.fillStyle = fill;
+                c.fill();
+              }
+            }
+        }
+      c.fillStyle = '#7d5f2a';
+      for (const v of [0, 63, 127]) {
+        c.fillRect(v, 0, 2, h);
+        c.fillRect(0, v, w, 2);
+      }
+      for (let i = 0; i < 500; i++) {
+        c.fillStyle = rnd() < 0.6 ? '#3a2a1418' : '#ffffff14';
+        c.fillRect(rnd() * w, rnd() * h, 2, 2);
+      }
+    });
     cell('speedText', (w, h) => {
       c.save();
       c.translate(w / 2, h / 2);
@@ -530,8 +564,16 @@ function kerbBuilt(u, v, r = 0) {
       return true;
   return false;
 }
+// Water or land, remembered per 8 m cell where no shoreline comes near
+// (kerbNearShore), since all of such a cell is one or the other.
+const kerbWetCells = new Map();
 function kerbWet(u, v) {
-  return data.water.some(([outer, ...holes]) => inside(u, v, outer) && !holes.some((h) => inside(u, v, h)));
+  const id = hash(u, v, 8);
+  let wet = kerbWetCells.get(id);
+  if (wet !== undefined) return wet;
+  wet = data.water.some(([outer, ...holes]) => inside(u, v, outer) && !holes.some((h) => inside(u, v, h)));
+  if (!kerbNearShore(u, v)) kerbWetCells.set(id, wet);
+  return wet;
 }
 // 8 m cells crossed by a mapped shoreline. Embankment walks and canal edges
 // keep their open views, so no poles or kerb props stand within a cell of them.

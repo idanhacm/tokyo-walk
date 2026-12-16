@@ -60,7 +60,7 @@ function streetDetail(len, w, k, y) {
     if (k >= 2 && len > 14) {
       if (typeof edgeStreet !== 'function') box(0, -0.031, curb, len - 10, 0.108, 0.23, 0xbeb8ac);
       floor(0, -0.018, curb + s * 0.75, len - 10, 0.304, white, 'tactile', 0.304);
-      if (k > 2 && len > 24)
+      if (k > 2 && len > 24 && typeof roadsPaint !== 'function')
         floor(-len / 2 + 8.46, y + 0.009, s * w * 0.244, 0.32, w * 0.46, 0xd7d6cc, 'lane');
     }
     if (typeof edgeStreet !== 'function')

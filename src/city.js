@@ -419,8 +419,10 @@ function road(a, b, c, d, k) {
     if (pavedPath(a, b)) floor(0, y, 0, len + 0.5, w * 1.6, white, 'paving', 6);
     else {
       // The across coordinate is centred and carries the width rank in steps
-      // of 16 tiles, so the asphalt shader can place lanes and kerbs.
-      quad(
+      // of 16 tiles, so the asphalt shader can place lanes and kerbs. A ward
+      // can lay it with corners (wards/taito/layers/roads-junctions.js).
+      if (typeof roadsAsphalt === 'function') roadsAsphalt(a, b, c, d, k, len, w, y);
+      else quad(
         pos(-len / 2 - 0.25, y, w / 2),
         pos(len / 2 + 0.25, y, w / 2),
         pos(len / 2 + 0.25, y, -w / 2),
@@ -435,11 +437,13 @@ function road(a, b, c, d, k) {
       if (k >= 2)
         for (let side of [-1, 1]) {
           floor(0, -0.022, side * (w / 2 + 0.82), len, 1.68, 0xc3bebe, 'paving', 4);
-          floor(0, y + 0.002, side * (w / 2 - 0.05), len, 0.13, 0xc1bcb3, 'lane');
+          if (typeof roadsPaint !== 'function') floor(0, y + 0.002, side * (w / 2 - 0.05), len, 0.13, 0xc1bcb3, 'lane');
         }
     }
     if (typeof streetDetail === 'function' && !pavedPath(a, b) && !pedestrianStreet(a, b))
       streetDetail(len, w, k, y);
+    // A ward can paint its own markings (wards/taito/layers/roads-paint.js).
+    if (typeof roadsPaint === 'function' && !pavedPath(a, b)) roadsPaint(a, b, c, d, k, len, w, y);
     if (k < 2 || pavedPath(a, b)) return;
     const seed = Math.abs(Math.floor(a * 51 + b * 321));
     if (k >= 3 && len > 21) {
@@ -454,9 +458,10 @@ function road(a, b, c, d, k) {
     if (k === 2 && len > 18 && seed % 2 === 0 && typeof streetSector !== 'function')
       at(0, w * 0.5 + 0.23, 0, () => cable(-len / 2, 0, len / 2, 0));
     for (let side of [-1, 1]) {
-      floor(0, y + 0.005, side * (w * 0.5 - 0.32), len, 0.115, 0xf3eee0, 'lane');
+      if (typeof roadsPaint !== 'function') floor(0, y + 0.005, side * (w * 0.5 - 0.32), len, 0.115, 0xf3eee0, 'lane');
       if (len > 18) lamp(side * len * 0.24, side * (w * 0.5 + 0.33));
     }
+    if (typeof roadsPaint === 'function') return;
     for (let i = -len / 2 + 4; i < len / 2 - 1; i += 6)
       floor(i, y + 0.006, 0, 3, 0.13, k === 2 ? 0xf5c15d : white, 'lane');
     if (len > 24 && k > 2)

@@ -21,28 +21,63 @@ function edgeTrim(u, v, lane) {
   for (const [, r] of here) m = Math.max(m, widths[r] / 2);
   return lane ? m + 0.25 : clamp(m + 1.9, 2.5, 9);
 }
-// The run of the kerb or gutter along the current segment frame.
-function edgeRun(len, k) {
+// The runs of the kerb or gutter on the two sides of the current segment
+// frame, local -z then +z: [x0, x1, ramps, round at x0, round at x1], or
+// null where too short. A junction planned by roads-junctions.js trims each
+// side to its own corner and lowers the kerb across its crossings and round
+// the mouths of lanes; elsewhere the run stops short as before.
+function edgeRuns(len, k) {
   const lane = k < 2,
-    x0 = -len / 2 + edgeTrim(...world(-len / 2, 0), lane),
-    x1 = len / 2 - edgeTrim(...world(len / 2, 0), lane);
-  return x1 - x0 > 1 ? [x0, x1] : null;
+    [ua, va] = world(-len / 2, 0),
+    [uc, vc] = world(len / 2, 0),
+    plan = typeof roadsEnd === 'function',
+    start = plan ? roadsEnd(ua, va, frame[2], frame[3], k) : null,
+    end = plan ? roadsEnd(uc, vc, -frame[2], -frame[3], k) : null;
+  return [-1, 1].map((s) => {
+    // The arm's left is local +z at the start and -z at the end.
+    const c0 = start && (s > 0 ? start.cornerL : start.cornerR),
+      c1 = end && (s > 0 ? end.cornerR : end.cornerL),
+      x0 = -len / 2 + (start ? (s > 0 ? start.trimL : start.trimR) : edgeTrim(ua, va, lane)),
+      x1 = len / 2 - (end ? (s > 0 ? end.trimR : end.trimL) : edgeTrim(uc, vc, lane));
+    if (x1 - x0 <= 1) return null;
+    const r0 = c0?.type === 'round' ? c0 : null,
+      r1 = c1?.type === 'round' ? c1 : null,
+      ramps = [];
+    if (start?.cross) ramps.push([-len / 2 + start.cross[0], -len / 2 + start.cross[1]]);
+    if (end?.cross) ramps.push([len / 2 - end.cross[1], len / 2 - end.cross[0]]);
+    if (!lane && r0?.kind === 'ramp') ramps.push([x0, x0 + 1.2]);
+    if (!lane && r1?.kind === 'ramp') ramps.push([x1 - 1.2, x1]);
+    const merged = [];
+    for (const [p, q] of ramps
+      .map(([p, q]) => [Math.max(p, x0), Math.min(q, x1)])
+      .filter(([p, q]) => q - p > 0.2)
+      .sort((u, v) => u[0] - v[0]))
+      if (merged.length && p <= merged[merged.length - 1][1] + 0.6) merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], q);
+      else merged.push([p, q]);
+    return [x0, x1, merged, r0, r1];
+  });
 }
-// A profile swept along x from x0 to x1 on side s: [across, height] points.
-function edgeSweep(x0, x1, s, P, tints) {
+// A profile swept along x from x0 to x1 on side s: [across, height] points,
+// changing to profile Q by x1 if given.
+function edgeSweep(x0, x1, s, P, tints, Q = P) {
+  if (x1 - x0 < 0.005) return;
   for (let i = 0; i + 1 < P.length; i++) {
     const [za, ya] = P[i],
-      [zb, yb] = P[i + 1];
-    quad(pos(x0, ya, s * za), pos(x1, ya, s * za), pos(x1, yb, s * zb), pos(x0, yb, s * zb), tints[i]);
+      [zb, yb] = P[i + 1],
+      [zc, yc] = Q[i],
+      [zd, yd] = Q[i + 1];
+    quad(pos(x0, ya, s * za), pos(x1, yc, s * zc), pos(x1, yd, s * zd), pos(x0, yb, s * zb), tints[i]);
   }
 }
-function edgeKerbProfile(w, y) {
-  const h = w / 2;
+// A kerb stone, or the kerb lowered to a 2 cm lip where a crossing meets it.
+function edgeKerbProfile(w, y, low = false) {
+  const h = w / 2,
+    top = low ? y + 0.035 : 0.13;
   return [
     [h + 0.005, y - 0.012],
-    [h + 0.005, 0.1],
-    [h + 0.035, 0.13],
-    [h + 0.2, 0.13],
+    [h + 0.005, top - 0.03],
+    [h + 0.035, top],
+    [h + 0.2, top],
     [h + 0.24, -0.03],
   ];
 }
@@ -60,20 +95,40 @@ function edgeGutterProfile(w, y) {
 // City layer, from streetDetail: kerbs and the gutter band on roads with
 // pavements, L-gutters on lanes.
 function edgeStreet(len, w, k, y) {
-  const run = edgeRun(len, k);
-  if (!run) return;
-  const [x0, x1] = run,
-    T = edgeKerbTint;
+  const runs = edgeRuns(len, k),
+    T = edgeKerbTint,
+    TT = [T, T, T, T];
   for (const s of [-1, 1]) {
+    const run = runs[s > 0 ? 1 : 0];
+    if (!run) continue;
+    const [x0, x1, ramps, r0, r1] = run;
     if (k >= 2) {
-      const P = edgeKerbProfile(w, y);
-      edgeSweep(x0, x1, s, P, [T, T, T, T]);
-      for (const x of [x0, x1]) quad(pos(x, P[0][1], s * P[0][0]), pos(x, P[1][1], s * P[1][0]), pos(x, P[3][1], s * P[3][0]), pos(x, P[4][1], s * P[4][0]), T);
+      const P = edgeKerbProfile(w, y),
+        low = edgeKerbProfile(w, y, true);
+      // Full height between the crossings, sloping down to a lip across each.
+      let x = x0;
+      for (const [p, q] of ramps) {
+        const a = Math.max(x, p - 0.5),
+          b = Math.min(x1, q + 0.5);
+        edgeSweep(x, a, s, P, TT);
+        edgeSweep(a, p, s, P, TT, low);
+        edgeSweep(p, q, s, low, TT);
+        edgeSweep(q, b, s, low, TT, P);
+        x = b;
+      }
+      edgeSweep(x, x1, s, P, TT);
+      // End faces, except where the kerb carries on round a corner.
+      for (const [xe, r] of [[x0, r0], [x1, r1]]) {
+        if (r) continue;
+        const E = ramps.some(([p, q]) => xe >= p - 0.01 && xe <= q + 0.01) ? low : P;
+        quad(pos(xe, E[0][1], s * E[0][0]), pos(xe, E[1][1], s * E[1][0]), pos(xe, E[3][1], s * E[3][0]), pos(xe, E[4][1], s * E[4][0]), T);
+      }
       edgeSweep(x0, x1, s, [[w / 2 - 0.26, y + 0.02], [w / 2 + 0.006, y + 0.02]], [edgeApronTint]);
     } else {
       const P = edgeGutterProfile(w, y);
       edgeSweep(x0, x1, s, P, [edgeApronTint, T, T, T, T]);
-      for (const x of [x0, x1]) quad(pos(x, P[1][1], s * P[1][0]), pos(x, P[2][1], s * P[2][0]), pos(x, P[4][1], s * P[4][0]), pos(x, P[5][1], s * P[5][0]), T);
+      for (const [xe, r] of [[x0, r0], [x1, r1]])
+        if (r?.kind !== 'gutter') quad(pos(xe, P[1][1], s * P[1][0]), pos(xe, P[2][1], s * P[2][0]), pos(xe, P[4][1], s * P[4][0]), pos(xe, P[5][1], s * P[5][0]), T);
     }
   }
 }
@@ -85,22 +140,39 @@ function edgeDetail(s) {
     const w = widths[k],
       y = -0.017 + k * 0.003;
     segment(a, b, c, d, (len) => {
+      // The kerb round each corner whose fill this segment laid (roadsAsphalt).
+      if (typeof roadsCornerKerb === 'function') {
+        const dx = (c - a) / len,
+          dz = (d - b) / len;
+        for (const e of [roadsEnd(a, b, dx, dz, k), roadsEnd(c, d, -dx, -dz, k)])
+          if (e?.own && e.cornerL?.type === 'round') roadsCornerKerb(e.cornerL);
+      }
       if (len < 6) return;
-      const run = edgeRun(len, k);
-      if (!run) return;
-      const [x0, x1] = run,
+      const runs = edgeRuns(len, k),
         h = w / 2,
         r = random(Math.abs(Math.floor(a * 71 + b * 13)) + 1);
       for (const s of [-1, 1]) {
+        const run = runs[s > 0 ? 1 : 0];
+        if (!run) continue;
+        const [x0, x1, ramps, r0, r1] = run,
+          clear = (x, m) => !ramps.some(([p, q]) => x > p - m && x < q + m),
+          // A grate where the gutter starts round each corner.
+          corners = [r0 && x0 + 0.55, r1 && x1 - 0.55].filter((x) => x && clear(x, 0.9));
         if (k >= 2) {
           for (let x = x0 + 1.2; x < x1 - 0.3; x += 1.2)
-            quad(pos(x - 0.007, y, s * h), pos(x + 0.007, y, s * h), pos(x + 0.007, 0.1, s * h), pos(x - 0.007, 0.1, s * h), edgeJointTint);
-          for (let x = x0 + 3 + r() * 4; x < x1 - 1; x += 12) {
+            if (clear(x, 0.5)) quad(pos(x - 0.007, y, s * h), pos(x + 0.007, y, s * h), pos(x + 0.007, 0.1, s * h), pos(x - 0.007, 0.1, s * h), edgeJointTint);
+          const grates = [];
+          for (let x = x0 + 3 + r() * 4; x < x1 - 1; x += 12) if (clear(x, 0.9) && !corners.some((c) => Math.abs(c - x) < 2)) grates.push(x);
+          for (const x of [...grates, ...corners]) {
             const z = s * (h - 0.13);
             kerbQuad(pos(x - 0.32, y + 0.026, z - 0.11), pos(x + 0.32, y + 0.026, z - 0.11), pos(x + 0.32, y + 0.026, z + 0.11), pos(x - 0.32, y + 0.026, z + 0.11), 'grate');
           }
+          // Yellow warning blocks behind each lowered kerb, two rows deep.
+          for (const [p, q] of ramps) edgeTactile(p + 0.15, q - 0.15, s, h + 0.3, 0.6);
         } else {
-          for (let x = x0 + 2 + r() * 5; x < x1 - 1; x += 9 + r() * 3) {
+          const grates = [];
+          for (let x = x0 + 2 + r() * 5; x < x1 - 1; x += 9 + r() * 3) if (!corners.some((c) => Math.abs(c - x) < 2)) grates.push(x);
+          for (const x of [...grates, ...corners]) {
             const z = s * (h - 0.25);
             kerbQuad(pos(x - 0.28, y + 0.022, z - 0.15), pos(x + 0.28, y + 0.022, z - 0.15), pos(x + 0.28, y + 0.022, z + 0.15), pos(x - 0.28, y + 0.022, z + 0.15), 'grate');
           }
@@ -109,6 +181,18 @@ function edgeDetail(s) {
     });
   }
   edgeExtras(s, true);
+}
+// Tactile warning blocks (dots) on the pavement from x0 to x1, from z (from
+// the centre line, on side s) for a depth d, in 30 cm blocks of two rows.
+function edgeTactile(x0, x1, s, z, d) {
+  if (x1 - x0 < 0.3) return;
+  const n = Math.max(1, Math.round((x1 - x0) / 0.6)),
+    step = (x1 - x0) / n;
+  for (let i = 0; i < n; i++) {
+    const a = x0 + i * step,
+      b = a + step;
+    kerbQuad(pos(a, -0.012, s * z), pos(b, -0.012, s * z), pos(b, -0.012, s * (z + d)), pos(a, -0.012, s * (z + d)), 'tactileDots');
+  }
 }
 // A square tree pit with a cast-iron grate and a kerb frame, for trees
 // planted in paving (wardTree).
@@ -146,10 +230,11 @@ function edgePlan(a, b, c, d, k) {
     };
   const [cu, cv] = furnitureAt(seg, 0, 0);
   if (kerbBanned(cu, cv)) return items;
-  // Bollards either side of the zebra crossing that road() paints.
-  if (k >= 3 && len > 24)
+  // Bollards at the kerb either side of each crossing (roads-paint.js).
+  const crossings = typeof roadsCrossSpans === 'function' ? roadsCrossSpans(a, b, c, d, k) : k >= 3 && len > 24 ? [[-len / 2 + 4.5, -len / 2 + 7.5]] : [];
+  for (const [p, q] of crossings)
     for (const s of [-1, 1])
-      for (const x of [-len / 2 + 4.15, -len / 2 + 7.85]) {
+      for (const x of [p - 0.35, q + 0.35]) {
         const [u, v] = furnitureAt(seg, x, s * (h + 0.32));
         if (free(u, v, 0.14)) add(x, s * (h + 0.32), 'bollard', 0.14);
       }
