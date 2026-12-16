@@ -39,11 +39,12 @@ function norenSheet() {
 }
 
 function hangNoren(k) {
-  const g = buf('noren'), rnd = random(319 * k + 62), row = k % 6;
+  const g = buf('noren'), rnd = random(319 * k + 62), row = k % 6, gust = random(k * 71 + 5);
   box(0, 2.955, 0.16, 4.74, 0.07, 0.176, wood);
+  if (typeof windSpot === 'function') windSpot(...pos(0, 2.6, 0.25), 2.5, 40);
   const drop = 0.59 + 0.22 * rnd();
   for (let j = 0; j < 6; j++) {
-    const col = j === 2 || j === 3 ? j - 1 : 0;
+    const col = j === 2 || j === 3 ? j - 1 : 0, sway = gust();
     const phase = rnd() * 2 * PI, lean = (rnd() - 0.5) * 0.12;
     const length = drop + rnd() * 0.036 - (col ? 0.035 : 0);
     // Keep the header taut. The free edges part and curl around the folds.
@@ -61,6 +62,8 @@ function hangNoren(k) {
         g.p.push(...pos(x, y, z));
         g.c.push(shade, shade, shade);
         g.u.push((col + 0.017 + 0.966 * u) / 3, 1 - (row + 0.017 + 0.966 * v) / 6);
+        // Each panel swings from the rod on its own, its hem the most.
+        if (typeof windSet === 'function') windSet(g, n, v ** 1.3, sway, windKind.curtain, length / 2);
         if (i && r) {
           const above = n - steps - 1;
           g.i.push(n - 1, n, above, n - 1, above, above - 1);

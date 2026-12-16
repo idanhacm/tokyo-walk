@@ -419,6 +419,8 @@ function combine(build) {
     g.computeVertexNormals();
     // Foliage brings normals bent out of each crown.
     if (b.n) g.setAttribute('normal', new T.Float32BufferAttribute(b.n, 3));
+    // Whatever sways in the wind brings how freely each vertex moves (wind.js).
+    if (typeof windAttribute === 'function') windAttribute(g, b, key);
     g.computeBoundingSphere();
     const m = new T.Mesh(g, materials[key]);
     m.castShadow = combineCasts(key);

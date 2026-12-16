@@ -279,8 +279,22 @@ function furnitureDraw(item) {
       for (const x of [-0.2, 0.2].slice(0, 1 + (item.seed % 2))) {
         box(x - 0.24, 0, 0, 0.24, 0.12, 0.24, 0x4c4e52);
         pole(x - 0.24, 0, 0, 0.016, 2.3, 0xd5d5d2, 5);
-        box(x, 2.22, 0, 0.5, 0.018, 0.018, 0xd5d5d2);
-        at(x, 0, r() * 0.5 - 0.25, () => kerbPanel(0, 0.55, 0, 0.46, 1.66, kind));
+        const turn = r() * 0.5 - 0.25;
+        if (typeof windSheet !== 'function') {
+          box(x, 2.22, 0, 0.5, 0.018, 0.018, 0xd5d5d2);
+          at(x, 0, turn, () => kerbPanel(0, 0.55, 0, 0.46, 1.66, kind));
+          continue;
+        }
+        // The banner hangs from its top bar and is tied along the pole; its
+        // free edge and foot flutter in waves that run out from the pole.
+        at(x - 0.24, 0, turn, () => {
+          box(0.25, 2.22, 0, 0.5, 0.018, 0.018, 0xd5d5d2);
+          const [u0, v0, u1, v1] = kerbUV(kind),
+            sway = windPhase(0, 0, 1);
+          windSheet('streetKit', [0.02, 2.21, 0], [0.46, 0, 0], [0, -1.66, 0], 3, 8, [u0, v1, u1, v0], white,
+            (s, t) => [s ** 0.9 * t ** 0.6, sway, windKind.banner, 0.45]);
+          windSpot(...pos(0.25, 1.4, 0), 1, 40);
+        });
       }
       return;
     }

@@ -89,9 +89,13 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
         strut([x0, y + 1.78, 0.28], [x0 + span, y + 1.78, 0.28], 0.035, 0x9fa3a6);
         for (let x = x0 + 0.15; x < x0 + span - 0.3; x += 0.32 + r() * 0.22) {
           const cw = 0.26 + r() * 0.26,
-            ch = 0.38 + r() * 0.45;
-          wall(x + cw / 2, y + 1.74 - ch, 0.28, cw, ch, laundryColors[Math.floor(r() * 8)]);
+            ch = 0.38 + r() * 0.45,
+            tint = laundryColors[Math.floor(r() * 8)];
+          // Clothes on hangers swing in the wind (wind.js).
+          if (typeof windLinen === 'function') windLinen(x + cw / 2, y + 1.74 - ch, 0.28, cw, ch, tint, windPhase(x, y));
+          else wall(x + cw / 2, y + 1.74 - ch, 0.28, cw, ch, tint);
         }
+        if (typeof windSpot === 'function') windSpot(...pos(x0 + span / 2, y + 1.4, 0.28), span / 2 + 0.3, 40);
       } else if (r() < 0.16) {
         // A futon airing over the balcony rail.
         const fw = Math.min(bw - 0.7, 1 + r() * 0.5),
