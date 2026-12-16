@@ -802,7 +802,69 @@ function step(t) {
     dirty = true;
   }
 }
+// Dynamic resolution. While frames come back to back (walking, turning) and
+// they come clearly slower than the target rate, the scene draws at a smaller
+// scale (renderView in src/post.js); as soon as the view comes to rest one
+// more frame draws at full scale, so a still view is exactly as sharp as
+// ever. The median of the last six intervals between back-to-back frames
+// decides: well over the target drops one level, and a level must keep the
+// target for a while before the next finer one is tried. A try that fails
+// within 3 s doubles that wait (up to 32 s), so the scale does not hunt.
+// Slowness the scale cannot cure, a frame whose own script time already
+// fills the interval, leaves it alone. The target is 60 fps with "Limit to
+// 60 fps" and the screen's refresh rate without.
+const dynamic = {
+  scales: [1, 0.85, 0.7],
+  level: 0,
+  gaps: [],
+  // The screen's refresh interval: the shortest recent gap between ticks
+  // that followed an undrawn tick.
+  refresh: 1000 / 60,
+  tick: 0,
+  idle: false,
+  held: 0,
+  wait: 2000,
+  raised: -Infinity,
+  script: 0,
+  // The scale of the last drawn frame.
+  drawn: 1,
+};
+function dynamicScale(now, since) {
+  const d = dynamic;
+  // The first frame after a pause draws at full scale: it may be the only one.
+  if (!drewLastTick || !look.rich) {
+    d.gaps.length = 0;
+    return 1;
+  }
+  const target = look.cap ? Math.max(1000 / 60, d.refresh) : d.refresh;
+  d.gaps.push(since);
+  if (d.gaps.length > 6) d.gaps.shift();
+  if (d.gaps.length === 6) {
+    const median = [...d.gaps].sort((a, b) => a - b)[3];
+    if (median > target * 1.25 && d.level < d.scales.length - 1 && d.script < median * 0.8) {
+      if (now - d.raised < 3000) d.wait = Math.min(d.wait * 2, 32000);
+      d.level++;
+      d.gaps.length = 0;
+      d.held = 0;
+    } else if (median <= target * 1.1) {
+      d.held += since;
+      if (d.level && d.held >= d.wait) {
+        d.level--;
+        d.raised = now;
+        d.gaps.length = 0;
+        d.held = 0;
+      }
+    } else d.held = 0;
+  }
+  return d.scales[d.level];
+}
 function tick(now) {
+  // The refresh interval, from ticks that drew nothing before them.
+  const gap = now - dynamic.tick;
+  if (dynamic.idle && gap > 2 && gap < 50)
+    dynamic.refresh = gap < dynamic.refresh ? gap : dynamic.refresh + (gap - dynamic.refresh) * 0.02;
+  dynamic.tick = now;
+  dynamic.idle = true;
   // "Limit to 60 fps" skips a refresh that comes less than about 12.7 ms after
   // the last tick. A 120 Hz or faster screen would otherwise draw on every
   // refresh while walking: about twice the GPU work for motion that looks the
@@ -821,22 +883,27 @@ function tick(now) {
   if (overlay.hidden && clock) step(t);
   else if (clock) gamepad(t);
   clock = now;
-  if (dirty) {
+  // A view drawn at a smaller scale draws again at full scale once it rests.
+  const rest = !dirty && dynamic.drawn < 1;
+  if (dirty || rest) {
     const { x, z } = player;
     if (Math.hypot(x - lastX, z - lastZ) > 25) {
       updateCity();
       lastX = x;
       lastZ = z;
     }
+    const begun = performance.now();
     placeCamera();
     shadow();
     // A reflection cross-fade keeps drawing frames until it completes.
     const fading = typeof reflectWard === 'function' && reflectWard(drewLastTick);
-    renderView();
+    dynamic.drawn = renderView(false, rest ? 1 : dynamicScale(now, since));
     hud();
     promptInspect(nearInspectable());
     dirty = fading;
     drewLastTick = true;
+    dynamic.idle = false;
+    dynamic.script = dynamic.script * 0.8 + (performance.now() - begun) * 0.2;
     showFrameStats(now, true);
   } else {
     drewLastTick = false;

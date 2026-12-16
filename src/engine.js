@@ -394,7 +394,7 @@ function combine(build) {
   batch = new Map();
   build();
   const group = new T.Group();
-  for (const [key, b] of batch) {
+  for (const [key, b] of combineShared()) {
     let g = new T.BufferGeometry();
     for (let [name, a, n] of [
       ['position', b.p, 3],
@@ -408,17 +408,7 @@ function combine(build) {
     if (b.n) g.setAttribute('normal', new T.Float32BufferAttribute(b.n, 3));
     g.computeBoundingSphere();
     const m = new T.Mesh(g, materials[key]);
-    m.castShadow = ![
-      'worn_asphalt',
-      'paving',
-      'grass_ground',
-      'dirty_concrete',
-      'water',
-      'lane',
-      'cover',
-      'drain',
-      'tactile',
-    ].includes(key) && !materials[key]?.userData.noShadow;
+    m.castShadow = combineCasts(key);
     if (m.castShadow && typeof reflectWard === 'function') m.layers.enable(1);
     m.receiveShadow = true;
     group.add(m);
@@ -426,6 +416,41 @@ function combine(build) {
   batch = old;
   scene.add(group);
   return group;
+}
+// Keys that name one opaque material (facade4 is facade0, for instance)
+// draw as one mesh: the same picture in one draw call instead of two. Each
+// key keeps its own vertices, so the normals come out the same.
+function combineShared() {
+  const first = new Map(),
+    out = new Map();
+  for (const [key, b] of batch) {
+    const m = materials[key],
+      same = m && !m.transparent && first.get(m);
+    if (same && combineCasts(same) === combineCasts(key) && !batch.get(same).n === !b.n) {
+      const into = out.get(same),
+        n = into.p.length / 3;
+      for (const k of ['p', 'u', 'c', 'n']) if (b[k]) for (const v of b[k]) into[k].push(v);
+      for (const i of b.i) into.i.push(i + n);
+      continue;
+    }
+    if (m && !first.has(m)) first.set(m, key);
+    out.set(key, b);
+  }
+  return out;
+}
+// Whether meshes of this key cast shadows (and so show in reflections).
+function combineCasts(key) {
+  return ![
+    'worn_asphalt',
+    'paving',
+    'grass_ground',
+    'dirty_concrete',
+    'water',
+    'lane',
+    'cover',
+    'drain',
+    'tactile',
+  ].includes(key) && !materials[key]?.userData.noShadow;
 }
 function buf(key) {
   if (!batch.has(key)) batch.set(key, { p: [], u: [], c: [], i: [] });
