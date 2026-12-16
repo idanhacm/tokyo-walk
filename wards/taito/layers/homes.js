@@ -35,6 +35,10 @@ const homeCells = {
   officeDoor: [516, 580, 248, 248],
   tiles: [772, 580, 248, 248],
   styro: [388, 644, 120, 56],
+  ivy0: [4, 836, 120, 184],
+  ivy1: [132, 836, 120, 184],
+  kawara: [260, 836, 248, 40],
+  solar: [260, 884, 248, 136],
 };
 // Painted windows of the ground storey, as the façade shader draws them:
 // each wall repeats its cell max(1, round(w / 5)) times, two bays per cell.
@@ -148,6 +152,7 @@ function homePlan(w, h, first, floors, f, seed) {
     flat = (cell === facadeCell.alc || cell === facadeCell.mortar) && floors >= 2 && floors <= 3 && rb() < 0.4;
   if (!front) {
     plan.kind = 'side';
+    homeEscapePlan(plan, w, floors, f, seed);
     return plan;
   }
   const roads = [];
@@ -249,7 +254,54 @@ function homePlan(w, h, first, floors, f, seed) {
       }
     }
   }
+  homeShelfPlan(plan);
   return plan;
+}
+// A steel fire escape on a side wall of some mid-rise blocks, at the left
+// end, where nothing stands within 2.4 m of the wall and no road is close.
+function homeEscapePlan(plan, w, floors, f, seed) {
+  const cell = f >= 6 ? f - 6 : -1,
+    r = random((plan.seed ^ 0x7e5ca9e1) >>> 0);
+  if (floors < 4 || floors > 9 || w < 9.5 || r() > 0.42) return;
+  if ([1, 3, 5].includes(f) || cell === facadeCell.beige || cell === facadeCell.curtain) return;
+  const x0 = -w / 2 + (w > 4.5 && seed % 3 === 1 ? 1.45 : 0.45),
+    len = 4.3,
+    depth = 0.9,
+    own = typeof reliefBuilding === 'function' ? reliefBuilding(seed)?.p : null;
+  for (let x = x0 - 0.3; x <= x0 + len + 0.3; x += 0.4)
+    for (let z = 0.3; z <= 2.4; z += 0.3) {
+      const [u, v] = world(x, z);
+      if (homeBuilding(u, v) || (z <= 1.5 && nearRoad(u, v)) || !inside(u, v, data.border)) return;
+      for (const path of solids.get(hash(u, v)) || []) if (path !== own && fixedSolids.has(path) && inside(u, v, path)) return;
+    }
+  plan.escape = { x0, len, depth };
+  plan.solids.push([x0 + len / 2, depth / 2 + 0.03, len, depth + 0.06]);
+  plan.left = Math.max(plan.left, x0 + len + 0.3);
+}
+// A two-tier shelf of bonsai and small pots beside the door of old houses
+// (and a few others), on the side with more room.
+function homeShelfPlan(plan) {
+  const r = random((plan.seed ^ 0x3b9ac9ff) >>> 0),
+    old = plan.kind === 'old';
+  if (!(old || (plan.kind === 'house' && r() < 0.22)) || plan.fence || plan.garage || plan.depth < 0.5 || r() > 0.7) return;
+  // Keep clear of the letterbox beside the door, and of an old house's
+  // umbrella stand on the other side (homeGenkan).
+  const dw = old ? 1.7 : 0.88,
+    side = plan.door + dw / 2 + 0.3 < plan.right ? 1 : -1,
+    gap = old ? 1.45 : 1.0;
+  let spans = [
+    [plan.left + 0.1, plan.door - gap],
+    [plan.door + gap, plan.right - 0.1],
+  ];
+  if (old) spans = [side > 0 ? spans[1] : spans[0]];
+  spans = spans.filter(([a, b]) => !(plan.bike && a < plan.bike.x + 1.05 && b > plan.bike.x - 1.05));
+  if (!spans.length) return;
+  const [a, b] = spans.sort((p, q) => q[1] - q[0] - (p[1] - p[0]))[0],
+    len = Math.min(1.9, b - a);
+  if (len < 0.9) return;
+  const x0 = plan.door < (a + b) / 2 ? a : b - len;
+  plan.shelf = [x0, x0 + len];
+  plan.solids.push([x0 + len / 2, 0.22, len, 0.44]);
 }
 // Obstacles for the plan, registered by the city layer (src/city.js house()).
 function homeBlocks(w, h, first, floors, f, seed) {
@@ -290,10 +342,83 @@ function houseFront(w, h, first, floors, f, seed) {
   }
   if (plan.kind !== 'old' && !plan.fence) homePots(plan, r, w, 0.6);
   // Meters and the gas riser that wallClutter leaves to this layer on fronts.
+  let meters = null;
   if (plan.kind !== 'office') {
-    const x = homeSpot(plan, 0.5);
-    if (x !== null) homeMeters(x, first);
+    meters = homeSpot(plan, 0.5);
+    if (meters !== null) homeMeters(meters, first);
   }
+  if (plan.kind === 'house' || plan.kind === 'old') homeExtras(w, h, first, floors, f, plan, meters);
+}
+// Iron grilles over the ground-floor windows, the bonsai shelf and a creeper
+// up the wall end away from the door. Seeded apart from the older choices.
+function homeExtras(w, h, first, floors, f, plan, meters) {
+  const r = random((plan.seed ^ 0x1d2c3b4a) >>> 0),
+    cell = f >= 6 ? f - 6 : -1,
+    painted = cell >= 0 && ![facadeCell.curtain, facadeCell.brown, facadeCell.beige, facadeCell.utility].includes(cell);
+  if (painted && r() < (plan.kind === 'old' ? 0.75 : 0.55)) {
+    const tint = [0x9a9d9c, 0x6f6a62, 0xb9b8b0][Math.floor(r() * 3)];
+    for (const o of plan.wins) {
+      if (o === plan.win || Math.abs(o.x - plan.door) < o.half + 1.0 || o.top - o.bottom < 0.4) continue;
+      if (o.x - o.half < plan.left - 0.1 || o.x + o.half > plan.right + 0.1) continue;
+      if (plan.garage && o.x + o.half > plan.garage[0] - 0.1 && o.x - o.half < plan.garage[1] + 0.1) continue;
+      homeGrille(o, tint);
+    }
+  }
+  if (plan.shelf) homeShelf(plan, r);
+  if (r() < (plan.kind === 'old' ? 0.6 : 0.3)) {
+    // The end of the wall away from the door, out to the first window edge.
+    const right = plan.door < 0,
+      bays = Math.max(1, Math.round(w / 3.6)),
+      rect = f >= 6 ? facadeCells[f - 6][1] : [0.2, 0.2, 0.8, 0.8],
+      upper = floors > 1 ? (right ? 1 - rect[2] : rect[0]) * (w / bays) : 9,
+      ground = right ? w / 2 - (plan.wins.at(-1).x + plan.wins.at(-1).half) : plan.wins[0].x - plan.wins[0].half + w / 2,
+      span = Math.min(upper, ground, 1.4) - (right ? 0.08 : 0.3);
+    const end = right ? w / 2 - 0.06 : -w / 2 + 0.3,
+      x0 = right ? end - span : end,
+      x1 = right ? end : end + span;
+    const used =
+      (meters !== null && meters > x0 - 0.4 && meters < x1 + 0.4) ||
+      (plan.shelf && plan.shelf[1] > x0 && plan.shelf[0] < x1) ||
+      (plan.garage && plan.garage[1] > x0 - 0.2 && plan.garage[0] < x1 + 0.2);
+    if (span > 0.42 && !used) reliefIvy(x0, x1, Math.min(h - 0.1, 2.2 + r() * 4), Math.floor(r() * 2));
+  }
+}
+// A window grille: a frame top and bottom and a run of iron bars.
+function homeGrille(o, tint) {
+  const x0 = o.x - o.half - 0.05,
+    x1 = o.x + o.half + 0.05,
+    y0 = o.bottom - 0.05,
+    y1 = o.top + 0.05;
+  wall(o.x, y0, 0.075, x1 - x0, y1 - y0, tint, 'rails', Math.max(1, Math.round((x1 - x0) / 0.8)), 1);
+  reliefLedge(x0, x1, y1 - 0.02, y1 + 0.03, 0, 0.1, tint);
+  reliefLedge(x0, x1, y0 - 0.03, y0 + 0.02, 0, 0.1, tint);
+  for (const x of [x0, x1 - 0.03]) reliefLedge(x, x + 0.03, y0, y1, 0, 0.1, tint, 'top bottom');
+}
+// The bonsai shelf of plan.shelf: two stepped boards on posts with pots.
+function homeShelf(plan, r) {
+  const [x0, x1] = plan.shelf,
+    cx = (x0 + x1) / 2,
+    len = x1 - x0,
+    wood = 0x7b5b40,
+    post = 0x5a4232;
+  box(cx, 0.36, 0.25, len, 0.035, 0.34, wood);
+  box(cx, 0.7, 0.12, len, 0.035, 0.2, wood);
+  for (const x of [x0 + 0.04, x1 - 0.04]) {
+    box(x, 0, 0.38, 0.05, 0.36, 0.05, post);
+    box(x, 0, 0.12, 0.05, 0.7, 0.05, post);
+  }
+  for (const [y, z] of [[0.395, 0.27], [0.735, 0.12]])
+    for (let x = x0 + 0.16; x < x1 - 0.12; x += 0.26 + r() * 0.14)
+      if (r() < 0.85) homeBonsai(x, y, z, 0.75 + r() * 0.5, r);
+}
+// A bonsai or small plant in a shallow glazed pot standing at height y.
+function homeBonsai(x, y, z, s, r) {
+  const pot = [0x6a3f2c, 0x34495e, 0x8d6e4f, 0x2f3a33, 0xa8a49a][Math.floor(r() * 5)],
+    size = 0.34 * s,
+    kind = r() < 0.6 ? 3 : Math.floor(r() * 3);
+  box(x, y, z, 0.2 * s, 0.07 * s, 0.14 * s, pot);
+  homeFace(x - size / 2, y + 0.04 * s, x + size / 2, y + 0.04 * s + size, z, 'plant' + kind);
+  at(x, z, PI / 2, () => homeFace(-size * 0.35, y + 0.04 * s, size * 0.35, y + 0.04 * s + size, 0, 'plant' + kind));
 }
 // A free place on the wall for something width wide: a wall end or a pier
 // between painted windows, as far from the door as possible.
@@ -309,6 +434,7 @@ function homeSpot(plan, width) {
     if (plan.garage && x > plan.garage[0] - 0.4 && x < plan.garage[1] + 0.4) continue;
     if (plan.rack && x > plan.rack[0] - 0.4) continue;
     if (plan.planters && plan.planters.some((p) => Math.abs(p - x) < 0.9)) continue;
+    if (plan.shelf && x > plan.shelf[0] - 0.4 && x < plan.shelf[1] + 0.4) continue;
     best = x;
     far = gap;
   }
@@ -340,6 +466,7 @@ function homePots(plan, r, w, chance) {
       if (plan.bike && Math.abs(x - plan.bike.x) < 1.05) break;
       if (plan.garage && x > plan.garage[0] - 0.3 && x < plan.garage[1] + 0.3) break;
       if (plan.planters && plan.planters.some((p) => Math.abs(x - p) < 0.85)) break;
+      if (plan.shelf && x > plan.shelf[0] - 0.25 && x < plan.shelf[1] + 0.25) break;
       homePot(x, 0.24 + 0.1 * sc, sc, Math.floor(r() * 4), pots[Math.floor(r() * 5)]);
       x += s * (0.3 * sc + 0.04);
     }
@@ -584,7 +711,19 @@ function homeFlat(w, h, first, floors, plan, r) {
 // Side and back walls: a wall-hung water heater, a frosted bathroom window
 // behind a grille, a vent hood and gas pipes, kept clear of wallClutter's.
 function homeSide(w, h, first, floors, f, seed, plan, r, spans) {
+  if (plan.escape) reliefEscape(plan.escape, h, first, floors);
   if (w < 4) return;
+  const green = random((plan.seed ^ 0x44f1a3c5) >>> 0);
+  if (floors <= 4 && green() < 0.22) {
+    // A creeper patch spreading from one end of the wall.
+    const iw = Math.min(2.4, (plan.right - plan.left) * 0.4),
+      atRight = green() < 0.5 || plan.escape,
+      x0 = atRight ? plan.right + 0.15 - iw : plan.left - 0.1;
+    if (iw > 0.8 && !spans.some(([a, b]) => x0 + iw > a && x0 < b)) {
+      reliefIvy(x0, x0 + iw, Math.min(h - 0.2, 2.6 + green() * 3.5), Math.floor(green() * 2));
+      spans.push([x0, x0 + iw]);
+    }
+  }
   const wins = homeWindows(w, first, f),
     piers = wins.slice(0, -1).filter((o) => o.pier > 0.75 && o.edge > plan.left + 0.4 && o.edge < plan.right - 0.4);
   if (floors <= 3 && piers.length && r() < 0.6) {
@@ -669,6 +808,74 @@ function homeLeaves(c, x, y, rx, ry, n, seed, greens) {
   }
 }
 const homePainters = {
+  ivy(c, w, h, k) {
+    // Stems climbing from the foot, leaf masses thick low down, a ragged top.
+    const r = random(71 + k * 13),
+      greens = ['#2c4f24', '#3b6b2e', '#4f8a3a', '#24401d', '#5e8f41', '#33582a'];
+    c.strokeStyle = '#4a3b2a';
+    c.lineWidth = 2;
+    for (let i = 0; i < 7; i++) {
+      let x = w * (0.1 + 0.8 * r()),
+        y = h + 4;
+      c.beginPath();
+      c.moveTo(x, y);
+      for (let j = 0; j < 9; j++) {
+        x += (r() - 0.5) * 16;
+        y -= h * (0.05 + r() * 0.08);
+        c.lineTo(x, y);
+      }
+      c.stroke();
+    }
+    for (let i = 0; i < 34; i++) {
+      const t = Math.pow(r(), 0.8),
+        y = h * (1.02 - t * 0.9),
+        spread = w * (0.5 - 0.22 * t);
+      homeLeaves(c, w / 2 + (r() - 0.5) * spread * 1.7, y, 12 + r() * 16, 9 + r() * 12, 34, 900 + k * 50 + i, greens);
+    }
+  },
+  kawara(c, w, h) {
+    // Round tile ends under the eave line, each with a raised rim.
+    c.fillStyle = '#3f4247';
+    c.fillRect(-4, -4, w + 8, h + 8);
+    c.fillStyle = '#2b2d31';
+    c.fillRect(-4, h - 9, w + 8, 13);
+    for (let x = 0; x < w + 12; x += 21) {
+      c.fillStyle = '#26282c';
+      c.beginPath();
+      c.arc(x + 1, h / 2 + 2, 10, 0, 2 * PI);
+      c.fill();
+      c.fillStyle = '#585c62';
+      c.beginPath();
+      c.arc(x, h / 2, 9.5, 0, 2 * PI);
+      c.fill();
+      c.fillStyle = '#6c7177';
+      c.beginPath();
+      c.arc(x - 2, h / 2 - 2, 5, 0, 2 * PI);
+      c.fill();
+    }
+  },
+  solar(c, w, h) {
+    // A flat-plate collector: aluminium frame, dark glass over the tubes.
+    c.fillStyle = '#c9ccce';
+    c.fillRect(-4, -4, w + 8, h + 8);
+    const g = c.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#1d2a3a');
+    g.addColorStop(0.5, '#2f4258');
+    g.addColorStop(1, '#16202c');
+    c.fillStyle = g;
+    c.fillRect(7, 7, w - 14, h - 14);
+    c.fillStyle = '#5a6d80';
+    for (let x = 14; x < w - 10; x += 9) c.fillRect(x, 9, 2, h - 18);
+    c.fillStyle = '#ffffff1f';
+    c.beginPath();
+    c.moveTo(w * 0.2, 7);
+    c.lineTo(w * 0.45, 7);
+    c.lineTo(w * 0.25, h - 7);
+    c.lineTo(0, h - 7);
+    c.fill();
+    c.fillStyle = '#a9adb0';
+    c.fillRect(w / 2 - 2, 7, 4, h - 14);
+  },
   doorWood(c, w, h) {
     c.fillStyle = '#5b3f2c';
     c.fillRect(-4, -4, w + 8, h + 8);

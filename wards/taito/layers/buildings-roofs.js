@@ -151,6 +151,8 @@ function pitchedRoof(b, look) {
     });
   const tint = [0x5d6064, 0x4e5a69, 0x6a4b3e, 0x56604f, 0x8e9192, 0x6e6966][seed % 6],
     top = (q) => [q[0], h + rise, q[1]];
+  // Kept for the close-up roof detail (reliefTiledRoof, buildings-relief.js).
+  look.roofShape = { A, B, eave, rise, h, hip };
   quad(eave[0], eave[1], top(B), top(A), tint);
   quad(eave[2], eave[3], top(A), top(B), tint);
   if (hip) {
