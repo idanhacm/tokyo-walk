@@ -13,6 +13,7 @@ const vehicleFleet = {
   near: null,
   far: null,
   moved: false,
+  planning: null,
 };
 // The sheet: albedo, and a second texture with grime (r), roughness (g),
 // metalness (b) and where the body colour applies (a).
@@ -509,6 +510,11 @@ function vehicleCar(x, z, k, kind) {
   if (model < 0) model = vehicleIndex(['keiBox', 'hatch', 'sedan', 'minivan', 'keiBox', 'keiVan', 'hatch', 'sedan', 'minivan', 'keiBox', 'van'][Math.abs(k * 7 + 3) % 11]);
   const m = vehicleFleet.models[model];
   if (stops.some(([, , a, b]) => Math.hypot(a - u, b - v) < 10 + m.len / 2)) return true;
+  // Planning only (vehiclePlanned): note the footprint, place nothing.
+  if (vehicleFleet.planning) {
+    vehicleFleet.planning.push({ u, v, len: m.len, wid: m.wid });
+    return true;
+  }
   at(x, z, k % 2 ? 0 : PI, () => {
     if (registering) obstacle(0, 0, m.len + 0.08, m.wid + 0.08);
     vehiclePlace(model, Math.abs(Math.round(u * 13 + v * 7)) + k);
@@ -523,7 +529,7 @@ function vehicleCar(x, z, k, kind) {
 // A two-wheeler in the current frame, length along x. No obstacle: the caller
 // registers one for a whole row.
 function vehicleBike(x, z, yaw, seed, motor) {
-  if (!vehicleReady()) return;
+  if (!vehicleReady() || vehicleFleet.planning) return;
   at(x, z, yaw, () => vehiclePlace(vehicleIndex(motor ? 'motorbike' : 'scooter'), seed));
 }
 // A scooter of the street furniture plan (streets-furniture.js), drawn as
@@ -564,6 +570,29 @@ function vehicleKerbSign(u, v, r) {
       for (const item of kerb.items.get(hash(u + i * size, v + j * size, size)) || [])
         if ((item.type === 'busStop' || item.type === 'crossingSign' || item.type === 'stopSign' || item.type === 'mirror') && Math.hypot(item.u - u, item.v - v) < (item.type === 'busStop' ? r : r / 2)) return true;
   return false;
+}
+// The parked cars that road() places along the map segment (a, b)-(c, d)
+// of rank k, as given in data.roads, from the same plan but placing nothing:
+// [{ u, v, len, wid }]. Moving traffic (traffic-roads.js) drives round them.
+const vehiclePlans = new Map();
+function vehiclePlanned(a, b, c, d, k) {
+  const key = a + ',' + b + ',' + c + ',' + d + ',' + k;
+  let list = vehiclePlans.get(key);
+  if (list) return list;
+  list = [];
+  if (!vehicleReady() || typeof kerb !== 'object' || !kerb.ready) return list;
+  vehiclePlans.set(key, list);
+  if (typeof landRoad === 'function') [a, b, c, d] = landRoad(a, b, c, d, k) ?? [a, b, c, d];
+  const was = registering;
+  vehicleFleet.planning = list;
+  registering = false;
+  try {
+    segment(a, b, c, d, (len) => vehicleStreet(len, widths[k], k, a, b, c, d));
+  } finally {
+    vehicleFleet.planning = null;
+    registering = was;
+  }
+  return list;
 }
 // Called by road() in the segment's frame (x along, z across, width w).
 function vehicleStreet(len, w, k, a, b, c, d) {

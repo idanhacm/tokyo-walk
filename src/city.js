@@ -591,12 +591,14 @@ function car(x, z, k, kind) {
   });
 }
 function signals(x, z, side) {
+  // A ward can light the lamps by its own traffic (traffic-roads.js).
+  const lit = typeof trafficSignal === 'function' ? trafficSignal(x, z, side) : side;
   at(x, z, (side * PI) / 2, () => {
     pole(0, 0, 0, 0.08, 4.65, 0x555456);
     box(-1.07 * side, 4.51, 0, 2.18, 0.082, 0.082, 0x605e5e);
     box(-1.86 * side, 4.35, 0, 1.09, 0.43, 0.29, 0x343133);
     for (let i = -1; i <= 1; i++)
-      box(-1.86 * side + i * 0.34, 4.435, 0.15, 0.24, 0.24, 0.025, i === side ? 0xe35836 : 0x243934);
+      box(-1.86 * side + i * 0.34, 4.435, 0.15, 0.24, 0.24, 0.025, i === lit ? 0xe35836 : 0x243934);
   });
 }
 function cable(x, z, X, Z) {
