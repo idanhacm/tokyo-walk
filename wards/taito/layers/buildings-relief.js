@@ -64,29 +64,36 @@ function reliefLedge(x0, x1, y0, y1, z0, z1, tint, skip = '') {
 // Relief on the upper storeys of one wall, in the wall frame of house().
 // clear(x0, x1, y0, y1) says whether a span of wall is free of signs.
 // Returns true when the wall got columns at its bay lines (reliefColumns).
-function reliefWindows(w, h, first, floors, f, front, clear, tint) {
+function reliefWindows(w, h, first, floors, f, front, clear, tint, base = false) {
   if (floors < 2) return false;
-  const columns = reliefColumns(w, h, first, floors, f, front, clear, tint);
   const cell = f >= 6 ? f - 6 : -1,
     bays = Math.max(1, Math.round(w / 3.6)),
     bw = w / bays,
     storey = (h - first) / (floors - 1),
     lo = -w / 2 + 0.32,
     hi = w / 2 - 0.12,
-    // Side walls only show above the neighbours, and only with sills.
-    from = front ? 0 : 2,
+    // Side walls only show above the neighbours, and only with sills. Over a
+    // tower's clad base (towers-systems.js) the windows start a storey up.
+    from = front ? (base ? 1 : 0) : 2,
     top = Math.min(floors - 1, front ? 12 : 9);
+  const columns = !base && reliefColumns(w, h, first, floors, f, front, clear, tint);
+  if (base && typeof towerBaseCourse === 'function') towerBaseCourse(w, first + storey, clear);
   if (!front && floors < 5) return columns;
+  if (cell >= 9) {
+    if (front && typeof towerRelief === 'function') towerRelief(w, h, first, floors, cell, clear, from, top, storey, lo, hi);
+    return columns;
+  }
   if (cell === facadeCell.curtain) {
     if (!front) return columns;
     // Aluminium mullion fins at every painted mullion, and a ledge at each glass foot.
     const rect = facadeCells[cell][1];
-    for (let j = 0; j < top; j++) {
+    for (let j = from; j < top; j++) {
       const y = first + (j + rect[1]) * storey;
       if (clear(lo, hi, y - 0.1, y)) reliefLedge(lo, hi, y - 0.09, y, 0, 0.11, 0x9aa1a6, 'ends');
     }
+    const y0 = first + from * storey;
     for (let x = -w / 2 + bw / 4; x < w / 2 - 0.2; x += bw / 4)
-      if (x > lo && clear(x - 0.05, x + 0.05, first, h)) reliefLedge(x - 0.035, x + 0.035, first + 0.05, h - 0.1, 0, 0.16, 0xb9bfc2, 'bottom');
+      if (x > lo && clear(x - 0.05, x + 0.05, y0, h)) reliefLedge(x - 0.035, x + 0.035, y0 + 0.05, h - 0.1, 0, 0.16, 0xb9bfc2, 'bottom');
     return columns;
   }
   if (cell === facadeCell.brown) {
@@ -292,13 +299,17 @@ function reliefKeepOut(b, look) {
       pd = clamp(side * 0.24, 2.2, 4),
       c = Math.cos(angle),
       s = Math.sin(angle);
+    // Towers add a lift overrun on the left and may screen the plant on the
+    // right (buildingTop in buildings-roofs.js).
+    const left = look.tower ? 2.4 : 0,
+      wide = look.tower ? 1.1 : 0.6;
     tests.push((u, v, half) => {
       const lx = (u - x) * c + (v - z) * s,
         lz = -(u - x) * s + (v - z) * c;
-      return (Math.abs(lx) < pw / 2 + 0.5 + half && Math.abs(lz) < pd / 2 + 0.5 + half) || (lx > 0 && lx < pw / 2 + 5.4 + half && Math.abs(lz) < 0.6 + half);
+      return (lx > -pw / 2 - 0.5 - left - half && lx < pw / 2 + 0.5 + half && Math.abs(lz) < pd / 2 + 0.5 + half) || (lx > 0 && lx < pw / 2 + 5.4 + half && Math.abs(lz) < wide + half);
     });
   }
-  if (look.billboard && look.road) {
+  if ((look.billboard || look.frame) && look.road) {
     const [a, c, d, e] = look.road,
       angle = Math.atan2(e - c, d - a),
       bw = clamp(Math.sqrt(look.area) * 0.7, 5, 11),
@@ -334,7 +345,9 @@ function reliefFlatRoof(b, look) {
     );
   }
   if (floors <= 3) return reliefLowRoof(b, look);
-  if (look.area < 45) return;
+  // A recessed top floor carries the plant in the city layer; its terrace
+  // keeps only the railing.
+  if (look.area < 45 || look.crown) return;
   // Spots near the corners, a third of the way in, that are inside the roof.
   const spots = corners
     .map(([u, v]) => [x + (u - x) * 0.62, z + (v - z) * 0.62])

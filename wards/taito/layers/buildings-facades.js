@@ -1,11 +1,13 @@
-// Painted façades. Nine cells on one 3 × 3 sheet share a single material
+// Painted façades. Sixteen cells on one 4 × 4 sheet share a single material
 // ('facadeMix'), so new wall types add one draw per sector. Like the photo
 // façades, each cell spans two storeys and two 3.6 m window bays, so house()
 // keeps its UV scale. A façade quad stores its cell in whole multiples of 64
 // on U and a per-building offset in whole multiples of 4 on V; the shader
 // wraps inside the cell and the night glow hashes those offsets per window.
 // Window openings are given in bay space (x0, y0, x1, y1, from the bay's
-// lower left) and drive both the painting and the night glow.
+// lower left); the sheet's alpha holds each texel's material (glass, trim or
+// wall), painted with the cell or drawn from those openings. Cells from 9
+// on are the tower systems of towers-cells.js.
 const facadeCells = [
   ['mosaic', [0.14, 0.3, 0.86, 0.8], 0],
   ['alc', [0.27, 0.34, 0.73, 0.78], 0],
@@ -16,6 +18,13 @@ const facadeCells = [
   ['brown', [0.03, 0.36, 0.97, 0.8], 1],
   ['mortar', [0.26, 0.38, 0.74, 0.76], 0],
   ['utility', [0, 0, 0, 0], 0],
+  ['balcony', [0.1, 0.37, 0.9, 0.8], 0],
+  ['railing', [0.1, 0.1, 0.9, 0.8], 0],
+  ['corridor', [0.6, 0.5, 0.88, 0.78], 0],
+  ['office', [0.0, 0.3, 1.0, 0.92], 1],
+  ['ribbon', [0.0, 0.34, 1.0, 0.8], 1],
+  ['banded', [0.12, 0.3, 0.88, 0.8], 0],
+  ['lobby', [0.06, 0.1, 0.94, 0.9], 1],
 ];
 const facadeCell = Object.fromEntries(facadeCells.map(([name], i) => [name, i]));
 function facadeWindows(rect) {
@@ -342,34 +351,112 @@ const facadePainters = {
     }
   },
 };
+// The atlas: every cell painted on a colour sheet and on a mask sheet,
+// joined into one RGBA texture whose alpha is the material (0 glass, 0.5
+// trim, 1 wall). Cells without a painter of their own mask (the older ones)
+// get it from their window rectangle, as the shader used to work it out.
+const facadeColumns = 4,
+  facadeSize = 512 * facadeColumns;
+function facadeAtlas() {
+  const rnd = random(7151),
+    S = facadeSize,
+    make = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = S;
+      return canvas.getContext('2d', { willReadFrequently: true });
+    },
+    c = make(),
+    m = make();
+  facadeCells.forEach(([name, rect], i) => {
+    const own = typeof towerPainters === 'object' && towerPainters[name],
+      painter = facadePainters[name] || own;
+    for (const k of [c, m]) {
+      k.save();
+      k.translate((i % facadeColumns) * 512, (facadeColumns - 1 - Math.floor(i / facadeColumns)) * 512);
+      k.beginPath();
+      k.rect(0, 0, 512, 512);
+      k.clip();
+    }
+    m.fillStyle = '#ffffff';
+    m.fillRect(0, 0, 512, 512);
+    if (painter) painter(c, rect, rnd, m);
+    else {
+      c.fillStyle = '#d6d2ca';
+      c.fillRect(0, 0, 512, 512);
+    }
+    if (!own && rect[2] > rect[0])
+      for (const [x, y, w, h] of facadeWindows(rect)) {
+        // Wall stops 5 % of a bay out from the opening (8 % below, 6.5 %
+        // above); glass starts 1.4 % in.
+        m.fillStyle = '#808080';
+        m.fillRect(x - 12.8, y - 16.6, w + 25.6, h + 37.1);
+        m.fillStyle = '#000000';
+        m.fillRect(x + 3.6, y + 3.6, w - 7.2, h - 7.2);
+      }
+    c.restore();
+    m.restore();
+  });
+  const px = c.getImageData(0, 0, S, S).data,
+    mk = m.getImageData(0, 0, S, S).data,
+    out = new Uint8Array(S * S * 4);
+  // Rows bottom-up, as a canvas texture is flipped on upload.
+  for (let row = 0; row < S; row++) {
+    const from = (S - 1 - row) * S * 4,
+      to = row * S * 4;
+    for (let i = 0; i < S * 4; i += 4) {
+      out[to + i] = px[from + i];
+      out[to + i + 1] = px[from + i + 1];
+      out[to + i + 2] = px[from + i + 2];
+      out[to + i + 3] = mk[from + i];
+    }
+  }
+  c.canvas.width = m.canvas.width = 1;
+  const tex = new T.DataTexture(out, S, S, T.RGBAFormat);
+  tex.magFilter = T.LinearFilter;
+  tex.minFilter = T.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
 function buildingSurfaces() {
-  const rnd = random(7151);
-  const sheet = paint(1536, 1536, (c) =>
-    facadeCells.forEach(([name, rect], i) => {
-      c.save();
-      c.translate((i % 3) * 512, (2 - Math.floor(i / 3)) * 512);
-      c.beginPath();
-      c.rect(0, 0, 512, 512);
-      c.clip();
-      facadePainters[name](c, rect, rnd);
-      c.restore();
-    }),
-  );
+  const sheet = facadeAtlas();
   // Relief, per-cell wall colours and glass (surfaces-facades.js).
-  const relief = typeof facadeRelief === 'function' ? facadeRelief(sheet.image) : null;
+  const relief = typeof facadeRelief === 'function' ? facadeRelief(sheet.image.data, facadeSize) : null;
   surface('facadeMix', sheet, 0.8, relief ? { metalness: 0.02, normalMap: relief, normalScale: new T.Vector2(1, 1) } : { metalness: 0.02 });
+  // Grazing views down a street need few taps on walls of windows.
+  sheet.anisotropy = 4;
   signboardSurface();
 }
-// Façade quads for one wall, in the wall frame of house().
+// Façade quads for one wall, in the wall frame of house(). A tower may
+// take another cell on its back and side walls (towerFaceCell), and on a
+// main road a clad two-storey base (look.base) under the floors above.
 function facadeFace(w, h, first, floors, shop, look) {
-  const { key, tint, ox } = look,
+  const { key, tint } = look,
     [u, v] = world(0, 0),
     oy = look.oy + (Math.abs(Math.round(u * 3 + v * 7)) % 7) * 4,
-    across = Math.max(0.5, Math.round(w / 3.6) / 2);
+    across = Math.max(0.5, Math.round(w / 3.6) / 2),
+    ground = Math.max(1, Math.round(w / 5)),
+    tower = key === 'facadeMix' && look.tower && typeof towerFaceCell === 'function',
+    front = tower && towerFront(shop),
+    cell = tower ? towerFaceCell(look, w, front) : look.cell,
+    ox = key === 'facadeMix' ? cell * 64 : 0,
+    base = tower && front && look.base && floors > 3;
+  if (base) {
+    // Lobby glazing and stone over the shop or lobby storey, then the tower.
+    const storey = (h - first) / (floors - 1),
+      lobby = facadeCell.lobby * 64;
+    quad(pos(-w / 2, first + storey, 0), pos(w / 2, first + storey, 0), pos(w / 2, h, 0), pos(-w / 2, h, 0), tint, key, across, (floors - 2) / 2, ox, oy);
+    quad(pos(-w / 2, first, 0), pos(w / 2, first, 0), pos(w / 2, first + storey, 0), pos(-w / 2, first + storey, 0), look.base, key, ground, 0.5, lobby, oy + 0.5);
+    if (!shop) quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, first, 0), pos(-w / 2, first, 0), look.base, key, ground, 0.5, lobby, oy + 2);
+    return;
+  }
   if (floors > 1)
     quad(pos(-w / 2, first, 0), pos(w / 2, first, 0), pos(w / 2, h, 0), pos(-w / 2, h, 0), tint, key, across, (floors - 1) / 2, ox, oy);
+  // A tower's street storey in stone and glass (look.foot), else its cell.
+  const foot = tower && front && look.foot;
   if (!shop)
-    quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, first, 0), pos(-w / 2, first, 0), tint, key, Math.max(1, Math.round(w / 5)), 0.5, ox, oy + 2);
+    quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, first, 0), pos(-w / 2, first, 0), foot || tint, key, ground, 0.5, foot ? facadeCell.lobby * 64 : ox, oy + 2);
+  if (tower && !front && look.core && cell === look.back && typeof towerCore === 'function') towerCore(look, w, h, first, floors);
 }
 // Choose a wall type per building from its height, footprint and street.
 function facadeLook(b, f) {
@@ -385,8 +472,13 @@ function facadeLook(b, f) {
     busy = shopping || !!road,
     n = b.floors;
   // Photo walls keep their indices 0 to 3; painted cells follow from 6.
-  let kind;
-  if (n >= 8)
+  let kind,
+    tower = null;
+  if (n >= 6 && typeof towerSystem === 'function') {
+    r();
+    tower = towerSystem(b, area, road, busy);
+    kind = tower.kind;
+  } else if (n >= 8)
     kind = busy || area > 450
       ? pick(['curtain', 'brown', 'curtain', 2, 'mosaic', 'brown'])
       : pick(['beige', 'grey', 'beige', 0, 1, 3, 'mosaic']);
@@ -425,9 +517,12 @@ function facadeLook(b, f) {
   const pitched = b.k === 0 && n <= 3 && b.p.length === 8 && area < 260 && r() < 0.75;
   return (b.look = {
     key: photo ? 'facade' + kind : 'facadeMix',
-    f: photo ? kind : 6 + cell,
+    // The house and street layers know the first nine cells: a tower system
+    // shows them the older cell it stands in for (towerProxy).
+    f: photo ? kind : 6 + (tower ? facadeCell[towerProxy[kind] || kind] : cell),
     cell,
     kind,
+    ...(tower ? tower.extra : {}),
     tint,
     wall,
     ox: photo ? 0 : cell * 64,
@@ -439,8 +534,8 @@ function facadeLook(b, f) {
     parapet: pitched ? 0 : n <= 2 ? 0.28 + r() * 0.3 : 0.55 + r() * 0.55,
     coping: pick([0xb3b5b3, 0x9d9a93, 0xc4c2bc, 0x8d8f91]),
     roof: pick([0x8b8882, 0x7d8a80, 0x9b9a94, 0x6f7a76, 0x87817a]),
-    signs: busy && n >= 3 && ![1, 3, 'beige'].includes(kind) && r() < 0.7,
-    billboard: busy && n >= 5 && area > 120 && r() < 0.32,
+    signs: busy && n >= 3 && ![1, 3, 'beige', 'balcony', 'railing', 'office'].includes(kind) && r() < 0.7,
+    billboard: busy && n >= 5 && area > 120 && r() < 0.32 && !tower?.extra.crown,
   });
 }
 // GLSL for the atlas lookup and for lit windows at dusk and night.
@@ -450,10 +545,9 @@ function facadeShader(shader, key) {
   let head = 'uniform float facadeOffice;\n';
   const surfaced = typeof facadeSurfaceShader === 'function' && materials.facadeMix?.normalMap;
   if (key === 'facadeMix') {
+    const n = facadeCells.length;
     head +=
-      'const vec4 facadeRects[9]=vec4[9](' +
-      facadeCells.map(([, r]) => 'vec4(' + r.map(glslFloat).join(',') + ')').join(',') +
-      ');\nconst float facadeOffices[9]=float[9](' +
+      `const float facadeOffices[${n}]=float[${n}](` +
       facadeCells.map(([, , o]) => glslFloat(o)).join(',') +
       ');\n' +
       (surfaced ? facadeMixHead() : '');
@@ -462,30 +556,41 @@ function facadeShader(shader, key) {
       '#include <map_fragment>',
       `float facadeCellId=floor(vMapUv.x/64.);
     vec2 facadeLocal=vec2(vMapUv.x-facadeCellId*64.,vMapUv.y);
-    vec2 facadeOrigin=vec2(mod(facadeCellId,3.),floor(facadeCellId/3.));
+    vec2 facadeOrigin=vec2(mod(facadeCellId,${glslFloat(facadeColumns)}),floor(facadeCellId*${glslFloat(1 / facadeColumns)}));
     vec2 facadeTexel=fract(facadeLocal)*(1.-8./512.)+4./512.;
-    diffuseColor*=textureGrad(map,(facadeOrigin+facadeTexel)/3.,dFdx(facadeLocal)/3.,dFdy(facadeLocal)/3.);`,
+    vec4 facadeTex=textureGrad(map,(facadeOrigin+facadeTexel)*${glslFloat(1 / facadeColumns)},dFdx(facadeLocal)*${glslFloat(1 / facadeColumns)},dFdy(facadeLocal)*${glslFloat(1 / facadeColumns)});
+    float facadeGlass=1.-smoothstep(.15,.35,facadeTex.a);
+    diffuseColor.rgb*=facadeTex.rgb;`,
     );
   }
   if (surfaced) facadeSurfaceShader(shader, key);
   shader.fragmentShader = head + shader.fragmentShader;
 }
+// Lit windows. Each building (its V offset) has its own share of lit homes,
+// of lit office floors and of cool LED light, so neighbours differ at night
+// and some offices stand dark. The atlas takes its glass from the mask.
 function windowLight(key) {
   const mix = key === 'facadeMix';
+  let room = typeof roomWindow === 'function' ? roomWindow(key) : '';
+  // The rooms behind bare panes follow the same choice of lit windows.
+  room = room.replace('step(.64, roomA)', 'occupied');
   return `{
     vec2 tileUV=${mix ? 'facadeLocal' : 'vMapUv'};
-    vec4 rect=${mix ? 'facadeRects[int(facadeCellId)]' : 'vec4(.12,.23,.87,.75)'};
     float office=${mix ? 'facadeOffices[int(facadeCellId)]' : 'facadeOffice'};
     vec2 bay=fract(tileUV*2.);
-    vec2 pane=smoothstep(rect.xy,rect.xy+.02,bay)*(1.-smoothstep(rect.zw-.02,rect.zw,bay));
+    ${mix
+      ? 'vec2 pane=vec2(facadeGlass,1.);'
+      : 'vec4 rect=vec4(.12,.23,.87,.75);\n    vec2 pane=smoothstep(rect.xy,rect.xy+.02,bay)*(1.-smoothstep(rect.zw-.02,rect.zw,bay));'}
     vec2 id=floor(vMapUv*2.);
     float roomA=fract(sin(dot(id,vec2(53.27,17.63)))*4587.41);
     float roomB=fract(sin(dot(id,vec2(12.99,78.23)))*43758.55);
-    float storey=step(.48,fract(sin(id.y*31.71+floor(vMapUv.x*.125)*7.3)*917.3));
-    vec3 home=roomB>.8?vec3(.5,.68,1.):mix(vec3(1.,.48,.18),vec3(1.,.74,.44),roomB*1.25);
-    vec3 room=mix(step(.64,roomA)*home*(.03+diffuseColor.r*.66),
+    float tenancy=fract(sin(floor(vMapUv.y*.03125)*12.9898+floor(vMapUv.x*.015625)*4.37)*43758.55);
+    float storey=step(mix(.12,.92,tenancy),fract(sin(id.y*31.71+floor(vMapUv.x*.125)*7.3)*917.3))*step(.1,roomA);
+    float occupied=step(mix(.4,.86,fract(tenancy*7.31)),roomA);
+    vec3 home=roomB>mix(.97,.55,fract(tenancy*3.13))?vec3(.55,.7,1.):mix(vec3(1.,.48,.18),vec3(1.,.74,.44),roomB*1.25);
+    vec3 room=mix(occupied*home*(.03+diffuseColor.r*.66),
       storey*vec3(.74,.9,1.)*(.08+diffuseColor.g*.4)*(.65+.5*roomA),office);
     outgoingLight+=lampPower*pane.x*pane.y*room;
-    ${typeof roomWindow === 'function' ? roomWindow(key) : ''}
+    ${room}
   }`;
 }
