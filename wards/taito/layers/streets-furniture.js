@@ -309,6 +309,7 @@ function furnitureDraw(item) {
       return;
     }
     case 'scooter': {
+      if (typeof vehicleScooterItem === 'function' && vehicleScooterItem(item)) return;
       const paint = [0xe9e6de, 0x2d3440, 0xb33a2e, 0x7d9bb0][item.seed % 4];
       for (const x of [-0.6, 0.6]) kerbPanel(x, 0.02, 0, 0.5, 0.5, 'wheel');
       box(0, 0.22, 0, 1.15, 0.2, 0.3, paint);

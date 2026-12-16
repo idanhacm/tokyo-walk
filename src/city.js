@@ -444,13 +444,15 @@ function road(a, b, c, d, k) {
       streetDetail(len, w, k, y);
     // A ward can paint its own markings (wards/taito/layers/roads-paint.js).
     if (typeof roadsPaint === 'function' && !pavedPath(a, b)) roadsPaint(a, b, c, d, k, len, w, y);
+    // Parked cars, vans and motorbikes (wards/taito/layers/vehicles-fleet.js).
+    if (typeof vehicleStreet === 'function') vehicleStreet(len, w, k, a, b, c, d);
     if (k < 2 || pavedPath(a, b)) return;
     const seed = Math.abs(Math.floor(a * 51 + b * 321));
     if (k >= 3 && len > 21) {
       signals(-len * 0.5 + 4, w * 0.5 + 0.12, 1);
       if (len > 32) signals(len * 0.5 - 4, -w * 0.5 - 0.12, -1);
     }
-    if (k >= 2 && len > 14 && seed % 4 !== 0 && !pedestrianStreet(a, b)) {
+    if (typeof vehicleStreet !== 'function' && k >= 2 && len > 14 && seed % 4 !== 0 && !pedestrianStreet(a, b)) {
       const side = seed % 2 ? -1 : 1;
       car(len * 0.24, side * (w * 0.5 - 1.34), seed);
       if (len > 45) car(-len * 0.22, -side * (w * 0.5 - 1.34), seed + 3);
@@ -528,6 +530,7 @@ function* cityWork(force) {
       yield;
     }
   }
+  if (typeof vehicleStream === 'function') vehicleStream();
   if (force) shadowX = Infinity;
 }
 
@@ -557,7 +560,10 @@ function vending(x, z, k) {
     box(0.32, 0.68, 0.36, 0.17, 0.03, 0.02, 0xa4ca85);
   });
 }
-function car(x, z, k) {
+// A parked vehicle at (x, z) of the current frame, length along x. A ward may
+// draw detailed models and choose one by kind (vehicles-fleet.js).
+function car(x, z, k, kind) {
+  if (typeof vehicleCar === 'function' && vehicleCar(x, z, k, kind)) return;
   const [u, v] = world(x, z);
   if (stops.some(([, , a, b]) => Math.hypot(a - u, b - v) < 10)) return;
   at(x, z, k % 2 ? 0 : PI, () => {
