@@ -9,7 +9,11 @@
 // the occlusion, adds the shafts and the scattered light, darkens the corners
 // as a lens does, sets the exposure and the white balance, applies the
 // photographic curve (postToneCurve), grades for the light mode and adds a
-// fine grain that also hides banding. Every pass draws through
+// fine grain that also hides banding. The exposure follows the eye: a meter
+// carried down the bloom chain measures each frame's brightness, and the
+// exposure moves toward what the view asks for within a range about the
+// light's own, as eyes adapt to a dark lane or a bright sky (postEye). Every
+// pass draws through
 // renderer.render, so the frame time readout counts it. Unticked, or where the
 // browser cannot render to float targets, the view draws straight to the
 // canvas through the same curve (renderer.toneMapping), without the grade.
@@ -39,6 +43,15 @@
 //   grain        amplitude of the sensor grain on mid tones, in display units
 //   ao           strength of the ambient occlusion; aoRadius its reach in metres
 //   shafts       strength of the light shafts from a sun in or near the view
+// The eye adapts to the light it sees (postEye): it measures the view's
+// brightness each frame and moves the exposure toward it.
+//   meter        the band of brightness (log2 of the scene's light before
+//                exposure, as the eye measures it) in which the eye holds the
+//                base exposure: it spans the map stops in this light, so they
+//                keep their look within a fifth of a stop
+//   adapt        the share of a difference beyond the band that the eye makes
+//                up, opening up in a darker view and closing down in a brighter
+//   range        lowest and highest EV the exposure moves from its base
 const postLooks = [
   {
     exposure: 1, threshold: 0, knee: 0.5, bloom: 0.015, scatter: 0.62, glow: [1.04, 1, 0.94],
@@ -47,6 +60,7 @@ const postLooks = [
     lift: [0, 0, 0.001], gamma: [1, 1, 1], gain: [1, 1, 1],
     shadows: [-0.004, 0, 0.006], highlights: [0.006, 0.003, -0.004], vignette: 0.16, grain: 0.007,
     ao: 0.9, aoRadius: 1, shafts: 0.2,
+    meter: [-3.25, -2.6], adapt: [0.6, 0.8], range: [-1, 1.2],
   },
   {
     exposure: 1, threshold: 0, knee: 0.5, bloom: 0.035, scatter: 0.7, glow: [1.06, 1, 0.9],
@@ -55,6 +69,7 @@ const postLooks = [
     lift: [0.001, 0, 0], gamma: [1, 1, 1], gain: [1, 1, 1],
     shadows: [-0.006, -0.002, 0.01], highlights: [0.012, 0.004, -0.008], vignette: 0.18, grain: 0.009,
     ao: 0.9, aoRadius: 1, shafts: 0.6,
+    meter: [-4.25, -2.95], adapt: [0.6, 0.8], range: [-1, 1.2],
   },
   {
     exposure: 1, threshold: 0.7, knee: 0.5, bloom: 0.22, scatter: 0.72, glow: [1.08, 1, 0.88],
@@ -63,8 +78,13 @@ const postLooks = [
     lift: [0.004, 0.004, 0.005], gamma: [1, 1, 1], gain: [1, 1, 1],
     shadows: [-0.004, 0, 0.006], highlights: [0.008, 0.003, -0.006], vignette: 0.18, grain: 0.016,
     ao: 0.85, aoRadius: 0.9, shafts: 0,
+    meter: [-6.75, -4.8], adapt: [0.6, 0.8], range: [-0.8, 1.2],
   },
 ];
+// Seconds the eye takes to come most of the way (1 - 1/e) to a brighter view
+// and to a darker one: it closes down quickly and opens up slowly.
+const POST_EYE_BRIGHTER = 0.45,
+  POST_EYE_DARKER = 1.1;
 // Practical lights burn brighter at golden hour and night with the effects
 // on, which gives the scattered light its source: a multiplier per light mode
 // for the emissive materials whose names match. The direct render keeps the
@@ -154,6 +174,33 @@ const postFx = {
     viewLimit: { value: new T.Vector2(1, 1) },
   },
 };
+// The eye's adaptation. Its state lives on the GPU, in two single-pixel
+// targets drawn in turn (postEyeShader), so no frame waits to read it back:
+// only on a fast device is it read back, a frame or two late, to tell when
+// a view that has come to rest has finished adapting (postSettling).
+const postEye = {
+  state: [],
+  front: 0,
+  // The next frame takes the exposure its view asks for at once: after a
+  // load, a travel or a change of light.
+  snap: true,
+  // When the effects last drew a frame and where the eye stood then; since
+  // when the view has not moved.
+  drawn: 0,
+  at: new T.Vector3(Infinity, 0, 0),
+  turn: new T.Quaternion(),
+  still: 0,
+  // The interval between frames drawn back to back, and when the last frame
+  // asked (as in skySettling).
+  pace: 0,
+  asked: 0,
+  // EV between the exposure and its goal when last read back, a read in
+  // flight, and a count of snaps that tells a stale read.
+  gap: 0,
+  reading: false,
+  snaps: 0,
+  unreadable: false,
+};
 // The scale the next renderView() draws the scene at; walk.js sets it for a
 // frame in which the view moves and puts it back to 1 after.
 let postScale = 1;
@@ -162,32 +209,77 @@ const postVertex = 'varying vec2 vUv;\nvoid main(){vUv=uv;gl_Position=vec4(posit
 // one half and four corner boxes one eighth each. The first pass weights each
 // box by 1/(1+luma/4) so a single hot pixel cannot flicker, yet a lamp a few
 // pixels wide still spreads its light, then keeps only light above the soft
-// threshold.
+// threshold. Alpha carries the log2 of the brightness before the threshold
+// down the chain, for the eye's meter: an average of logs, as a camera's
+// meter takes.
 const postDownShader = `
 uniform sampler2D source;uniform vec2 texel;uniform float exposure,threshold,knee;
 varying vec2 vUv;
 #ifdef PREFILTER
+#define TAP vec3
 uniform vec2 viewScale,viewLimit;
 vec3 tap(float x,float y){return texture2D(source,min((vUv+vec2(x,y)*texel)*viewScale,viewLimit)).rgb;}
 #else
-vec3 tap(float x,float y){return texture2D(source,vUv+vec2(x,y)*texel).rgb;}
+#define TAP vec4
+vec4 tap(float x,float y){return texture2D(source,vUv+vec2(x,y)*texel);}
 #endif
 float weight(vec3 c){return 1./(1.+dot(c,vec3(.2126,.7152,.0722))*exposure*.25);}
 void main(){
-  vec3 a=tap(-2.,2.),b=tap(0.,2.),c=tap(2.,2.),d=tap(-2.,0.),e=tap(0.,0.),f=tap(2.,0.);
-  vec3 g=tap(-2.,-2.),h=tap(0.,-2.),i=tap(2.,-2.),j=tap(-1.,1.),k=tap(1.,1.),l=tap(-1.,-1.),m=tap(1.,-1.);
+  TAP a=tap(-2.,2.),b=tap(0.,2.),c=tap(2.,2.),d=tap(-2.,0.),e=tap(0.,0.),f=tap(2.,0.);
+  TAP g=tap(-2.,-2.),h=tap(0.,-2.),i=tap(2.,-2.),j=tap(-1.,1.),k=tap(1.,1.),l=tap(-1.,-1.),m=tap(1.,-1.);
 #ifdef PREFILTER
   vec3 b0=(j+k+l+m)*.25,b1=(a+b+d+e)*.25,b2=(b+c+e+f)*.25,b3=(d+e+g+h)*.25,b4=(e+f+h+i)*.25;
   float w0=.5*weight(b0),w1=.125*weight(b1),w2=.125*weight(b2),w3=.125*weight(b3),w4=.125*weight(b4);
   vec3 s=(b0*w0+b1*w1+b2*w2+b3*w3+b4*w4)/(w0+w1+w2+w3+w4);
+  float meter=log2(max(dot(s,vec3(.2126,.7152,.0722)),1e-5));
   float bright=max(s.r,max(s.g,s.b))*exposure;
   float soft=clamp(bright-threshold+knee,0.,2.*knee);
   soft=soft*soft/(4.*knee+1e-4);
   s*=max(soft,bright-threshold)/max(bright,1e-4);
+  gl_FragColor=vec4(s,meter);
 #else
-  vec3 s=e*.125+(a+c+g+i)*.03125+(b+d+f+h)*.0625+(j+k+l+m)*.125;
+  gl_FragColor=e*.125+(a+c+g+i)*.03125+(b+d+f+h)*.0625+(j+k+l+m)*.125;
 #endif
-  gl_FragColor=vec4(s,1.);
+}`;
+// The eye's meter and its adaptation, in one pass drawn into a single pixel.
+// It reads the log brightness on a grid over a small level of the bloom chain,
+// weighted toward the middle of the view and a little below it, where the
+// street is, sorts it into a histogram and averages all but the darkest and
+// brightest few percent. A view that measures within the light's band keeps
+// the base exposure; beyond it, after a soft knee, the eye makes up part of
+// the difference, within the range. Then the exposure moves from last
+// frame's toward that goal, quickly toward a brighter view and slowly toward
+// a darker one, or snaps to it (pace.w). Writes the exposure in EV from the
+// base, the goal and the measure.
+const postEyeShader = `
+uniform sampler2D source,previous;uniform vec4 meter,range,pace;
+varying vec2 vUv;
+void main(){
+  float hw[EYE_BINS],hx[EYE_BINS];
+  for(int i=0;i<EYE_BINS;i++){hw[i]=0.;hx[i]=0.;}
+  float total=0.;
+  for(int y=0;y<EYE_ROWS;y++)for(int x=0;x<EYE_COLS;x++){
+    vec2 uv=(vec2(x,y)+.5)/vec2(EYE_COLS,EYE_ROWS),o=(uv-vec2(.5,.44))*vec2(1.3,1.7);
+    float w=exp(-2.*dot(o,o)),l=clamp(texture2D(source,uv).a,EYE_LOW,EYE_LOW+float(EYE_BINS)*EYE_STEP);
+    int b=int(clamp((l-EYE_LOW)/EYE_STEP,0.,float(EYE_BINS-1)));
+    hw[b]+=w;hx[b]+=w*l;total+=w;
+  }
+  float lo=total*EYE_TRIM,hi=total-lo,run=0.,sw=0.,sx=0.;
+  for(int i=0;i<EYE_BINS;i++){
+    float keep=max(min(run+hw[i],hi)-max(run,lo),0.);
+    sw+=keep;sx+=keep*hx[i]/max(hw[i],1e-9);
+    run+=hw[i];
+  }
+  // EV below the band (positive) or above it (negative).
+  float L=sx/max(sw,1e-9),x=max(meter.x-L,0.)-max(L-meter.y,0.);
+  float goal=clamp(sign(x)*(sqrt(x*x+EYE_KNEE*EYE_KNEE)-EYE_KNEE)*(x>0.?range.z:range.w),range.x,range.y),ev=goal;
+  float was=texelFetch(previous,ivec2(0),0).r;
+  if(pace.w<.5&&abs(was)<16.){
+    float gap=goal-was,rate=1.-exp(-pace.x/(gap<0.?pace.y:pace.z));
+    // At least .15 EV a second, so the last of the way does not drag on.
+    ev=was+sign(gap)*min(abs(gap),max(abs(gap)*rate,.15*pace.x));
+  }
+  gl_FragColor=vec4(ev,goal,L,1.);
 }`;
 // A 3x3 tent reads the smaller level; the result blends with this level's own
 // downsample by the scatter, so the weights of all levels sum to one.
@@ -279,7 +371,7 @@ void main(){
 }`;
 const postFinalShader = `
 #include <tonemapping_pars_fragment>
-uniform sampler2D view,bloom,depth,occlusion,shafts;uniform vec2 viewTexel,occlusionTexel,clip,viewScale,viewLimit;
+uniform sampler2D view,bloom,depth,occlusion,shafts,eye;uniform vec2 viewTexel,occlusionTexel,clip,viewScale,viewLimit;
 uniform float strength,threshold,knee,trim,sharpen,soften,fringe,contrast,pivot,saturation,vibrance,polarizer,vignette,aspect,exposure,occlude,grain,seed;
 uniform vec3 balance,lift,gamma,gain,shadows,highlights,shaftTint,glow;
 varying vec2 vUv;
@@ -328,10 +420,12 @@ void main(){
   soft=soft*soft/(4.*knee+1e-4);
   c=c*(1.-strength*max(soft,bright-threshold)/max(bright,1e-4))+texture2D(bloom,vUv).rgb*glow*strength;
   // Natural vignetting: light falls off toward the corners as cos^4 of the
-  // angle off the axis would, scaled down to a gentle half stop or so.
+  // angle off the axis would, scaled down to a gentle half stop or so. The
+  // eye's adaptation sets the exposure, in EV from the light's base.
   vec2 d=(vUv-.5)*vec2(aspect,1.)/length(vec2(aspect,1.)*.5);
-  float k=1.+vignette*dot(d,d);
-  c*=balance*trim/(k*k);
+  float k=1.+vignette*dot(d,d),ev=texelFetch(eye,ivec2(0),0).r;
+  ev=abs(ev)<8.?ev:0.;
+  c*=balance*trim*exp2(ev)/(k*k);
   c=pivot*pow(max(c,0.)/pivot,vec3(contrast));
   float top=max(c.r,max(c.g,c.b)),y=luma(c);
   float muted=1.-(top-min(c.r,min(c.g,c.b)))/max(top,1e-4);
@@ -344,13 +438,14 @@ void main(){
   v+=shadows*(1.-smoothstep(0.,.5,l))+highlights*smoothstep(.4,1.,l);
   v=pow(max(gain*(v+lift*(1.-v)),0.),1./gamma);
   // Grain: strongest in the shadows, fading toward white where a sensor's
-  // noise is smallest against the signal. Two hashes make it roughly
-  // Gaussian; it changes only when a frame is drawn. With the interleaved
-  // gradient noise it also hides banding.
+  // noise is smallest against the signal, and stronger as the exposure opens
+  // up in the dark, as a camera's at a higher sensitivity. Two hashes make it
+  // roughly Gaussian; it changes only when a frame is drawn. With the
+  // interleaved gradient noise it also hides banding.
   vec2 q=gl_FragCoord.xy+seed;
   float n=hash(q)+hash(q.yx+17.17)-1.;
   float ign=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-  gl_FragColor=vec4(v+n*grain*(1.-.65*smoothstep(.45,1.,l))+(ign-.5)/255.,1.);
+  gl_FragColor=vec4(v+n*grain*exp2(.5*max(ev,0.))*(1.-.65*smoothstep(.45,1.,l))+(ign-.5)/255.,1.);
 }`;
 function postPass(fragmentShader, uniforms, defines = {}) {
   return new T.ShaderMaterial({
@@ -407,6 +502,12 @@ function postSetup() {
     if (i < 5) postFx.up.push(postTarget(1, 1));
   }
   for (let i = 0; i < 4; i++) postFx.extra.push(postTarget(1, 1));
+  // The eye's state, read only as whole texels: exact floats where they can
+  // be drawn into.
+  const exact = renderer.extensions.has('EXT_color_buffer_float') ? T.FloatType : T.HalfFloatType;
+  for (let i = 0; i < 2; i++)
+    postEye.state.push(postTarget(1, 1, { type: exact, minFilter: T.NearestFilter, magFilter: T.NearestFilter }));
+  postEye.snap = true;
   postFx.width = 0; // postResize() sizes the targets and points the passes at them
   if (postFx.passes.length) return true; // rebuilt after postRelease(): the passes remain
   const s = postFx.shared,
@@ -440,12 +541,26 @@ function postSetup() {
     postFx.passes.push(
       postPass(postUpShader, { source: { value: null }, base: { value: null }, texel: { value: new T.Vector2() }, ...s }),
     );
+  // The eye: a grid of 20 × 12 readings, sorted into bins of half an EV from
+  // 2^-15, trimmed by 4% at either end; a knee of a quarter of a stop.
+  postFx.eye = postPass(
+    postEyeShader,
+    {
+      source: { value: null },
+      previous: { value: null },
+      meter: { value: new T.Vector4() },
+      range: { value: new T.Vector4() },
+      pace: { value: new T.Vector4() },
+    },
+    { EYE_COLS: 20, EYE_ROWS: 12, EYE_BINS: 44, EYE_LOW: '-15.', EYE_STEP: '.5', EYE_TRIM: '.04', EYE_KNEE: '.25' },
+  );
   const uniforms = {
     view: { value: null },
     bloom: { value: null },
     depth: { value: null },
     occlusion: { value: null },
     shafts: { value: null },
+    eye: { value: null },
     viewTexel: { value: new T.Vector2() },
     occlusionTexel: { value: new T.Vector2() },
     clip: { value: new T.Vector2() },
@@ -473,14 +588,15 @@ function postSetup() {
 function postRelease() {
   if (!postFx.view) return false;
   // Disposing the view also frees its depth texture.
-  for (const t of [postFx.view, ...postFx.down, ...postFx.up, ...postFx.extra]) t.dispose();
+  for (const t of [postFx.view, ...postFx.down, ...postFx.up, ...postFx.extra, ...postEye.state]) t.dispose();
   postFx.view = null;
   postFx.down.length = 0;
   postFx.up.length = 0;
   postFx.extra.length = 0;
+  postEye.state.length = 0;
   // Drop references to the freed textures until postResize() sets new ones.
   for (const pass of postEffectPasses())
-    for (const k of ['source', 'base', 'view', 'bloom', 'depth', 'occlusion', 'shafts'])
+    for (const k of ['source', 'base', 'view', 'bloom', 'depth', 'occlusion', 'shafts', 'previous', 'eye'])
       if (pass.uniforms[k]) pass.uniforms[k].value = null;
   postFx.width = postFx.height = 0;
   postFx.held = null;
@@ -518,6 +634,8 @@ function postResize() {
   f.viewTexel.value.set(1 / w, 1 / h);
   f.bloom.value = source.texture;
   f.aspect.value = w / h;
+  // The eye reads the bloom chain at a thirty-second of the view.
+  postFx.eye.uniforms.source.value = postFx.down[4].texture;
   // Occlusion at half resolution: estimate into the first target, blur
   // across into the second and back down into the first. Shafts at a quarter.
   const [occA, occB, shaftA, shaftB] = postFx.extra,
@@ -551,10 +669,11 @@ function postResize() {
 }
 // Every pass material, for compiling and for dropping freed textures.
 function postEffectPasses() {
-  return postFx.ao ? [postFx.ao, ...postFx.blur, postFx.mask, ...postFx.shaft, ...postFx.passes] : postFx.passes;
+  return postFx.ao ? [postFx.ao, ...postFx.blur, postFx.mask, ...postFx.shaft, postFx.eye, ...postFx.passes] : postFx.passes;
 }
 // The passes of one frame in order, each with the target it draws into (null
 // for the canvas). Shafts are drawn only while the sun is in or near the view.
+// The eye adapts after the bloom chain and before the last pass.
 function postSteps(all = false) {
   const [occA, occB, shaftA, shaftB] = postFx.extra,
     steps = [
@@ -565,8 +684,76 @@ function postSteps(all = false) {
   if (all || postFx.final.uniforms.shaftTint.value.lengthSq() > 0)
     steps.push([postFx.mask, shaftA], [postFx.shaft[0], shaftB], [postFx.shaft[1], shaftA]);
   const targets = [...postFx.down, ...postFx.up.slice().reverse()];
-  postFx.passes.forEach((pass, i) => steps.push([pass, targets[i] || null]));
+  postFx.passes.forEach((pass, i) => {
+    if (pass === postFx.final) steps.push([postFx.eye, postEye.state[1 - postEye.front]]);
+    steps.push([pass, targets[i] || null]);
+  });
   return steps;
+}
+// Sets up this frame's step of the eye (spec: the light's look) and returns
+// the target it draws into. It snaps to the view's exposure after a load, a
+// travel (a jump of over 20 m) or a change of light, and always on a device
+// whose frames take over 50 ms (or not yet known): there no frame is drawn
+// just to finish adapting, so a view at rest shows its own exposure.
+function postAdapt(spec) {
+  const e = postEye,
+    u = postFx.eye.uniforms,
+    now = performance.now(),
+    fast = e.pace > 0 && e.pace <= 50 && !e.unreadable,
+    snap = e.snap || !fast || camera.position.distanceTo(e.at) > 20;
+  if (snap || !camera.position.equals(e.at) || !camera.quaternion.equals(e.turn)) e.still = now;
+  e.at.copy(camera.position);
+  e.turn.copy(camera.quaternion);
+  u.meter.value.set(spec.meter[0], spec.meter[1], 0, 0);
+  u.range.value.set(spec.range[0], spec.range[1], spec.adapt[0], spec.adapt[1]);
+  // At most a tenth of a second a frame: a frame after a pause (or a photo)
+  // goes on from the exposure shown before it.
+  u.pace.value.set(clamp((now - e.drawn) / 1000, 0, 0.1), POST_EYE_BRIGHTER, POST_EYE_DARKER, snap ? 1 : 0);
+  e.drawn = now;
+  if (snap) {
+    e.snap = false;
+    e.gap = 0;
+    e.snaps++;
+  }
+  u.previous.value = e.state[e.front].texture;
+  return e.state[1 - e.front];
+}
+// Reads the eye's state back without waiting for the GPU, on a fast device,
+// so postSettling() knows how far the exposure still has to go.
+function postEyeRead(target) {
+  const e = postEye;
+  if (e.reading || !(e.pace > 0 && e.pace <= 50) || e.unreadable) return;
+  const half = target.texture.type === T.HalfFloatType,
+    buffer = half ? new Uint16Array(4) : new Float32Array(4),
+    snaps = e.snaps;
+  e.reading = true;
+  renderer
+    .readRenderTargetPixelsAsync(target, 0, 0, 1, 1, buffer)
+    .then(
+      (px) => {
+        const ev = half ? T.DataUtils.fromHalfFloat(px[0]) : px[0],
+          goal = half ? T.DataUtils.fromHalfFloat(px[1]) : px[1];
+        if (snaps === e.snaps) e.gap = Math.abs(goal - ev);
+      },
+      // Where the state cannot be read, the eye snaps as on a slow device.
+      () => {
+        e.unreadable = true;
+        e.gap = 0;
+      },
+    )
+    .finally(() => (e.reading = false));
+}
+// Called at the end of every drawn frame (walk.js): true while the eye is
+// still adapting to a view at rest, on a device that draws a frame within
+// 50 ms, for at most 4 s after the view came to rest. steady: the previous
+// tick drew a frame too.
+function postSettling(steady) {
+  const e = postEye,
+    now = performance.now(),
+    dt = now - e.asked;
+  e.asked = now;
+  if (steady) e.pace = !e.pace || dt > e.pace ? dt : e.pace * 0.9 + dt * 0.1;
+  return look.rich && !!postFx.view && e.pace > 0 && e.pace <= 50 && !e.unreadable && e.gap > 0.02 && now - e.still < 4000;
 }
 // The sun's place on screen for the shafts, and how strongly they show: they
 // fade out as the sun leaves the view and are off behind the camera.
@@ -694,11 +881,19 @@ function renderView(ahead = false) {
   postSun(postLooks[mode]);
   // Fresh grain for each frame drawn; standing still draws none.
   if (!ahead) postFx.final.uniforms.seed.value = (postFx.final.uniforms.seed.value + 61.7) % 1987;
+  // The eye adapts in every frame that draws the passes before the last; a
+  // held frame shows what the loader's frame settled on.
+  const eye = held ? null : postAdapt(postLooks[mode]);
+  postFx.final.uniforms.eye.value = (eye || postEye.state[postEye.front]).texture;
   for (const [pass, target] of postSteps()) {
     if ((held && target) || (ahead && !target)) continue;
     postFx.screen.material = pass;
     renderer.setRenderTarget(target);
     renderer.render(postFx.scene, postFx.camera);
+  }
+  if (eye) {
+    postEye.front = 1 - postEye.front;
+    if (!ahead) postEyeRead(eye);
   }
   if (!ahead) return vw === w && vh === h ? 1 : scale;
   renderer.setRenderTarget(null);
@@ -728,6 +923,8 @@ function compileView() {
 // each is scaled once.
 function postLights(n) {
   if (postToneCurve.ready) renderer.toneMapping = T.CustomToneMapping;
+  // A new light: the eye takes its exposure at once.
+  postEye.snap = true;
   if (!look.rich) return;
   const seen = new Set();
   for (const [k, m] of Object.entries(materials)) {

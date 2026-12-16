@@ -952,6 +952,8 @@ function tick(now) {
     promptInspect(nearInspectable());
     // The clouds may ask for a few more frames to settle (src/clouds.js).
     dirty = fading || (typeof skySettling === 'function' && skySettling(drewLastTick));
+    // And the eye, to finish adapting (src/post.js).
+    if (typeof postSettling === 'function' && postSettling(drewLastTick)) dirty = true;
     drewLastTick = true;
     dynamicRes.idle = false;
     dynamicRes.script = dynamicRes.script * 0.8 + (performance.now() - begun) * 0.2;
