@@ -442,9 +442,10 @@ function asphaltShader(shader, head) {
       '#include <normal_fragment_maps>',
       `#include <normal_fragment_maps>
     // The coarser relief of the photographed sheet: wet, it breaks the
-    // reflections into the glitter of a real rainy street.
+    // reflections into the glitter of a real rainy street, while water
+    // fills the finer texture between the chips.
     vec3 relief = texture2D(asphaltRelief, vMapUv).xyz * 2. - 1.;
-    mapN = vec3(mapN.xy + relief.xy * mix(.3, .75, wetAmount), mapN.z);
+    mapN = vec3(mapN.xy * mix(1., .35, wetAmount) + relief.xy * mix(.3, .8, wetAmount), mapN.z);
     normal = normalize(tbn * mapN);
     normal = normalize(mix(normal, nonPerturbedNormal, max(max(puddleMask * .9, coverMask), max(freshFlat, tar * .7))));
     // Specular anti-aliasing for wet grain, as on open water.
