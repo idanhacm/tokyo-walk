@@ -23,8 +23,20 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
     front = shop || !!(plan && plan.front),
     esc = plan && plan.escape,
     extra = random(seed ^ Math.round(w * 2477) ^ 0x5f3759df),
-    pipe = !shop && w > 8 && floors >= 3 && !(plan && plan.fence) && extra() < 0.55;
-  if (typeof reliefWindows === 'function') {
+    relief = typeof reliefWindows === 'function',
+    own = relief ? reliefBuilding(seed)?.p : null,
+    // Nothing may reach into a taller neighbour standing against the wall.
+    open = (x0, x1, y, z = 0.16) => {
+      if (!relief) return true;
+      for (let x = x0; ; x += 1.5) {
+        const xx = Math.min(x, x1);
+        if (reliefTaller(...world(xx, z), y, own)) return false;
+        if (xx >= x1) return true;
+      }
+    },
+    pipe = !shop && w > 8 && floors >= 3 && !(plan && plan.fence) && extra() < 0.55 && open(w / 2 - 0.3, w / 2 - 0.1, 0);
+  let columns = false;
+  if (relief) {
     // Signs and the fire escape keep the relief off their part of the wall.
     const b = reliefBuilding(seed),
       look = b && b.look,
@@ -35,9 +47,9 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
       if (signs && (x1 > w / 2 - 0.7 || (y0 < first + 1.05 && x1 > -band / 2 - 0.15 && x0 < band / 2 + 0.15))) return false;
       if (esc && x1 > esc.x0 - 0.3 && x0 < esc.x0 + esc.len + 0.3) return false;
       if (pipe && x1 > w / 2 - 0.3) return false;
-      return true;
+      return open(x0, x1, y0);
     };
-    reliefWindows(w, h, first, floors, f, front, clear);
+    columns = reliefWindows(w, h, first, floors, f, front, clear, look ? look.wall : 0xd0ccc3);
     if (pipe) reliefPipe(w, h, -0.04, seed % 2 ? 0x918b82 : 0xbab9b1);
     reliefRoofOnce(seed);
   }
@@ -106,6 +118,8 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
             x = clamp(centre + out * 1.08, -w / 2 + 0.5, w / 2 - (pipe ? 0.8 : 0.5)),
             yy = y + 0.12;
           if (esc && x + 0.5 > esc.x0 - 0.2 && x - 0.5 < esc.x0 + esc.len + 0.2) continue;
+          if (i === 1 && plan && plan.balcony && x + 0.95 > plan.balcony[0] && x - 0.95 < plan.balcony[1]) continue;
+          if (!open(x - 0.4, x + 0.4, yy, 0.3)) continue;
           units++;
           box(x, yy, 0.21, 0.78, 0.55, 0.28, 0xe2dfd7);
           wall(x - 0.1, yy + 0.04, 0.355, 0.5, 0.47, white, 'compressor');
@@ -117,7 +131,9 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
           if (rect && front && Math.abs(dx) < w / 2 - 0.3) {
             const x0 = -w / 2 + (j + rect[0]) * bw - 0.25,
               x1 = -w / 2 + (j + rect[2]) * bw + 0.25;
-            if (dx < x0 || dx > x1) reliefDuct(dx, yy + 0.22, Math.min(storey * 0.62, (rect[3] - 0.04) * storey));
+            // Clear of the window and of a column on the bay line.
+            const line = Math.abs(((dx + w / 2) / bw) - Math.round((dx + w / 2) / bw)) * bw;
+            if ((dx < x0 || dx > x1) && (!columns || line > 0.3)) reliefDuct(dx, yy + 0.22, Math.min(storey * 0.62, (rect[3] - 0.04) * storey));
           }
         }
   }

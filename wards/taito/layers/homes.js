@@ -255,7 +255,26 @@ function homePlan(w, h, first, floors, f, seed) {
     }
   }
   homeShelfPlan(plan);
+  homeBalconyPlan(plan, w, floors, f);
   return plan;
+}
+// A small steel balcony on the first floor of some two- and three-storey
+// houses, in front of one painted window away from the wall ends.
+function homeBalconyPlan(plan, w, floors, f) {
+  const r = random((plan.seed ^ 0x6c8e9cf5) >>> 0),
+    cell = f >= 6 ? f - 6 : -1;
+  if (!(plan.kind === 'house' || plan.kind === 'old') || floors < 2 || floors > 3 || w < 4.5 || r() > 0.42) return;
+  if (cell < 0 || [facadeCell.curtain, facadeCell.brown, facadeCell.beige, facadeCell.utility].includes(cell)) return;
+  const rect = facadeCells[cell][1],
+    bays = Math.max(1, Math.round(w / 3.6)),
+    bw = w / bays,
+    k = Math.floor(r() * bays),
+    x0 = Math.max(-w / 2 + 0.4, -w / 2 + (k + rect[0]) * bw - 0.35),
+    x1 = Math.min(w / 2 - 0.45, -w / 2 + (k + rect[2]) * bw + 0.35);
+  if (x1 - x0 < 1.6) return;
+  for (let x = x0; x <= x1 + 0.01; x += (x1 - x0) / 4)
+    for (const z of [0.25, 0.6, 1.0]) if (homeBuilding(...world(x, z))) return;
+  plan.balcony = [x0, x1];
 }
 // A steel fire escape on a side wall of some mid-rise blocks, at the left
 // end, where nothing stands within 2.4 m of the wall and no road is close.
@@ -365,6 +384,7 @@ function homeExtras(w, h, first, floors, f, plan, meters) {
     }
   }
   if (plan.shelf) homeShelf(plan, r);
+  if (plan.balcony) homeBalcony(plan, first, random((plan.seed ^ 0x2b7e1516) >>> 0));
   if (r() < (plan.kind === 'old' ? 0.6 : 0.3)) {
     // The end of the wall away from the door, out to the first window edge.
     const right = plan.door < 0,
@@ -382,6 +402,38 @@ function homeExtras(w, h, first, floors, f, plan, meters) {
       (plan.garage && plan.garage[1] > x0 - 0.2 && plan.garage[0] < x1 + 0.2);
     if (span > 0.42 && !used) reliefIvy(x0, x1, Math.min(h - 0.1, 2.2 + r() * 4), Math.floor(r() * 2));
   }
+}
+// The first-floor balcony of plan.balcony: slab, rails, and laundry on a
+// pole between two wall brackets, or a futon over the rail.
+function homeBalcony(plan, first, r) {
+  const [x0, x1] = plan.balcony,
+    cx = (x0 + x1) / 2,
+    len = x1 - x0,
+    d = 0.82,
+    metal = [0xb7b9b8, 0x8d8a84, 0x5b5148, 0xd8d6cf][Math.floor(r() * 4)];
+  box(cx, first - 0.12, d / 2, len, 0.12, d, 0xb9b3a7);
+  wall(cx, first, d, len, 1.0, metal, 'rails', Math.max(1, Math.round(len / 0.7)), 1);
+  for (const x of [x0 + 0.02, x1 - 0.02]) at(x, d / 2, PI / 2, () => wall(0, first, 0, d, 1.0, metal, 'rails', 1.2, 1));
+  box(cx, first + 1.0, d, len + 0.04, 0.05, 0.06, metal);
+  for (const x of [x0 + 0.02, x1 - 0.02]) box(x, first + 1.0, d / 2, 0.05, 0.05, d, metal);
+  if (r() < 0.78) {
+    const y = first + 1.78;
+    for (const x of [x0 + 0.12, x1 - 0.12]) strut([x, y + 0.12, 0.02], [x, y, 0.56], 0.04, 0x9fa3a6);
+    strut([x0 + 0.1, y, 0.56], [x1 - 0.1, y, 0.56], 0.035, 0x9fa3a6);
+    for (let x = x0 + 0.25; x < x1 - 0.42; x += 0.3 + r() * 0.24)
+      if (r() < 0.82) {
+        const cw = 0.24 + r() * 0.28,
+          ch = 0.35 + r() * 0.5;
+        wall(x + cw / 2, y - 0.04 - ch, 0.56, cw, ch, laundryColors[Math.floor(r() * 8)]);
+      }
+  } else {
+    const fw = Math.min(len - 0.3, 1 + r() * 0.5),
+      tint = [0xf1eee6, 0xe7c9c4, 0xc9d6e6, 0xe9dfc2][Math.floor(r() * 4)];
+    wall(cx, first + 0.36, d + 0.05, fw, 0.66, tint);
+    quad(pos(cx - fw / 2, first + 1.02, d + 0.05), pos(cx + fw / 2, first + 1.02, d + 0.05), pos(cx + fw / 2, first + 1.02, d - 0.08), pos(cx - fw / 2, first + 1.02, d - 0.08), tint);
+    wall(cx, first + 0.55, d - 0.08, fw, 0.47, tint);
+  }
+  if (r() < 0.5) for (let x = x0 + 0.3; x < x0 + Math.min(1.4, len - 0.5); x += 0.36) reliefPot(x, first, d - 0.22, 0.6 + r() * 0.35, Math.floor(r() * 4));
 }
 // A window grille: a frame top and bottom and a run of iron bars.
 function homeGrille(o, tint) {

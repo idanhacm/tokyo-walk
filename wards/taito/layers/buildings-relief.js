@@ -27,6 +27,21 @@ function reliefBuilding(seed) {
   }
   return reliefSeeds.get(seed);
 }
+// True when another building taller than y, or a landmark, covers the
+// world point (u, v): relief must not poke into a neighbour's wall.
+let reliefOwners = null;
+function reliefTaller(u, v, y, own) {
+  if (!reliefOwners) {
+    reliefOwners = new Map();
+    for (const s of sectors.values()) for (const b of s.buildings) reliefOwners.set(b.p, b);
+  }
+  for (const path of solids.get(hash(u, v)) || []) {
+    if (path === own || !fixedSolids.has(path)) continue;
+    const b = reliefOwners.get(path);
+    if ((!b || b.height > y) && inside(u, v, path)) return true;
+  }
+  return false;
+}
 // A ledge or trim between two corners, without its back face. Faces whose
 // sides are listed in skip ('top', 'bottom', 'ends') are left out as well.
 function reliefLedge(x0, x1, y0, y1, z0, z1, tint, skip = '') {
@@ -48,8 +63,10 @@ function reliefLedge(x0, x1, y0, y1, z0, z1, tint, skip = '') {
 }
 // Relief on the upper storeys of one wall, in the wall frame of house().
 // clear(x0, x1, y0, y1) says whether a span of wall is free of signs.
-function reliefWindows(w, h, first, floors, f, front, clear) {
-  if (floors < 2) return;
+// Returns true when the wall got columns at its bay lines (reliefColumns).
+function reliefWindows(w, h, first, floors, f, front, clear, tint) {
+  if (floors < 2) return false;
+  const columns = reliefColumns(w, h, first, floors, f, front, clear, tint);
   const cell = f >= 6 ? f - 6 : -1,
     bays = Math.max(1, Math.round(w / 3.6)),
     bw = w / bays,
@@ -59,9 +76,9 @@ function reliefWindows(w, h, first, floors, f, front, clear) {
     // Side walls only show above the neighbours, and only with sills.
     from = front ? 0 : 2,
     top = Math.min(floors - 1, front ? 12 : 9);
-  if (!front && floors < 5) return;
+  if (!front && floors < 5) return columns;
   if (cell === facadeCell.curtain) {
-    if (!front) return;
+    if (!front) return columns;
     // Aluminium mullion fins at every painted mullion, and a ledge at each glass foot.
     const rect = facadeCells[cell][1];
     for (let j = 0; j < top; j++) {
@@ -70,7 +87,7 @@ function reliefWindows(w, h, first, floors, f, front, clear) {
     }
     for (let x = -w / 2 + bw / 4; x < w / 2 - 0.2; x += bw / 4)
       if (x > lo && clear(x - 0.05, x + 0.05, first, h)) reliefLedge(x - 0.035, x + 0.035, first + 0.05, h - 0.1, 0, 0.16, 0xb9bfc2, 'bottom');
-    return;
+    return columns;
   }
   if (cell === facadeCell.brown) {
     // Ribbon windows: one sill and one head band per storey.
@@ -81,10 +98,10 @@ function reliefWindows(w, h, first, floors, f, front, clear) {
       if (clear(lo, hi, y0 - 0.12, y0)) reliefLedge(lo, hi, y0 - 0.11, y0 - 0.03, 0, 0.12, 0xc4c0b8, front ? '' : 'top');
       if (front && clear(lo, hi, y1, y1 + 0.1)) reliefLedge(lo, hi, y1 + 0.02, y1 + 0.08, 0, 0.07, 0x6e5a4e, 'top');
     }
-    return;
+    return columns;
   }
-  if (cell === facadeCell.beige || cell === facadeCell.utility) return;
-  if (cell < 0 && f !== 0) return;
+  if (cell === facadeCell.beige || cell === facadeCell.utility) return columns;
+  if (cell < 0 && f !== 0) return columns;
   // Trim colours follow the painted frames of each cell.
   const frame = cell < 0 ? 0x4a3d33 : [0xa3a6a5, 0x5d544b, 0, 0xa9abab, 0, 0x45423d, 0, 0xb7b9b8][cell],
     sill = cell === facadeCell.stained ? 0xb8b5ad : 0xd6d3cb;
@@ -124,6 +141,21 @@ function reliefWindows(w, h, first, floors, f, front, clear) {
             if (x > lo - 0.05 && x + 0.04 < hi + 0.05) reliefLedge(x, x + 0.04, y0 - 0.03, y1, 0, d, frame, 'top bottom');
       }
     }
+  return columns;
+}
+// The structural frame of taller blocks shown on their street walls: a
+// column at every bay line, from the first floor up to the parapet.
+function reliefColumns(w, h, first, floors, f, front, clear, tint) {
+  const cell = f >= 6 ? f - 6 : -1,
+    bays = Math.max(1, Math.round(w / 3.6)),
+    bw = w / bays;
+  if (!front || floors < 4 || bays < 2 || bw < 3.5) return false;
+  if (!(f === 0 || [facadeCell.mosaic, facadeCell.stained, facadeCell.grey, facadeCell.alc].includes(cell))) return false;
+  for (let i = 1; i < bays; i++) {
+    const x = -w / 2 + i * bw;
+    if (clear(x - 0.25, x + 0.25, first, h)) reliefLedge(x - 0.17, x + 0.17, first, h - 0.02, 0, 0.15, tint, 'bottom');
+  }
+  return true;
 }
 // A second downpipe at the right end of longer walls, with its brackets.
 function reliefPipe(w, h, foot, tint) {
@@ -148,7 +180,7 @@ function reliefBalcony(w, y, storey, bays, busy, r) {
   for (let i = 0; i <= bays; i++) {
     const x = clamp(-w / 2 + i * bw, -w / 2 + 0.03, w / 2 - 0.03);
     // Pale fibre panels between units with a steel edge post.
-    quad(pos(x, y + 0.08, 0.02), pos(x, y + 0.08, 0.44), pos(x, top, 0.44), pos(x, top, 0.02), i % bays ? 0xe9e6dc : 0xd3cec2);
+    quad(pos(x, y + 0.08, 0.02), pos(x, y + 0.08, 0.44), pos(x, top, 0.44), pos(x, top, 0.02), i % bays ? 0xc9c7bf : 0xb3afa5);
     box(x, y + 0.08, 0.44, 0.05, top - y - 0.08, 0.05, 0x8d9093);
   }
   for (let i = 0; i < bays; i++)
@@ -296,7 +328,8 @@ function reliefFlatRoof(b, look) {
       true,
     );
   }
-  if (floors < 3 || look.area < 45) return;
+  if (floors <= 3) return reliefLowRoof(b, look);
+  if (look.area < 45) return;
   // Spots near the corners, a third of the way in, that are inside the roof.
   const spots = corners
     .map(([u, v]) => [x + (u - x) * 0.62, z + (v - z) * 0.62])
@@ -309,13 +342,53 @@ function reliefFlatRoof(b, look) {
   if (look.area > 260 && floors >= 6 && r() < 0.55) {
     const s = take();
     if (s && reliefInside(b, s[0], s[1], 1.6) && !taken(s[0], s[1], 1.5)) reliefTower(s[0], s[1], h, r);
-  } else if (floors <= 5 && floors >= 3 && r() < 0.4) {
+  } else if (floors <= 5 && r() < 0.4) {
     const s = take();
     if (s && reliefInside(b, s[0], s[1], 1.1) && !taken(s[0], s[1], 1.1)) reliefTank(s[0], s[1], h, r);
   }
   if (r() < 0.35) {
     const s = take();
     if (s) reliefMast(s[0], s[1], h, 2 + r() * 2.5, r);
+  }
+}
+// Low flat roofs: a laundry deck on posts (monohoshi-dai) on some houses,
+// a TV mast on others.
+function reliefLowRoof(b, look) {
+  const { x, z, height: h, seed } = b,
+    r = random(seed ^ 0x0badf00d);
+  if (look.area < 28 || look.area > 300) return;
+  if (r() < 0.32 && reliefInside(b, x, z, 1.5)) {
+    const yaw = r() * PI,
+      top = h + 0.7,
+      wood = [0x8d8a84, 0x9a7b5c, 0xb7b9b8][Math.floor(r() * 3)];
+    at(x, z, yaw, () => {
+      for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) box(i * 1.1, h, j * 0.8, 0.07, 0.7 + 0.95, 0.07, wood);
+      box(0, top - 0.06, 0, 2.3, 0.06, 1.7, wood);
+      for (let k = -1; k <= 1; k += 2) {
+        wall(0, top, k * 0.85, 2.2, 0.9, wood, 'rails', 3, 1);
+        at(k * 1.15, 0, PI / 2, () => wall(0, top, 0, 1.6, 0.9, wood, 'rails', 2, 1));
+      }
+      box(0, top + 0.9, 0.85, 2.3, 0.04, 0.05, wood);
+      box(0, top + 0.9, -0.85, 2.3, 0.04, 0.05, wood);
+      // Two poles on T-posts with the day's washing.
+      for (const s of [-1, 1]) strut([s * 1.0, top, 0], [s * 1.0, top + 1.75, 0], 0.05, 0x9fa3a6);
+      for (const zz of [-0.35, 0.35]) {
+        strut([-1.0, top + 1.7, zz], [1.0, top + 1.7, zz], 0.035, 0x9fa3a6);
+        for (let u = -0.85; u < 0.75; u += 0.3 + r() * 0.2)
+          if (r() < 0.75) {
+            const cw = 0.24 + r() * 0.3,
+              ch = 0.35 + r() * 0.55;
+            wall(u + cw / 2, top + 1.66 - ch, zz, cw, ch, laundryColors[Math.floor(r() * 8)]);
+          }
+      }
+      for (const s of [-1, 1]) strut([s * 1.0, top + 1.7, -0.4], [s * 1.0, top + 1.7, 0.4], 0.04, 0x9fa3a6);
+    });
+  } else if (r() < 0.45) {
+    const p = b.p,
+      k = 2 * Math.floor(r() * (p.length / 2)),
+      u = x + (p[k] - x) * 0.7,
+      v = z + (p[k + 1] - z) * 0.7;
+    if (reliefInside(b, u, v, 0.4)) reliefMast(u, v, h, 2 + r() * 1.8, r);
   }
 }
 // A satellite dish on a short stand, turned to the south-west and up.
@@ -361,8 +434,8 @@ function reliefTank(x, z, y, r) {
   pole(x, y + legs, z, rad, 1.3, tint, 12);
   pole(x, y + legs + 1.3, z, rad, 0.22, tint, 12, 0.14);
 }
-// A TV mast with a Yagi antenna and two guy wires.
-function reliefMast(x, z, y, mh, r) {
+// A TV mast with a Yagi antenna, and two guy wires on a flat roof.
+function reliefMast(x, z, y, mh, r, wires = true) {
   const yaw = r() * PI;
   strut([x, y, z], [x, y + mh, z], 0.05, 0x7a7e82);
   at(x, z, yaw, () => {
@@ -374,7 +447,7 @@ function reliefMast(x, z, y, mh, r) {
       strut([u, t, -half], [u, t, half], 0.018, 0x9a9ea1);
     }
   });
-  for (const s of [-1, 1]) strut([x, y + mh * 0.75, z], [x + s * 1.1, y, z + s * 0.6], 0.012, 0x55585b);
+  if (wires) for (const s of [-1, 1]) strut([x, y + mh * 0.75, z], [x + s * 1.1, y, z + s * 0.6], 0.012, 0x55585b);
 }
 // Up close a tiled house roof gets its ridge-end tiles, a capping course,
 // round tile ends and a gutter along the eaves, sometimes a solar water
@@ -397,9 +470,8 @@ function reliefTiledRoof(b, look) {
     const [ax, ay, az] = eave[i],
       [bx, , bz] = eave[j];
     segment(ax, az, bx, bz, (l) => {
-      homeFace(-l / 2, ay - 0.14, l / 2, ay + 0.02, 0, 'kawara', 0xd8d8d8);
-      at(0, 0, PI, () => homeFace(-l / 2, ay - 0.14, l / 2, ay + 0.02, -0.005, 'kawara', 0xb0b0b0));
-      reliefLedge(-l / 2 + 0.05, l / 2 - 0.05, ay - 0.26, ay - 0.13, -0.06, 0.06, 0xa9aba9);
+      homeFace(-l / 2, ay - 0.14, l / 2, ay + 0.02, 0, 'kawara', 0xd0d0d0);
+      reliefLedge(-l / 2 + 0.05, l / 2 - 0.05, ay - 0.26, ay - 0.13, 0.06, -0.06, 0xa9aba9);
     });
   }
   if (hip)
@@ -414,7 +486,7 @@ function reliefTiledRoof(b, look) {
     const t = 0.25 + r() * 0.5,
       mx = A[0] + (B[0] - A[0]) * t,
       mz = A[1] + (B[1] - A[1]) * t;
-    reliefMast(mx, mz, ridgeY + 0.1, 1.6 + r() * 1.2, r);
+    reliefMast(mx, mz, ridgeY + 0.1, 1.6 + r() * 1.2, r, false);
   }
 }
 // A solar water heater lying on a slope given by its eave (e0, e1) and the
