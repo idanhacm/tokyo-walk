@@ -1,0 +1,763 @@
+// Volumetric clouds.
+//
+// Fair-weather cumulus stand in a layer from 1.45 km to 4.4 km as a field of
+// density that is marched along each view. A weather map made once at load
+// (20 km a side, tiled) says where clouds stand, how tall each grows and where
+// thinner layers drift; tileable 3D noise drawn on the GPU at load shapes them
+// (billowed Perlin-Worley for the body, Worley octaves that erode its edges).
+// Every step is lit by the sun, dimmed by the cloud on the way to it
+// (Beer-Lambert), scattered forward more than back (two Henyey-Greenstein
+// lobes, the silver lining toward the sun) and again in weaker, broader
+// octaves for light scattered many times, so a thick cloud stays white inside
+// instead of turning grey. The sky lights the clouds from above and the ground
+// (the city at night) from below, and the haze takes the distant ones into
+// the horizon. A thin layer of altocumulus floats higher up in patches.
+// The clouds settle into an image at half resolution, made before the main
+// view: each frame marches one pixel of every block of two by two, in turn
+// and shifted a little each round, and the rest comes from the frames before.
+// The clouds are far enough away that only turning the head moves them across
+// the screen, so the old image is turned with the view (rotation only) and
+// the new samples are averaged in. The sky pass at full resolution lays it
+// over the clear sky. When
+// the view comes to rest the clouds ask for a few more frames to settle, then
+// drawing stops. Captures that keep no history (the prefiltered environment
+// made at load, the water's reflection) march the clouds in the sky shader
+// itself, with fewer steps.
+
+// Heights in metres: the flat base of the cumulus, the top of the tallest,
+// and the thin layer of altocumulus.
+const CLOUD_BASE = 1450,
+  CLOUD_TOP = 4400,
+  CLOUD_MID = 5600;
+// Extra frames a resting view may draw while the clouds settle.
+const CLOUD_SETTLE = 24;
+const cloudUniforms = {
+  cloudShape: { value: null },
+  cloudDetail: { value: null },
+  cloudWeather: { value: null },
+  // Drift of the whole field with the wind, in metres.
+  cloudOffset: { value: new T.Vector3() },
+  // Sunlight on the clouds, and the haze per metre at the ground for their
+  // aerial perspective.
+  cloudSun: { value: new T.Vector4() },
+  // Light from the sky above, and the haze's height scale.
+  cloudSky: { value: new T.Vector4() },
+  // Light from the ground below (the city at night), and the share of the
+  // altocumulus layer.
+  cloudGround: { value: new T.Vector4() },
+  // Extinction per metre of the densest cloud, the cover, the strength of the
+  // light scattered many times, and of the powdery darkening at the edges.
+  cloudLook: { value: new T.Vector4(0.1, 1, 1, 0.5) },
+  // Steps along the view and toward the sun, for the direct march in the sky
+  // shader (reflections and the environment).
+  cloudSteps: { value: new T.Vector4(16, 3, 0, 0) },
+  // The settled clouds at half resolution, and one over the size of the view
+  // being drawn, for the sky pass to find its pixel in them.
+  cloudImage: { value: null },
+  cloudScreen: { value: new T.Vector4(1, 1, 1, 0) },
+};
+const cloudState = {
+  ready: false,
+  march: null,
+  history: [],
+  front: 0,
+  frames: 0,
+  // The rotation-only view-projection of the last march, its inverse, and the
+  // one before, for reprojection.
+  view: new T.Matrix4(),
+  inverse: new T.Matrix4(),
+  previous: new T.Matrix4(),
+  eye: new T.Vector3(),
+  rotation: new T.Matrix4(),
+  quaternion: new T.Quaternion(),
+  // Frames still wanted while the view rests, the pace of frames drawn back to
+  // back, and when the last frame asked.
+  wanted: 0,
+  pace: 0,
+  asked: 0,
+  drawn: 0,
+  viewport: new T.Vector4(),
+  size: new T.Vector2(),
+  // This frame's pixel in each block of two by two of the settled image, and
+  // one over that image's size.
+  grid: new T.Vector4(),
+  stride: { value: 2 },
+  scene: new T.Scene(),
+  camera: new T.OrthographicCamera(-1, 1, 1, -1, 0, 1),
+};
+
+// GLSL for the cloud field, shared by the march pass and the sky shader's
+// direct march. Needs hazeSun from the sky's uniforms and skyClear().
+const cloudGlsl = `
+uniform highp sampler3D cloudShape, cloudDetail;
+uniform sampler2D cloudWeather;
+uniform vec3 cloudOffset;
+uniform vec4 cloudSun, cloudSky, cloudGround, cloudLook;
+#define CLOUD_RE 6371000.
+#define CLOUD_BASE ${CLOUD_BASE}.
+#define CLOUD_TOP ${CLOUD_TOP}.
+#define CLOUD_MID ${CLOUD_MID}.
+// Tiles per metre: the body noise, the erosion noise and the weather map.
+#define CLOUD_SHAPE ${1 / 2400}
+#define CLOUD_DETAIL ${1 / 680}
+#define CLOUD_MAP ${1 / 20480}
+// Distance along a view from height h to altitude H over the curved earth:
+// the altitude at distance t is h + dy t + k t².
+float cloudReach(float H, float h, float dy, float k) {
+  float rise = H - h;
+  return 2. * rise / (dy + sqrt(max(dy * dy + 4. * k * rise, 1e-12)));
+}
+// Henyey-Greenstein phase, normalized so that even scattering is 1.
+float cloudPhase(float mu, float g) {
+  float k = 1. + g * g - 2. * g * mu;
+  return (1. - g * g) / (k * sqrt(k));
+}
+// The weather at a point: cover of cumulus (r), height of their tops (g),
+// altocumulus (b), cirrus (a).
+vec4 cloudMap(vec2 xz) {
+  return textureLod(cloudWeather, xz * CLOUD_MAP, 0.);
+}
+// How far a cumulus rises above the base where the weather is w: each cloud
+// is a dome, tallest over its core.
+float cloudTall(vec4 w) {
+  return (120. + 2800. * w.g) * sqrt(w.r);
+}
+// Density of cumulus at q (east, altitude, south in metres) in weather w,
+// 0 to 1; fine adds the erosion of the edges. The cover and the height
+// profile set how strong the body noise must be for cloud to form: all of it
+// over a cloud's core above its flat base, only its strongest heaps toward
+// the outline and the crown, which makes the crown a heap of turrets.
+float cloudDensity(vec3 q, vec4 w, float tall, bool fine) {
+  float hf = (q.y - CLOUD_BASE) / tall;
+  if (hf <= 0. || hf >= 1.) return 0.;
+  float profile = smoothstep(0., .06, hf) * (1. - smoothstep(.35, 1., hf));
+  // Over a cloud's core the room exceeds 1, which fills it solid.
+  float room = w.r * cloudLook.y * 1.3 * profile;
+  if (room < .02) return 0.;
+  float body = textureLod(cloudShape, q * CLOUD_SHAPE, 0.).r;
+  float c = (body - 1. + room) / room;
+  if (c <= 0. || !fine) return clamp(c * 2., 0., 1.);
+  // Erosion: wisps low down where the cloud is still forming, billows above.
+  float detail = textureLod(cloudDetail, q * CLOUD_DETAIL, 0.).r;
+  detail = mix(detail, 1. - detail, clamp(hf * 4., 0., 1.));
+  c = (c - detail * .4) / (1. - detail * .4);
+  // Sharp outlines on the heaps above, softer wisps along the base.
+  return clamp(c * mix(1.6, 5., smoothstep(.04, .3, hf)), 0., 1.);
+}
+// Optical depth toward the sun from q, in up to six steps that lengthen
+// as they go, so the far ones cover a cloud's whole bulk.
+float cloudSunDepth(vec3 q, float steps) {
+  const float len[6] = float[6](36., 64., 110., 190., 330., 620.);
+  float od = 0., at = 0.;
+  for (int j = 0; j < 6; j++) {
+    if (float(j) >= steps) break;
+    at += .5 * len[j];
+    vec3 p = q + hazeSun.xyz * at;
+    at += .5 * len[j];
+    if (p.y > CLOUD_TOP) break;
+    vec4 w = cloudMap(p.xz);
+    if (w.r > .01) od += cloudDensity(p, w, cloudTall(w), false) * len[j];
+  }
+  return od * cloudLook.x;
+}
+// Light a point of cloud scatters toward the eye: sunlight through od of
+// cloud, in octaves that each scatter more evenly and fade less with depth
+// (light that has scattered many times), and the light of the sky above and
+// the ground below, which reaches the upper parts more than the lower.
+vec3 cloudLight(float od, float mu, float hf, float dens) {
+  float s = 0., a = 1., b = 1., g = 1.;
+  for (int i = 0; i < 4; i++) {
+    float phase = mix(cloudPhase(mu, .82 * g), cloudPhase(mu, -.3 * g), .28);
+    // Light scattered many times builds up only inside the cloud: at its
+    // very edge it is dimmer, which darkens creases facing the sun.
+    float built = i == 0 ? 1. : 1. - cloudLook.w * exp(-1.5 * od);
+    s += b * phase * exp(-od * a) * built;
+    a *= .3;
+    b *= .5 * cloudLook.z;
+    g *= .55;
+  }
+  // The base faces the ground and sees the sky above only through the
+  // cloud; the crown faces the open sky.
+  vec3 sky = cloudSky.rgb * mix(.12, 1., hf);
+  vec3 ground = cloudGround.rgb * (1. - hf);
+  return cloudSun.rgb * s + sky + ground;
+}
+// Clouds along the view d from the eye (east, height, south), with the step
+// shifted by jitter (0 to 1): the light they send (premultiplied) and the
+// share of what lies behind that shows through.
+vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
+  if (d.y < -.01) return vec4(0., 0., 0., 1.);
+  float h = max(abs(eye.y), 0.), k = (1. - d.y * d.y) / (2. * CLOUD_RE), mu = dot(d, hazeSun.xyz);
+  float t0 = cloudReach(CLOUD_BASE, h, d.y, k);
+  if (t0 > 70000.) return vec4(0., 0., 0., 1.);
+  float t1 = min(cloudReach(CLOUD_TOP, h, d.y, k), t0 + 30000.);
+  // Coarse steps through clear air; at the first cloud, back up and take
+  // quarter steps, which find its edge four times as closely, until the
+  // view has been clear for a while again.
+  float dt = (t1 - t0) / steps, t = t0 + dt * jitter, T = 1., depth = 0., weight = 0., fine = 1., missed = 0.;
+  vec3 L = vec3(0.);
+  for (int i = 0; i < 160; i++) {
+    if (float(i) >= steps + 24. || t > t1 || T < .01) break;
+    vec3 q = vec3(eye.x + d.x * t, h + (d.y + k * t) * t, eye.z + d.z * t) + cloudOffset;
+    vec4 w = cloudMap(q.xz);
+    float tall = cloudTall(w), dens = 0.;
+    if (w.r > .01 && q.y < CLOUD_BASE + tall) dens = cloudDensity(q, w, tall, true);
+    if (dens > .002) {
+      if (fine > .5) {
+        fine = .25;
+        t -= .75 * dt;
+        continue;
+      }
+      float od = cloudSunDepth(q, lightSteps), hf = (q.y - CLOUD_BASE) / tall;
+      float pass = exp(-dens * cloudLook.x * dt * fine), took = T * (1. - pass);
+      L += took * cloudLight(od, mu, hf, dens);
+      depth += took * t;
+      weight += took;
+      T *= pass;
+      missed = 0.;
+    } else if (fine < .5 && ++missed > 8.) fine = 1.;
+    t += dt * fine;
+  }
+  // Aerial perspective: the haze between the eye and the clouds, thinner
+  // with height (the same law as on the buildings), takes them toward the
+  // clear sky behind (found only where some cloud needs it).
+  vec3 clear = vec3(-1.);
+  if (weight > 0.) {
+    clear = skyClear(d);
+    float far = depth / weight, rise = (h + (d.y + k * far) * far - h) / cloudSky.w;
+    float shape = rise > 1e-3 ? (1. - exp(-rise)) / rise : 1.;
+    float air = exp(-cloudSun.w * far * shape);
+    L = L * air + clear * (1. - T) * (1. - air);
+  }
+  // Altocumulus: a thin sheet of small cells in patches, high above, behind
+  // the cumulus.
+  if (T > .01 && cloudGround.w > 0.) {
+    float tm = cloudReach(CLOUD_MID, h, d.y, k);
+    if (tm < 90000.) {
+      vec2 xz = eye.xz + d.xz * tm + cloudOffset.xz;
+      float sheet = cloudMap(xz).b * cloudGround.w;
+      if (sheet > .01) {
+        if (clear.r < 0.) clear = skyClear(d);
+        // Cells of a few hundred metres, which far off blur into a veil
+        // rather than speckle.
+        vec4 cell = textureLod(cloudDetail, vec3(xz.x, 140., xz.y) * (CLOUD_DETAIL * .45), 0.);
+        float body = clamp((cell.g * .75 + cell.b * .25 - 1. + sheet) * 2.2, 0., 1.);
+        body = mix(body, sheet * .45, smoothstep(5000., 30000., tm));
+        float thick = body * sheet * 1.6 / max(d.y + .03, .03);
+        float hide = 1. - exp(-thick);
+        vec3 lit = cloudSun.rgb * (mix(cloudPhase(mu, .7), 1., .55) * exp(-body * 1.2)) + cloudSky.rgb * 1.1;
+        float air = exp(-cloudSun.w * tm * cloudSky.w / CLOUD_MID);
+        L += T * hide * mix(clear, lit, air);
+        T *= 1. - hide;
+      }
+    }
+  }
+  return vec4(L, T);
+}`;
+
+// Tileable noise for the cloud field, drawn one slice at a time into 3D
+// textures on the GPU. The body texture holds billowed Perlin noise dilated
+// into Worley cells (Perlin-Worley) in red and three octaves of Worley noise
+// in green, blue and alpha; the erosion texture holds three finer Worley
+// octaves. Every lattice wraps at the tile, so the textures repeat seamlessly.
+const cloudNoiseShader = `
+uniform float layer, size, kind;
+vec3 noiseHash(vec3 p) {
+  p = fract(p * vec3(.1031, .1030, .0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+// Gradient noise on a lattice of period n.
+float noiseGradient(vec3 x, float n) {
+  vec3 i = floor(x), f = fract(x), u = f * f * f * (f * (f * 6. - 15.) + 10.);
+  float v[8];
+  for (int c = 0; c < 8; c++) {
+    vec3 o = vec3(c & 1, (c >> 1) & 1, c >> 2);
+    v[c] = dot(noiseHash(mod(i + o, n)) * 2. - 1., f - o);
+  }
+  return mix(mix(mix(v[0], v[1], u.x), mix(v[2], v[3], u.x), u.y), mix(mix(v[4], v[5], u.x), mix(v[6], v[7], u.x), u.y), u.z);
+}
+// Worley noise with n cells across the tile: 1 at a feature point.
+float noiseWorley(vec3 x, float n) {
+  vec3 i = floor(x * n), f = fract(x * n);
+  float best = 1.;
+  for (int c = 0; c < 27; c++) {
+    vec3 o = vec3(c % 3, (c / 3) % 3, c / 9) - 1.;
+    vec3 r = o + noiseHash(mod(i + o, n)) - f;
+    best = min(best, dot(r, r));
+  }
+  return 1. - sqrt(best);
+}
+void main() {
+  vec3 p = vec3(gl_FragCoord.xy, layer + .5) / size;
+  if (kind < .5) {
+    // Four Worley octaves from 4 cells across, summed three ways.
+    float w4 = noiseWorley(p, 4.), w8 = noiseWorley(p, 8.), w16 = noiseWorley(p, 16.), w32 = noiseWorley(p, 32.);
+    vec3 cells = vec3(w4 * .625 + w8 * .25 + w16 * .125, w8 * .625 + w16 * .25 + w32 * .125, w16 * .625 + w32 * .375);
+    float perlin = 0., amp = 1., total = 0., n = 4.;
+    for (int o = 0; o < 5; o++) {
+      perlin += amp * noiseGradient(p * n, n);
+      total += amp;
+      amp *= .55;
+      n *= 2.;
+    }
+    // Billowed: the folds of the noise become rounded heaps, swollen into
+    // the Worley cells, then dilated by the Worley octaves and stretched over
+    // the whole range (it spans about .5 to .8 before).
+    float pw = cells.x + abs(perlin / total * 1.6) * (1. - cells.x);
+    float fbm = cells.x * .625 + cells.y * .25 + cells.z * .125;
+    float body = (pw - fbm + 1.) / (2. - fbm);
+    gl_FragColor = vec4(clamp((body - .5) / .3, 0., 1.), cells);
+  } else {
+    // Three finer Worley octaves, their sum stretched over the whole range.
+    vec3 w = vec3(noiseWorley(p, 4.), noiseWorley(p, 8.), noiseWorley(p, 16.));
+    gl_FragColor = vec4(clamp((dot(w, vec3(.625, .25, .125)) - .25) / .47, 0., 1.), w);
+  }
+}`;
+
+function cloudNoise(size, kind) {
+  const target = new T.WebGL3DRenderTarget(size, size, size, {
+    depthBuffer: false,
+    wrapS: T.RepeatWrapping,
+    wrapT: T.RepeatWrapping,
+    minFilter: T.LinearFilter,
+    magFilter: T.LinearFilter,
+    generateMipmaps: false,
+  });
+  target.texture.wrapR = T.RepeatWrapping;
+  const pass = new T.ShaderMaterial({
+    vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+    fragmentShader: cloudNoiseShader,
+    uniforms: { layer: { value: 0 }, size: { value: size }, kind: { value: kind } },
+    depthTest: false,
+    depthWrite: false,
+  });
+  const s = cloudState;
+  s.screen.material = pass;
+  for (let z = 0; z < size; z++) {
+    pass.uniforms.layer.value = z;
+    renderer.setRenderTarget(target, z);
+    renderer.render(s.scene, s.camera);
+  }
+  renderer.setRenderTarget(null);
+  pass.dispose();
+  return target.texture;
+}
+
+// The weather map, made once at load: one tile of 512 texels, 20 km on a side.
+// Red is the cover of cumulus (a soft footprint per cloud, full over its
+// core), green how tall the cloud there grows, blue patches of altocumulus
+// and alpha the cirrus, which the sky shader lays out on a larger tile.
+function cloudWeatherMap(N = 512) {
+  const rand = random(61423),
+    L = 256,
+    lattice = new Float32Array(L * L);
+  for (let i = 0; i < L * L; i++) lattice[i] = rand();
+  // Value noise over a tile of px by py cells (powers of two); o picks a
+  // different part of the lattice.
+  const noise = (x, y, px, py, o) => {
+    const xi = Math.floor(x),
+      yi = Math.floor(y),
+      fx = x - xi,
+      fy = y - yi,
+      x0 = xi & (px - 1),
+      y0 = yi & (py - 1),
+      x1 = (x0 + 1) & (px - 1),
+      y1 = (y0 + 1) & (py - 1),
+      ux = fx * fx * (3 - 2 * fx),
+      uy = fy * fy * (3 - 2 * fy),
+      r0 = ((y0 + o) & 255) * L,
+      r1 = ((y1 + o) & 255) * L,
+      ox = (o * 37) & 255,
+      a = lattice[r0 + ((x0 + ox) & 255)],
+      b = lattice[r0 + ((x1 + ox) & 255)],
+      c = lattice[r1 + ((x0 + ox) & 255)],
+      e = lattice[r1 + ((x1 + ox) & 255)];
+    return a + (b - a) * ux + (c - a + (a - b - c + e) * ux) * uy;
+  };
+  const fbm = (u, v, fx, fy, octaves, o) => {
+    let sum = 0,
+      amp = 0.5,
+      total = 0;
+    for (let k = 0; k < octaves; k++) {
+      sum += amp * noise(u * fx, v * fy, fx, fy, o + k * 23);
+      total += amp;
+      amp *= 0.5;
+      fx *= 2;
+      fy *= 2;
+    }
+    return sum / total;
+  };
+  const smooth = (a, b, x) => {
+    const t = clamp((x - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  // Where cumulus gather: broad patches drawn out east to west into loose
+  // streets, bent by a slow warp, with open sky between.
+  const crowd = (u, v) => {
+    const w = fbm(u, v, 2, 2, 2, 7) - 0.5;
+    return 0.6 * fbm(u + 0.1 * w, v + 0.3 * w, 2, 8, 3, 13) + 0.4 * fbm(u, v, 4, 4, 2, 19);
+  };
+  // Sizes from a power law: many small cumulus, fewer middling ones and a few
+  // large, which keep apart; the small ones fall anywhere their crowd allows.
+  // Radii in texels of 40 m.
+  const R0 = 4.5,
+    R1 = 34,
+    slope = 1.1,
+    clouds = [];
+  let cover = 0;
+  for (let k = 0; k < 6000 && cover < 0.26 * N * N; k++) {
+    const x = rand() * N,
+      y = rand() * N,
+      R = R0 * Math.pow(1 - rand() * (1 - Math.pow(R0 / R1, slope)), -1 / slope),
+      big = (R - R0) / (R1 - R0),
+      c = crowd(x / N, y / N);
+    if (rand() > smooth(0.42 + 0.1 * big, 0.58 + 0.1 * big, c)) continue;
+    let near = false;
+    if (R > 6)
+      for (const o of clouds) {
+        if (o.R < 6) continue;
+        const dx = ((x - o.x + 1.5 * N) % N) - 0.5 * N,
+          dy = ((y - o.y + 1.5 * N) % N) - 0.5 * N;
+        if (dx * dx + dy * dy < (0.9 * (R + o.R)) ** 2) {
+          near = true;
+          break;
+        }
+      }
+    if (near) continue;
+    clouds.push({ x, y, R, big });
+    cover += 2.2 * R * R;
+  }
+  const foot = new Float32Array(N * N),
+    weight = new Float32Array(N * N),
+    tall = new Float32Array(N * N);
+  for (const { x: cx, y: cy, R, big } of clouds) {
+    // Height: low heaps when small, about as tall as wide when large, and a
+    // few large ones grown into towers.
+    let top = (R * 40 * (0.55 + 0.6 * rand()) * (0.8 + 1.2 * Math.sqrt(big))) / 2800;
+    if (R > 18 && rand() < 0.35) top = 0.8 + 0.2 * rand();
+    top = clamp(top, 0.04, 1);
+    // A footprint drawn out a little along the streets, full over its core.
+    const stretch = 1 + 0.45 * rand(),
+      turn = (rand() - 0.5) * 0.8,
+      ca = Math.cos(turn),
+      sa = Math.sin(turn),
+      reach = Math.ceil(R * stretch * 1.05);
+    for (let y = Math.floor(cy - reach); y <= Math.ceil(cy + reach); y++)
+      for (let x = Math.floor(cx - reach); x <= Math.ceil(cx + reach); x++) {
+        const dx = x - cx,
+          dy = y - cy,
+          u = (dx * ca + dy * sa) / stretch,
+          v = -dx * sa + dy * ca,
+          d = Math.sqrt(u * u + v * v) / R;
+        if (d >= 1) continue;
+        const i = (y & (N - 1)) * N + (x & (N - 1)),
+          f = smooth(1, 0.05, d);
+        foot[i] = Math.max(foot[i], f);
+        // Where footprints overlap, the height eases from one to the other.
+        weight[i] += f;
+        tall[i] += f * top;
+      }
+  }
+  for (let i = 0; i < N * N; i++) if (weight[i] > 0) tall[i] /= weight[i];
+  // Bend the whole field by a slow warp and a quicker one, so no outline
+  // stays an ellipse: offsets on a grid of 4 texels, eased between.
+  const G = N / 4,
+    warp = new Float32Array(2 * G * G);
+  for (let y = 0; y < G; y++)
+    for (let x = 0; x < G; x++) {
+      const u = x / G,
+        v = y / G;
+      warp[2 * (y * G + x)] = 18 * (fbm(u, v, 16, 16, 2, 31) - 0.5) + 7 * (fbm(u, v, 64, 64, 2, 43) - 0.5);
+      warp[2 * (y * G + x) + 1] = 18 * (fbm(u, v, 16, 16, 2, 37) - 0.5) + 7 * (fbm(u, v, 64, 64, 2, 47) - 0.5);
+    }
+  const sample = (a, sx, sy, size, stride, c) => {
+    const x0 = Math.floor(sx),
+      y0 = Math.floor(sy),
+      fx = sx - x0,
+      fy = sy - y0,
+      m = size - 1,
+      r0 = (y0 & m) * size,
+      r1 = ((y0 + 1) & m) * size,
+      p = a[stride * (r0 + (x0 & m)) + c],
+      q = a[stride * (r0 + ((x0 + 1) & m)) + c],
+      u = a[stride * (r1 + (x0 & m)) + c],
+      w = a[stride * (r1 + ((x0 + 1) & m)) + c];
+    return (p + (q - p) * fx) * (1 - fy) + (u + (w - u) * fx) * fy;
+  };
+  const out = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      const i = y * N + x,
+        u = x / N,
+        v = y / N,
+        wx = x + sample(warp, x / 4, y / 4, G, 2, 0),
+        wy = y + sample(warp, x / 4, y / 4, G, 2, 1),
+        // Cirrus: long fibres bent by a slow warp, over part of the sky.
+        w = fbm(u, v, 4, 4, 2, 29) - 0.5,
+        fibre = fbm(u + 0.08 * w, v + 0.35 * w, 4, 16, 4, 41),
+        spread = fbm(u, v, 2, 2, 2, 53),
+        // Altocumulus in a few broad patches.
+        mid = smooth(0.6, 0.74, fbm(u, v, 4, 4, 3, 83));
+      out[4 * i] = Math.round(255 * clamp(sample(foot, wx, wy, N, 1, 0), 0, 1));
+      out[4 * i + 1] = Math.round(255 * clamp(sample(tall, wx, wy, N, 1, 0), 0, 1));
+      out[4 * i + 2] = Math.round(255 * mid);
+      out[4 * i + 3] = Math.round(255 * clamp((fibre - 0.5) * 4, 0, 1) * clamp((spread - 0.42) * 5, 0, 1));
+    }
+  const map = new T.DataTexture(out, N, N, T.RGBAFormat, T.UnsignedByteType);
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.magFilter = T.LinearFilter;
+  map.minFilter = T.LinearMipmapLinearFilter;
+  map.generateMipmaps = true;
+  map.needsUpdate = true;
+  return map;
+}
+
+// The march at half resolution, and the blend with the frames before.
+const cloudVertex = 'varying vec2 vUv;\nvoid main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}';
+function cloudMarchShader() {
+  return `
+uniform mat4 cloudInverse;
+uniform vec4 cloudEye, cloudJitter, cloudPass, cloudGrid;
+uniform float cloudStride;
+uniform vec3 skyAway, skyDepth, skyDepthNorm;
+uniform vec4 hazeToward, hazeSun, skyGlow, skyAureole;
+${skyClearGlsl}
+${cloudGlsl}
+void main() {
+  // This frame's pixel of each block of two by two in the settled image (or
+  // every pixel, after a jump).
+  vec2 cell = floor(gl_FragCoord.xy) * cloudStride + cloudGrid.xy + .5;
+  vec4 far = cloudInverse * vec4(cell * cloudGrid.zw * 2. - 1. + cloudJitter.xy, 1., 1.);
+  vec3 d = normalize(far.xyz / far.w);
+  // Interleaved gradient noise, turned each frame, spreads the step offsets.
+  float j = fract(52.9829189 * fract(dot(cell, vec2(.06711056, .00583715))) + cloudJitter.z);
+  gl_FragColor = cloudTrace(cloudEye.xyz, d, j, cloudPass.x, cloudPass.y) * vec4(vec3(cloudPass.z), 1.);
+}`;
+}
+const cloudResolveShader = `
+uniform sampler2D current, history;
+uniform mat4 cloudInverse, cloudPrevious;
+// cloudBlend: one over the march's size, the weight of new samples, and
+// whether there is history. cloudGrid: this frame's pixel in each block, and
+// one over the settled image's size.
+uniform vec4 cloudBlend, cloudGrid;
+uniform float cloudStride;
+varying vec2 vUv;
+void main() {
+  // Below the horizon there are no clouds to keep.
+  vec4 far = cloudInverse * vec4(vUv * 2. - 1., 1., 1.);
+  vec3 dir = far.xyz / far.w;
+  if (dir.y < -.02 * length(dir)) {
+    gl_FragColor = vec4(0., 0., 0., 1.);
+    return;
+  }
+  // This pixel's place among the new samples, in march pixels: whole where
+  // it was marched itself, halfway between two or four samples elsewhere.
+  vec2 m = (floor(gl_FragCoord.xy) - cloudGrid.xy) / cloudStride, texel = cloudBlend.xy, at = (m + .5) * texel;
+  // Where this direction stood on the screen in the last frame.
+  vec4 was = cloudPrevious * vec4(dir, 0.);
+  vec2 uv = was.xy / max(was.w, 1e-6) * .5 + .5;
+  if (cloudBlend.w > 0. && was.w > 0. && all(greaterThan(uv, vec2(0.))) && all(lessThan(uv, vec2(1.)))) {
+    // The turned history takes in the new samples, interpolated here: each
+    // frame adds a smooth image, and four frames together the samples of
+    // every pixel. The clouds are as good as at infinity, so the turned
+    // history is not held to its new neighbours.
+    gl_FragColor = mix(texture2D(history, uv), texture2D(current, at), cloudBlend.z);
+  } else {
+    // No history: the new samples, smoothed with a tent over their
+    // neighbours (four bilinear taps), which also hides the banding of a
+    // short march, as each pixel's steps were shifted differently.
+    gl_FragColor = (texture2D(current, at + vec2(-.5, -.5) * texel) + texture2D(current, at + vec2(.5, -.5) * texel) +
+      texture2D(current, at + vec2(-.5, .5) * texel) + texture2D(current, at + vec2(.5, .5) * texel)) * .25;
+  }
+}`;
+function cloudTarget(type) {
+  return new T.WebGLRenderTarget(1, 1, {
+    type,
+    depthBuffer: false,
+    generateMipmaps: false,
+    minFilter: T.LinearFilter,
+    magFilter: T.LinearFilter,
+  });
+}
+// Makes the noise, the weather map and the half-resolution targets. Called by
+// configureSky() before the sky's materials.
+function cloudSetup() {
+  const s = cloudState;
+  const triangle = new T.BufferGeometry();
+  triangle.setAttribute('position', new T.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  s.screen = new T.Mesh(triangle);
+  s.screen.frustumCulled = false;
+  s.scene.add(s.screen);
+  // How long the GPU takes to draw the noise tells whether it can spare
+  // frames drawn only to settle the clouds, until frames drawn back to back
+  // tell better (skySettling): software rendering takes tens of milliseconds.
+  const gl = renderer.getContext();
+  gl.finish();
+  const drawing = performance.now();
+  cloudUniforms.cloudShape.value = cloudNoise(96, 0);
+  cloudUniforms.cloudDetail.value = cloudNoise(64, 1);
+  gl.finish();
+  s.pace = performance.now() - drawing > 30 ? 100 : 0;
+  cloudUniforms.cloudWeather.value = cloudWeatherMap();
+  // Light values above 1 need float targets; without them the march stores a
+  // quarter of its light.
+  const half = renderer.extensions.has('EXT_color_buffer_float');
+  s.scale = half ? 1 : 0.25;
+  const type = half ? T.HalfFloatType : T.UnsignedByteType;
+  s.march = cloudTarget(type);
+  s.history = [cloudTarget(type), cloudTarget(type)];
+  s.marchPass = new T.ShaderMaterial({
+    vertexShader: cloudVertex,
+    fragmentShader: cloudMarchShader(),
+    uniforms: {
+      ...cloudUniforms,
+      skyAway: skyUniforms.skyAway,
+      skyDepth: skyUniforms.skyDepth,
+      skyDepthNorm: skyUniforms.skyDepthNorm,
+      hazeToward: skyUniforms.hazeToward,
+      hazeSun: skyUniforms.hazeSun,
+      skyGlow: skyUniforms.skyGlow,
+      skyAureole: skyUniforms.skyAureole,
+      cloudInverse: { value: new T.Matrix4() },
+      cloudEye: { value: new T.Vector4() },
+      cloudJitter: { value: new T.Vector4() },
+      cloudPass: { value: new T.Vector4(32, 4, 0, 0) },
+      cloudGrid: { value: s.grid },
+      cloudStride: s.stride,
+    },
+    depthTest: false,
+    depthWrite: false,
+  });
+  s.resolvePass = new T.ShaderMaterial({
+    vertexShader: cloudVertex,
+    fragmentShader: cloudResolveShader,
+    uniforms: {
+      current: { value: s.march.texture },
+      history: { value: null },
+      cloudInverse: { value: s.inverse },
+      cloudPrevious: { value: s.previous },
+      cloudBlend: { value: new T.Vector4() },
+      cloudGrid: { value: s.grid },
+      cloudStride: s.stride,
+    },
+    depthTest: false,
+    depthWrite: false,
+  });
+  s.ready = true;
+}
+// Forget the frames before: the light changed or the eye jumped.
+function cloudReset() {
+  cloudState.frames = 0;
+  cloudState.wanted = CLOUD_SETTLE;
+}
+// Size the settled image to half the drawing buffer, and the march to half
+// of that: each frame marches one pixel of every block of two by two.
+function cloudResize() {
+  const s = cloudState;
+  renderer.getDrawingBufferSize(s.size);
+  const w = Math.max(1, Math.ceil(s.size.x / 2)),
+    h = Math.max(1, Math.ceil(s.size.y / 2));
+  if (s.history[0].width === w && s.history[0].height === h) return;
+  for (const t of s.history) t.setSize(w, h);
+  s.march.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
+  s.grid.set(0, 0, 1 / w, 1 / h);
+  s.frames = 0;
+}
+// The clouds for the main view: march, then blend with the turned history.
+// Runs from the scene's onBeforeRender, ahead of the main view, and draws
+// through renderer.render so the frame readout counts it.
+function cloudPass(view) {
+  const s = cloudState;
+  cloudResize();
+  const now = performance.now();
+  // Drift with the wind, only over frames drawn close together.
+  const gap = (now - s.drawn) / 1000;
+  s.drawn = now;
+  if (gap > 0 && gap < 0.1) cloudUniforms.cloudOffset.value.x += 4 * gap;
+  // Rotation-only view-projection: the clouds are as good as at infinity.
+  s.previous.copy(s.view);
+  s.view.multiplyMatrices(view.projectionMatrix, s.rotation.makeRotationFromQuaternion(view.quaternion).invert());
+  s.inverse.copy(s.view).invert();
+  const moved = view.position.distanceTo(s.eye) > 60;
+  if (moved) s.frames = 0;
+  if (moved || !view.quaternion.equals(s.quaternion) || view.position.distanceToSquared(s.eye) > 1e-6) s.wanted = CLOUD_SETTLE;
+  s.eye.copy(view.position);
+  s.quaternion.copy(view.quaternion);
+  // Which pixel of each block to march, in turn; a sub-pixel shift of it on
+  // the R2 sequence (in clip space, where a pixel is 2 / width); and the step
+  // offsets turned by the golden ratio: each pixel's samples, one per round
+  // of four frames, spread evenly.
+  const n = s.frames,
+    round = Math.floor(n / 4),
+    m = s.marchPass.uniforms,
+    jx = ((0.5 + round * 0.7548776662) % 1) - 0.5,
+    jy = ((0.5 + round * 0.5698402909) % 1) - 0.5,
+    [ox, oy] = [[0, 0], [1, 1], [1, 0], [0, 1]][n % 4],
+    // The first frame after a jump has no history to fill the blocks from,
+    // so it marches every pixel, into the history it then replaces.
+    full = n === 0,
+    march = full ? s.history[s.front] : s.march;
+  s.grid.x = ox;
+  s.grid.y = oy;
+  s.stride.value = full ? 1 : 2;
+  m.cloudInverse.value.copy(s.inverse);
+  m.cloudJitter.value.set(2 * jx * s.grid.z, 2 * jy * s.grid.w, (round * 0.618034) % 1, 0);
+  m.cloudEye.value.set(view.position.x, view.position.y, view.position.z, n);
+  m.cloudPass.value.z = s.scale;
+  s.screen.material = s.marchPass;
+  renderer.setRenderTarget(march);
+  renderer.render(s.scene, s.camera);
+  const r = s.resolvePass.uniforms,
+    into = s.history[1 - s.front];
+  r.current.value = march.texture;
+  r.history.value = s.history[s.front].texture;
+  r.cloudBlend.value.x = 1 / march.width;
+  r.cloudBlend.value.y = 1 / march.height;
+  // A running average over the first frames, then a steady blend.
+  r.cloudBlend.value.z = Math.max(1 / (n + 1), 0.1);
+  r.cloudBlend.value.w = n > 0 ? 1 : 0;
+  s.screen.material = s.resolvePass;
+  renderer.setRenderTarget(into);
+  renderer.render(s.scene, s.camera);
+  s.front = 1 - s.front;
+  s.frames++;
+  cloudUniforms.cloudImage.value = into.texture;
+}
+// Before every render of the scene: the main view gets the settled clouds;
+// any other camera (the water's reflection) marches them directly.
+function cloudBeforeRender(r, view, target) {
+  const s = cloudState;
+  if (!s.ready || !skyDome) return;
+  if (view !== camera) {
+    skyDome.material = skyDirect;
+    cloudUniforms.cloudSteps.value.set(12, 2, 0, 0);
+    return;
+  }
+  const face = r.getActiveCubeFace(),
+    level = r.getActiveMipmapLevel();
+  r.getCurrentViewport(s.viewport);
+  cloudPass(view);
+  r.setRenderTarget(target, face, level);
+  skyDome.material = skyComposite;
+  cloudUniforms.cloudScreen.value.set(1 / s.viewport.z, 1 / s.viewport.w, 1 / s.scale, 0);
+}
+// Called at the end of every drawn frame (walk.js): true while the clouds
+// want another frame to settle. A device that draws slower than 20 frames a
+// second stops asking: there the clouds settle as it draws anyway.
+// steady: the previous tick drew a frame too.
+function skySettling(steady) {
+  const s = cloudState,
+    now = performance.now(),
+    dt = now - s.asked;
+  s.asked = now;
+  if (steady) s.pace = !s.pace || dt > s.pace ? dt : s.pace * 0.9 + dt * 0.1;
+  if (s.wanted <= 0) return false;
+  if (s.pace > 50) {
+    s.wanted = 0;
+    return false;
+  }
+  s.wanted--;
+  return true;
+}
