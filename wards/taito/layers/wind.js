@@ -3,7 +3,8 @@
 // seen to pass along a row of them. Crowns, shrubs, tufts and hanging cloth
 // move in their vertex shaders on life time (lifeTime in src/engine.js), so
 // with life asleep, or "Moving people and traffic" off, they hold still, and
-// nothing is moved on the CPU. The sun's shadow map is not redrawn as things
+// nothing is moved on the CPU. The breeze rises over the first seconds of
+// life, so until life first wakes everything stands as it was built. The sun's shadow map is not redrawn as things
 // move, so trunks and limbs move least and shadows are looked up where
 // things rest; the motion lives in the limb tips, the leaves and the hems.
 //
@@ -90,10 +91,13 @@ float windGust(vec2 p, float t) {
 // Trees: the trunk leans with each gust and sways slowly at its own period,
 // limbs nod and swing faster, and the sprays flutter from their twigs, which
 // also turns them to and from the light.
+float windSilver;
 vec3 windTree(vec3 p, vec4 a, float tip, float t, inout vec3 n) {
   float G = windGust(p.xz, t), W = .35 + .65 * G, tp = 6.2832 * a.y, bp = 6.2832 * a.z;
-  vec3 d = a.x * (windAlong * (.07 * G + .04 * W * sin(t * 1.7 + tp)) + windAcross * (.03 * W * sin(t * 1.23 + tp * 1.7)));
-  d += a.w * W * (windAlong * (.03 * G + .05 * sin(t * 3.9 + bp)) + windAcross * (.04 * sin(t * 3.1 + bp * 1.9)) + vec3(0., .03 * sin(t * 4.7 + bp * 1.3), 0.));
+  vec3 d = a.x * (windAlong * (.12 * G + .05 * W * sin(t * 1.7 + tp)) + windAcross * (.035 * W * sin(t * 1.23 + tp * 1.7)));
+  d += a.w * W * (windAlong * (.04 * G + .055 * sin(t * 3.9 + bp)) + windAcross * (.045 * sin(t * 3.1 + bp * 1.9)) + vec3(0., .03 * sin(t * 4.7 + bp * 1.3), 0.));
+  // A gust turns up the paler undersides of the leaves out on the limbs.
+  windSilver = G * G * min(1., a.w * 1.5);
   float f = t * 15. + dot(p, vec3(1.9, 1.3, 1.7)) + bp, leafy = min(1., a.w * 3.) * (.3 + .7 * W), flutter = tip * leafy;
   d += flutter * .025 * vec3(sin(f), sin(f * 1.27 + 1.9), sin(f * .83 + 4.2));
   n = normalize(n + (.3 + .7 * tip) * leafy * .22 * vec3(sin(f * .71 + 1.), cos(f * 1.13), sin(f * .91 + 2.)));
@@ -136,7 +140,8 @@ function windShader(shader, key) {
       : 'float windTip = 0.;';
   const body = tree
     ? `${tip}
-    windShift = windTree(windRest, wind, windTip, windTime, objectNormal) * windNear;`
+    windShift = windTree(windRest, wind, windTip, windTime, objectNormal) * windNear;
+    ${key === 'foliage' ? 'vColor.rgb *= 1. + vec3(.1, .1, .14) * windSilver * windNear;' : ''}`
     : plain
       ? `if (uv.x < -9000.) windShift = windCloth(windRest, vec4(uv.x + 10000., uv.y, ${windKind.curtain}, .25), windTime, objectNormal) * windNear;`
       : 'if (wind.z > 0.) windShift = windCloth(windRest, wind, windTime, objectNormal) * windNear;';
@@ -148,7 +153,7 @@ function windShader(shader, key) {
         '#include <beginnormal_vertex>',
         `#include <beginnormal_vertex>
     vec3 windRest = (modelMatrix * vec4(position, 1.)).xyz, windShift = vec3(0.);
-    float windNear = 1. - smoothstep(110., 160., distance(windRest, cameraPosition));
+    float windNear = (1. - smoothstep(110., 160., distance(windRest, cameraPosition))) * min(1., windTime * .4);
     if (windNear > 0.) {
     ${body}
     }`,

@@ -174,13 +174,16 @@ function crownShade(C, A, B, P, s, tone, hue) {
   };
 }
 // detail 1 builds the full tree, 0 the distant one. Planted trees come from
-// landmarks through tree(); park trees from the sector loader.
-function growTree(x, z, h, detail = 1, planted = true) {
+// landmarks through tree(); park trees from the sector loader. shape, for a
+// tree in a tight spot, may name its kind, narrow its crown (narrow), keep
+// its leaves above a height (clear), move the crown's centre by a local
+// offset (shift) and leave out the tufts at its foot (bare).
+function growTree(x, z, h, detail = 1, planted = true, shape = null) {
   foliageMaterial();
   const { norm, cross, mix } = treeMath,
     [X, Z] = world(x, z),
     R = random(Math.abs(Math.floor(X * 321 + Z * 123)) + 7),
-    kind = treeKinds[treeSpecies(X, Z, R(), planted)],
+    kind = treeKinds[shape?.kind || treeSpecies(X, Z, R(), planted)],
     H = Math.max(kind === treeKinds.pine ? 4.2 : 5, h * kind.scale * (0.88 + 0.24 * R())),
     // Keep the trunk inside the obstacle tree() registered for this height.
     girth = Math.min(H * 0.032, 0.03 * h + 0.09),
@@ -200,11 +203,12 @@ function growTree(x, z, h, detail = 1, planted = true) {
     return pineTree(X, Z, H, girth, R, detail, phase, kit, treeHue, treeTone);
   }
   const [cyF, axF, ayF] = kind.crown,
-    A = H * axF * (0.85 + 0.3 * R()),
+    A = H * axF * (0.85 + 0.3 * R()) * (shape?.narrow || 1),
     B = H * ayF * (0.9 + 0.2 * R()),
     // Lift the crown so no leaf hangs into a walker's eye line.
-    lift = Math.max(0, 2.75 - (H * cyF - B * 0.92)),
-    C = [X + (R() - 0.5) * 0.06 * H, H * cyF + lift, Z + (R() - 0.5) * 0.06 * H],
+    lift = Math.max(0, (shape?.clear || 2.75) - (H * cyF - B * 0.92)),
+    [SX, SZ] = shape?.shift ? world(x + shape.shift[0], z + shape.shift[1]) : [X, Z],
+    C = [SX + (R() - 0.5) * 0.06 * H, H * cyF + lift, SZ + (R() - 0.5) * 0.06 * H],
     fork = [X + (C[0] - X) * 0.6, H * kind.fork + lift * 0.6, Z + (C[2] - Z) * 0.6],
     top = kind.leader ? [C[0], C[1] + B * 0.92, C[2]] : [fork[0], fork[1] + girth * 2.5, fork[2]],
     // Where a ray from p along unit v leaves the crown ellipsoid scaled by k.
@@ -368,7 +372,7 @@ function growTree(x, z, h, detail = 1, planted = true) {
       card([P[0] - dir[0] * len * 0.42, P[1] - dir[1] * len * 0.42, P[2] - dir[2] * len * 0.42], dir, across, len, len * (0.85 + 0.25 * R()), kind.cell, shade);
     }
   }
-  groundTufts(X, Z, girth, R);
+  if (!shape?.bare) groundTufts(X, Z, girth, R);
 }
 // Clipped black pine: an S-bent trunk with branches ending in cloud pads, each
 // pad a ring of needle cards round a flattened dome, dark beneath.
