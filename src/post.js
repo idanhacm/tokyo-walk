@@ -72,7 +72,7 @@ const postLooks = [
     meter: [-4.25, -2.95], adapt: [0.6, 0.8], range: [-1, 1.2],
   },
   {
-    exposure: 1, threshold: 0.7, knee: 0.5, bloom: 0.22, scatter: 0.72, glow: [1.08, 1, 0.88],
+    exposure: 1, threshold: 0.75, knee: 0.55, bloom: 0.44, scatter: 0.58, glow: [1.08, 1, 0.88],
     sharpen: 0.15, soften: 0.16, fringe: 0.0011,
     balance: [1, 1, 1], contrast: 1, pivot: 0.05, saturation: 1.02, vibrance: 0.03, polarizer: 0,
     lift: [0.004, 0.004, 0.005], gamma: [1, 1, 1], gain: [1, 1, 1],
@@ -88,10 +88,12 @@ const POST_EYE_BRIGHTER = 0.45,
 // Practical lights burn brighter at golden hour and night with the effects
 // on, which gives the scattered light its source: a multiplier per light mode
 // for the emissive materials whose names match. The direct render keeps the
-// ward's own levels.
+// ward's own levels. At night the lens scatters nearly half of the light
+// above the threshold, mostly close by: lamps, lanterns and signs get a soft
+// halo as in a photograph, while lit walls, below the threshold, stay clean.
 const postPractical = [
   [/^lantern/, [1, 1.3, 1.45]],
-  [/^(sign|shop|wares)/, [1, 1.12, 1.3]],
+  [/^(sign|shop|wares)/, [1, 1.12, 1.45]],
   [/^glow$/, [1, 1.15, 1.35]],
 ];
 // The look's values that the last pass takes as they are.
@@ -727,8 +729,12 @@ function postEyeRead(target) {
     buffer = half ? new Uint16Array(4) : new Float32Array(4),
     snaps = e.snaps;
   e.reading = true;
-  renderer
-    .readRenderTargetPixelsAsync(target, 0, 0, 1, 1, buffer)
+  const read = renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1, buffer),
+    gl = renderer.getContext();
+  // The read is queued into a pixel buffer, which three.js leaves bound while
+  // it waits for the GPU: unbind it, so a readPixels meanwhile still works.
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  read
     .then(
       (px) => {
         const ev = half ? T.DataUtils.fromHalfFloat(px[0]) : px[0],
