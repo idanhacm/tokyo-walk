@@ -198,6 +198,16 @@ uniform vec4 cloudSteps;
 #else
 uniform sampler2D cloudImage;
 uniform vec4 cloudScreen;
+// The settled clouds, enlarged from half resolution with a cubic B-spline in
+// four bilinear taps, which rounds off the steps a plain bilinear lookup
+// leaves along a sharp cloud edge.
+vec4 skyClouds(vec2 uv) {
+  vec2 size = vec2(textureSize(cloudImage, 0)), st = uv * size - .5, i = floor(st), f = st - i, e = 1. - f;
+  vec2 w0 = e * e * e / 6., w3 = f * f * f / 6., w1 = (4. - 6. * f * f + 3. * f * f * f) / 6., w2 = 1. - w0 - w1 - w3;
+  vec2 g0 = w0 + w1, g1 = w2 + w3, h0 = (i - .5 + w1 / g0) / size, h1 = (i + 1.5 + w3 / g1) / size;
+  return g0.y * (g0.x * texture2D(cloudImage, h0) + g1.x * texture2D(cloudImage, vec2(h1.x, h0.y))) +
+    g1.y * (g0.x * texture2D(cloudImage, vec2(h0.x, h1.y)) + g1.x * texture2D(cloudImage, h1));
+}
 #endif
 // The cirrus, 9 km up, in tiles of the weather map per unit of horizontal
 // offset over height.
@@ -244,7 +254,7 @@ void main() {
   float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
   vec4 clouds = cloudTrace(cameraPosition, d, j, cloudSteps.x, cloudSteps.y);
   #else
-  vec4 clouds = texture2D(cloudImage, gl_FragCoord.xy * cloudScreen.xy) * vec4(vec3(cloudScreen.z), 1.);
+  vec4 clouds = skyClouds(gl_FragCoord.xy * cloudScreen.xy) * vec4(vec3(cloudScreen.z), 1.);
   #endif
   sky = sky * clouds.a + clouds.rgb;
   gl_FragColor = vec4(sky, 1.);

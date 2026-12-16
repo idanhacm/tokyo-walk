@@ -16,9 +16,9 @@
 // view: each frame marches one pixel of every block of two by two, in turn
 // and shifted a little each round, and the rest comes from the frames before.
 // The clouds are far enough away that only turning the head moves them across
-// the screen, so the old image is turned with the view (rotation only), held
-// within the range of the new samples around it so nothing smears, and
-// averaged in. The sky pass at full resolution lays it over the clear sky. When
+// the screen, so the old image is turned with the view (rotation only) and
+// the new samples are averaged in. The sky pass at full resolution lays it
+// over the clear sky. When
 // the view comes to rest the clouds ask for a few more frames to settle, then
 // drawing stops. Captures that keep no history (the prefiltered environment
 // made at load, the water's reflection) march the clouds in the sky shader
@@ -81,6 +81,7 @@ const cloudState = {
   // This frame's pixel in each block of two by two of the settled image, and
   // one over that image's size.
   grid: new T.Vector4(),
+  stride: { value: 2 },
   scene: new T.Scene(),
   camera: new T.OrthographicCamera(-1, 1, 1, -1, 0, 1),
 };
@@ -518,13 +519,15 @@ function cloudMarchShader() {
   return `
 uniform mat4 cloudInverse;
 uniform vec4 cloudEye, cloudJitter, cloudPass, cloudGrid;
+uniform float cloudStride;
 uniform vec3 skyAway, skyDepth, skyDepthNorm;
 uniform vec4 hazeToward, hazeSun, skyGlow, skyAureole;
 ${skyClearGlsl}
 ${cloudGlsl}
 void main() {
-  // This frame's pixel of each block of two by two in the settled image.
-  vec2 cell = floor(gl_FragCoord.xy) * 2. + cloudGrid.xy + .5;
+  // This frame's pixel of each block of two by two in the settled image (or
+  // every pixel, after a jump).
+  vec2 cell = floor(gl_FragCoord.xy) * cloudStride + cloudGrid.xy + .5;
   vec4 far = cloudInverse * vec4(cell * cloudGrid.zw * 2. - 1. + cloudJitter.xy, 1., 1.);
   vec3 d = normalize(far.xyz / far.w);
   // Interleaved gradient noise, turned each frame, spreads the step offsets.
@@ -535,10 +538,11 @@ void main() {
 const cloudResolveShader = `
 uniform sampler2D current, history;
 uniform mat4 cloudInverse, cloudPrevious;
-// cloudBlend: one over the march's size, the weight of a new sample, and
+// cloudBlend: one over the march's size, the weight of new samples, and
 // whether there is history. cloudGrid: this frame's pixel in each block, and
 // one over the settled image's size.
 uniform vec4 cloudBlend, cloudGrid;
+uniform float cloudStride;
 varying vec2 vUv;
 void main() {
   // Below the horizon there are no clouds to keep.
@@ -548,36 +552,24 @@ void main() {
     gl_FragColor = vec4(0., 0., 0., 1.);
     return;
   }
-  vec2 p = floor(gl_FragCoord.xy), q = floor((p - cloudGrid.xy) * .5 + .5);
-  vec2 texel = cloudBlend.xy, at = (q + .5) * texel;
-  // The range of the nearest new samples, which the history is held within,
-  // and their mean weighted by a tent, which takes the edge off the noise of
-  // a short march with shifted steps.
-  vec4 c = texture2D(current, at), lo = c, hi = c, tent = c * 4.;
-  const vec2 ring[8] = vec2[8](vec2(-1., -1.), vec2(0., -1.), vec2(1., -1.), vec2(-1., 0.), vec2(1., 0.), vec2(-1., 1.), vec2(0., 1.), vec2(1., 1.));
-  const float weight[8] = float[8](1., 2., 1., 2., 2., 1., 2., 1.);
-  for (int i = 0; i < 8; i++) {
-    vec4 s = texture2D(current, at + ring[i] * texel);
-    lo = min(lo, s);
-    hi = max(hi, s);
-    tent += s * weight[i];
-  }
+  // This pixel's place among the new samples, in march pixels: whole where
+  // it was marched itself, halfway between two or four samples elsewhere.
+  vec2 m = (floor(gl_FragCoord.xy) - cloudGrid.xy) / cloudStride, texel = cloudBlend.xy, at = (m + .5) * texel;
   // Where this direction stood on the screen in the last frame.
   vec4 was = cloudPrevious * vec4(dir, 0.);
   vec2 uv = was.xy / max(was.w, 1e-6) * .5 + .5;
   if (cloudBlend.w > 0. && was.w > 0. && all(greaterThan(uv, vec2(0.))) && all(lessThan(uv, vec2(1.)))) {
-    vec4 h = clamp(texture2D(history, uv), lo, hi);
-    // Blend in the new sample where this frame marched; elsewhere keep the
-    // turned history.
-    vec4 fresh = mix(c, tent / 16., max(cloudBlend.z, .3));
-    gl_FragColor = all(equal(p, q * 2. + cloudGrid.xy)) ? mix(h, fresh, cloudBlend.z) : h;
+    // The turned history takes in the new samples, interpolated here: each
+    // frame adds a smooth image, and four frames together the samples of
+    // every pixel. The clouds are as good as at infinity, so the turned
+    // history is not held to its new neighbours.
+    gl_FragColor = mix(texture2D(history, uv), texture2D(current, at), cloudBlend.z);
   } else {
     // No history: the new samples, smoothed with a tent over their
     // neighbours (four bilinear taps), which also hides the banding of a
     // short march, as each pixel's steps were shifted differently.
-    vec2 m = ((p - cloudGrid.xy) * .5 + .5) * texel;
-    gl_FragColor = (texture2D(current, m + vec2(-.5, -.5) * texel) + texture2D(current, m + vec2(.5, -.5) * texel) +
-      texture2D(current, m + vec2(-.5, .5) * texel) + texture2D(current, m + vec2(.5, .5) * texel)) * .25;
+    gl_FragColor = (texture2D(current, at + vec2(-.5, -.5) * texel) + texture2D(current, at + vec2(.5, -.5) * texel) +
+      texture2D(current, at + vec2(-.5, .5) * texel) + texture2D(current, at + vec2(.5, .5) * texel)) * .25;
   }
 }`;
 function cloudTarget(type) {
@@ -633,6 +625,7 @@ function cloudSetup() {
       cloudJitter: { value: new T.Vector4() },
       cloudPass: { value: new T.Vector4(32, 4, 0, 0) },
       cloudGrid: { value: s.grid },
+      cloudStride: s.stride,
     },
     depthTest: false,
     depthWrite: false,
@@ -647,6 +640,7 @@ function cloudSetup() {
       cloudPrevious: { value: s.previous },
       cloudBlend: { value: new T.Vector4() },
       cloudGrid: { value: s.grid },
+      cloudStride: s.stride,
     },
     depthTest: false,
     depthWrite: false,
@@ -668,7 +662,6 @@ function cloudResize() {
   if (s.history[0].width === w && s.history[0].height === h) return;
   for (const t of s.history) t.setSize(w, h);
   s.march.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
-  s.resolvePass.uniforms.cloudBlend.value.set(1 / s.march.width, 1 / s.march.height, 0, 0);
   s.grid.set(0, 0, 1 / w, 1 / h);
   s.frames = 0;
 }
@@ -701,21 +694,29 @@ function cloudPass(view) {
     m = s.marchPass.uniforms,
     jx = ((0.5 + round * 0.7548776662) % 1) - 0.5,
     jy = ((0.5 + round * 0.5698402909) % 1) - 0.5,
-    [ox, oy] = [[0, 0], [1, 1], [1, 0], [0, 1]][n % 4];
+    [ox, oy] = [[0, 0], [1, 1], [1, 0], [0, 1]][n % 4],
+    // The first frame after a jump has no history to fill the blocks from,
+    // so it marches every pixel, into the history it then replaces.
+    full = n === 0,
+    march = full ? s.history[s.front] : s.march;
   s.grid.x = ox;
   s.grid.y = oy;
+  s.stride.value = full ? 1 : 2;
   m.cloudInverse.value.copy(s.inverse);
   m.cloudJitter.value.set(2 * jx * s.grid.z, 2 * jy * s.grid.w, (round * 0.618034) % 1, 0);
   m.cloudEye.value.set(view.position.x, view.position.y, view.position.z, n);
   m.cloudPass.value.z = s.scale;
   s.screen.material = s.marchPass;
-  renderer.setRenderTarget(s.march);
+  renderer.setRenderTarget(march);
   renderer.render(s.scene, s.camera);
   const r = s.resolvePass.uniforms,
     into = s.history[1 - s.front];
+  r.current.value = march.texture;
   r.history.value = s.history[s.front].texture;
-  // A running average over each pixel's first samples, then a steady blend.
-  r.cloudBlend.value.z = Math.max(1 / (round + 2), 0.15);
+  r.cloudBlend.value.x = 1 / march.width;
+  r.cloudBlend.value.y = 1 / march.height;
+  // A running average over the first frames, then a steady blend.
+  r.cloudBlend.value.z = Math.max(1 / (n + 1), 0.1);
   r.cloudBlend.value.w = n > 0 ? 1 : 0;
   s.screen.material = s.resolvePass;
   renderer.setRenderTarget(into);
