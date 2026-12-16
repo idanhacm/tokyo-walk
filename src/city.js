@@ -495,12 +495,15 @@ function* cityWork(force) {
       s.roads.forEach((r) => road(...r));
       if (typeof sectorTrees !== 'function') s.trees.forEach((t) => tree(...t));
       else if (registering) for (const [x, z, h] of s.trees) obstacle(x, z, 0.06 * h, 0.06 * h);
+      // A ward may build its own viaduct for each rail segment.
       for (const [a, b, c, d] of s.rail)
-        segment(a, b, c, d, (len) => {
-          box(0, 5.2, 0, len + 0.25, 1.24, 3.24, 0x8a8881);
-          for (let j = -len / 2; j < len / 2; j += 20) box(j, 0, 0, 1, 5.2, 1.1, 0x898782);
-          for (let side of [-1, 1]) box(0, 6.4, side * 1.45, len, 0.62, 0.12, 0x46444a);
-        });
+        if (typeof railViaduct === 'function') railViaduct(a, b, c, d);
+        else
+          segment(a, b, c, d, (len) => {
+            box(0, 5.2, 0, len + 0.25, 1.24, 3.24, 0x8a8881);
+            for (let j = -len / 2; j < len / 2; j += 20) box(j, 0, 0, 1, 5.2, 1.1, 0x898782);
+            for (let side of [-1, 1]) box(0, 6.4, side * 1.45, len, 0.62, 0.12, 0x46444a);
+          });
     });
     s.registered = true;
     registering = false;

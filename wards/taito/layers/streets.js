@@ -3,6 +3,9 @@ function wardTree(x, z, h) {
   // Only the two pairs in the Kaminarimon landmark frame.
   if ((Math.abs(x) === 10.36 && z === 7.85) || (Math.abs(x) === 10.1 && z === -5.4))
     return gateTree(x, z, h);
+  // Trees planted in paving stand in a pit under a grate.
+  const [u, v] = world(x, z);
+  if (typeof edgeTreePit === 'function' && (pavedPath(u, v) || (u > 150 && u < 420 && v < 10 && v > -320))) edgeTreePit(x, z);
   if (typeof growTree === 'function') return growTree(x, z, h);
 
   const rnd = random(Math.abs(x * 321 + z * 123) | 0),
@@ -49,16 +52,20 @@ function streetDetail(len, w, k, y) {
   if (len < 6) return;
   const x = Math.min(len * 0.18, 7);
   floor(-x, y + 0.003, 0.19 * w, 0.74, 0.74, white, 'cover', 0.74);
+  // Kerbs, gutter bands and lane gutters (streets-edge.js); grates and kerb
+  // joints follow in the detail layer.
+  if (typeof edgeStreet === 'function') edgeStreet(len, w, k, y);
   for (let s of [-1, 1]) {
     const curb = s * (w / 2 + 0.14);
     if (k >= 2 && len > 14) {
-      box(0, -0.031, curb, len - 10, 0.108, 0.23, 0xbeb8ac);
+      if (typeof edgeStreet !== 'function') box(0, -0.031, curb, len - 10, 0.108, 0.23, 0xbeb8ac);
       floor(0, -0.018, curb + s * 0.75, len - 10, 0.304, white, 'tactile', 0.304);
       if (k > 2 && len > 24)
         floor(-len / 2 + 8.46, y + 0.009, s * w * 0.244, 0.32, w * 0.46, 0xd7d6cc, 'lane');
     }
-    for (let j = 4 - len / 2; j < len / 2 - 1; j += 16)
-      floor(j, y + 0.004, s * (w * 0.5 - 0.22), 0.76, 0.36, white, 'drain', 0.76);
+    if (typeof edgeStreet !== 'function')
+      for (let j = 4 - len / 2; j < len / 2 - 1; j += 16)
+        floor(j, y + 0.004, s * (w * 0.5 - 0.22), 0.76, 0.36, white, 'drain', 0.76);
   }
 }
 function streetSurfaces() {
