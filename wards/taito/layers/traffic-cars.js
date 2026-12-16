@@ -9,10 +9,10 @@
 // then a car or scooter; vehicles appear and leave out of sight at the edge.
 // The models and paint sheet are the parked fleet's (vehicles-models.js),
 // drawn instanced with a near and a far version, lamps lit by the shader.
-const TRAFFIC_R = 200,
+const TRAFFIC_R = 180,
   TRAFFIC_LANE = 85,
-  TRAFFIC_NEAR = 60,
-  TRAFFIC_FAR = 205;
+  TRAFFIC_NEAR = 42,
+  TRAFFIC_FAR = 170;
 // Desired speed by road rank (m/s) and vehicles per metre of lane.
 const trafficSpeed = [0, 4.7, 9.4, 12.2, 13.6],
   trafficDensity = [0, 1 / 320, 1 / 46, 1 / 33, 1 / 34];
