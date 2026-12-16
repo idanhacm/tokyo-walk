@@ -26,10 +26,10 @@
 //   shafts       strength of the light shafts from a sun in or near the view
 const postLooks = [
   {
-    exposure: 1.02, threshold: 2.2, knee: 0.5, bloom: 0.04, scatter: 0.6, sharpen: 0.3,
-    balance: [1, 1, 1.01], contrast: 1.06, pivot: 0.18, saturation: 1.05, vibrance: 0.16, polarizer: 0.35,
-    lift: [-0.016, -0.014, -0.01], gamma: [1, 1, 1], gain: [1.01, 1.01, 1.01],
-    shadows: [-0.004, 0, 0.006], highlights: [0.006, 0.003, -0.003], vignette: 0.16,
+    exposure: 1.02, threshold: 2.2, knee: 0.5, bloom: 0.04, scatter: 0.6, sharpen: 0.35,
+    balance: [1.01, 1, 0.995], contrast: 1.11, pivot: 0.18, saturation: 1.08, vibrance: 0.18, polarizer: 0.35,
+    lift: [-0.02, -0.018, -0.012], gamma: [1, 1, 1], gain: [1.015, 1.01, 1.005],
+    shadows: [-0.006, 0, 0.008], highlights: [0.012, 0.006, -0.004], vignette: 0.17,
     ao: 1.2, aoRadius: 1.5, shafts: 0.22,
   },
   {
