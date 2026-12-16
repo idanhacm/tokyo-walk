@@ -269,6 +269,7 @@ function prepareSurfaces() {
   const grain = asphaltGrain();
   Object.assign(materials.worn_asphalt, { map: grain.map, normalMap: grain.bumps });
   materials.worn_asphalt.normalScale.set(1, 1);
+  surfaceTextures.grain = grain.map;
   // Its relief stays, in 6 m repeats, as the coarser texture of the surface.
   surfaceTextures.relief = textures.worn_asphalt_nor_gl_1k;
   surfaceTextures.relief.wrapS = surfaceTextures.relief.wrapT = T.RepeatWrapping;
@@ -447,28 +448,57 @@ function asphaltShader(shader, head) {
     roughnessFactor = sqrt(roughnessFactor * roughnessFactor + min(2. * (dot(grainDx, grainDx) + dot(grainDy, grainDy)), .3));`,
     );
 }
-// Worn paint: chips show the asphalt beneath and wheels polish whole patches
-// thin. Markings laid by roads-paint.js carry their wear in the texture
-// coordinates (100 plus 0 for crisp to 1 for worn through); others are midway.
+// Thermoplastic paint, beaded and grainy, a little soft and ragged at its
+// edges where grime collects, worn through in chunks and polished thin by
+// wheels. Markings laid by roads-paint.js carry in their texture coordinates
+// their wear (roadsLevel: 0 for crisp to 1 for worn through) and where each
+// point lies between their edges; others are midway and have no edges here.
 function laneShader(shader) {
-  shader.vertexShader = 'varying float laneWear;\n' + shader.vertexShader.replace(
+  shader.uniforms.laneGrain = { value: surfaceTextures.grain };
+  shader.vertexShader = 'varying float laneWear;varying vec2 laneEdge;\n' + shader.vertexShader.replace(
     '#include <uv_vertex>',
     `#include <uv_vertex>
-    laneWear = uv.y > 50. ? uv.y - 100. : .5;`,
+    float laneCode = uv.y - 100., laneLevel = floor(laneCode * .5);
+    laneWear = uv.y > 50. ? laneLevel / 32. : .5;
+    laneEdge = uv.y > 50. ? vec2(uv.x, laneCode - 2. * laneLevel) : vec2(.5);`,
   );
-  shader.fragmentShader = 'varying float laneWear;\n' + shader.fragmentShader.replace(
+  shader.fragmentShader = 'varying float laneWear;varying vec2 laneEdge;uniform sampler2D laneGrain;\n' + shader.fragmentShader.replace(
     '#include <color_fragment>',
     `#include <color_fragment>
+    vec2 laneSlope = vec2(0.);
+    vec3 laneDx = dFdx(-vViewPosition), laneDy = dFdy(-vViewPosition);
     {
     vec4 gFine = texture2D(groundDetail, site.xz * .0208333);
     vec4 gChip = texture2D(groundDetail, site.xz * .17 + .31);
+    vec4 grain = texture2D(laneGrain, site.xz * .6667);
     // Worn chunks, from two sheets on unrelated grids so long lines do not
     // wear through in step every 6 m.
     float loose = texture2D(groundDetail, mat2(.8, .6, -.6, .8) * site.xz * .067 + .17).a;
-    float wear = gFine.r * .55 + (gChip.a * .6 + loose * .4) * .75 - .18 + (laneWear - .5) * .75;
-    if (wear > .74 || gChip.g < .6 + .3 * (laneWear - .5)) discard;
+    // Metres to the nearest edge of the mark: how fast its edge fractions
+    // change across the ground gives its width and length.
+    vec2 ex = dFdx(site.xz), ey = dFdy(site.xz), sx = dFdx(laneEdge), sy = dFdy(laneEdge);
+    float det = ex.x * ey.y - ex.y * ey.x;
+    det = abs(det) < 1e-12 ? 1e-12 : det;
+    vec2 gS = vec2(sx.x * ey.y - sy.x * ex.y, sy.x * ex.x - sx.x * ey.x) / det;
+    vec2 gT = vec2(sx.y * ey.y - sy.y * ex.y, sy.y * ex.x - sx.y * ey.x) / det;
+    vec2 room = min(laneEdge, 1. - laneEdge) / max(vec2(length(gS), length(gT)), 1e-3);
+    float edge = min(room.x, room.y);
+    // The paint lies over the chips of the asphalt and takes their relief,
+    // a millimetre or so (laneSlope tilts the normal below).
+    float relief = .0012 * grain.g + .0003 * grain.a;
+    laneSlope = vec2(dFdx(relief), dFdy(relief));
+    // Edges wear first and lose a centimetre or two raggedly, chip by chip.
+    float wear = gFine.r * .55 + (gChip.a * .6 + loose * .4) * .75 - .18 + (laneWear - .5) * .75 + .22 * (1. - smoothstep(0., .05, edge));
+    if (edge < .002 + .013 * grain.g + .008 * gChip.r || wear > .74 || gChip.g < .6 + .3 * (laneWear - .5)) discard;
     float thin = smoothstep(.32, .74, wear);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.06, .062, .07), thin * .75) * (.86 + .14 * gFine.g);
+    // Thermoplastic, sandy with glass beads, and dirt that settles along
+    // the raised edges and darkens older paint.
+    vec3 paint = diffuseColor.rgb * (.55 + .2 * grain.a + .2 * grain.g);
+    float grime = clamp(.1 + .4 * laneWear + .3 * (loose - .5) + .5 * (1. - smoothstep(.005, .03, edge)), 0., .85);
+    paint = mix(paint, paint * vec3(.6, .58, .54) + vec3(.012, .011, .01), grime);
+    // Cracks in the asphalt run on through the paint.
+    paint *= .7 + .3 * gFine.g;
+    diffuseColor.rgb = mix(paint, vec3(.1, .097, .092), thin * .75);
     diffuseColor.rgb *= 1. - .35 * wetness;
     }`,
   ).replace(
@@ -476,6 +506,15 @@ function laneShader(shader) {
     `#include <roughnessmap_fragment>
     // Glass beads in the paint: a sheen in lamplight, glossier when wet.
     roughnessFactor = mix(roughnessFactor, .2, wetness * .8);`,
+  ).replace(
+    '#include <normal_fragment_maps>',
+    `#include <normal_fragment_maps>
+    {
+    // Bump from the relief's change across the pixel, in metres.
+    vec3 r1 = cross(laneDy, normal), r2 = cross(normal, laneDx);
+    float d = dot(laneDx, r1);
+    normal = normalize(abs(d) * normal - sign(d) * (laneSlope.x * r1 + laneSlope.y * r2));
+    }`,
   );
 }
 // Lawns: dry and lush patches, faint mowing stripes and trodden earth.
