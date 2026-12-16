@@ -49,18 +49,23 @@ function trafficStart() {
   const map = vehicleFleet.near.map,
     surface = vehicleFleet.near.roughnessMap,
     material = trafficMaterial(map, surface);
-  const list = [...new Set(Object.values(trafficMix).flatMap((m) => m.map(([n]) => n)))];
+  const list = [...new Set(Object.values(trafficMix).flatMap((m) => m.map(([n]) => n)))],
+    moving = typeof vehicleMoving === 'function' ? vehicleMoving() : [];
   for (const name of list) {
-    let model = vehicleFleet.models.find((m) => m.name === name);
-    if (!model && name === 'bus' && typeof trafficBus === 'function') model = trafficBus();
+    // The bus, and two-wheelers upright with a rider, only move.
+    const model = moving.find((m) => m.name === name) || vehicleFleet.models.find((m) => m.name === name);
     if (!model) continue;
     const bike = !!model.spec.bike,
+      hubs = model.high.userData.wheels,
+      first = hubs ? hubs.findIndex((v, i) => i % 3 === 2 && v > 0) : -1,
       entry = {
         name, len: model.len, wid: model.wid, bike,
         big: name === 'bus' || name === 'boxTruck',
         near: trafficMesh(model.high, material, 40),
         far: trafficMesh(model.low, material, 120),
         lamps: model.lamps || trafficLampSpots(model),
+        // Wheel radius, for how fast the wheels turn.
+        R: first > 0 ? hubs[first - 1] : 0.3,
       };
     traffic.index.set(name, traffic.models.length);
     traffic.models.push(entry);
@@ -72,7 +77,9 @@ function trafficMesh(src, material, cap) {
   const g = new T.BufferGeometry();
   for (const name of ['position', 'normal', 'uv', 'color']) g.setAttribute(name, src.attributes[name]);
   g.setIndex(src.index);
-  for (const [name, n] of [['vehicleTint', 3], ['vehicleFinish', 2], ['vehicleLamps', 3]])
+  if (!src.userData.wheelHubs) src.userData.wheelHubs = new T.BufferAttribute(src.userData.wheels || new Float32Array(src.attributes.position.count * 3), 3);
+  g.setAttribute('vehicleWheel', src.userData.wheelHubs);
+  for (const [name, n] of [['vehicleTint', 3], ['vehicleFinish', 2], ['vehicleLamps', 4]])
     g.setAttribute(name, new T.InstancedBufferAttribute(new Float32Array(cap * n), n).setUsage(T.DynamicDrawUsage));
   const mesh = new T.InstancedMesh(g, material, cap);
   mesh.count = 0;
@@ -91,6 +98,7 @@ function trafficLampSpots(model) {
     L = model.len / 2;
   if (model.spec.bike) return { head: [L - 0.12, 0.95, 0], tail: [-L + 0.1, 0.78, 0], one: true };
   if (model.name === 'boxTruck') return { head: [3.02, 0.58, 0.65], tail: [-3.08, 0.55, 0.75] };
+  if (model.name === 'bus') return { head: [5.27, 0.6, 0.88], tail: [-5.27, 0.95, 1.06] };
   if (model.name === 'keiTruck') return { head: [1.71, 0.75, 0.46], tail: [-1.71, 0.55, 0.6] };
   return {
     head: [L + 0.01, f ? (f[0] + f[1]) / 2 : 0.6, f ? (f[2] + Math.min(f[3], model.wid / 2 - 0.05)) / 2 : 0.55],
@@ -98,7 +106,8 @@ function trafficLampSpots(model) {
   };
 }
 // The parked fleet's material, every instance in reach, with its lamps lit:
-// head lamps and tail lamps after dusk, brake lamps whenever braking.
+// head lamps and tail lamps after dusk, brake lamps whenever braking. The
+// wheels turn about their hubs by the angle each vehicle has rolled.
 function trafficMaterial(map, surface) {
   const m = vehicleMaterial(map, surface, false),
     base = m.onBeforeCompile;
@@ -107,8 +116,21 @@ function trafficMaterial(map, surface) {
     base(shader, r);
     shader.uniforms.trafficNight = traffic.night;
     shader.vertexShader =
-      'attribute vec3 vehicleLamps;\nvarying vec3 vTrafficLamps;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vTrafficLamps = vehicleLamps;');
+      'attribute vec4 vehicleLamps;\nattribute vec3 vehicleWheel;\nvarying vec3 vTrafficLamps;\n' +
+      shader.vertexShader
+        .replace(
+          '#include <beginnormal_vertex>',
+          `#include <beginnormal_vertex>
+  float wheelA = -vehicleLamps.w * vehicleWheel.z;
+  mat2 wheelTurn = mat2(cos(wheelA), sin(wheelA), -sin(wheelA), cos(wheelA));
+  objectNormal.xy = wheelTurn * objectNormal.xy;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+  transformed.xy = vehicleWheel.xy + wheelTurn * (transformed.xy - vehicleWheel.xy);
+  vTrafficLamps = vehicleLamps.xyz;`,
+        );
     shader.fragmentShader =
       'varying vec3 vTrafficLamps;\nuniform float trafficNight;\n' +
       shader.fragmentShader.replace(
@@ -142,7 +164,7 @@ function trafficCar(path, s, seed, v = null) {
   const m = traffic.index.get(name),
     model = traffic.models[m],
     fleet = vehicleFleet.models.findIndex((f) => f.name === name),
-    [hex, metal] = fleet >= 0 ? vehiclePaint(fleet, rnd) : [[0xf2f2ef, 0x2f6a46, 0x3d63a8][Math.floor(rnd() * 3)], 0.1],
+    [hex, metal] = fleet >= 0 ? vehiclePaint(fleet, rnd) : [[0xeeece4, 0xe8e6dc, 0xf2f2ee][Math.floor(rnd() * 3)], 0.05],
     work = ['keiVan', 'van', 'keiTruck', 'boxTruck', 'bus'].includes(name);
   const v0 = trafficSpeed[path.k] * (0.88 + 0.22 * rnd()) * (model.big ? 0.9 : 1) * (model.bike && path.k <= 1 ? 1.15 : 1);
   const car = {
@@ -150,7 +172,7 @@ function trafficCar(path, s, seed, v = null) {
     path, s, v: v === null ? v0 * 0.85 : v, a: 0, v0, prev: null, turn: null, exit: null,
     tint: vehicleTint(hex), finish: [metal, clamp((work ? 0.4 : 0.1) + rnd() * 0.5, 0, 1)],
     wait: 0, stopped: 0, committed: false, boxNode: null, boxTurn: null, brake: 0, lat: 0, seen: false,
-    x: 0, z: 0, hx: 1, hz: 0, rnd: random(seed * 31 + 7),
+    x: 0, z: 0, hx: 1, hz: 0, rnd: random(seed * 31 + 7), roll: rnd() * 6.28, R: model.R,
   };
   trafficRoute(car);
   return car;
@@ -447,6 +469,7 @@ function trafficStep(dt, time) {
     c.v = ds > 0 || v < c.v ? v : 0;
     if (ds <= 0 && c.v < 0.05) c.v = 0;
     c.s += ds;
+    c.roll = (c.roll + ds / c.R) % (2 * PI);
     c.brake = c.a < -0.6 || c.v < 0.4 ? 1 : 0;
     c.wait = c.v < 0.3 ? c.wait + dt : 0;
     if (!c.path.turn && c.turn && c.s + c.len / 2 > c.path.len - 0.3) trafficEnter(c);
@@ -676,9 +699,10 @@ function trafficDraw() {
     const at = mesh.geometry.attributes;
     at.vehicleTint.array.set(c.tint, k * 3);
     at.vehicleFinish.array.set(c.finish, k * 2);
-    at.vehicleLamps.array[k * 3] = lamps;
-    at.vehicleLamps.array[k * 3 + 1] = lamps;
-    at.vehicleLamps.array[k * 3 + 2] = c.brake;
+    at.vehicleLamps.array[k * 4] = lamps;
+    at.vehicleLamps.array[k * 4 + 1] = lamps;
+    at.vehicleLamps.array[k * 4 + 2] = c.brake;
+    at.vehicleLamps.array[k * 4 + 3] = c.roll;
   }
   models.forEach((e, i) => {
     for (const [mesh, n] of [[e.near, count[i][0]], [e.far, count[i][1]]]) {
