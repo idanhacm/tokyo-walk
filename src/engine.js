@@ -228,18 +228,24 @@ async function setup() {
 }
 function setLight(n) {
   mode = n;
+  // Sunlight against the light of the sky and the ground: on a clear day a
+  // shaded street gets a third or a quarter of the light of a sunlit one,
+  // from the blue sky above and from sunlit pavement and walls below. Shaded
+  // walls turn cool toward the sky and warm toward the ground, so the sky
+  // colour is a clear blue and the ground a darker, warm bounce. At night
+  // the moon is weak and the street lamps (the ward's own) do the lighting.
   const [sky, fog, light, power, fill, glow] = [
-    [1.23, 0xc9ddee, 0xffebd1, 2.63, 1.82, 0.26],
-    [0.56, 0xf6b399, 0xffaa60, 2.45, 1.04, 0.68],
-    [0.033, 0x172642, 0x95baff, 0.55, 0.39, 1.55],
+    [1.23, 0xc9ddee, 0xffebd1, 3.8, 1.27, 0.26],
+    [0.56, 0xf6b399, 0xffaa60, 3.05, 0.76, 0.68],
+    [0.033, 0x172642, 0xaabfe6, 0.4, 0.35, 1.55],
   ][n];
   scene.backgroundIntensity = sky;
   scene.fog.color.setHex(fog);
   sun.color.setHex(light);
   sun.intensity = power;
   ambient.intensity = fill;
-  ambient.color.setHex([0xe6efff, 0xd5c2db, 0x839fe9][n]);
-  ambient.groundColor.setHex([0xffe6cd, 0xffb888, 0x817ca4][n]);
+  ambient.color.setHex([0xbcd4ff, 0xa9b8e4, 0x8a9ccc][n]);
+  ambient.groundColor.setHex([0xa08c78, 0xb58a66, 0x8c8078][n]);
   materials.glow.emissiveIntensity = glow;
   for (const [k, m] of Object.entries(materials))
     if (/^(sign|shop|lantern|facade)/.test(k)) {
