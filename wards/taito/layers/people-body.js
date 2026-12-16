@@ -336,7 +336,8 @@ function peopleBody(lod) {
       }
     }
   // Hair: a cap over the crown down to the hairline, which sits on the
-  // forehead, above the ears and low at the nape.
+  // forehead, above the ears and low at the nape, its edge close to the
+  // scalp (a fringe is brought down over the forehead in the shader).
   const hairline = (a) => {
     const s = Math.sin(a);
     return s > 0 ? 1.6 + 0.048 * s ** 1.5 : 1.6 - 0.07 * (-s) ** 1.3;
@@ -350,7 +351,7 @@ function peopleBody(lod) {
         const a = ((j + 0.5) / n) * 2 * PI,
           u = us[i],
           y = 1.704 - u * (1.704 - hairline(a)),
-          [x, , z] = peopleHeadAt(y, a, 0.009 + 0.01 * (1 - u));
+          [x, , z] = peopleHeadAt(y, a, 0.004 + 0.015 * (1 - u) ** 0.7);
         vert(x, y, z, B.head, 0, Z.hair, u > 0.9 ? 0.85 : 1);
       }
     for (let i = 0; i + 1 < us.length; i++)
@@ -708,6 +709,12 @@ if (pBone <= 1 && pZone != 13 && pZone != 14) {
   v.z *= mix(1., .55 + .45 * pBuild, smoothstep(1.48, 1.4, y));
   if (v.z > 0.) v.z += pFem * .03 * exp(-pow((y - 1.215) / .055, 2.)) * smoothstep(.0, .07, v.z) * (1. - smoothstep(.06, .15, abs(v.x)) * .6);
   if (v.z < 0.) v.z -= pFem * .014 * exp(-pow((y - .9) / .06, 2.));
+}
+// A fringe: the front of the hairline comes down over the forehead.
+if (pZone == 6 && ((pFlags >> 2u) & 1u) == 1u && pSkin.w < .9 && v.z > 0.) {
+  float drop = (.018 + .01 * fract(pLook.w * 7.)) * smoothstep(0., .07, v.z);
+  v.y -= drop;
+  v.xz *= 1. + 4.2 * drop;
 }
 vec3 pAxis = vec3(0.);
 if (pArmBone) {

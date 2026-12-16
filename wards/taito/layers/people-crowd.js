@@ -255,7 +255,7 @@ function crowdLook(rnd, kind, place, n, out, at) {
     flags |= r < 0.35 ? Z_BIT(Z.bob) : r < 0.63 ? Z_BIT(Z.long) : r < 0.78 ? Z_BIT(Z.bun) : r < 0.9 ? Z_BIT(Z.tail) : 0;
     if (rnd() < 0.7) flags |= 4;
   } else if (fem) flags |= Z_BIT(Z.tail);
-  else if (rnd() < 0.12) flags |= 4;
+  else if (rnd() < (kind === 'elder' ? 0.05 : 0.3)) flags |= 4;
   // Clothes by kind.
   if (kind === 'commuter') {
     top = bottom = crowdPick(rnd, C.suit);
