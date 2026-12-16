@@ -1,11 +1,15 @@
 // The camera. With "Rich effects" ticked in Help (the default) the view renders
-// into a multisampled half-float target. Light brighter than a soft threshold
-// blooms through a mip chain at half resolution and below, then one last pass
-// sets the exposure, applies the filmic curve, grades for the light mode,
-// darkens the corners a touch and dithers away banding. Every pass draws
-// through renderer.render, so the frame time readout counts it. Unticked, or
-// where the browser cannot render to float targets, the view draws straight to
-// the canvas with the renderer's own tone mapping, as before.
+// into a multisampled half-float target whose depth is resolved into a
+// texture. Ambient occlusion is estimated from that depth at half resolution
+// and smoothed with a depth-aware blur; light shafts stream from a visible sun
+// through gaps in the skyline at quarter resolution. Light brighter than a
+// soft threshold blooms through a mip chain at half resolution and below, then
+// one last pass darkens creases by the occlusion, adds the shafts, sets the
+// exposure, applies the filmic curve, grades for the light mode, darkens the
+// corners a touch and dithers away banding. Every pass draws through
+// renderer.render, so the frame time readout counts it. Unticked, or where the
+// browser cannot render to float targets, the view draws straight to the
+// canvas with the renderer's own tone mapping, as before.
 
 // One look per light mode: daylight, golden hour, night.
 //   exposure     multiplies the ward's renderer.toneMappingExposure
@@ -18,24 +22,29 @@
 //   lift, gamma, gain    per channel on the display image
 //   shadows, highlights  split toning added to dark and bright display tones
 //   vignette     darkening towards the corners
+//   ao           strength of the ambient occlusion; aoRadius its reach in metres
+//   shafts       strength of the light shafts from a sun in or near the view
 const postLooks = [
   {
     exposure: 1.02, threshold: 2.2, knee: 0.5, bloom: 0.04, scatter: 0.6, sharpen: 0.3,
     balance: [1, 1, 1.01], contrast: 1.06, pivot: 0.18, saturation: 1.05, vibrance: 0.16, polarizer: 0.35,
     lift: [-0.016, -0.014, -0.01], gamma: [1, 1, 1], gain: [1.01, 1.01, 1.01],
     shadows: [-0.004, 0, 0.006], highlights: [0.006, 0.003, -0.003], vignette: 0.16,
+    ao: 1.2, aoRadius: 1.5, shafts: 0.22,
   },
   {
     exposure: 1, threshold: 1.5, knee: 0.5, bloom: 0.16, scatter: 0.72, sharpen: 0.25,
     balance: [1.05, 1, 0.92], contrast: 1.1, pivot: 0.14, saturation: 1.06, vibrance: 0.1, polarizer: 0.12,
     lift: [0.002, -0.004, -0.012], gamma: [1.02, 1, 0.97], gain: [1.03, 1, 0.96],
     shadows: [-0.008, 0, 0.012], highlights: [0.028, 0.01, -0.018], vignette: 0.2,
+    ao: 1.15, aoRadius: 1.5, shafts: 0.7,
   },
   {
     exposure: 1.04, threshold: 0.75, knee: 0.5, bloom: 0.62, scatter: 0.8, sharpen: 0.15,
     balance: [0.95, 1.01, 0.98], contrast: 1.06, pivot: 0.02, saturation: 1.02, vibrance: 0.08, polarizer: 0,
     lift: [-0.004, -0.002, 0.004], gamma: [0.98, 1, 1.02], gain: [1.02, 1, 0.98],
     shadows: [-0.014, 0.01, 0.022], highlights: [0.03, 0.012, -0.016], vignette: 0.2,
+    ao: 1, aoRadius: 1.2, shafts: 0,
   },
 ];
 // Practical lights burn brighter at golden hour and night with the effects
@@ -57,7 +66,11 @@ const postFx = {
   down: [],
   up: [],
   passes: [],
+  // Occlusion (two half-resolution targets) and shafts (two at a quarter),
+  // each pair drawn back and forth; freed with the view by postRelease().
+  extra: [],
   failed: false,
+  sun: new T.Vector3(),
   // The first view, drawn ahead by the loader up to its last pass.
   held: null,
   shared: {
@@ -103,11 +116,85 @@ void main(){
   vec3 s=(tap(-1.,1.)+tap(1.,1.)+tap(-1.,-1.)+tap(1.,-1.)+2.*(tap(0.,1.)+tap(-1.,0.)+tap(1.,0.)+tap(0.,-1.))+4.*tap(0.,0.))/16.;
   gl_FragColor=vec4(mix(texture2D(base,vUv).rgb,s,scatter),1.);
 }`;
+// Ambient occlusion from the resolved depth, at half resolution. Each pixel
+// rebuilds its position and, from the nearer neighbour on each axis, its
+// normal; then a spiral of taps within a disc of aoRadius metres counts how
+// much of the hemisphere nearby surfaces cover. A 4 × 4 pattern turns the
+// spiral from pixel to pixel and the blur below averages it out. The result
+// fades with distance and keeps the pixel's depth for the blur and upsample.
+const postAoShader = `
+uniform sampler2D depth;uniform vec2 depthTexel,proj,clip;uniform vec4 ao;
+varying vec2 vUv;
+float postViewZ(float d){return clip.x*clip.y/((clip.y-clip.x)*d-clip.y);}
+vec3 postViewPos(vec2 uv,float d){float z=postViewZ(d);return vec3((uv*2.-1.)*-z/proj,z);}
+vec3 postTap(vec2 uv){return postViewPos(uv,texture2D(depth,uv).r);}
+void main(){
+  float d=texture2D(depth,vUv).r;
+  if(d>=1.){gl_FragColor=vec4(1.,0.,0.,1.);return;}
+  vec3 P=postViewPos(vUv,d);
+  float rz=-P.z;
+  if(rz>ao.w){gl_FragColor=vec4(1.,rz,0.,1.);return;}
+  vec3 r=postTap(vUv+vec2(depthTexel.x,0.))-P,l=P-postTap(vUv-vec2(depthTexel.x,0.));
+  vec3 u=postTap(vUv+vec2(0.,depthTexel.y))-P,b=P-postTap(vUv-vec2(0.,depthTexel.y));
+  vec3 N=normalize(cross(abs(r.z)<abs(l.z)?r:l,abs(u.z)<abs(b.z)?u:b));
+  vec2 disk=ao.x*.5*proj/rz;
+  disk*=min(1.,.11/disk.y);
+  ivec2 q=ivec2(gl_FragCoord.xy)&3;
+  int x=q.x^q.y;
+  float spin=6.2831853*(float(8*(x&1)+4*(q.y&1)+2*((x>>1)&1)+((q.y>>1)&1))+.5)/16.;
+  float sum=0.,r2=ao.x*ao.x;
+  for(int i=0;i<AO_TAPS;i++){
+    float a=(float(i)+.6)/float(AO_TAPS),t=a*AO_TURNS+spin;
+    vec3 v=postTap(vUv+vec2(cos(t),sin(t))*a*disk)-P;
+    float vv=dot(v,v);
+    sum+=max(dot(v,N)*inversesqrt(vv+1e-4)-.1,0.)*max(1.-vv/r2,0.);
+  }
+  float occ=clamp(1.-ao.y*sum/float(AO_TAPS),0.,1.);
+  gl_FragColor=vec4(mix(occ,1.,smoothstep(ao.z,ao.w,rz)),rz,0.,1.);
+}`;
+// Five taps in one direction, weighted .5 1 1 1 .5 so a pattern that repeats
+// every 4 pixels averages out exactly, and only across similar depths, so
+// occlusion does not bleed over silhouettes.
+const postAoBlurShader = `
+uniform sampler2D source;uniform vec2 texel;
+varying vec2 vUv;
+void main(){
+  vec2 c=texture2D(source,vUv).rg;
+  if(c.g<=0.){gl_FragColor=vec4(1.,0.,0.,1.);return;}
+  float sum=c.r,w=1.,k=1./(c.g*.025+.03);
+  for(int i=-2;i<=2;i++){
+    if(i==0)continue;
+    vec2 s=texture2D(source,vUv+texel*float(i)).rg;
+    float q=(i==2||i==-2?.5:1.)*max(1.-abs(s.g-c.g)*k,0.);
+    sum+=s.r*q;w+=q;
+  }
+  gl_FragColor=vec4(sum/w,c.g,0.,1.);
+}`;
+// Light shafts: the open sky around the sun, everything else black...
+const postShaftMaskShader = `
+uniform sampler2D view,depth;uniform vec2 sun;uniform float aspect;
+varying vec2 vUv;
+void main(){
+  float sky=step(1.,texture2D(depth,vUv).r);
+  vec2 o=(vUv-sun)*vec2(aspect,1.);
+  gl_FragColor=vec4(min(texture2D(view,vUv).rgb,vec3(6.))*sky*exp(-dot(o,o)*5.),1.);
+}`;
+// ...smeared towards the sun with decaying weights: a long pass, then a short
+// one that fills the gaps between its taps.
+const postShaftShader = `
+uniform sampler2D source;uniform vec2 sun;uniform float span;
+varying vec2 vUv;
+void main(){
+  vec2 stride=(sun-vUv)*span/float(SHAFT_TAPS),uv=vUv;
+  vec3 sum=vec3(0.);float w=1.,total=0.;
+  for(int i=0;i<SHAFT_TAPS;i++){sum+=texture2D(source,uv).rgb*w;total+=w;w*=.93;uv+=stride;}
+  gl_FragColor=vec4(sum/total,1.);
+}`;
 const postFinalShader = `
 #include <tonemapping_pars_fragment>
-uniform sampler2D view,bloom;uniform vec2 viewTexel,bloomTexel;
-uniform float strength,trim,sharpen,contrast,pivot,saturation,vibrance,polarizer,vignette,aspect;
-uniform vec3 balance,lift,gamma,gain,shadows,highlights;
+uniform sampler2D view,bloom,depth,occlusion,shafts;uniform vec2 viewTexel,bloomTexel,occlusionTexel,clip;
+uniform float strength,trim,sharpen,contrast,pivot,saturation,vibrance,polarizer,vignette,aspect,exposure,occlude;
+uniform vec3 balance,lift,gamma,gain,shadows,highlights,shaftTint;
 varying vec2 vUv;
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 void main(){
@@ -115,10 +202,22 @@ void main(){
   vec3 up=texture2D(view,vUv+vec2(0.,viewTexel.y)).rgb,dn=texture2D(view,vUv-vec2(0.,viewTexel.y)).rgb;
   vec3 rt=texture2D(view,vUv+vec2(viewTexel.x,0.)).rgb,lf=texture2D(view,vUv-vec2(viewTexel.x,0.)).rgb;
   c=clamp(c+(c-(up+dn+rt+lf)*.25)*sharpen,min(c,min(min(up,dn),min(rt,lf))),max(c,max(max(up,dn),max(rt,lf))));
-  vec2 o=bloomTexel*.5;
-  vec3 b=texture2D(bloom,vUv+vec2(-o.x,-o.y)).rgb+texture2D(bloom,vUv+vec2(o.x,-o.y)).rgb
-    +texture2D(bloom,vUv+vec2(-o.x,o.y)).rgb+texture2D(bloom,vUv+o).rgb;
-  c+=b*.25*strength;
+  // Occlusion, upsampled from the four nearest half-resolution pixels by how
+  // close their depth is to this one's. Practical lights and the brightest
+  // sunlit surfaces keep their light; the sky has none to lose.
+  float zd=texture2D(depth,vUv).r;
+  if(zd<1.&&occlude>0.){
+    float rz=clip.x*clip.y/(clip.y-(clip.y-clip.x)*zd);
+    vec2 t=vUv/occlusionTexel-.5,f=fract(t),o=(floor(t)+.5)*occlusionTexel;
+    vec2 a=texture2D(occlusion,o).rg,e=texture2D(occlusion,o+vec2(occlusionTexel.x,0.)).rg;
+    vec2 g=texture2D(occlusion,o+vec2(0.,occlusionTexel.y)).rg,h=texture2D(occlusion,o+occlusionTexel).rg;
+    vec4 w=vec4((1.-f.x)*(1.-f.y),f.x*(1.-f.y),(1.-f.x)*f.y,f.x*f.y)/(abs(vec4(a.y,e.y,g.y,h.y)-rz)/rz*60.+.02);
+    float ao=dot(w,vec4(a.x,e.x,g.x,h.x))/max(dot(w,vec4(1.)),1e-6);
+    c*=mix(1.,ao,occlude*(1.-.75*smoothstep(.55,2.6,luma(c)*exposure)));
+  }
+  c+=texture2D(shafts,vUv).rgb*shaftTint;
+  // The bloom is smooth enough at half resolution for one filtered tap.
+  c+=texture2D(bloom,vUv).rgb*strength;
   // A lens loses a little light towards the corners.
   vec2 d=(vUv-.5)*vec2(aspect,1.)/length(vec2(aspect,1.)*.5);
   c*=1.-vignette*smoothstep(.15,1.,dot(d,d));
@@ -176,7 +275,9 @@ function postSetup() {
   } catch {}
   renderer.getDrawingBufferSize(postFx.size);
   const { x: w, y: h } = postFx.size;
-  postFx.view = postTarget(w, h, { depthBuffer: true, samples });
+  // The depth resolves with the colour into a texture for the occlusion and
+  // shaft passes.
+  postFx.view = postTarget(w, h, { depthBuffer: true, samples, depthTexture: new T.DepthTexture(w, h) });
   renderer.setRenderTarget(postFx.view);
   const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
   renderer.setRenderTarget(null);
@@ -190,9 +291,28 @@ function postSetup() {
     postFx.down.push(postTarget(1, 1));
     if (i < 5) postFx.up.push(postTarget(1, 1));
   }
+  for (let i = 0; i < 4; i++) postFx.extra.push(postTarget(1, 1));
   postFx.width = 0; // postResize() sizes the targets and points the passes at them
   if (postFx.passes.length) return true; // rebuilt after postRelease(): the passes remain
   const s = postFx.shared;
+  // Occlusion, its two blur directions, the shaft mask and two shaft passes.
+  const depthUniforms = () => ({ depth: { value: null }, clip: { value: new T.Vector2() } });
+  postFx.ao = postPass(
+    postAoShader,
+    { ...depthUniforms(), depthTexel: { value: new T.Vector2() }, proj: { value: new T.Vector2() }, ao: { value: new T.Vector4() } },
+    { AO_TAPS: 10, AO_TURNS: '19.5' },
+  );
+  postFx.blur = [0, 1].map(() => postPass(postAoBlurShader, { source: { value: null }, texel: { value: new T.Vector2() } }));
+  postFx.sunUv = { value: new T.Vector2() };
+  postFx.mask = postPass(postShaftMaskShader, {
+    ...depthUniforms(),
+    view: { value: null },
+    sun: postFx.sunUv,
+    aspect: { value: 1 },
+  });
+  postFx.shaft = [1, 1 / 12].map((span) =>
+    postPass(postShaftShader, { source: { value: null }, sun: postFx.sunUv, span: { value: span } }, { SHAFT_TAPS: 12 }),
+  );
   // Each pass keeps its own material, so its textures and texel size are set
   // only when the view changes size. Passes with the same shader share a program.
   postFx.passes.push(
@@ -207,12 +327,18 @@ function postSetup() {
   const uniforms = {
     view: { value: null },
     bloom: { value: null },
+    depth: { value: null },
+    occlusion: { value: null },
+    shafts: { value: null },
     viewTexel: { value: new T.Vector2() },
     bloomTexel: { value: new T.Vector2() },
+    occlusionTexel: { value: new T.Vector2() },
+    clip: { value: new T.Vector2() },
+    exposure: s.exposure,
   };
-  for (const k of ['strength', 'trim', 'sharpen', 'contrast', 'pivot', 'saturation', 'vibrance', 'polarizer', 'vignette', 'aspect'])
+  for (const k of ['strength', 'trim', 'sharpen', 'contrast', 'pivot', 'saturation', 'vibrance', 'polarizer', 'vignette', 'aspect', 'occlude'])
     uniforms[k] = { value: 1 };
-  for (const k of ['balance', 'lift', 'gamma', 'gain', 'shadows', 'highlights']) uniforms[k] = { value: new T.Vector3() };
+  for (const k of ['balance', 'lift', 'gamma', 'gain', 'shadows', 'highlights', 'shaftTint']) uniforms[k] = { value: new T.Vector3() };
   postFx.final = postPass(postFinalShader, uniforms, { CURVE: postCurve + 'ToneMapping' });
   postFx.passes.push(postFx.final);
   const triangle = new T.BufferGeometry();
@@ -229,13 +355,16 @@ function postSetup() {
 // again only rebuilds the targets. Returns whether anything was released.
 function postRelease() {
   if (!postFx.view) return false;
-  for (const t of [postFx.view, ...postFx.down, ...postFx.up]) t.dispose();
+  // Disposing the view also frees its depth texture.
+  for (const t of [postFx.view, ...postFx.down, ...postFx.up, ...postFx.extra]) t.dispose();
   postFx.view = null;
   postFx.down.length = 0;
   postFx.up.length = 0;
+  postFx.extra.length = 0;
   // Drop references to the freed textures until postResize() sets new ones.
-  for (const pass of postFx.passes)
-    for (const k of ['source', 'base', 'view', 'bloom']) if (pass.uniforms[k]) pass.uniforms[k].value = null;
+  for (const pass of postEffectPasses())
+    for (const k of ['source', 'base', 'view', 'bloom', 'depth', 'occlusion', 'shafts'])
+      if (pass.uniforms[k]) pass.uniforms[k].value = null;
   postFx.width = postFx.height = 0;
   postFx.held = null;
   return true;
@@ -273,6 +402,70 @@ function postResize() {
   f.bloom.value = source.texture;
   f.bloomTexel.value.set(1 / source.width, 1 / source.height);
   f.aspect.value = w / h;
+  // Occlusion at half resolution: estimate into the first target, blur
+  // across into the second and back down into the first. Shafts at a quarter.
+  const [occA, occB, shaftA, shaftB] = postFx.extra,
+    depth = postFx.view.depthTexture,
+    hw = Math.max(1, Math.round(w / 2)),
+    hh = Math.max(1, Math.round(h / 2));
+  occA.setSize(hw, hh);
+  occB.setSize(hw, hh);
+  shaftA.setSize(Math.max(1, Math.round(w / 4)), Math.max(1, Math.round(h / 4)));
+  shaftB.setSize(shaftA.width, shaftA.height);
+  const a = postFx.ao.uniforms;
+  a.depth.value = depth;
+  a.depthTexel.value.set(1 / w, 1 / h);
+  postFx.blur[0].uniforms.source.value = occA.texture;
+  postFx.blur[0].uniforms.texel.value.set(1 / hw, 0);
+  postFx.blur[1].uniforms.source.value = occB.texture;
+  postFx.blur[1].uniforms.texel.value.set(0, 1 / hh);
+  const m = postFx.mask.uniforms;
+  m.depth.value = depth;
+  m.view.value = postFx.view.texture;
+  m.aspect.value = w / h;
+  postFx.shaft[0].uniforms.source.value = shaftA.texture;
+  postFx.shaft[1].uniforms.source.value = shaftB.texture;
+  f.depth.value = depth;
+  f.occlusion.value = occA.texture;
+  f.occlusionTexel.value.set(1 / hw, 1 / hh);
+  f.shafts.value = shaftA.texture;
+}
+// Every pass material, for compiling and for dropping freed textures.
+function postEffectPasses() {
+  return postFx.ao ? [postFx.ao, ...postFx.blur, postFx.mask, ...postFx.shaft, ...postFx.passes] : postFx.passes;
+}
+// The passes of one frame in order, each with the target it draws into (null
+// for the canvas). Shafts are drawn only while the sun is in or near the view.
+function postSteps(all = false) {
+  const [occA, occB, shaftA, shaftB] = postFx.extra,
+    steps = [
+      [postFx.ao, occA],
+      [postFx.blur[0], occB],
+      [postFx.blur[1], occA],
+    ];
+  if (all || postFx.final.uniforms.shaftTint.value.lengthSq() > 0)
+    steps.push([postFx.mask, shaftA], [postFx.shaft[0], shaftB], [postFx.shaft[1], shaftA]);
+  const targets = [...postFx.down, ...postFx.up.slice().reverse()];
+  postFx.passes.forEach((pass, i) => steps.push([pass, targets[i] || null]));
+  return steps;
+}
+// The sun's place on screen for the shafts, and how strongly they show: they
+// fade out as the sun leaves the view and are off behind the camera.
+function postSun(look) {
+  const f = postFx.final.uniforms,
+    tint = f.shaftTint.value.set(0, 0, 0);
+  if (!look.shafts || typeof skyHaze !== 'object') return;
+  const v = postFx.sun.set(skyHaze.sun.x, skyHaze.sun.y, skyHaze.sun.z).transformDirection(camera.matrixWorldInverse),
+    e = camera.projectionMatrix.elements,
+    w = -v.z;
+  if (w < 0.05) return;
+  const x = ((e[0] * v.x + e[4] * v.y + e[8] * v.z) / w) * 0.5 + 0.5,
+    y = ((e[1] * v.x + e[5] * v.y + e[9] * v.z) / w) * 0.5 + 0.5,
+    off = Math.max(Math.abs(x - 0.5), Math.abs(y - 0.5)),
+    seen = look.shafts * clamp(1.6 - 1.4 * off, 0, 1) * clamp((w - 0.05) * 4, 0, 1);
+  if (seen < 0.01) return;
+  postFx.sunUv.value.set(x, y);
+  tint.set(sun.color.r, sun.color.g, sun.color.b).multiplyScalar(seen);
 }
 function postGrade(look) {
   const s = postFx.shared,
@@ -283,6 +476,14 @@ function postGrade(look) {
   s.scatter.value = look.scatter;
   f.strength.value = look.bloom;
   f.trim.value = look.exposure;
+  f.occlude.value = look.ao;
+  const near = camera.near,
+    far = camera.far,
+    e = camera.projectionMatrix.elements;
+  for (const pass of [postFx.ao, postFx.mask, postFx.final]) pass.uniforms.clip.value.set(near, far);
+  postFx.ao.uniforms.proj.value.set(e[0], e[5]);
+  // Radius, strength, and the distances over which the occlusion fades out.
+  postFx.ao.uniforms.ao.value.set(look.aoRadius, look.ao > 0 ? 3.6 : 0, 70, 150);
   for (const k of ['sharpen', 'contrast', 'pivot', 'saturation', 'vibrance', 'polarizer', 'vignette']) f[k].value = look[k];
   for (const k of ['balance', 'lift', 'gamma', 'gain', 'shadows', 'highlights']) f[k].value.fromArray(look[k]);
 }
@@ -349,13 +550,14 @@ function renderView(ahead = false) {
     renderer.render(scene, camera);
     if (fog) fog.copy(haze);
   }
-  const targets = [...postFx.down, ...postFx.up.slice().reverse()];
-  postFx.passes.forEach((pass, i) => {
-    if ((held && targets[i]) || (ahead && !targets[i])) return;
+  // After the view is drawn, so the camera's matrices are current.
+  postSun(postLooks[mode]);
+  for (const [pass, target] of postSteps()) {
+    if ((held && target) || (ahead && !target)) continue;
     postFx.screen.material = pass;
-    renderer.setRenderTarget(targets[i] || null);
+    renderer.setRenderTarget(target);
     renderer.render(postFx.scene, postFx.camera);
-  });
+  }
   if (!ahead) return;
   renderer.setRenderTarget(null);
   postFx.held = { sign, calls: count.calls, triangles: count.triangles, points: count.points, lines: count.lines };
@@ -369,14 +571,12 @@ function compileView() {
   if (rich) postResize();
   renderer.setRenderTarget(rich ? postFx.view : null);
   const ready = renderer.compileAsync ? renderer.compileAsync(scene, camera) : renderer.compile(scene, camera);
-  if (rich) {
-    const targets = [...postFx.down, ...postFx.up.slice().reverse()];
-    postFx.passes.forEach((pass, i) => {
+  if (rich)
+    for (const [pass, target] of postSteps(true)) {
       postFx.screen.material = pass;
-      renderer.setRenderTarget(targets[i] || null);
+      renderer.setRenderTarget(target);
       renderer.compile(postFx.scene, postFx.camera);
-    });
-  }
+    }
   renderer.setRenderTarget(null);
   return ready;
 }

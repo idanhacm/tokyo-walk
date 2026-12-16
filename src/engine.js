@@ -4,6 +4,9 @@ const $ = (id) => document.getElementById(id),
 const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(58, 1, 0.063, 9000);
 const sun = new T.DirectionalLight(0xffebca, 2.2),
+  // The far shadow cascade: a light that adds nothing itself, whose coarse map
+  // shades the sun's light beyond the reach of the sun's own map.
+  sunFar = new T.DirectionalLight(0xffffff, 0),
   ambient = new T.HemisphereLight(0xe4f1ff, 0xffdfc6, 1.7);
 const player = { x: 0, z: 0, yaw: 0, pitch: 0 },
   reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -11,7 +14,9 @@ let renderer,
   mode = 0,
   dirty = true,
   shadowX = Infinity,
-  shadowZ = 0;
+  shadowZ = 0,
+  shadowFarX = Infinity,
+  shadowFarZ = 0;
 const textures = {},
   materials = {},
   colors = new Map();
@@ -157,6 +162,7 @@ async function setup() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
+  shadowCascadeChunks();
   // Count every pass of a drawn frame (shadow map, reflection and main view)
   // together: shadow() resets the totals once at the start of each drawn tick.
   renderer.info.autoReset = false;
@@ -179,7 +185,21 @@ async function setup() {
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.00018;
   sun.shadow.normalBias = 0.035;
-  scene.add(sun, sun.target, ambient);
+  // The far cascade covers ±SHADOW_FAR m at a quarter of the near map's
+  // density, redrawn only after a longer walk (shadow()).
+  sunFar.castShadow = true;
+  sunFar.shadow.mapSize.set(2048, 2048);
+  Object.assign(sunFar.shadow.camera, {
+    left: -SHADOW_FAR, right: SHADOW_FAR, bottom: -SHADOW_FAR, top: SHADOW_FAR, near: 1, far: 1000,
+  });
+  sunFar.shadow.camera.updateProjectionMatrix();
+  sunFar.shadow.bias = -0.00025;
+  sunFar.shadow.normalBias = 0.16;
+  sunFar.shadow.autoUpdate = false;
+  // Lit wherever the sun is (the reflection camera sees layer 1), so every
+  // material compiles with the same lights in every pass.
+  sunFar.layers.enable(1);
+  scene.add(sun, sun.target, sunFar, sunFar.target, ambient);
   material('plain');
   material('glow', null, { emissive: 0xffb44c, emissiveIntensity: 0.3 });
   if (typeof wardTree !== 'function') {
@@ -227,16 +247,106 @@ function setLight(n) {
   shadowX = Infinity;
   dirty = true;
 }
+// Half the width of the far cascade, in metres.
+const SHADOW_FAR = 190;
+// Redraws the sun's shadow map after every 12 m walked, and the far cascade
+// after every 48 m or a change of light. Each map's camera is moved in whole
+// texels across the light's view, so a redrawn map lines up with the last
+// one and shadow edges stay put.
 function shadow() {
   renderer.info.reset();
   const { x, z } = player;
   if (Math.hypot(x - shadowX, z - shadowZ) < 12) return;
   if (typeof lightNeighborhood === 'function') lightNeighborhood(x, z);
+  const reset = !Number.isFinite(shadowX),
+    offset = mode === 1 ? [82, 25, 46] : [-60, 62, 85];
   shadowX = x;
   shadowZ = z;
-  sun.position.set(x + (mode === 1 ? 82 : -60), mode === 1 ? 25 : 62, z + (mode === 1 ? 46 : 85));
-  sun.target.position.set(x, 0, z);
+  shadowPlace(sun, x, z, offset, 1, (2 * sun.shadow.camera.right) / sun.shadow.mapSize.x);
+  if (reset || Math.hypot(x - shadowFarX, z - shadowFarZ) >= 48) {
+    shadowFarX = x;
+    shadowFarZ = z;
+    shadowPlace(sunFar, x, z, offset, 480 / Math.hypot(...offset), (2 * SHADOW_FAR) / sunFar.shadow.mapSize.x);
+    sunFar.shadow.needsUpdate = true;
+  }
   renderer.shadowMap.needsUpdate = true;
+}
+// Aims a light at (x, 0, z) from offset × reach, with the aim snapped to the
+// texel grid of its shadow camera (which looks along -offset with y up).
+function shadowPlace(light, x, z, offset, reach, texel) {
+  const [a, b, c] = offset,
+    n = Math.hypot(a, b, c),
+    k = Math.hypot(a, c),
+    // Right and up across the light's view.
+    right = [c / k, 0, -a / k],
+    up = [(-b * a) / (n * k), k / n, (-b * c) / (n * k)],
+    u = x * right[0] + z * right[2],
+    v = x * up[0] + z * up[2],
+    du = Math.round(u / texel) * texel - u,
+    dv = Math.round(v / texel) * texel - v,
+    px = x + du * right[0] + dv * up[0],
+    py = dv * up[1],
+    pz = z + du * right[2] + dv * up[2];
+  light.target.position.set(px, py, pz);
+  light.position.set(px + a * reach, py + b * reach, pz + c * reach);
+}
+// The sun's own shadow map fades into the far cascade towards its edges, and
+// the far cascade's light adds nothing, so its loop pass is skipped. With one
+// shadow-casting light (no far cascade) the chunks behave as three.js's own.
+function shadowCascadeChunks() {
+  const C = T.ShaderChunk,
+    start = C.lights_fragment_begin.indexOf('#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'),
+    end = C.lights_fragment_begin.indexOf('#pragma unroll_loop_end', start);
+  if (start < 0 || end < 0 || C.shadowmap_pars_fragment.includes('shadowCascade')) return;
+  const call =
+    'getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] )';
+  C.lights_fragment_begin =
+    C.lights_fragment_begin.slice(0, start) +
+    `#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )
+	DirectionalLight directionalLight;
+	#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+	DirectionalLightShadow directionalLightShadow;
+	#endif
+	#pragma unroll_loop_start
+	for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+		#if !defined( USE_SHADOWMAP ) || NUM_DIR_LIGHT_SHADOWS < 2 || UNROLLED_LOOP_INDEX != 1
+		directionalLight = directionalLights[ i ];
+		getDirectionalLightInfo( directionalLight, directLight );
+		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
+		directionalLightShadow = directionalLightShadows[ i ];
+		#if UNROLLED_LOOP_INDEX == 0 && NUM_DIR_LIGHT_SHADOWS > 1
+		directLight.color *= ( directLight.visible && receiveShadow ) ? shadowCascade( ${call}, vDirectionalShadowCoord[ i ] ) : 1.0;
+		#else
+		directLight.color *= ( directLight.visible && receiveShadow ) ? ${call} : 1.0;
+		#endif
+		#endif
+		RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+		#endif
+	}
+	` +
+    C.lights_fragment_begin.slice(end);
+  C.shadowmap_pars_fragment += `
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1
+float shadowCascade( float near, vec4 nearCoord ) {
+	vec2 edge = abs( nearCoord.xy / nearCoord.w - .5 ) * 2.;
+	float blend = smoothstep( .8, .95, max( edge.x, edge.y ) );
+	if ( blend <= 0. ) return near;
+	vec4 c = vDirectionalShadowCoord[ 1 ];
+	c.xyz /= c.w;
+	c.z += directionalLightShadows[ 1 ].shadowBias;
+	vec2 rim = abs( c.xy - .5 ) * 2.;
+	if ( max( rim.x, rim.y ) >= 1. || c.z >= 1. ) return mix( near, 1., blend );
+	vec2 size = directionalLightShadows[ 1 ].shadowMapSize, t = c.xy * size - .5, f = fract( t );
+	vec2 uv = ( floor( t ) + .5 ) / size, dx = vec2( 1. / size.x, 0. ), dy = vec2( 0., 1. / size.y );
+	float far = mix(
+		mix( texture2DCompare( directionalShadowMap[ 1 ], uv, c.z ), texture2DCompare( directionalShadowMap[ 1 ], uv + dx, c.z ), f.x ),
+		mix( texture2DCompare( directionalShadowMap[ 1 ], uv + dy, c.z ), texture2DCompare( directionalShadowMap[ 1 ], uv + dx + dy, c.z ), f.x ),
+		f.y );
+	far = mix( 1., far, directionalLightShadows[ 0 ].shadowIntensity * ( 1. - smoothstep( .85, 1., max( rim.x, rim.y ) ) ) );
+	return mix( near, far, blend );
+}
+#endif
+`;
 }
 
 // Static geometry is combined by material inside each walkable sector.
