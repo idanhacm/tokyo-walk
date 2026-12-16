@@ -151,7 +151,10 @@ function asphaltGrain() {
     }
   const map = dataTexture(bytes, S),
     bumps = dataTexture(normal, S);
-  map.anisotropy = bumps.anisotropy = 8;
+  // Software GL pays for every extra tap down a long street: the stone
+  // keeps a little sharpness at a glance, the relief need not.
+  map.anisotropy = 4;
+  bumps.anisotropy = 2;
   // The road's texture coordinates run in 6 m; the shader samples the sheet
   // at four times that, and the normal map follows by its own transform.
   bumps.repeat.set(4, 4);
@@ -545,15 +548,20 @@ function grassShader(shader) {
 // concrete) and damp stains where it shows, and a green cast of weeds.
 function bareGroundShader(shader) {
   shader.uniforms.bareGrain = { value: surfaceTextures.grain };
-  shader.fragmentShader = 'uniform sampler2D bareGrain;\n' + shader.fragmentShader.replace(
-    '#include <color_fragment>',
-    `#include <color_fragment>
+  // The stone sheet stands in for the photographed concrete and its relief,
+  // which would cost two more lookups over the widest surface in the ward.
+  shader.fragmentShader = 'uniform sampler2D bareGrain;\n' + shader.fragmentShader
+    .replace('#include <map_fragment>', '')
+    .replace('#include <normal_fragment_maps>', '')
+    .replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
     {
     ${groundSamples}
     // Stone of 30 to 50 mm: the aggregate sheet at four times its scale.
     vec4 grain = texture2D(bareGrain, site.xz * .16);
     vec3 gravel = vec3(.12, .112, .1) * (1. - grain.g) + .44 * (vec3(grain.r) + vec3(.05, .015, -.04) * (grain.b - .3 * grain.g));
-    vec3 slab = diffuseColor.rgb * vec3(.8, .8, .82);
+    vec3 slab = diffuseColor.rgb * vec3(.3, .3, .31) * (.9 + .25 * gFine.r + .1 * grain.a);
     vec3 earth = vec3(.16, .13, .1) * (.8 + .4 * gFine.r);
     float packed = smoothstep(.7, .9, gWide.a * .7 + gFine.a * .5 + .15 * macroTone);
     float old = smoothstep(.74, .86, gWide.r * .8 + gFine.r * .35);
@@ -565,7 +573,7 @@ function bareGroundShader(shader) {
     c = mix(c, c * vec3(.84, .9, .62), weeds * .5);
     diffuseColor.rgb = c * (1. - .4 * wetness);
     }`,
-  );
+    );
 }
 
 // Tactile warning strips (streets.js paints them ochre): the strong yellow of
