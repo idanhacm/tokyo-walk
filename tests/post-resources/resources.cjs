@@ -23,7 +23,7 @@ const PHONE = { width: 390, height: 844 };
 function instrument(html) {
   const hooks = {
     'function postTarget(w, h, extra = {}) {': 'window.__post.made++;',
-    'function renderView() {': 'window.__post.fx = postFx; window.__post.renderer = renderer; window.__post.frames++;',
+    'function renderView(ahead = false) {': 'window.__post.fx = postFx; window.__post.renderer = renderer; window.__post.frames++;',
     'function postSetup() {': 'window.__post.setups++;',
   };
   for (const [head, call] of Object.entries(hooks)) {

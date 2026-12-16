@@ -27,7 +27,10 @@ The check writes an instrumented copy of the build (hooks on `postTarget`,
 
 Any script error, HTTP request or WebSocket attempt fails it.
 
+Texture counts include the city's own textures, so they move as the ward
+grows; what matters is the gap between on and off.
+
 | | effects on | effects off | 5 on/off cycles |
 |---|---|---|---|
-| before | 12 targets, 121 textures | 12 targets still held, 125 textures | 125 / 125 |
-| after | 12 targets, 121 textures | 0 targets, 109 textures | 125 / 113, stable |
+| before (0fda93f) | 12 targets, 121 textures | 12 targets still held, 125 textures | 125 / 125 |
+| after | 12 targets, 140 textures | 0 targets, 128 textures | 142 / 130, stable |
