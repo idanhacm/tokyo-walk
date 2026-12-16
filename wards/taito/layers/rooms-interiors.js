@@ -88,16 +88,66 @@ function roomAverage(map, [x0, y0, x1, y1]) {
 const roomVertex = `
     roomRel = (modelMatrix * vec4(transformed, 1.)).xyz - cameraPosition;
     roomNormal = normalize(mat3(modelMatrix) * objectNormal);`;
+// The street outside a window, for a ray r leaving the glass at p (world) on
+// a wall whose outward normal is n: pavements and road below, the row of
+// buildings across the street up to its roofline, and nothing (a = 0) where
+// the ray clears the roofs into the sky. amb is the light a wall gets from
+// the sky and the street (radiance per unit albedo), sun the sunlight on the
+// far walls. The street's width comes from the wall's plane and the lots
+// across it from where the ray lands, so neighbouring panes agree and the
+// picture keeps its parallax as you walk. At night the far windows, shops
+// and lamps are lit by the lamp level of the light field.
+const roomStreetGlsl = `
+vec4 roomStreet(vec3 r,vec3 p,vec3 n,vec3 amb,vec3 sun){
+  vec2 nh=normalize(n.xz+vec2(1e-5,0.));
+  float away=dot(r.xz,nh);
+  if(away<.03)return vec4(0.);
+  float plane=floor(dot(p.xz,nh)*.25);
+  float wide=9.+16.*roomHash(vec2(plane,3.7));
+  float t=wide/away,y=p.y+r.y*t,night=lampPower;
+  if(y<0.){
+    float out_=away*p.y/max(-r.y,1e-4);
+    float walk=max(step(out_,2.6),step(wide-2.6,out_));
+    vec3 alb=mix(vec3(.07,.072,.075),vec3(.26,.25,.235),walk);
+    return vec4(alb*(amb+sun*.5)+night*alb*vec3(.9,.6,.35)*.4,1.);
+  }
+  float s=dot(p.xz+r.xz*t,vec2(-nh.y,nh.x));
+  float lot=floor(s/8.5),ls=s-lot*8.5;
+  float k=roomHash(vec2(lot,plane)),k2=fract(k*7.31),k3=fract(k*13.17);
+  if(y>6.5+30.*k*k||(k3>.8&&ls<1.3))return vec4(0.);
+  vec3 wall=k2<.3?vec3(.56,.5,.42):k2<.5?vec3(.5,.5,.49):k2<.7?vec3(.66,.64,.6):k2<.85?vec3(.36,.27,.22):vec3(.42,.44,.46);
+  vec2 g=vec2(ls/mix(1.7,2.83,step(.5,k3)),(y-3.4)/(3.+.4*k3));
+  vec2 f=fract(g);
+  float soft=clamp(t*.002,.006,.08);
+  float win=step(0.,g.y)*smoothstep(.18-soft,.18+soft,f.x)*(1.-smoothstep(.82-soft,.82+soft,f.x))
+    *smoothstep(.3-soft,.3+soft,f.y)*(1.-smoothstep(.85-soft,.85+soft,f.y));
+  float on=roomHash(floor(g)+lot*17.31);
+  vec3 lamp=mix(vec3(1.,.64,.36),vec3(.72,.82,1.),step(.72,fract(on*9.7)))*step(.6,on);
+  vec3 c=wall*(amb+sun)*mix(.55,1.,smoothstep(0.,7.,y));
+  c=mix(c,vec3(.045,.05,.055)*(amb*2.2+sun*.3)+night*lamp*.9,win);
+  // The street storey: shopfronts under a sign band, lit at night.
+  float low=step(y,3.4);
+  c=mix(c,vec3(.04,.045,.05)*amb*2.+night*vec3(1.,.82,.6)*(.4+.8*k3),low*step(.5,y));
+  c=mix(c,mix(vec3(.75,.72,.66),vec3(.62,.2,.16),step(.6,k2))*(amb+sun*.5)*1.1+night*.45,low*step(2.7,y)*step(.35,k));
+  return vec4(c,1.);
+}`;
+// Inserted just before main(), so it may read the environment map.
 const roomHead = `varying vec3 roomRel;varying vec3 roomNormal;
 uniform float roomOn;uniform vec4 roomGlow,roomReflect,roomHome;uniform sampler2D roomSky;
 float roomHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}
-// What a pane of glass reflects: the street and the buildings across it below
-// the skyline, the sky above.
-vec3 roomMirror(vec3 v,vec3 n,float seed){
+${roomStreetGlsl}
+// What a pane of glass reflects at p: the street and the buildings across
+// it below their roofline, the sky above (the prefiltered sky when there is
+// one, at the radiance the sky is drawn with).
+vec3 roomMirror(vec3 v,vec3 n,float seed,vec3 p){
   vec3 r=reflect(v,n);
-  vec3 sky=texture2D(roomSky,vec2(atan(r.z,r.x)*.15915+.5,asin(clamp(r.y,-1.,1.))*.31831+.5)).rgb;
-  float rise=smoothstep(.18,.55,r.y+.12*sin(seed*6.3+r.x*5.));
-  return mix(vec3(.75,.73,.7)*roomReflect.w*(.75+.5*fract(seed*7.7)),sky*roomReflect.rgb,rise);
+  #ifdef ENVMAP_TYPE_CUBE_UV
+    vec3 sky=textureCubeUV(envMap,envMapRotation*r,0.).rgb;
+  #else
+    vec3 sky=texture2D(roomSky,vec2(atan(r.z,r.x)*.15915+.5,asin(clamp(r.y,-1.,1.))*.31831+.5)).rgb*roomReflect.rgb;
+  #endif
+  vec4 street=roomStreet(r,p,n,vec3(roomReflect.w*2.),vec3(0.));
+  return mix(sky,street.rgb,street.a);
 }
 `;
 function roomShader(shader, key) {
@@ -108,7 +158,7 @@ function roomShader(shader, key) {
     'varying vec3 roomRel;varying vec3 roomNormal;\n' +
     shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>' + roomVertex);
   if (!shop) {
-    shader.fragmentShader = roomHead + shader.fragmentShader;
+    shader.fragmentShader = shader.fragmentShader.replace('void main() {', roomHead + 'void main() {');
     return;
   }
   const m = materials[key],
@@ -128,10 +178,13 @@ function roomShader(shader, key) {
     roomSeed: { value: m.userData.roomVariant * 0.37 + m.userData.roomKind * 0.11 },
     roomWall: { value: roomAverage(m.map, k.rect) },
   });
-  shader.fragmentShader =
-    roomHead +
-    'uniform float roomSeed;uniform vec2 roomShelf;uniform vec3 roomWall;uniform vec4 roomRect,roomGoods,roomShow,roomFloor,roomCounter,roomTop,roomTint;\n' +
-    shader.fragmentShader.replace('#include <opaque_fragment>', roomShopGlsl + '\n#include <opaque_fragment>');
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      'void main() {',
+      roomHead +
+        'uniform float roomSeed;uniform vec2 roomShelf;uniform vec3 roomWall;uniform vec4 roomRect,roomGoods,roomShow,roomFloor,roomCounter,roomTop,roomTint;\nvoid main() {',
+    )
+    .replace('#include <opaque_fragment>', roomShopGlsl + '\n#include <opaque_fragment>');
 }
 // One bay: glass from 2 % to 98 % across and from 5 % to 80 % up.
 const roomShopGlsl = `
@@ -217,7 +270,7 @@ const roomShopGlsl = `
     inside *= 1. + flat_ * (1. - ceil_) * solid * .45 * (1. - smoothstep(.0, .5, length(lamp)));
     // Glass: Fresnel reflection of the street below the skyline and the sky above.
     float F = .045 + .955 * pow(1. - clamp(facing, 0., 1.), 5.);
-    vec3 refl = roomMirror(rV, rN, r1 + roomSeed);
+    vec3 refl = roomMirror(rV, rN, r1 + roomSeed, site);
     float grime = .1 * (1. - smoothstep(.05, .35, ruv.y)) * roomReflect.w;
     vec3 glass = inside * (1. - F) * .9 + refl * (F + .05) + grime;
     // Beyond the reach of the storefront frames, paint a door frame and a transom.
@@ -230,14 +283,16 @@ const roomShopGlsl = `
     outgoingLight = mix(outgoingLight, glass, pane);
   }`;
 
-// A pane of a façade window, inside windowLight's block (buildings-facades.js):
-// bay, pane, office, roomA, roomB, storey and home are its locals. Where the
-// painted pane is bare glass (bluish), show the room behind; curtains, lace
-// and blinds keep their paint and their glow.
-function roomWindow(key) {
-  const keep = key === 'facadeMix' ? '.9' : '.55';
+// The room behind a façade pane, found by one ray-box intersection: the bay
+// is the room's front, its depth 3.2 to 4.8 m. Walls, floor and ceiling
+// differ per room (paper, plaster, panelling; wood, tatami, carpet), with a
+// cupboard on the back wall and a sofa or desk along a side; lit rooms have
+// a round lamp (homes) or tube rows (offices). Returns the light leaving the
+// room towards the glass in 'inside'. In windowLight's block: bay, office,
+// roomA, roomB, lit and tone are its locals; glass is the pane mask.
+function roomCore(bay, glass) {
   return `
-    if (roomOn > .5) {
+    {
       vec3 wN = normalize(roomNormal);
       vec3 wV = normalize(roomRel);
       float wFace = -dot(wV, wN);
@@ -246,37 +301,60 @@ function roomWindow(key) {
       vec2 dU = vec2(dFdx(vMapUv.x), dFdy(vMapUv.x)), dV = vec2(dFdx(vMapUv.y), dFdy(vMapUv.y));
       float bayW = clamp(.5 * dot(vec2(dFdx(ws), dFdy(ws)), dU) / max(dot(dU, dU), 1e-14), 1.5, 6.);
       float bayH = clamp(.5 * dot(vec2(dFdx(roomRel.y), dFdy(roomRel.y)), dV) / max(dot(dV, dV), 1e-14), 2.2, 4.5);
-      float wDeep = mix(3.2, 4.8, roomB);
-      vec3 P = vec3(bay.x * bayW, bay.y * bayH, 0.);
-      vec3 d = vec3(dot(wV, wT), wV.y, max(wFace, 1e-3));
-      d = (step(0., d) * 2. - 1.) * max(abs(d), vec3(1e-4));
-      vec3 tv = (step(0., d) * vec3(bayW, bayH, wDeep) - P) / d;
-      float t = min(min(tv.x, tv.y), tv.z);
-      vec3 Q = P + d * t;
-      float back = step(tv.z, min(tv.x, tv.y));
-      float sideW = (1. - back) * step(tv.x, tv.y);
-      float flatW = (1. - back) * (1. - sideW);
-      float ceilW = flatW * step(0., d.y);
-      // A cupboard or shelf against the back wall, a low sofa or desk along a side.
-      float fx = fract(roomA * 7.1) * (bayW - 1.4);
-      float tallF = back * step(fx, Q.x) * step(Q.x, fx + mix(.7, 1.5, fract(roomB * 5.3))) * step(Q.y, mix(.75, 1.95, fract(roomA * 3.7)));
-      float lowF = sideW * step(Q.y, mix(.45, .78, office)) * step(.6, Q.z) * step(Q.z, mix(2.2, 3.8, fract(roomB * 3.1)));
-      vec3 paper = mix(vec3(.66, .6, .52), vec3(.56, .58, .58), fract(roomA * 11.));
-      vec3 floorC = mix(vec3(.3, .2, .13), vec3(.46, .43, .3), step(.62, fract(roomB * 9.)));
-      vec3 alb = mix(paper * mix(1., .82, sideW), floorC, flatW);
-      alb = mix(alb, vec3(.82), ceilW);
-      alb = mix(alb, mix(vec3(.2, .14, .1), vec3(.32, .3, .29), office), max(tallF, lowF));
+      if (${glass} > .002 && wFace > 0.) {
+        float wDeep = mix(3.2, 4.8, roomB);
+        vec3 P = vec3(${bay}.x * bayW, ${bay}.y * bayH, 0.);
+        vec3 d = vec3(dot(wV, wT), wV.y, max(wFace, 1e-3));
+        d = (step(0., d) * 2. - 1.) * max(abs(d), vec3(1e-4));
+        vec3 tv = (step(0., d) * vec3(bayW, bayH, wDeep) - P) / d;
+        float t = min(min(tv.x, tv.y), tv.z);
+        vec3 Q = P + d * t;
+        float back = step(tv.z, min(tv.x, tv.y));
+        float sideW = (1. - back) * step(tv.x, tv.y);
+        float flatW = (1. - back) * (1. - sideW);
+        float ceilW = flatW * step(0., d.y);
+        // A cupboard or shelf against the back wall, a low sofa or desk along a side.
+        float fx = fract(roomA * 7.1) * (bayW - 1.4);
+        float tallF = back * step(fx, Q.x) * step(Q.x, fx + mix(.7, 1.5, fract(roomB * 5.3))) * step(Q.y, mix(.75, 1.95, fract(roomA * 3.7)));
+        float lowF = sideW * step(Q.y, mix(.45, .78, office)) * step(.6, Q.z) * step(Q.z, mix(2.2, 3.8, fract(roomB * 3.1)));
+        float pk = fract(roomA * 11.);
+        vec3 paper = pk < .3 ? vec3(.68, .62, .53) : pk < .55 ? vec3(.74, .73, .69) : pk < .7 ? vec3(.56, .58, .58) : pk < .85 ? vec3(.56, .6, .52) : vec3(.44, .32, .23);
+        float fk = fract(roomB * 9.);
+        vec3 floorC = fk < .45 ? vec3(.3, .2, .13) : fk < .65 ? vec3(.46, .43, .3) : fk < .85 ? vec3(.5, .48, .32) : vec3(.3, .3, .31);
+        // Tatami: mats edged in dark cloth.
+        floorC *= fk >= .65 && fk < .85 ? .82 + .18 * step(.06, min(fract(Q.x / .9), fract(Q.z / 1.8))) : 1.;
+        vec3 alb = mix(paper * mix(1., .82, sideW), floorC, flatW);
+        alb = mix(alb, vec3(.82), ceilW);
+        alb = mix(alb, mix(vec3(.2, .14, .1), vec3(.32, .3, .29), office), max(tallF, lowF));
+        vec2 cl = Q.xz - vec2(bayW * .5, wDeep * .42);
+        float lamp = ceilW * mix(1. - smoothstep(.2, .26, length(cl)),
+          step(.62, fract(Q.z / 1.4)) * step(.25, fract(Q.x / 1.8 + .1)), office);
+        float ao = mix(.45, 1., smoothstep(0., .6, min(min(Q.x, bayW - Q.x), min(Q.y, bayH - Q.y)) + back * .15));
+        float fall = mix(1., .6, smoothstep(0., wDeep, Q.z) * (1. - ceilW));
+        inside = alb * ao * fall * (roomHome.x + lit * roomHome.y * tone * (.6 + .5 * roomB)) + lamp * lit * roomHome.y * 2.6 * tone;
+      }
+    }`;
+}
+// For the painted atlas (facadeWindowGlsl in buildings-facades.js).
+function roomInterior() {
+  return `if (roomOn > .5) ${roomCore('facadeBay', 'facadeGlass')}`;
+}
+// A pane of a photo wall, inside windowLight's block (buildings-facades.js):
+// bay, pane, office, roomA, roomB, storey and home are its locals. Where the
+// painted pane is bare glass (bluish), show the room behind; curtains, lace
+// and blinds keep their paint and their glow.
+function roomWindow(key) {
+  return `
+    if (roomOn > .5) {
       float lit = mix(step(.64, roomA), storey, office);
       vec3 tone = mix(home, vec3(.74, .9, 1.), office);
-      vec2 cl = Q.xz - vec2(bayW * .5, wDeep * .42);
-      float lamp = ceilW * mix(1. - smoothstep(.2, .26, length(cl)),
-        step(.62, fract(Q.z / 1.4)) * step(.25, fract(Q.x / 1.8 + .1)), office);
-      float ao = mix(.45, 1., smoothstep(0., .6, min(min(Q.x, bayW - Q.x), min(Q.y, bayH - Q.y)) + back * .15));
-      float fall = mix(1., .6, smoothstep(0., wDeep, Q.z) * (1. - ceilW));
-      vec3 inside = alb * ao * fall * (roomHome.x + lit * roomHome.y * tone * (.6 + .5 * roomB)) + lamp * lit * roomHome.y * 2.6 * tone;
+      float wGlass = pane.x * pane.y * smoothstep(1.12, 1.45, diffuseColor.b / (diffuseColor.r + .003));
+      vec3 inside = vec3(0.);
+      ${roomCore('bay', 'wGlass')}
+      vec3 wN = normalize(roomNormal), wV = normalize(roomRel);
+      float wFace = -dot(wV, wN);
       float F = .045 + .955 * pow(1. - clamp(wFace, 0., 1.), 5.);
-      vec3 wGlassCol = inside * (1. - F) * .88 + roomMirror(wV, wN, roomA) * (F + .05);
-      float wGlass = pane.x * pane.y * step(0., wFace) * smoothstep(1.12, 1.45, diffuseColor.b / (diffuseColor.r + .003));
-      outgoingLight = mix(outgoingLight, wGlassCol, wGlass * ${keep});
+      vec3 wGlassCol = inside * (1. - F) * .88 + roomMirror(wV, wN, roomA, site) * (F + .05);
+      outgoingLight = mix(outgoingLight, wGlassCol, wGlass * step(0., wFace) * .55);
     }`;
 }

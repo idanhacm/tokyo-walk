@@ -26,16 +26,15 @@ function towerRect(c, m, x, y, w, h, fill, level) {
 // storey whose top row is top.
 const towerY = (top, by) => top + 256 - by * 256;
 // A two-pane sliding door or window with its frame, on colour and mask.
-function towerSliding(c, m, x0, y0, x1, y1, frame, rnd, styles = facadeStyles) {
+function towerSliding(c, m, x0, y0, x1, y1, frame) {
   const w = x1 - x0,
-    h = y1 - y0,
-    style = styles[Math.floor(rnd() * styles.length)];
+    h = y1 - y0;
   towerRect(c, m, x0 - 7, y0 - 7, w + 14, h + 9, '#00000038', 1);
   towerRect(c, m, x0 - 4, y0 - 4, w + 8, h + 6, frame, 1);
   for (let i = 0; i < 2; i++) {
     const px = x0 + 2 + (i * w) / 2,
       pw = w / 2 - 4;
-    facadeGlass(c, px, y0 + 2, pw, h - 4, i && rnd() < 0.35 ? 'dark' : style, rnd);
+    facadeGlass(c, px, y0 + 2, pw, h - 4);
     towerRect(null, m, px, y0 + 2, pw, h - 4, null, 0);
   }
   towerRect(c, m, x0 + w / 2 - 3, y0, 6, h, frame, 1);
@@ -119,7 +118,7 @@ function towerBalcony(c, rect, rnd, m) {
       y1 = top + 246,
       b0 = top + 164,
       b1 = top + 250;
-    for (const bay of [0, 256]) towerSliding(c, m, bay + rect[0] * 256, y0, bay + rect[2] * 256, y1, '#b4b7b7', rnd);
+    for (const bay of [0, 256]) towerSliding(c, m, bay + rect[0] * 256, y0, bay + rect[2] * 256, y1, '#b4b7b7');
     towerShade(c, top + 20, 76, 0.5);
     // What stands on the balcony floor shows through the frosted glass.
     for (const bay of [0, 256]) {
@@ -161,7 +160,7 @@ function towerRailing(c, rect, rnd, m) {
       y1 = towerY(top, rect[1]),
       r0 = top + 166,
       r1 = y1;
-    for (const bay of [0, 256]) towerSliding(c, m, bay + rect[0] * 256, y0, bay + rect[2] * 256, y1, '#aeb1b1', rnd);
+    for (const bay of [0, 256]) towerSliding(c, m, bay + rect[0] * 256, y0, bay + rect[2] * 256, y1, '#aeb1b1');
     towerShade(c, top + 22, 70, 0.48);
     for (const bay of [0, 256]) {
       const what = towerStuff(rnd);
@@ -216,9 +215,7 @@ function towerCorridor(c, rect, rnd, m) {
         y0 = towerY(top, rect[3]),
         y1 = towerY(top, rect[1]);
       towerRect(c, m, x0 - 5, y0 - 5, x1 - x0 + 10, y1 - y0 + 10, '#8d8f8e', 1);
-      facadeGlass(c, x0, y0, x1 - x0, y1 - y0, rnd() < 0.5 ? 'lace' : null, rnd);
-      c.fillStyle = '#c7ccce99';
-      c.fillRect(x0, y0, x1 - x0, y1 - y0);
+      facadeGlass(c, x0, y0, x1 - x0, y1 - y0);
       towerRect(null, m, x0, y0, x1 - x0, y1 - y0, null, 0);
       for (let x = x0 + 5; x < x1 - 2; x += 9) towerRect(c, m, x, y0 - 3, 3, y1 - y0 + 6, '#9a9d9c', 1);
       towerRect(c, m, x0 - 7, y1 + 4, x1 - x0 + 14, 5, '#cfccc4', 1);
@@ -262,51 +259,16 @@ function towerOffice(c, rect, rnd, m) {
   for (const top of [0, 256]) {
     const y0 = towerY(top, rect[3]),
       y1 = towerY(top, rect[1]);
-    const g = c.createLinearGradient(0, y0, 0, y1);
-    g.addColorStop(0, '#93b3c5');
-    g.addColorStop(0.45, '#6a8a9c');
-    g.addColorStop(1, '#43596a');
-    c.fillStyle = g;
-    c.fillRect(0, y0, 512, y1 - y0);
+    // Vision glass (the shader adds the offices behind it, their blinds and
+    // what it mirrors), then the spandrel sheen line and the transoms.
+    facadeGlass(c, 0, y0, 512, y1 - y0);
     towerRect(null, m, 0, y0, 512, y1 - y0, null, 0);
-    // Reflected neighbours along the foot of the glass.
-    for (let i = 0; i < 7; i++) {
-      const bx = rnd() * 512,
-        bh = 30 + rnd() * 90;
-      c.fillStyle = 'rgba(32,44,54,' + (0.18 + rnd() * 0.22) + ')';
-      c.fillRect(bx, y1 - bh, 26 + rnd() * 70, bh);
-    }
-    // Ceiling light strips inside and a few blinds part way down.
-    for (let x = 12; x < 512; x += 64) {
-      c.fillStyle = '#eaf6ff2e';
-      c.fillRect(x, y0 + 8, 40, 3);
-    }
-    for (let x = 0; x < 512; x += 128)
-      if (rnd() < 0.4) {
-        const down = (y1 - y0) * (0.2 + rnd() * 0.6);
-        for (let j = y0; j < y0 + down; j += 4) {
-          c.fillStyle = '#c9cbc6d0';
-          c.fillRect(x + 6, j, 116, 3);
-        }
-      }
-    // Spandrel sheen line and the transoms.
     c.fillStyle = '#ffffff14';
     c.fillRect(0, y1 + 12, 512, 2);
     towerRect(c, m, 0, y0 - 5, 512, 6, '#b5bbbf', 2);
     towerRect(c, m, 0, y1 - 1, 512, 7, '#aab0b4', 2);
     towerRect(c, m, 0, y1 + 6, 512, 2, '#00000040', 1);
     towerRect(c, m, 0, top + 254, 512, 5, '#9ea4a8', 2);
-  }
-  // Diagonal sky glints across the glass.
-  c.fillStyle = '#ffffff10';
-  for (let i = 0; i < 3; i++) {
-    const x = rnd() * 512;
-    c.beginPath();
-    c.moveTo(x, 0);
-    c.lineTo(x + 80, 0);
-    c.lineTo(x - 70, 512);
-    c.lineTo(x - 150, 512);
-    c.fill();
   }
   for (let x = 0; x <= 512; x += 128) {
     towerRect(c, m, x - 5, 0, 10, 512, '#bcc2c6', 2);
@@ -337,8 +299,7 @@ function towerRibbon(c, rect, rnd, m) {
     }
     towerRect(c, m, 0, y0 - 7, 512, y1 - y0 + 14, '#45494c', 1);
     for (let x = 0; x < 512; x += 64) {
-      const style = ['blind', 'blind', 'dark', null, 'blind'][Math.floor(rnd() * 5)];
-      facadeGlass(c, x + 3, y0, 58, y1 - y0, style, rnd);
+      facadeGlass(c, x + 3, y0, 58, y1 - y0);
       towerRect(null, m, x + 3, y0, 58, y1 - y0, null, 0);
     }
     const head = c.createLinearGradient(0, y0, 0, y0 + 16);
@@ -401,31 +362,8 @@ function towerLobby(c, rect, rnd, m) {
         x1 = bay + rect[2] * 256;
       towerRect(c, m, x0 - 8, y0 - 8, x1 - x0 + 16, y1 - y0 + 12, '#00000050', 1);
       towerRect(c, m, x0 - 5, y0 - 5, x1 - x0 + 10, y1 - y0 + 8, '#2f3235', 1);
-      const g = c.createLinearGradient(0, y0, 0, y1);
-      g.addColorStop(0, '#5d7382');
-      g.addColorStop(0.5, '#3a4a55');
-      g.addColorStop(1, '#2a343c');
-      c.fillStyle = g;
-      c.fillRect(x0, y0, x1 - x0, y1 - y0);
+      facadeGlass(c, x0, y0, x1 - x0, y1 - y0);
       towerRect(null, m, x0, y0, x1 - x0, y1 - y0, null, 0);
-      // Lights and a counter or shelves inside, faint behind the reflections.
-      c.fillStyle = '#f3ead533';
-      for (let x = x0 + 14; x < x1 - 20; x += 46) c.fillRect(x, y0 + 10, 22, 3);
-      if (lower) {
-        c.fillStyle = '#c9b79a22';
-        c.fillRect(x0 + 10, y1 - 60, x1 - x0 - 20, 40);
-      } else
-        for (let j = y0; j < y0 + (y1 - y0) * (0.25 + rnd() * 0.5); j += 5) {
-          c.fillStyle = '#cfd0cab0';
-          c.fillRect(x0 + 2, j, x1 - x0 - 4, 3);
-        }
-      c.fillStyle = '#ffffff14';
-      c.beginPath();
-      c.moveTo(x0 + (x1 - x0) * 0.2, y0);
-      c.lineTo(x0 + (x1 - x0) * 0.55, y0);
-      c.lineTo(x0 + (x1 - x0) * 0.25, y1);
-      c.lineTo(x0 - (x1 - x0) * 0.1, y1);
-      c.fill();
       // Mullions, and in the lower storey a transom at door height.
       const n = lower ? 3 : 2;
       for (let i = 1; i < n; i++) towerRect(c, m, x0 + (i * (x1 - x0)) / n - 3, y0, 6, y1 - y0, '#2f3235', 1);
