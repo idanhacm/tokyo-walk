@@ -42,14 +42,14 @@ const skyModes = [
     sun: [82, 25, 46], zenith: [0.08, 0.085, 0.19], away: [0.52, 0.36, 0.38], toward: [1.7, 0.8, 0.34],
     density: 0.0009, height: 300, forward: 4, disc: [46, 22, 7, 0.99995],
     glow: [1.1, 0.5, 0.16, 9], aureole: [0.006, 0.0032, 0.0012, 0.9],
-    lit: [2.1, 1.1, 0.5], shade: [0.2, 0.16, 0.25], below: [0.3, 0.17, 0.12], haze: 0.055, cover: 1,
+    lit: [2.0, 1.12, 0.78], shade: [0.17, 0.15, 0.25], below: [0.16, 0.11, 0.1], haze: 0.055, cover: 1,
     cirrus: [1.9, 1.0, 0.62, 0.6], stars: 0, env: 0.3,
   },
   {
     sun: [-60, 38, 86], zenith: [0.0024, 0.0038, 0.011], away: [0.085, 0.055, 0.052], toward: [0.08, 0.06, 0.07],
     density: 0.0008, height: 300, forward: 10, disc: [2.4, 2.35, 2.15, 0.99993],
     glow: [0.02, 0.024, 0.03, 60], aureole: [0.00012, 0.00013, 0.00016, 0.95],
-    lit: [0.014, 0.016, 0.022], shade: [0.008, 0.009, 0.013], below: [0.05, 0.034, 0.024], haze: 0.07, cover: 1,
+    lit: [0.014, 0.016, 0.022], shade: [0.008, 0.009, 0.013], below: [0.034, 0.034, 0.038], haze: 0.07, cover: 1,
     cirrus: [0.05, 0.04, 0.04, 0.3], stars: 1, env: 0.75,
   },
 ];
@@ -151,9 +151,9 @@ vec3 hazeMix(vec3 color) {
     }
 }
 
-// The cloud map, made once at load: one tile of 512 texels repeated across
-// the sky. Red is the height of cumulus above their flat base (the whole
-// range is 1.6 km on a 16 km tile), green the cirrus, which the shader lays
+// The cloud map, made once at load: one tile of 512 texels, 16 km on a side,
+// repeated across the sky. Red is the height of the cumulus above their flat
+// base (the whole range is 1.6 km), green the cirrus, which the shader lays
 // out on a larger tile, and blue and alpha the slope of the cumulus.
 function skyCloudMap(N = 512) {
   const rand = random(61423),
@@ -195,11 +195,13 @@ function skyCloudMap(N = 512) {
     }
     return sum / total;
   };
-  // Cumulus: each cloud a broad dome under smaller turrets, flattened
-  // spheres standing on the base, splatted as heights in texels.
+  const smooth = (a, b, x) => {
+    const t = clamp((x - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  // Heights in texels (31 m), kept as the tallest of flattened spheres.
   const h = new Float32Array(N * N),
-    grid = 11,
-    cell = N / grid;
+    full = N / 10;
   const sphere = (cx, cy, cz, r, tall) => {
     const foot = cz < 0 ? Math.sqrt(Math.max(r * r - cz * cz, 0)) : r;
     for (let y = Math.floor(cy - foot); y <= Math.ceil(cy + foot); y++) {
@@ -215,45 +217,162 @@ function skyCloudMap(N = 512) {
       }
     }
   };
-  for (let gy = 0; gy < grid; gy++)
-    for (let gx = 0; gx < grid; gx++) {
-      const crowd = fbm((gx + 0.5) / grid, (gy + 0.5) / grid, 2, 2, 2, 5),
-        pick = rand(),
-        cx = (gx + 0.05 + 0.9 * rand()) * cell,
-        cy = (gy + 0.05 + 0.9 * rand()) * cell,
-        size = rand(),
-        tall = 1.15 + 0.6 * rand();
-      if (pick > 1.3 * crowd - 0.05) continue;
-      const R = cell * (0.14 + 0.24 * size * size + 0.1 * crowd);
-      sphere(cx, cy, -0.3 * R, R, tall * 0.62);
-      for (let j = 5 + Math.floor(R / 2); j > 0; j--) {
+  // A bulge with smaller bulges on its crown, down to a texel or two: the
+  // cauliflower of a growing cumulus.
+  const bulge = (x, y, z, r, depth) => {
+    sphere(x, y, z, r, 0.92);
+    if (depth <= 0 || r < 1.6) return;
+    for (let k = 2 + Math.floor(rand() * (depth > 1 ? 4 : 3)); k > 0; k--) {
+      const a = rand() * 2 * PI,
+        // Up the crown rather than round its waist.
+        e = 0.3 + 0.65 * rand(),
+        s = r * (0.36 + 0.22 * rand()),
+        reach = r - 0.45 * s,
+        flat = Math.cos(e * PI * 0.5) * reach;
+      bulge(x + Math.cos(a) * flat, y + Math.sin(a) * flat, z + 0.92 * Math.sin(e * PI * 0.5) * reach, s, depth - 1);
+    }
+  };
+  // Where cumulus gather: broad patches drawn out east to west into loose
+  // streets, bent by a slow warp, with open sky between.
+  const crowd = (u, v) => {
+    const w = fbm(u, v, 2, 2, 2, 7) - 0.5;
+    return 0.6 * fbm(u + 0.1 * w, v + 0.3 * w, 2, 8, 3, 13) + 0.4 * fbm(u, v, 4, 4, 2, 19);
+  };
+  // Sizes from a power law: many small cumulus, fewer middling ones and a
+  // few large; the large ones keep apart, the small ones fall anywhere
+  // their crowd allows, fragments included.
+  const R0 = 3.6,
+    R1 = 40,
+    slope = 1.05,
+    clouds = [];
+  let cover = 0;
+  for (let k = 0; k < 5000 && cover < 0.2 * N * N; k++) {
+    const x = rand() * N,
+      y = rand() * N,
+      R = R0 * Math.pow(1 - rand() * (1 - Math.pow(R0 / R1, slope)), -1 / slope),
+      big = (R - R0) / (R1 - R0),
+      c = crowd(x / N, y / N);
+    if (rand() > smooth(0.42 + 0.1 * big, 0.58 + 0.1 * big, c)) continue;
+    let near = false;
+    if (R > 6)
+      for (const o of clouds) {
+        if (o.R < 6) continue;
+        const dx = ((x - o.x + 1.5 * N) % N) - 0.5 * N,
+          dy = ((y - o.y + 1.5 * N) % N) - 0.5 * N;
+        if (dx * dx + dy * dy < (0.85 * (R + o.R)) ** 2) {
+          near = true;
+          break;
+        }
+      }
+    if (near) continue;
+    clouds.push({ x, y, R, big });
+    cover += 2.4 * R * R;
+  }
+  for (const { x: cx, y: cy, R, big } of clouds) {
+    // Height: low heaps when small; the large ones grow as tall as wide.
+    const top = Math.min(R * (0.6 + 0.6 * rand()) * (0.75 + 2.2 * Math.sqrt(big)), 0.72 * full),
+      stretch = 1 + 0.35 * rand();
+    // The body: a broad, low dome cut by the base, with a lobe or two to
+    // the side on the larger clouds, so no two outlines match.
+    sphere(cx, cy, -0.5 * R, R, (0.3 * top + 0.5 * R) / R);
+    for (let j = R > 7 ? 1 + Math.floor(rand() * 2.5) : 0; j > 0; j--) {
+      const a = rand() * 2 * PI,
+        r = R * (0.5 + 0.25 * rand());
+      sphere(cx + Math.cos(a) * 0.6 * R * stretch, cy + Math.sin(a) * 0.6 * R, -0.5 * r, r, (0.22 * top + 0.5 * r) / r);
+    }
+    // Turrets heaped into a dome: tallest in the middle, low rounded
+    // shoulders outside, each crowned with smaller bulges; a tall one is
+    // broad as well, so no tower stands up like a spike.
+    const turrets = Math.min(14, 2 + Math.round(R / 2.4));
+    for (let j = 0; j < turrets; j++) {
+      const a = rand() * 2 * PI,
+        out = Math.sqrt(rand()) * 0.85,
+        narrow = R * (0.2 + 0.2 * rand()) * (1.15 - 0.4 * (1 - out)),
+        crest = top * Math.pow(1 - out * out, 0.7) * (0.6 + 0.4 * rand()),
+        r = Math.max(narrow, 0.45 * (crest - 0.3 * top));
+      bulge(cx + Math.cos(a) * out * R * stretch, cy + Math.sin(a) * out * R, Math.max(crest, 0.6 * r) - 0.92 * r, r, R > 12 ? 3 : 2);
+    }
+    // Fragments round the larger clouds, low on the base.
+    if (R > 8)
+      for (let j = 1 + Math.floor(rand() * (2 + R / 6)); j > 0; j--) {
         const a = rand() * 2 * PI,
-          rr = R * Math.sqrt(rand()) * 0.8,
-          r = R * (0.25 + 0.3 * rand());
-        const tx = cx + Math.cos(a) * rr * 1.2,
-          ty = cy + Math.sin(a) * rr * 0.85,
-          tz = R * tall * (0.5 * (1 - rr / R) + 0.2 * rand()) - 0.3 * r;
-        sphere(tx, ty, tz, r, tall * 0.85);
-        // Smaller heads on each turret's crown.
-        for (let k = 2 + Math.floor(3 * rand()); k > 0; k--) {
-          const b = rand() * 2 * PI,
-            br = r * (0.25 + 0.5 * rand()),
-            s = r * (0.3 + 0.25 * rand());
-          sphere(tx + Math.cos(b) * br, ty + Math.sin(b) * br, tz + 0.85 * tall * Math.sqrt(r * r - br * br) - 0.55 * s, s, tall * 0.9);
+          out = R * (1.05 + 0.6 * rand()),
+          r = 1 + 2.2 * rand();
+        bulge(cx + Math.cos(a) * out * stretch, cy + Math.sin(a) * out, -0.25 * r, r, 1);
+      }
+  }
+  // Billows for the faces and edges of the cumulus, on a tile of their own:
+  // round puffs on two scales, the larger of overlapping ones kept, so they
+  // meet in creases. Green and blue hold the slope, for the light.
+  const D = 256,
+    puffs = new Float32Array(D * D),
+    detail = new Uint8Array(D * D * 4);
+  for (const [cells, weight, seed] of [
+    [12, 0.62, 3],
+    [28, 0.38, 5],
+  ]) {
+    const pick = random(seed * 7919),
+      size = D / cells,
+      best = new Float32Array(D * D);
+    for (let k = 0; k < cells * cells; k++) {
+      const cx = ((k % cells) + pick()) * size,
+        cy = (Math.floor(k / cells) + pick()) * size,
+        r = (0.55 + 0.45 * pick()) * size;
+      for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++) {
+        const row = (y & (D - 1)) * D,
+          dy = (y - cy) / r;
+        for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
+          const dx = (x - cx) / r,
+            q = 1 - dx * dx - dy * dy;
+          if (q > 0) {
+            const i = row + (x & (D - 1)),
+              dome = Math.sqrt(q);
+            if (dome > best[i]) best[i] = dome;
+          }
         }
       }
     }
-  // Ragged edges and lumpy tops.
+    for (let i = 0; i < D * D; i++) puffs[i] += weight * best[i];
+  }
+  // Lumpy tops and ragged, broken edges: a fine noise eats into the thin
+  // margins of every cloud, and a broad one swells some and shrinks others.
   for (let i = 0; i < N * N; i++)
     if (h[i] > 0) {
       const u = (i % N) / N,
-        v = Math.floor(i / N) / N;
-      h[i] = Math.max(0, h[i] - 3.2 * fbm(u, v, 64, 64, 2, 11)) * (0.8 + 0.4 * fbm(u, v, 16, 16, 2, 17));
-      if (h[i] > 0) h[i] = Math.max(0, h[i] + Math.min(h[i] / 6, 1) * 2.4 * (fbm(u, v, 128, 128, 2, 83) - 0.45));
+        v = Math.floor(i / N) / N,
+        thin = 1 - smooth(0, 10, h[i]);
+      h[i] = Math.max(0, h[i] * (0.8 + 0.4 * fbm(u, v, 8, 8, 2, 17)) - (1 + 4 * thin) * (fbm(u, v, 64, 64, 2, 11) - 0.32));
     }
+  // Bend the whole field by a slow warp, so no outline stays a circle and
+  // no turret a ball: offsets on a coarse grid, eased between.
+  const G = N / 8,
+    warp = new Float32Array(2 * G * G),
+    soft = new Float32Array(N * N);
+  for (let y = 0; y < G; y++)
+    for (let x = 0; x < G; x++) {
+      warp[2 * (y * G + x)] = 7 * (fbm(x / G, y / G, 16, 16, 2, 31) - 0.5);
+      warp[2 * (y * G + x) + 1] = 7 * (fbm(x / G, y / G, 16, 16, 2, 37) - 0.5);
+    }
+  const sample = (a, sx, sy, size, stride, c) => {
+    const x0 = Math.floor(sx),
+      y0 = Math.floor(sy),
+      fx = sx - x0,
+      fy = sy - y0,
+      m = size - 1,
+      r0 = (y0 & m) * size,
+      r1 = ((y0 + 1) & m) * size,
+      p = a[stride * (r0 + (x0 & m)) + c],
+      q = a[stride * (r0 + ((x0 + 1) & m)) + c],
+      u = a[stride * (r1 + (x0 & m)) + c],
+      w = a[stride * (r1 + ((x0 + 1) & m)) + c];
+    return (p + (q - p) * fx) * (1 - fy) + (u + (w - u) * fx) * fy;
+  };
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++)
+      soft[y * N + x] = sample(h, x + sample(warp, x / 8, y / 8, G, 2, 0), y + sample(warp, x / 8, y / 8, G, 2, 1), N, 1, 0);
+  h.set(soft);
   // Soften each outline over a texel or two, so the base's edge does not
   // follow the texel grid when seen from close below.
-  const soft = new Float32Array(N * N);
   for (let y = 0; y < N; y++)
     for (let x = 0; x < N; x++)
       soft[y * N + x] = 0.25 * h[y * N + ((x - 1) & (N - 1))] + 0.5 * h[y * N + x] + 0.25 * h[y * N + ((x + 1) & (N - 1))];
@@ -274,7 +393,6 @@ function skyCloudMap(N = 512) {
       veil[y * M + x] = clamp((fibre - 0.5) * 4, 0, 1) * clamp((spread - 0.42) * 5, 0, 1);
     }
   const out = new Uint8Array(N * N * 4),
-    full = N / 10,
     at = (x, y) => h[(y & (N - 1)) * N + (x & (N - 1))],
     cirrus = (x, y) => veil[(y % M) * M + (x % M)];
   for (let y = 0; y < N; y++)
@@ -289,8 +407,9 @@ function skyCloudMap(N = 512) {
           (cirrus(cx, cy + 1) * (1 - f) + cirrus(cx + 1, cy + 1) * f) * g;
       out[4 * i] = Math.min(255, Math.round((h[i] / full) * 255));
       out[4 * i + 1] = Math.round(c * 255);
-      out[4 * i + 2] = Math.round(127.5 + 21.25 * clamp((at(x + 1, y) - at(x - 1, y)) / 2, -6, 6));
-      out[4 * i + 3] = Math.round(127.5 + 21.25 * clamp((at(x, y + 1) - at(x, y - 1)) / 2, -6, 6));
+      // The slope over two texels each way, smooth enough not to facet.
+      out[4 * i + 2] = Math.round(127.5 + 21.25 * clamp((at(x + 2, y) + at(x + 1, y) - at(x - 1, y) - at(x - 2, y)) / 6, -6, 6));
+      out[4 * i + 3] = Math.round(127.5 + 21.25 * clamp((at(x, y + 2) + at(x, y + 1) - at(x, y - 1) - at(x, y - 2)) / 6, -6, 6));
     }
   // Distance to where the cumulus stand taller than each of four heights,
   // for the shader to step through the clouds without stepping over one: an
@@ -340,11 +459,15 @@ function skyCloudMap(N = 512) {
       for (let y = 0; y < H; y++) field[4 * (y * H + x) + c] = Math.round((Math.min(Math.sqrt(dist[y + P]), P) / P) * 255);
     }
   });
-  // Fine lumps for the edges and faces of the cumulus, on a tile of its own.
-  const D = 256,
-    fine = new Uint8Array(D * D);
+  const pf = (x, y) => puffs[(y & (D - 1)) * D + (x & (D - 1))];
   for (let y = 0; y < D; y++)
-    for (let x = 0; x < D; x++) fine[y * D + x] = Math.round(255 * fbm(x / D, y / D, 8, 8, 3, 71));
+    for (let x = 0; x < D; x++) {
+      const i = y * D + x;
+      detail[4 * i] = Math.round(255 * clamp(pf(x, y), 0, 1));
+      detail[4 * i + 1] = Math.round(127.5 + 127.5 * clamp((pf(x + 1, y) - pf(x - 1, y)) * 2, -1, 1));
+      detail[4 * i + 2] = Math.round(127.5 + 127.5 * clamp((pf(x, y + 1) - pf(x, y - 1)) * 2, -1, 1));
+      detail[4 * i + 3] = Math.round(255 * fbm(x / D, y / D, 8, 8, 3, 71));
+    }
   const texture = (data, size, format) => {
     const map = new T.DataTexture(data, size, size, format, T.UnsignedByteType);
     map.wrapS = map.wrapT = T.RepeatWrapping;
@@ -354,7 +477,7 @@ function skyCloudMap(N = 512) {
     map.needsUpdate = true;
     return map;
   };
-  skyUniforms.skyDetail.value = texture(fine, D, T.RedFormat);
+  skyUniforms.skyDetail.value = texture(detail, D, T.RGBAFormat);
   const steps = texture(field, H, T.RGBAFormat);
   steps.minFilter = T.LinearFilter;
   steps.generateMipmaps = false;
@@ -366,16 +489,19 @@ function skyMaterial() {
   return new T.ShaderMaterial({
     name: 'Sky',
     uniforms: skyUniforms,
-    side: T.BackSide,
+    side: T.DoubleSide,
     // Drawn after the opaque scene, at the far plane, so only the pixels
     // where the sky shows run its shader.
     depthWrite: false,
     fog: false,
+    // One triangle over the whole view, each corner's direction from the
+    // camera's inverse projection: no corner can fall in the camera's own
+    // plane, as a box's could at headings like 45 degrees.
     vertexShader: `varying vec3 vSkyDir;
 void main() {
-  vSkyDir = position;
-  gl_Position = (projectionMatrix * vec4(mat3(viewMatrix) * position, 1.)).xyww;
-  gl_Position.z *= .999999;
+  vec4 far = inverse(projectionMatrix) * vec4(position.xy, 1., 1.);
+  vSkyDir = transpose(mat3(viewMatrix)) * (far.xyz / far.w);
+  gl_Position = vec4(position.xy, .999999, 1.);
 }`,
     fragmentShader: `uniform sampler2D skyClouds, skyDetail, skyField;
 uniform vec3 skyAway, skyDepth, skyDepthNorm;
@@ -388,7 +514,18 @@ ${skyHazeColor}
 #define SKY_BASE .09375
 #define SKY_TOP .19375
 #define SKY_HIGH .225
-#define SKY_STEPS 8
+#define SKY_STEPS 10
+// The underside: flat where the cloud stands taller than SKY_FLAT, rising
+// SKY_LIFT times as fast as the top falls below it, so the outline seen from
+// below is where the top stands SKY_WAIST high.
+#define SKY_FLAT .07
+#define SKY_LIFT 1.4
+#define SKY_WAIST ${(0.07 * 1.4) / 2.4}
+// The least height of cloud that reaches a view at height t: its top, or
+// near the base its floating underside.
+float skyFloor(float t) {
+  return max(t, SKY_FLAT - t / SKY_LIFT);
+}
 float skyHash(vec3 p) {
   p = fract(p * vec3(.1031, .103, .0973));
   p += dot(p, p.yxz + 33.33);
@@ -406,11 +543,10 @@ void main() {
   // that a pixel's footprint there needs, found before any branch.
   vec2 dir = d.xz / max(d.y, .015), base = dir * SKY_BASE, fw = fwidth(base);
   float lod = log2(max(max(fw.x, fw.y) * 512., 1e-3));
-  // The cumulus over that point: fine lumps fray the outline of its base,
-  // antialiased by the height's change across the pixel.
-  vec4 c = textureLod(skyClouds, base, lod);
-  float fine = textureLod(skyDetail, base * 6.3 + vec2(.13, .71), lod + 1.65).r,
-    edge0 = c.r - .006 - .02 * (1. - fine), aa = fwidth(edge0) + 1e-4;
+  // The cumulus over that point. Thin cloud floats: its underside rises
+  // from the flat base toward the outline (SKY_LIFT), so small clouds and
+  // the margins of large ones have round bottoms.
+  vec4 c = textureLod(skyClouds, base, lod), bill;
   // The clear sky: the horizon colour of the haze, deeper overhead where the
   // view crosses less air, with a broad glow and an aureole round the sun.
   vec3 horizon = mix(skyAway, hazeToward.rgb, pow(max(mu, 0.), max(hazeSun.w, 1.) * (1. + 4. * up)));
@@ -444,14 +580,13 @@ void main() {
     // Cirrus, bright toward the sun, fading into the haze low down.
     float veil = textureLod(skyClouds, dir * SKY_HIGH + vec2(.31, .67), lod + 1.263).g * skyCirrus.w * smoothstep(.02, .3, d.y);
     sky = mix(sky, skyCirrus.rgb * (.55 + .45 * skyPhase(mu, .6)), veil);
-    // Cumulus: inside a base, the view stops there. Otherwise step along the
-    // view by the distance to the nearest cloud at least as tall as the view
-    // is high there, so no cloud is stepped over, until the view closes in
-    // on the side of one.
+    // Cumulus: under a flat base, the view stops there. Otherwise step along
+    // the view by the distance to the nearest cloud at least as tall as the
+    // view is high there, so no cloud is stepped over, until the view closes
+    // in on the side or the underside of one.
     vec2 ahead = normalize(dir + 1e-6), q = base, qo = base;
-    float rise = 1. / (.1 * max(length(dir), 1e-3)), t = 0., to = 0., f0 = edge0, fp = -1.;
-    if (edge0 <= 0.) {
-      f0 = -1.;
+    float rise = 1. / (.1 * max(length(dir), 1e-3)), t = 0., to = 0., f0 = c.r - SKY_FLAT, fp = -1.;
+    if (f0 <= 0.) {
       for (int i = 0; i < SKY_STEPS; i++) {
         vec4 f = textureLod(skyField, q, 0.);
         vec3 w = clamp((t - vec3(${SKY_LEVELS[0]}, ${SKY_LEVELS[1]}, ${SKY_LEVELS[2]})) / vec3(${SKY_LEVELS[1] - SKY_LEVELS[0]}, ${SKY_LEVELS[2] - SKY_LEVELS[1]}, ${SKY_LEVELS[3] - SKY_LEVELS[2]}), 0., 1.);
@@ -459,15 +594,15 @@ void main() {
         // half-resolution cells, less one for the cell's own extent.
         w *= w * w;
         float gap = max(mix(mix(mix(f.r, f.g, w.x), f.b, w.y), f.a, w.z) * ${24 / 256} - ${0.9 / 256}, 0.);
-        if (gap < .002 && t > 0.) {
-          // At the outline of a height below the view's: inside the cloud,
-          // or creep on past the outline.
+        if (gap < .002) {
+          // At the outline of a cloud tall enough: inside it, or creep on.
           c = textureLod(skyClouds, q, lod);
-          f0 = c.r - t;
+          f0 = c.r - skyFloor(t);
           if (f0 > 0.) break;
           fp = f0;
         } else fp = -max(gap * rise, .001);
-        gap = max(gap, .005);
+        // Short steps in height near the base, where undersides float.
+        gap = t < SKY_FLAT ? min(max(gap, .003), max(.012 / rise, .0003)) : max(gap, .005);
         qo = q;
         to = t;
         q += ahead * gap;
@@ -481,57 +616,71 @@ void main() {
           vec2 qm = .5 * (qo + q);
           float tm = .5 * (to + t);
           vec4 cm = textureLod(skyClouds, qm, lod);
-          if (cm.r > tm) {
+          if (cm.r > skyFloor(tm)) {
             q = qm;
             t = tm;
-            f0 = cm.r - tm;
+            f0 = cm.r - skyFloor(tm);
             c = cm;
           } else {
             qo = qm;
             to = tm;
-            fp = cm.r - tm;
+            fp = cm.r - skyFloor(tm);
           }
         }
         float a = clamp(f0 / (f0 - min(fp, -.001)), 0., 1.);
         q = mix(q, qo, a);
         t = mix(t, to, a);
         c = textureLod(skyClouds, q, lod);
-        fine = textureLod(skyDetail, q * 6.3 + t * vec2(1.7, 1.1) + vec2(.13, .71), lod + 1.65).r;
       }
     }
-    // A side takes its slope a little blurred, and lumps up and down, so it
-    // does not streak from its foot to its crown.
-    vec2 slope = ((t > 0. ? textureLod(skyClouds, q, lod + 1.5).ba : c.ba) - .5) * 12.;
-    vec3 n = t > 0. ? normalize(vec3(-slope.x, 1. + 1.2 * (fine - .5), -slope.y)) : vec3(0., -1., 0.);
-    float hit = 0.;
-    if (t > 0. ? f0 > 0. : edge0 > -aa) {
-      // How much cloud the view crosses past where it enters: look 120 m
-      // and 350 m on along it. A view that grazes a crown, or crosses a
-      // base where the cloud above is shallow, soon leaves it and sees
-      // through; one that enters low on a side goes on inside.
-      float in1 = textureLod(skyClouds, q + d.xz * .0075, lod).r - t - d.y * .075,
-        in2 = textureLod(skyClouds, q + d.xz * .022, lod).r - t - d.y * .22,
-        deep = 120. * max(in1, 0.) + 60. * max(in2, 0.);
-      // A crown seen edge on fades out.
-      hit = t > 0.
-        ? max(smoothstep(-.05, .3, .25 * (fine - .5) - dot(n, d)), 1. - exp(-deep))
-        : smoothstep(-aa, aa, edge0) * (1. - exp(-45. * max(edge0, 0.) - deep));
-    }
-    hit *= skyLit.w;
-    if (hit > 0.) {
-      // Sun or moon light wrapped round the soft surface, weaker low on the
-      // cloud, where a turret toward the light stands higher, and in the
-      // folds between the heads of a cloud.
-      float turret = textureLod(skyClouds, q + hazeSun.xz / max(hazeSun.y, .15) * .018, lod).r,
-        around = textureLod(skyClouds, q, lod + 2.5).r,
-        fold = 1. - .45 * smoothstep(0., .12, around - max(t, c.r) + .04) * step(0., t - .001);
-      float lit = clamp(dot(n, hazeSun.xyz) * .7 + .3, 0., 1.) * smoothstep(-.05, .6, t)
-        * (1. - .75 * smoothstep(0., .1, turret - t - .18)) * (.7 + .6 * fine) * fold;
-      // Thin edges pass light: a silver lining toward the sun.
-      float thin = 1. - smoothstep(0., .25, c.r);
-      vec3 cloud = skyShade.rgb * (.75 + .25 * n.y) * (1. - .35 * smoothstep(.1, .6, c.r) * step(t, 0.)) * (.85 + .3 * fine) * (.8 + .2 * fold)
-        + skyBelow.rgb * mix(1., .5 - .5 * n.y, smoothstep(0., .3, t)) * (.55 + .3 * fine + .4 * smoothstep(.02, .3, c.r))
-        + skyLit.rgb * (lit + thin * (.1 + .05 * skyPhase(mu, .8)));
+    if (f0 > 0.) {
+      // Billows on the face, moving up a side with the height so that it
+      // does not streak from its foot to its crown.
+      vec2 bq = q * 4.2 + t * vec2(1.2, .8) + vec2(.13, .71);
+      float blod = lod + .6 + log2(1. + t);
+      bill = textureLod(skyDetail, bq, blod);
+      vec4 fine = textureLod(skyDetail, bq * 2.5 + vec2(.37, .19), blod + 1.32);
+      bill = mix(bill, fine, .45);
+      // The face: the top's slope a little blurred, bent by the billows; an
+      // underside faces down, turning out toward its rounded margin.
+      vec2 slope = (textureLod(skyClouds, q, lod + 1.).ba - .5) * 12., g = (bill.gb - .5) * 2.;
+      float under = 1. - smoothstep(SKY_WAIST - .01, SKY_WAIST + .02, t),
+        lift = SKY_LIFT * (1. - smoothstep(SKY_FLAT, SKY_FLAT + .05, c.r));
+      vec3 n = normalize(mix(vec3(-slope.x - 4.5 * g.x, 1., -slope.y - 4.5 * g.y), vec3(-lift * slope.x - 2. * g.x, -1., -lift * slope.y - 2. * g.y), under));
+      // How much cloud the view crosses past where it enters: look 60 m,
+      // 160 m and 450 m on along it. A view that grazes a crown or a thin
+      // margin soon leaves the cloud and sees through.
+      float in1 = textureLod(skyClouds, q + d.xz * .00375, lod).r - skyFloor(t + d.y * .0375),
+        in2 = textureLod(skyClouds, q + d.xz * .01, lod).r - skyFloor(t + d.y * .1),
+        in3 = textureLod(skyClouds, q + d.xz * .028, lod + .5).r - skyFloor(t + d.y * .28),
+        deep = max(28. * max(in1, 0.) + 22. * max(in2, 0.) + 12. * max(in3, 0.) + 2.2 * (bill.r - .6), 0.);
+      float hit = 1. - exp(-deep - 3. * max(-dot(n, d) - .1, 0.) * deep);
+      hit *= skyLit.w;
+      // Sunlight wrapped round the billowed face, dimmed by the cloud
+      // between the face and the sun: looks 50 m, 160 m and 480 m up toward
+      // it. What it loses comes through as a diffuse glow, dimmer through
+      // thick cloud.
+      vec2 toSun = hazeSun.xz / max(hazeSun.y, .12) * .1;
+      float s1 = textureLod(skyClouds, q + toSun * .03, lod).r - t - .03,
+        s2 = textureLod(skyClouds, q + toSun * .1, lod + .5).r - t - .1,
+        s3 = textureLod(skyClouds, q + toSun * .3, lod + 1.5).r - t - .3,
+        sunPath = 30. * max(s1, 0.) + 10. * max(s2, 0.) + 4. * max(s3, 0.),
+        direct = clamp(dot(n, hazeSun.xyz) * mix(.6, .8, under) + mix(.4, .2, under), 0., 1.) * exp(-sunPath),
+        glow = (.12 + .3 * exp(-.3 * sunPath)) * (1. - direct);
+      // The sky reaches less into folds between bulges and under a tall
+      // cloud's bulk.
+      float around = textureLod(skyClouds, q, lod + 2.5).r,
+        fold = 1. - .5 * smoothstep(0., .12, around - max(t, c.r) + .02),
+        hidden = 1. - .45 * smoothstep(0., .2, around - t),
+        // The lowest hundred metres or so of every cloud are greyer.
+        bottom = mix(.5, 1., smoothstep(0., .1, t - .5 * SKY_WAIST));
+      // Billows: brighter crowns, darker creases; mottled undersides.
+      float crown = mix(.5 + bill.r, .7 + .6 * bill.a, under);
+      vec3 cloud = skyLit.rgb * ((direct + glow) * crown * mix(1., fold, .6) * bottom
+          // Light through the thin margins: a silver lining toward the sun.
+          + (.05 + .15 * skyPhase(mu, .75)) * exp(-.6 * deep))
+        + skyShade.rgb * (.55 + .45 * n.y) * fold * hidden * mix(1., bottom, .5) * (.8 + .4 * bill.r)
+        + skyBelow.rgb * (.5 - .5 * n.y) * mix(1., 1.4 * exp(-5. * d.y), skyBelow.w);
       // Haze between the eye and the cloud.
       cloud = mix(clear, cloud, exp(-(1.5 + 1.6 * t) / max(d.y, .02) * skyShade.w));
       sky = mix(sky, cloud, hit);
@@ -555,7 +704,9 @@ function configureSky() {
   photo.minFilter = T.LinearFilter;
   photo.needsUpdate = true;
   skyUniforms.skyClouds.value = skyCloudMap();
-  skyDome = new T.Mesh(new T.BoxGeometry(2, 2, 2), skyMaterial());
+  const cover = new T.BufferGeometry();
+  cover.setAttribute('position', new T.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  skyDome = new T.Mesh(cover, skyMaterial());
   skyDome.frustumCulled = false;
   // Last of the opaque scene: the depth test leaves out what stands in front.
   skyDome.renderOrder = 1e9;
@@ -638,7 +789,7 @@ function skyUniformsFor(n, forEnvironment = false) {
   u.skyAureole.value.set(...s.aureole);
   u.skyLit.value.set(...s.lit, s.cover);
   u.skyShade.value.set(...s.shade, s.haze);
-  u.skyBelow.value.set(...s.below, 0);
+  u.skyBelow.value.set(...s.below, n === 2 ? 1 : 0);
   u.skyCirrus.value.set(...s.cirrus);
   u.skyNight.value.set(s.stars, n === 2 ? 1 : 0, 0, 0);
 }
