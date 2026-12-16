@@ -22,7 +22,7 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 | Return to spawn | R |
 | Visit the Hall of Fame | C or the button in Help |
 | Daylight, golden hour, night | N or the sun icon. Tick "Light follows my clock" in Help to match your local time |
-| Frame time | Tick "Show frame time" in Help to see the time between drawn frames, draw calls and triangles, for checking smoothness on your own device |
+| Frame time | Tick "Show frame time" in Help to see the time between drawn frames, draw calls and triangles, for checking smoothness on your own device. "Limit to 60 fps" (on by default) keeps a 120 Hz or faster screen from drawing every refresh while you walk; untick it for the full refresh rate |
 | Fullscreen or hide controls | F or H |
 | Help or release the pointer | ? or Esc |
 

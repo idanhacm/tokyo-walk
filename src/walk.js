@@ -400,8 +400,8 @@ function* journey([name, area, x, z, yaw, pitch]) {
 // Look preferences apply to mouse, touch, arrow keys and gamepad alike.
 const lookKey = 'tokyo-walk:look';
 // Head bob starts off when the system asks for reduced motion. Rich effects
-// (bloom and grading, src/post.js) start on.
-let look = { speed: 1, invert: false, bob: !reduced, clock: false, rich: true };
+// (bloom and grading, src/post.js) and the 60 fps limit start on.
+let look = { speed: 1, invert: false, bob: !reduced, clock: false, rich: true, cap: true };
 try {
   const saved = JSON.parse(localStorage.getItem(lookKey));
   if (saved && Number.isFinite(saved.speed)) look = {
@@ -411,6 +411,7 @@ try {
       clock: !!saved.clock,
       stats: !!saved.stats,
       rich: saved.rich !== false,
+      cap: saved.cap !== false,
     };
 } catch {}
 function bindLook() {
@@ -420,6 +421,7 @@ function bindLook() {
     clockBox = $('lightClock'),
     statsBox = $('showStats'),
     richBox = $('richEffects'),
+    capBox = $('frameCap'),
     show = () => ($('lookSpeedOut').textContent = look.speed.toFixed(1) + '×');
   speed.value = look.speed;
   invert.checked = look.invert;
@@ -427,6 +429,7 @@ function bindLook() {
   clockBox.checked = look.clock;
   statsBox.checked = look.stats;
   richBox.checked = look.rich;
+  capBox.checked = look.cap;
   $('stats').hidden = !look.stats;
   show();
   const save = () => {
@@ -438,6 +441,7 @@ function bindLook() {
       clock: clockBox.checked,
       stats: statsBox.checked,
       rich: richBox.checked,
+      cap: capBox.checked,
     };
     $('stats').hidden = !look.stats;
     // The practical lights burn brighter with the effects on.
@@ -449,7 +453,8 @@ function bindLook() {
       localStorage.setItem(lookKey, JSON.stringify(look));
     } catch {}
   };
-  speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = statsBox.onchange = richBox.onchange = save;
+  speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = statsBox.onchange = richBox.onchange = capBox.onchange =
+    save;
 }
 // Optional frame time readout for checking smoothness on a real device. The
 // game draws only when something changes, so it shows the median interval
@@ -796,6 +801,17 @@ function step(t) {
   }
 }
 function tick(now) {
+  // "Limit to 60 fps" skips a refresh that comes less than about 12.7 ms after
+  // the last tick. A 120 Hz or faster screen would otherwise draw on every
+  // refresh while walking: about twice the GPU work for motion that looks the
+  // same. The next tick moves the player over the whole time since the last.
+  // A time before the last tick (the first frame after a direct call) counts
+  // as a new frame.
+  const since = now - clock;
+  if (look.cap && clock && since >= 0 && since < 1000 / 60 - 4) {
+    requestAnimationFrame(tick);
+    return;
+  }
   // Keep full walking speed down to 4 frames a second on slow devices, while
   // a long gap such as a hidden tab still moves at most a quarter second.
   const t = clamp((now - clock) / 1000, 0, 0.25);

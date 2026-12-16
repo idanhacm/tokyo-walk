@@ -16,7 +16,8 @@ let renderer,
   shadowX = Infinity,
   shadowZ = 0,
   shadowFarX = Infinity,
-  shadowFarZ = 0;
+  shadowFarZ = 0,
+  shadowFarDue = false;
 const textures = {},
   materials = {},
   colors = new Map();
@@ -55,7 +56,10 @@ function fit() {
   camera.aspect = innerWidth / innerHeight;
   camera.fov = clamp(52 / Math.sqrt(camera.aspect / 1.6), 51, 88);
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(Math.min(2, devicePixelRatio, Math.sqrt(3000000 / innerWidth / innerHeight)));
+  // At most 2.4 million pixels: on a very sharp screen more resolution is
+  // hard to see through the multisampling, yet the GPU pays for it in every
+  // pass and every effect.
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio, Math.sqrt(2400000 / innerWidth / innerHeight)));
   renderer.setSize(innerWidth, innerHeight, false);
   dirty = true;
 }
@@ -196,6 +200,8 @@ async function setup() {
   sunFar.shadow.bias = -0.00025;
   sunFar.shadow.normalBias = 0.16;
   sunFar.shadow.autoUpdate = false;
+  // shadow() says when each map is redrawn.
+  sun.shadow.autoUpdate = false;
   // Lit wherever the sun is (the reflection camera sees layer 1), so every
   // material compiles with the same lights in every pass.
   sunFar.layers.enable(1);
@@ -252,23 +258,37 @@ const SHADOW_FAR = 150;
 // Redraws the sun's shadow map after every 12 m walked, and the far cascade
 // after every 48 m or a change of light. Each map's camera is moved in whole
 // texels across the light's view, so a redrawn map lines up with the last
-// one and shadow edges stay put.
+// one and shadow edges stay put. While walking, a far redraw waits for the
+// next drawn frame, so no single frame pays for both maps.
 function shadow() {
   renderer.info.reset();
   const { x, z } = player;
+  if (shadowFarDue) {
+    shadowFarDue = false;
+    shadowFar(x, z);
+  }
   if (Math.hypot(x - shadowX, z - shadowZ) < 12) return;
   if (typeof lightNeighborhood === 'function') lightNeighborhood(x, z);
-  const reset = !Number.isFinite(shadowX),
-    offset = mode === 1 ? [82, 25, 46] : [-60, 62, 85];
+  const reset = !Number.isFinite(shadowX);
   shadowX = x;
   shadowZ = z;
-  shadowPlace(sun, x, z, offset, 1, (2 * sun.shadow.camera.right) / sun.shadow.mapSize.x);
-  if (reset || Math.hypot(x - shadowFarX, z - shadowFarZ) >= 48) {
-    shadowFarX = x;
-    shadowFarZ = z;
-    shadowPlace(sunFar, x, z, offset, 480 / Math.hypot(...offset), (2 * SHADOW_FAR) / sunFar.shadow.mapSize.x);
-    sunFar.shadow.needsUpdate = true;
-  }
+  shadowPlace(sun, x, z, shadowAim(), 1, (2 * sun.shadow.camera.right) / sun.shadow.mapSize.x);
+  sun.shadow.needsUpdate = true;
+  renderer.shadowMap.needsUpdate = true;
+  // After travel or a change of light both maps are redrawn at once.
+  if (reset) shadowFar(x, z);
+  else if (Math.hypot(x - shadowFarX, z - shadowFarZ) >= 48) shadowFarDue = true;
+}
+// Where the sun stands relative to the point it lights, for this light.
+function shadowAim() {
+  return mode === 1 ? [82, 25, 46] : [-60, 62, 85];
+}
+function shadowFar(x, z) {
+  const offset = shadowAim();
+  shadowFarX = x;
+  shadowFarZ = z;
+  shadowPlace(sunFar, x, z, offset, 480 / Math.hypot(...offset), (2 * SHADOW_FAR) / sunFar.shadow.mapSize.x);
+  sunFar.shadow.needsUpdate = true;
   renderer.shadowMap.needsUpdate = true;
 }
 // Aims a light at (x, 0, z) from offset × reach, with the aim snapped to the

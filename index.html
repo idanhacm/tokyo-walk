@@ -185,7 +185,7 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>Esc</kbd></dt><dd>Release the mouse or close a menu</dd>
     <dt>Gamepad</dt><dd>Left stick walks, right stick looks, LT runs, Start opens the map, A inspects or presses the focused button, X saves a photo, Y changes light, B closes</dd>
    </dl>
-   <div id="lookPrefs"><label>Look speed <input type="range" id="lookSpeed" min="0.4" max="2.5" step="0.1" value="1"> <output id="lookSpeedOut">1.0×</output></label> <label><input type="checkbox" id="invertY"> Invert vertical look</label> <label><input type="checkbox" id="headBob" checked> Head bob</label> <label><input type="checkbox" id="lightClock"> Light follows my clock</label> <label><input type="checkbox" id="showStats"> Show frame time</label> <label><input type="checkbox" id="richEffects" checked> Rich effects</label></div>
+   <div id="lookPrefs"><label>Look speed <input type="range" id="lookSpeed" min="0.4" max="2.5" step="0.1" value="1"> <output id="lookSpeedOut">1.0×</output></label> <label><input type="checkbox" id="invertY"> Invert vertical look</label> <label><input type="checkbox" id="headBob" checked> Head bob</label> <label><input type="checkbox" id="lightClock"> Light follows my clock</label> <label><input type="checkbox" id="showStats"> Show frame time</label> <label><input type="checkbox" id="richEffects" checked> Rich effects</label> <label><input type="checkbox" id="frameCap" checked> Limit to 60 fps</label></div>
    <p id="progress"><span id="walked"></span> <button id="resetProgress" class="link">Reset</button></p>
    <button class="back" id="creditsBtn">Hall of Fame (C)</button> <button class="back" id="resume">Back to the street</button>
   </div>
@@ -264,7 +264,8 @@ let renderer,
   shadowX = Infinity,
   shadowZ = 0,
   shadowFarX = Infinity,
-  shadowFarZ = 0;
+  shadowFarZ = 0,
+  shadowFarDue = false;
 const textures = {},
   materials = {},
   colors = new Map();
@@ -303,7 +304,10 @@ function fit() {
   camera.aspect = innerWidth / innerHeight;
   camera.fov = clamp(52 / Math.sqrt(camera.aspect / 1.6), 51, 88);
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(Math.min(2, devicePixelRatio, Math.sqrt(3000000 / innerWidth / innerHeight)));
+  // At most 2.4 million pixels: on a very sharp screen more resolution is
+  // hard to see through the multisampling, yet the GPU pays for it in every
+  // pass and every effect.
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio, Math.sqrt(2400000 / innerWidth / innerHeight)));
   renderer.setSize(innerWidth, innerHeight, false);
   dirty = true;
 }
@@ -444,6 +448,8 @@ async function setup() {
   sunFar.shadow.bias = -0.00025;
   sunFar.shadow.normalBias = 0.16;
   sunFar.shadow.autoUpdate = false;
+  // shadow() says when each map is redrawn.
+  sun.shadow.autoUpdate = false;
   // Lit wherever the sun is (the reflection camera sees layer 1), so every
   // material compiles with the same lights in every pass.
   sunFar.layers.enable(1);
@@ -500,23 +506,37 @@ const SHADOW_FAR = 150;
 // Redraws the sun's shadow map after every 12 m walked, and the far cascade
 // after every 48 m or a change of light. Each map's camera is moved in whole
 // texels across the light's view, so a redrawn map lines up with the last
-// one and shadow edges stay put.
+// one and shadow edges stay put. While walking, a far redraw waits for the
+// next drawn frame, so no single frame pays for both maps.
 function shadow() {
   renderer.info.reset();
   const { x, z } = player;
+  if (shadowFarDue) {
+    shadowFarDue = false;
+    shadowFar(x, z);
+  }
   if (Math.hypot(x - shadowX, z - shadowZ) < 12) return;
   if (typeof lightNeighborhood === 'function') lightNeighborhood(x, z);
-  const reset = !Number.isFinite(shadowX),
-    offset = mode === 1 ? [82, 25, 46] : [-60, 62, 85];
+  const reset = !Number.isFinite(shadowX);
   shadowX = x;
   shadowZ = z;
-  shadowPlace(sun, x, z, offset, 1, (2 * sun.shadow.camera.right) / sun.shadow.mapSize.x);
-  if (reset || Math.hypot(x - shadowFarX, z - shadowFarZ) >= 48) {
-    shadowFarX = x;
-    shadowFarZ = z;
-    shadowPlace(sunFar, x, z, offset, 480 / Math.hypot(...offset), (2 * SHADOW_FAR) / sunFar.shadow.mapSize.x);
-    sunFar.shadow.needsUpdate = true;
-  }
+  shadowPlace(sun, x, z, shadowAim(), 1, (2 * sun.shadow.camera.right) / sun.shadow.mapSize.x);
+  sun.shadow.needsUpdate = true;
+  renderer.shadowMap.needsUpdate = true;
+  // After travel or a change of light both maps are redrawn at once.
+  if (reset) shadowFar(x, z);
+  else if (Math.hypot(x - shadowFarX, z - shadowFarZ) >= 48) shadowFarDue = true;
+}
+// Where the sun stands relative to the point it lights, for this light.
+function shadowAim() {
+  return mode === 1 ? [82, 25, 46] : [-60, 62, 85];
+}
+function shadowFar(x, z) {
+  const offset = shadowAim();
+  shadowFarX = x;
+  shadowFarZ = z;
+  shadowPlace(sunFar, x, z, offset, 480 / Math.hypot(...offset), (2 * SHADOW_FAR) / sunFar.shadow.mapSize.x);
+  sunFar.shadow.needsUpdate = true;
   renderer.shadowMap.needsUpdate = true;
 }
 // Aims a light at (x, 0, z) from offset × reach, with the aim snapped to the
@@ -20880,8 +20900,8 @@ function* journey([name, area, x, z, yaw, pitch]) {
 // Look preferences apply to mouse, touch, arrow keys and gamepad alike.
 const lookKey = 'tokyo-walk:look';
 // Head bob starts off when the system asks for reduced motion. Rich effects
-// (bloom and grading, src/post.js) start on.
-let look = { speed: 1, invert: false, bob: !reduced, clock: false, rich: true };
+// (bloom and grading, src/post.js) and the 60 fps limit start on.
+let look = { speed: 1, invert: false, bob: !reduced, clock: false, rich: true, cap: true };
 try {
   const saved = JSON.parse(localStorage.getItem(lookKey));
   if (saved && Number.isFinite(saved.speed)) look = {
@@ -20891,6 +20911,7 @@ try {
       clock: !!saved.clock,
       stats: !!saved.stats,
       rich: saved.rich !== false,
+      cap: saved.cap !== false,
     };
 } catch {}
 function bindLook() {
@@ -20900,6 +20921,7 @@ function bindLook() {
     clockBox = $('lightClock'),
     statsBox = $('showStats'),
     richBox = $('richEffects'),
+    capBox = $('frameCap'),
     show = () => ($('lookSpeedOut').textContent = look.speed.toFixed(1) + '×');
   speed.value = look.speed;
   invert.checked = look.invert;
@@ -20907,6 +20929,7 @@ function bindLook() {
   clockBox.checked = look.clock;
   statsBox.checked = look.stats;
   richBox.checked = look.rich;
+  capBox.checked = look.cap;
   $('stats').hidden = !look.stats;
   show();
   const save = () => {
@@ -20918,6 +20941,7 @@ function bindLook() {
       clock: clockBox.checked,
       stats: statsBox.checked,
       rich: richBox.checked,
+      cap: capBox.checked,
     };
     $('stats').hidden = !look.stats;
     // The practical lights burn brighter with the effects on.
@@ -20929,7 +20953,8 @@ function bindLook() {
       localStorage.setItem(lookKey, JSON.stringify(look));
     } catch {}
   };
-  speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = statsBox.onchange = richBox.onchange = save;
+  speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = statsBox.onchange = richBox.onchange = capBox.onchange =
+    save;
 }
 // Optional frame time readout for checking smoothness on a real device. The
 // game draws only when something changes, so it shows the median interval
@@ -21276,6 +21301,17 @@ function step(t) {
   }
 }
 function tick(now) {
+  // "Limit to 60 fps" skips a refresh that comes less than about 12.7 ms after
+  // the last tick. A 120 Hz or faster screen would otherwise draw on every
+  // refresh while walking: about twice the GPU work for motion that looks the
+  // same. The next tick moves the player over the whole time since the last.
+  // A time before the last tick (the first frame after a direct call) counts
+  // as a new frame.
+  const since = now - clock;
+  if (look.cap && clock && since >= 0 && since < 1000 / 60 - 4) {
+    requestAnimationFrame(tick);
+    return;
+  }
   // Keep full walking speed down to 4 frames a second on slow devices, while
   // a long gap such as a hidden tab still moves at most a quarter second.
   const t = clamp((now - clock) / 1000, 0, 0.25);
