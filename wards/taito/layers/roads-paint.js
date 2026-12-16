@@ -7,7 +7,7 @@
 // mark carries its wear in its texture coordinates (see laneShader): crisp on
 // main roads, worn through where the wheels run over it.
 const roadsWhite = 0xf3eee0,
-  roadsYellow = 0xf5c15d,
+  roadsYellow = 0xedb848,
   roadsBlue = 0x3a69a3,
   roadsRed = 0x93402f,
   roadsGreen = 0x3d8f58,
@@ -16,10 +16,18 @@ const roadsWhite = 0xf3eee0,
     L: [['s', 0, 0, 2.25, 0], ['s', 2.2, -0.05, 2.95, 0.75], ['h', 3.9, 1.7, 0.7071, 0.7071, 1.35, 0.38]],
     SL: [['s', 0, 0, 3.05, 0], ['h', 4.9, 0, 1, 0, 1.9, 0.42], ['s', 1.3, 0, 2.15, 0.85], ['h', 3.1, 1.8, 0.7071, 0.7071, 1.35, 0.36]],
   };
-// A quad or triangle of paint from local [x, z] corners.
+// The texture v coordinate of paint with the given wear: 100 plus twice the
+// wear in 32nds, leaving the unit above free for the edge fraction.
+function roadsLevel(wear) {
+  return 100 + 2 * Math.round(clamp(wear, 0, 1) * 32);
+}
+// A quad or triangle of paint from local [x, z] corners. A quad's texture
+// coordinates run from 0 to 1 from a to b and from a to d, so laneShader can
+// soften its edges; a triangle stays at the middle throughout.
 function roadsMark(P, y, tint, wear) {
-  const [a, b, c, d = c] = P;
-  quad(pos(a[0], y, a[1]), pos(b[0], y, b[1]), pos(c[0], y, c[1]), pos(d[0], y, d[1]), tint, 'lane', 0, 0, 0, 100 + wear);
+  const [a, b, c, d] = P;
+  if (d) quad(pos(a[0], y, a[1]), pos(b[0], y, b[1]), pos(c[0], y, c[1]), pos(d[0], y, d[1]), tint, 'lane', 1, 1, 0, roadsLevel(wear));
+  else quad(pos(a[0], y, a[1]), pos(b[0], y, b[1]), pos(c[0], y, c[1]), pos(c[0], y, c[1]), tint, 'lane', 0, 0, 0.5, roadsLevel(wear) + 0.5);
 }
 function roadsRect(x0, x1, z0, z1, y, tint, wear) {
   if (x1 - x0 > 0.01 && z1 - z0 > 0.01) roadsMark([[x0, z1], [x1, z1], [x1, z0], [x0, z0]], y, tint, wear);
@@ -314,7 +322,7 @@ function roadsLanePaint(ends, len, k, h, yp, yc, base) {
     const yy = -0.017 + Math.max(...arms.map((B) => B.k)) * 0.003,
       P = (s, t) => [V[0] + A.dx * s - A.dz * t, yy + 0.004, V[1] + A.dz * s + A.dx * t],
       tint = roadsHash(V[0], V[1], 6) < 0.6 ? roadsRed : roadsGreen;
-    quad(P(-along, acrossH), P(along, acrossH), P(along, -acrossH), P(-along, -acrossH), tint, 'lane', 0, 0, 0, 100.35);
+    quad(P(-along, acrossH), P(along, acrossH), P(along, -acrossH), P(-along, -acrossH), tint, 'lane', 1, 1, 0, roadsLevel(0.35));
     // White dots across each mouth that an arm leaves from.
     for (const [ux, uz, half, reach] of [[1, 0, acrossH, along], [-1, 0, acrossH, along], [0, 1, along, acrossH], [0, -1, along, acrossH]]) {
       const wx = A.dx * ux - A.dz * uz,
@@ -322,7 +330,7 @@ function roadsLanePaint(ends, len, k, h, yp, yc, base) {
       if (!arms.some((B) => B.dx * wx + B.dz * wz > 0.7)) continue;
       for (let s = -half + 0.3; s <= half - 0.3; s += 0.6) {
         const at = (p, q) => [V[0] + wx * p - wz * q, yy + 0.008, V[1] + wz * p + wx * q];
-        quad(at(reach - 0.4, s - 0.15), at(reach - 0.1, s - 0.15), at(reach - 0.1, s + 0.15), at(reach - 0.4, s + 0.15), roadsWhite, 'lane', 0, 0, 0, 100.3);
+        quad(at(reach - 0.4, s - 0.15), at(reach - 0.1, s - 0.15), at(reach - 0.1, s + 0.15), at(reach - 0.4, s + 0.15), roadsWhite, 'lane', 1, 1, 0, roadsLevel(0.3));
       }
     }
   }

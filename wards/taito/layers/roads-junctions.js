@@ -419,7 +419,9 @@ function roadsArcDraw(V, arc, len, k, seed, y, off) {
   };
   const K = edgeKerbTint;
   if (k < 2) return ring(edgeGutterProfile(2 * h, y), [edgeApronTint, K, K, K, K]);
-  const col = color(0xc3bebe);
+  // The pavement's tint, a shade greener: pavingShader knows it has no
+  // across coordinate for the grime along its edges.
+  const col = color(0xc3c1be);
   fan('paving', h + 1.66, -0.0225, (g, [x, z], yy) => {
     g.p.push(x, yy, z);
     g.c.push(col.r, col.g, col.b);

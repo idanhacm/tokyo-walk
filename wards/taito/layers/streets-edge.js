@@ -169,6 +169,15 @@ function edgeDetail(s) {
           }
           // Yellow warning blocks behind each lowered kerb, two rows deep.
           for (const [p, q] of ramps) edgeTactile(p + 0.15, q - 0.15, s, h + 0.3, 0.6);
+          // Iron lids of water meters, valves and cable pits: small ones
+          // between the kerb and the warning strip, larger ones towards
+          // the building line.
+          if (typeof lotsLid === 'function' && materials.lotKit)
+            for (let x = x0 + 3 + r() * 10; x < x1 - 1; x += 8 + r() * 16) {
+              const near = r() < 0.35,
+                a = near ? 0.15 : r() < 0.6 ? 0.17 : 0.26;
+              if (clear(x, 0.6 + a)) lotsLid(x, s * (h + (near ? 0.5 : 1.38)), a, -0.017);
+            }
         } else {
           const grates = [];
           for (let x = x0 + 2 + r() * 5; x < x1 - 1; x += 9 + r() * 3) if (!corners.some((c) => Math.abs(c - x) < 2)) grates.push(x);

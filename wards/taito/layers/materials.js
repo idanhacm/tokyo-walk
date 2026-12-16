@@ -91,8 +91,7 @@ function lightShader(mat, key) {
     ${
       asphalt
         ? `float glint=pow(1.-max(dot(normalize(vViewPosition),normal),0.),3.);
-    outgoingLight+=bounce*glint*.16;
-    ${key === 'worn_asphalt' ? 'outgoingLight = outgoingLight*vec3(1.26,1.62,1.82)+vec3(.004,.005,.006);' : ''}`
+    outgoingLight+=bounce*glint*.16;`
         : ''
     }
     ${facade ? windowLight(key) : ''}
