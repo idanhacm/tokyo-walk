@@ -802,11 +802,12 @@ function step(t) {
     dirty = true;
   }
 }
-// Dynamic resolution. While frames come back to back (walking, turning) and
-// they come clearly slower than the target rate, the scene draws at a smaller
-// scale (renderView in src/post.js); as soon as the view comes to rest one
-// more frame draws at full scale, so a still view is exactly as sharp as
-// ever. The median of the last six intervals between back-to-back frames
+// Dynamic resolution. While the view moves in frames that come back to back
+// (walking, turning) and they come clearly slower than the target rate, the
+// scene draws at a smaller scale (renderView in src/post.js). A frame in which
+// the view does not move (it has come to rest, or only a reflection fades)
+// draws at full scale, so a still view is exactly as sharp as ever. The
+// median of the last six intervals between back-to-back moving frames
 // decides: well over the target drops one level, and a level must keep the
 // target for a while before the next finer one is tried. A try that fails
 // within 3 s doubles that wait (up to 32 s), so the scale does not hunt.
@@ -829,6 +830,8 @@ const dynamic = {
   // The scale of the last drawn frame.
   drawn: 1,
 };
+// The scale for a frame in which the view moves; since is the time from the
+// last tick.
 function dynamicScale(now, since) {
   const d = dynamic;
   // The first frame after a pause draws at full scale: it may be the only one.
@@ -878,11 +881,15 @@ function tick(now) {
   }
   // Keep full walking speed down to 4 frames a second on slow devices, while
   // a long gap such as a hidden tab still moves at most a quarter second.
-  const t = clamp((now - clock) / 1000, 0, 0.25);
+  const t = clamp((now - clock) / 1000, 0, 0.25),
+    { x: x0, z: z0, yaw: yaw0, pitch: pitch0 } = player,
+    bob0 = bob;
   if (session?.frame()) dirty = true;
   if (overlay.hidden && clock) step(t);
   else if (clock) gamepad(t);
   clock = now;
+  // Only frames where the view itself moves may draw at a smaller scale.
+  const moved = player.x !== x0 || player.z !== z0 || player.yaw !== yaw0 || player.pitch !== pitch0 || bob !== bob0;
   // A view drawn at a smaller scale draws again at full scale once it rests.
   const rest = !dirty && dynamic.drawn < 1;
   if (dirty || rest) {
@@ -897,7 +904,7 @@ function tick(now) {
     shadow();
     // A reflection cross-fade keeps drawing frames until it completes.
     const fading = typeof reflectWard === 'function' && reflectWard(drewLastTick);
-    dynamic.drawn = renderView(false, rest ? 1 : dynamicScale(now, since));
+    dynamic.drawn = renderView(false, moved ? dynamicScale(now, since) : 1);
     hud();
     promptInspect(nearInspectable());
     dirty = fading;
