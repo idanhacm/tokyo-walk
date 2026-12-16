@@ -61,14 +61,17 @@ jobs:
             run: node multiplayer/client/two-players.cjs build/taito.html
           - name: Walk every Taitō stop on desktop and phone
             run: node tools/smoke.cjs --full build/taito.html
-          - name: Catch a broken build, fade pond reflections, walk to the Sumida edge and into shops
+          - name: Catch a broken build, fade pond reflections, check the river fixtures and walk into shops
             run: |
               node tools/smoke.cjs --self-test build/taito.html
               node tests/pond-reflection/fade.cjs build/taito.html
-              node tests/taito-seam/walk.cjs build/taito.html
               node tests/river-approach/fixtures.cjs build/taito.html
               node tests/river-south/fixtures.cjs build/taito.html
               node tests/walk-in/enter.cjs build/taito.html
+          # The seam walk took 17 of that job's 35 minutes on 0d3cba6, near the
+          # 40 minute limit, so it runs on its own.
+          - name: Walk from the Sumida River stop to the recorded water edge and back
+            run: node tests/taito-seam/walk.cjs build/taito.html
           - name: Inspect the tea stall kettle on desktop, gamepad and touch
             run: node tests/tea-kettle/kettle.cjs build/taito.html
           - name: Walk into the tea stall's posts and through its opening
