@@ -133,6 +133,7 @@ function detailMaterials() {
     typeof retailMaterials === 'function' && retailMaterials,
     typeof diningMaterials === 'function' && diningMaterials,
     typeof viaductMaterials === 'function' && viaductMaterials,
+    typeof lotsMaterials === 'function' && lotsMaterials,
   ])
     if (make) make();
 }
@@ -146,6 +147,7 @@ function detailLights(n) {
     typeof storeLights === 'function' && storeLights,
     typeof retailLights === 'function' && retailLights,
     typeof diningLights === 'function' && diningLights,
+    typeof lotsLights === 'function' && lotsLights,
   ])
     if (light) light(n);
 }
