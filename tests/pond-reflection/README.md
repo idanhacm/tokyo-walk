@@ -51,3 +51,8 @@ skipped every gap over 0.2 s, took CI for a fast device and left no fade to
 test. Fade frames are now counted by frame stamp from two after the release
 (the release frame itself drew with the key down), not from when the script
 asks, which CI could delay past the fade.
+
+CI still failed that way on 0388559 (refreshing frame 17 ms, no fade frames):
+averaged, a few 17 ms frames between stalls of seconds still read as fast. A
+long frame now sets the pace at once and it eases back over about twenty quick
+frames, so a device that stalls every few frames stays on the fade.

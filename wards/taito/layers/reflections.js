@@ -92,10 +92,11 @@ function reflectWard(steady = false) {
     dt = r.seen ? Math.min(0.25, Math.max(1e-3, gap)) : 0;
   // Typical interval between frames drawn back to back, each counted up to a
   // quarter second. An idle pause between two frames says nothing about the
-  // device, but a long frame does: software rendering can queue one frame in
-  // a few milliseconds and then wait seconds for the next, which a pace that
-  // skipped long gaps would take for a fast device.
-  if (steady && dt) r.pace = r.pace ? r.pace * 0.9 + dt * 0.1 : dt;
+  // device, but a long frame does: software rendering can queue several
+  // frames a few milliseconds apart and then wait seconds for the next. A
+  // long frame therefore sets the pace at once, and it eases back over about
+  // twenty quick frames; an average would still call such a device fast.
+  if (steady && dt) r.pace = !r.pace || dt > r.pace ? dt : r.pace * 0.9 + dt * 0.1;
   // Smoothed turn rate, used to aim the capture ahead of the turn.
   const turnRate = dt ? (yaw - r.seen.yaw) / dt : 0;
   r.rate = (r.rate || 0) * 0.6 + turnRate * 0.4;
