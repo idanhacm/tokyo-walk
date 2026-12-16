@@ -11,16 +11,20 @@ function utilityQuad(x0, y0, x1, y1, z, part) {
 }
 function wallClutter(w, h, first, floors, f, seed, shop) {
   const r = random(seed ^ Math.round(w * 1013)),
-    cell = f >= 6 ? f - 6 : -1,
-    storey = floors > 1 ? (h - first) / (floors - 1) : h,
-    balconies = ([1, 3, 5].includes(f) || cell === facadeCell.beige) && w > 5,
-    homes = cell < 0 ? f !== 2 : ![facadeCell.curtain, facadeCell.brown].includes(cell),
-    bays = Math.max(1, Math.round(w / 3.6)),
-    bw = w / bays,
     // The house layer's plan for this wall (street front or side) and the
     // relief layer's extras: a fire escape, a second downpipe.
     plan = !shop && typeof homePlan === 'function' ? homePlan(w, h, first, floors, f, seed) : null,
     front = shop || !!(plan && plan.front),
+    // f is what house() passes on (a tower shows the house layer an older
+    // cell); fc is the cell this wall really wears (towers-systems.js).
+    tower = typeof reliefBuilding === 'function' && typeof towerFaceCell === 'function' ? reliefBuilding(seed)?.look : null,
+    fc = tower && tower.tower && tower.cell >= 0 ? 6 + towerFaceCell(tower, w, front) : f,
+    cell = fc >= 6 ? fc - 6 : -1,
+    storey = floors > 1 ? (h - first) / (floors - 1) : h,
+    balconies = ([1, 3, 5].includes(fc) || cell === facadeCell.beige) && w > 5,
+    homes = cell < 0 ? fc !== 2 : ![facadeCell.curtain, facadeCell.brown, facadeCell.balcony, facadeCell.railing, facadeCell.corridor, facadeCell.office, facadeCell.ribbon, facadeCell.lobby].includes(cell),
+    bays = Math.max(1, Math.round(w / 3.6)),
+    bw = w / bays,
     esc = plan && plan.escape,
     extra = random(seed ^ Math.round(w * 2477) ^ 0x5f3759df),
     relief = typeof reliefWindows === 'function',
@@ -49,7 +53,7 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
       if (pipe && x1 > w / 2 - 0.3) return false;
       return open(x0, x1, y0);
     };
-    columns = reliefWindows(w, h, first, floors, f, front, clear, look ? look.wall : 0xd0ccc3);
+    columns = reliefWindows(w, h, first, floors, fc, front, clear, look ? look.wall : 0xd0ccc3, !!(look && look.base && front && look.tower));
     if (pipe) reliefPipe(w, h, -0.04, seed % 2 ? 0x918b82 : 0xbab9b1);
     reliefRoofOnce(seed);
   }
@@ -125,7 +129,7 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
           wall(x - 0.1, yy + 0.04, 0.355, 0.5, 0.47, white, 'compressor');
           strut([x - 0.3, yy - 0.02, 0.06], [x - 0.3, yy - 0.02, 0.36], 0.04, 0x8d9093);
           strut([x + 0.3, yy - 0.02, 0.06], [x + 0.3, yy - 0.02, 0.36], 0.04, 0x8d9093);
-          const rect = typeof reliefRect === 'function' ? reliefRect(f, j) : null,
+          const rect = typeof reliefRect === 'function' ? reliefRect(fc, j) : null,
             side = x >= centre ? 1 : -1,
             dx = x + side * 0.46;
           if (rect && front && Math.abs(dx) < w / 2 - 0.3) {
@@ -170,7 +174,7 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
     box(x + 0.05, 0.62, 0.07, 0.8, 0.055, 0.055, 0xd6b443);
   }
   // Open corridor and steel stair on small apartment blocks, away from the street.
-  const flat = cell === facadeCell.alc || cell === facadeCell.mortar || f === 0,
+  const flat = cell === facadeCell.alc || cell === facadeCell.mortar || fc === 0,
     run = first * 1.18;
   if (flat && floors >= 2 && floors <= 3 && w > run + 4 && r() < 0.6) {
     const [u, v] = world(0, 2.4);

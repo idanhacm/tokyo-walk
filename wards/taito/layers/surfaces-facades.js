@@ -24,6 +24,15 @@ const facadeTones = {
   brown: [0x6e4b3f, 0x59423a, 0x7f5c46, 0x4b4542, 0x8a6b55, 0x6b5a4e, 0x93765c],
   stained: [0xa7a49b, 0x9a9a95, 0xb1aa9d, 0x8e9294, 0xa39b8e],
   mortar: [0xebe8e1, 0xf0e5d0, 0xdfe5dc, 0xecdcd2, 0xdce1e6, 0xe9e0c5, 0xe2d9cc, 0xd9d3c6],
+  // Tower systems (towers-cells.js): mansion tile, painted corridor walls,
+  // mullions and spandrel panels, stone of the bases.
+  balcony: [0xddd3c3, 0xb4927a, 0xe8e4dc, 0x9f9d99, 0xcbb595, 0x7f6050, 0xd6cbbb, 0xaaa59c, 0xc9a98c],
+  railing: [0xd9cfc2, 0xc6b49c, 0x92735f, 0xbab8b1, 0xe3ded3, 0x74685f, 0xa8826a],
+  corridor: [0xe1dcd1, 0xd3cec2, 0xcac5b8, 0xe7e1cf, 0xc1c4c1, 0xd8cdb9],
+  office: [0xbac0c5, 0x70767c, 0x8b7b69, 0xdadcda, 0x52575c, 0x9ba6aa, 0xa99a7c],
+  ribbon: [0xcacdcb, 0xe5e3dd, 0x9ea4a7, 0xb9ac95, 0x7e8387, 0xd7d0c1, 0x8f8778],
+  banded: [0xc9baa3, 0xa68b75, 0xdad5cb, 0x8f8b87, 0xb7a58b, 0x6f5f55, 0xc4b6a8],
+  lobby: [0x5b5957, 0x3f3e3d, 0xa59e95, 0x7d6259, 0xb9b7b1, 0x8b8681, 0x6a5f54],
 };
 // Photo walls (facade0 to facade3) are multiplied, so their tints stay mild.
 const facadePhotoTints = [
@@ -44,6 +53,13 @@ const facadeFinish = {
   brown: [0.56, 1, 0],
   mortar: [0.88, 1, 0.6],
   utility: [0.62, 0, 0.3],
+  balcony: [0.55, 1, 0],
+  railing: [0.6, 1, 0.2],
+  corridor: [0.84, 1, 0.6],
+  office: [0.38, 1, 0],
+  ribbon: [0.42, 1, 0],
+  banded: [0.56, 1, 0],
+  lobby: [0.3, 1, 0],
 };
 // The colour of a building: a wall tone for the painted cells, a mild tint
 // for photo walls, and a matching parapet. A separate stream keeps the
@@ -58,92 +74,77 @@ function facadeColour(b, kind, photo) {
     shade = (v) => Math.round(((tone >> v) & 255) * 0.86) << v;
   return { tint: tone, wall: shade(16) | shade(8) | shade(0) };
 }
-// Mean wall colour (linear) of each cell, measured outside the window
-// surrounds, and a normal map from the painted luminance.
+// Mean wall colour (linear) of each cell, measured on the texels the mask
+// marks as wall, and a normal map from the painted luminance. px is the
+// atlas (RGBA, rows bottom-up like the texture's v, alpha the material).
 const facadeMeans = [];
-function facadeRelief(canvas) {
-  const S = canvas.width,
-    H = S >> 1,
-    cell = H / 3,
-    px = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, S, S).data,
+function facadeRelief(px, S) {
+  const H = S >> 1,
+    cell = H / facadeColumns,
+    count = facadeCells.length,
     lin = new Float32Array(256);
   for (let i = 0; i < 256; i++) {
     const c = i / 255;
     lin[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   }
-  // Cell column and bay position of every texel column, and of every row
-  // (rows bottom-up, like the texture's v).
-  const colCell = new Uint8Array(H),
-    colBay = new Float32Array(H),
-    rowCell = new Uint8Array(H),
-    rowBay = new Float32Array(H);
-  for (let x = 0; x < H; x++) {
-    colCell[x] = Math.floor(x / cell);
-    colBay[x] = (((x % cell) / cell) * 2) % 1;
-    rowCell[x] = Math.floor(x / cell);
-    rowBay[x] = (((x % cell) / cell) * 2) % 1;
-  }
-  // Half-resolution luminance (gamma), and the linear wall mean per cell
-  // from every second texel outside the window surrounds.
+  // Half-resolution luminance (gamma) and material, and the linear wall
+  // mean per cell from every second texel.
   const lum = new Float32Array(H * H),
-    sums = new Float64Array(9 * 4);
-  for (let y = 0; y < H; y++) {
-    const row = H - 1 - y,
-      cy = rowCell[row],
-      bv = rowBay[row],
-      r0 = 2 * y * S * 4,
+    mat = new Uint8Array(H * H),
+    ids = new Uint8Array(H * H),
+    sums = new Float64Array(count * 4);
+  for (let row = 0; row < H; row++) {
+    const r0 = 2 * row * S * 4,
       r1 = r0 + S * 4,
-      sample = (y & 1) === 0;
+      cy = Math.floor(row / cell),
+      sample = (row & 1) === 0;
     for (let x = 0; x < H; x++) {
       const i0 = r0 + 8 * x,
-        i1 = r1 + 8 * x;
-      lum[row * H + x] =
+        i1 = r1 + 8 * x,
+        k = row * H + x,
+        id = Math.floor(x / cell) + facadeColumns * cy,
+        a = px[i0 + 3];
+      lum[k] =
         (0.2126 * (px[i0] + px[i0 + 4] + px[i1] + px[i1 + 4]) +
           0.7152 * (px[i0 + 1] + px[i0 + 5] + px[i1 + 1] + px[i1 + 5]) +
           0.0722 * (px[i0 + 2] + px[i0 + 6] + px[i1 + 2] + px[i1 + 6])) /
         1020;
-      if (!sample || x & 1) continue;
-      const id = colCell[x] + 3 * cy,
-        rect = facadeCells[id][1],
-        bu = colBay[x];
-      if (bu < rect[0] - 0.06 || bu > rect[2] + 0.06 || bv < rect[1] - 0.09 || bv > rect[3] + 0.07) {
-        const k = id * 4;
-        sums[k] += lin[px[i0]];
-        sums[k + 1] += lin[px[i0 + 1]];
-        sums[k + 2] += lin[px[i0 + 2]];
-        sums[k + 3]++;
+      mat[k] = a < 64 ? 0 : a > 192 ? 2 : 1;
+      ids[k] = id;
+      if (sample && !(x & 1) && a > 192) {
+        const j = id * 4;
+        sums[j] += lin[px[i0]];
+        sums[j + 1] += lin[px[i0 + 1]];
+        sums[j + 2] += lin[px[i0 + 2]];
+        sums[j + 3]++;
       }
     }
   }
   facadeMeans.length = 0;
-  for (let id = 0; id < 9; id++) {
+  for (let id = 0; id < count; id++) {
     const k = id * 4,
       n = sums[k + 3];
     facadeMeans.push(n ? [sums[k] / n, sums[k + 1] / n, sums[k + 2] / n] : [1, 1, 1]);
   }
-  // Height: grout, joints and reveal shadows sink; light sills and hoods
-  // stand proud; the faces of tiles and panels stay flat (no per-tile
-  // bumps). Glass sits low in its reveal.
+  const grey = facadeMeans.map((m) => Math.sqrt(0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2])),
+    glassy = facadeCells.map(([name]) => name === 'curtain' || name === 'office'),
+    matte = facadeCells.map(([name]) => ['alc', 'stained', 'mortar', 'corridor'].includes(name));
+  // Height: grout, joints and reveal shadows sink; light sills, slab edges
+  // and rails stand proud; the faces of tiles and panels stay flat (no
+  // per-tile bumps). Glass sits low in its reveal.
   const height = new Float32Array(H * H);
-  for (let row = 0; row < H; row++) {
-    const cy = rowCell[row],
-      bv = rowBay[row];
-    for (let x = 0; x < H; x++) {
-      const id = colCell[x] + 3 * cy,
-        [name, rect] = facadeCells[id],
-        bu = colBay[x],
-        m = facadeMeans[id],
-        l = lum[row * H + x],
-        d = l - Math.sqrt(0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]);
-      let h;
-      if (rect[2] > rect[0] && bu > rect[0] && bu < rect[2] && bv > rect[1] && bv < rect[3]) h = -0.55 + l * 0.15;
-      else if (name === 'curtain') h = 0.5 * facadeSmooth(0.05, 0.16, d);
-      else {
-        h = facadeSmooth(-0.13, -0.05, d) + 0.35 * facadeSmooth(0.1, 0.22, d);
-        if (name === 'alc' || name === 'stained' || name === 'mortar') h += d * 0.6;
-      }
-      height[row * H + x] = h;
+  for (let k = 0; k < H * H; k++) {
+    const id = ids[k],
+      l = lum[k],
+      d = l - grey[id];
+    let h;
+    if (mat[k] === 0) h = -0.55 + l * 0.15;
+    else if (glassy[id]) h = 0.5 * facadeSmooth(0.05, 0.16, d);
+    else {
+      h = facadeSmooth(-0.13, -0.05, d) + 0.35 * facadeSmooth(0.1, 0.22, d);
+      if (matte[id]) h += d * 0.6;
     }
+    height[k] = h;
   }
   // Soften by one texel ([1 2 1] each way) so edges read as bevels.
   const tmp = new Float32Array(H * H);
@@ -187,18 +188,16 @@ const facadeVec3 = (v) => 'vec3(' + v.map((n) => n.toFixed(4)).join(',') + ')';
 function facadeMixGlsl() {
   return `float facadeCellId=floor(vMapUv.x/64.);
     vec2 facadeLocal=vec2(vMapUv.x-facadeCellId*64.,vMapUv.y);
-    vec2 facadeOrigin=vec2(mod(facadeCellId,3.),floor(facadeCellId/3.));
+    vec2 facadeOrigin=vec2(mod(facadeCellId,${glslFloat(facadeColumns)}),floor(facadeCellId*${glslFloat(1 / facadeColumns)}));
     vec2 facadeTexel=fract(facadeLocal)*(1.-8./512.)+4./512.;
-    vec2 facadeAtlas=(facadeOrigin+facadeTexel)/3.;
-    vec2 facadeGx=dFdx(facadeLocal)/3.,facadeGy=dFdy(facadeLocal)/3.;
+    vec2 facadeAtlas=(facadeOrigin+facadeTexel)*${glslFloat(1 / facadeColumns)};
+    vec2 facadeGx=dFdx(facadeLocal)*${glslFloat(1 / facadeColumns)},facadeGy=dFdy(facadeLocal)*${glslFloat(1 / facadeColumns)};
     vec4 facadeTex=textureGrad(map,facadeAtlas,facadeGx,facadeGy);
     int facadeI=int(facadeCellId);
-    vec4 facadeR=facadeRects[facadeI];
     vec2 facadeBay=fract(facadeLocal*2.);
-    vec2 facadeIn=step(facadeR.xy+.014,facadeBay)*step(facadeBay,facadeR.zw-.014);
-    float facadeGlass=facadeIn.x*facadeIn.y*step(.01,facadeR.z-facadeR.x);
-    vec2 facadeOut=step(facadeR.xy-vec2(.05,.08),facadeBay)*step(facadeBay,facadeR.zw+vec2(.05,.065));
-    float facadeWall=1.-facadeOut.x*facadeOut.y;
+    // The material from the sheet's alpha: glass, trim, wall.
+    float facadeGlass=1.-smoothstep(.15,.35,facadeTex.a);
+    float facadeWall=smoothstep(.65,.85,facadeTex.a);
     // One random per window across the whole building, one per storey.
     vec2 facadeId=floor(vMapUv*2.);
     float facadeH=fract(sin(dot(facadeId,vec2(41.37,289.13)))*15731.7);
@@ -224,12 +223,13 @@ function facadeMixGlsl() {
 }
 // Declarations for the atlas shader.
 function facadeMixHead() {
-  const f = facadeCells.map(([n]) => facadeFinish[n] || [0.8, 0, 0]);
+  const f = facadeCells.map(([name]) => facadeFinish[name] || [0.8, 0, 0]),
+    n = facadeCells.length;
   return (
-    'const vec3 facadeMeanColour[9]=vec3[9](' + facadeMeans.map(facadeVec3).join(',') + ');\n' +
-    'const float facadeRecolor[9]=float[9](' + f.map((v) => v[1].toFixed(1)).join(',') + ');\n' +
-    'const float facadeRough[9]=float[9](' + f.map((v) => v[0].toFixed(3)).join(',') + ');\n' +
-    'const float facadeConcretes[9]=float[9](' + f.map((v) => v[2].toFixed(2)).join(',') + ');\n'
+    `const vec3 facadeMeanColour[${n}]=vec3[${n}](` + facadeMeans.map(facadeVec3).join(',') + ');\n' +
+    `const float facadeRecolor[${n}]=float[${n}](` + f.map((v) => v[1].toFixed(1)).join(',') + ');\n' +
+    `const float facadeRough[${n}]=float[${n}](` + f.map((v) => v[0].toFixed(3)).join(',') + ');\n' +
+    `const float facadeConcretes[${n}]=float[${n}](` + f.map((v) => v[2].toFixed(2)).join(',') + ');\n'
   );
 }
 // Ageing for every façade material, after its colour: grime from the
