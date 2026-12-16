@@ -83,24 +83,34 @@ const windGlsl = `
 uniform float windTime;
 const vec2 windDir = vec2(-.342, -.94);
 const vec3 windAlong = vec3(-.342, 0., -.94), windAcross = vec3(.94, 0., -.342);
+// A smoothed triangle wave in place of sin(x), at a fraction of its cost in
+// the many vertices of the crowns.
+float windWave(float x) {
+  x = abs(fract(x * .159155 + .75) * 2. - 1.);
+  return x * x * (6. - 4. * x) - 1.;
+}
 float windGust(vec2 p, float t) {
   float s = dot(p, windDir) - 5.2 * t, c = dot(p, windAcross.xz);
-  float g = sin(s * .11 + 1.4 * sin(c * .037 + t * .05)) + .7 * sin(s * .043 - c * .029 + 2.1) + .45 * sin(c * .083 + s * .019 - t * .13);
+  float g = windWave(s * .11 + c * .021) + .7 * windWave(s * .043 - c * .029 + 2.1) + .45 * windWave(c * .083 + s * .019 - t * .13);
   return smoothstep(-.6, 1.9, g);
 }
 // Trees: the trunk leans with each gust and sways slowly at its own period,
-// limbs nod and swing faster, and the sprays flutter from their twigs, which
-// also turns them to and from the light.
+// limbs nod and swing faster, and close by (near, from 1 to 0) the sprays
+// flutter from their twigs, which also turns them to and from the light.
 float windSilver;
-vec3 windTree(vec3 p, vec4 a, float tip, float t, inout vec3 n) {
-  float G = windGust(p.xz, t), W = .35 + .65 * G, tp = 6.2832 * a.y, bp = 6.2832 * a.z;
-  vec3 d = a.x * (windAlong * (.12 * G + .05 * W * sin(t * 1.7 + tp)) + windAcross * (.035 * W * sin(t * 1.23 + tp * 1.7)));
-  d += a.w * W * (windAlong * (.04 * G + .055 * sin(t * 3.9 + bp)) + windAcross * (.045 * sin(t * 3.1 + bp * 1.9)) + vec3(0., .03 * sin(t * 4.7 + bp * 1.3), 0.));
+vec3 windTree(vec3 p, vec4 a, float tip, float t, float near, inout vec3 n) {
+  float G = windGust(p.xz, t), W = .35 + .65 * G, tp = 6.2832 * a.y, bp = 6.2832 * a.z,
+    la = windWave(t * 3.9 + bp), lc = windWave(t * 3.1 + bp * 1.9);
+  vec3 d = a.x * (windAlong * (.12 * G + .05 * W * windWave(t * 1.7 + tp)) + windAcross * (.035 * W * windWave(t * 1.23 + tp * 1.7)));
+  d += a.w * W * (windAlong * (.04 * G + .055 * la) + windAcross * (.045 * lc) + vec3(0., .03 * la * lc, 0.));
   // A gust turns up the paler undersides of the leaves out on the limbs.
   windSilver = G * G * min(1., a.w * 1.5);
-  float f = t * 15. + dot(p, vec3(1.9, 1.3, 1.7)) + bp, leafy = min(1., a.w * 3.) * (.3 + .7 * W), flutter = tip * leafy;
-  d += flutter * .025 * vec3(sin(f), sin(f * 1.27 + 1.9), sin(f * .83 + 4.2));
-  n = normalize(n + (.3 + .7 * tip) * leafy * .22 * vec3(sin(f * .71 + 1.), cos(f * 1.13), sin(f * .91 + 2.)));
+  if (near > 0.) {
+    float f = t * 15. + dot(p, vec3(1.9, 1.3, 1.7)) + bp, fs = windWave(f), fc = windWave(f * 1.27 + 3.5),
+      leafy = min(1., a.w * 3.) * (.3 + .7 * W) * near;
+    d += tip * leafy * .025 * vec3(fs, fc, fs * fc * 1.6);
+    n = normalize(n + (.3 + .7 * tip) * leafy * .22 * vec3(fc, fs, -fc));
+  }
   return d;
 }
 // Cloth: a lantern swings on its cord; a banner flutters in waves that run
@@ -138,13 +148,17 @@ function windShader(shader, key) {
       ? `float windCx = floor(uv.x * 4.), windCy = floor(min(uv.y, .999) * 2.);
     float windTip = (windCy > .5 && windCx > .5 && windCx < 1.5) ? 0. : (1. - fract(uv.y * 2.)) * (windCy > .5 && windCx < .5 ? .4 : 1.);`
       : 'float windTip = 0.;';
+  // Only marked vertices pay for the wind; the rest skip it at one test.
+  const marked = tree ? 'wind.x + wind.w > 0.' : plain ? 'uv.x < -9000.' : 'wind.z > 0.';
   const body = tree
     ? `${tip}
-    windShift = windTree(windRest, wind, windTip, windTime, objectNormal) * windNear;
+    windShift = windTree(windRest, wind, windTip, windTime, ${key === 'foliage' ? '1. - smoothstep(30., 45., windFar)' : '0.'}, objectNormal) * windNear;
     ${key === 'foliage' ? 'vColor.rgb *= 1. + vec3(.1, .1, .14) * windSilver * windNear;' : ''}`
     : plain
-      ? `if (uv.x < -9000.) windShift = windCloth(windRest, vec4(uv.x + 10000., uv.y, ${windKind.curtain}, .25), windTime, objectNormal) * windNear;`
-      : 'if (wind.z > 0.) windShift = windCloth(windRest, wind, windTime, objectNormal) * windNear;';
+      ? `windShift = windCloth(windRest, vec4(uv.x + 10000., uv.y, ${windKind.curtain}, .25), windTime, objectNormal) * windNear;`
+      : 'windShift = windCloth(windRest, wind, windTime, objectNormal) * windNear;';
+  // The sun's shadow is looked up where the vertex rests (worldPosition less
+  // the shift, which is in world space as the batches are).
   shader.vertexShader =
     (plain ? '' : 'attribute vec4 wind;\n') +
     windGlsl +
@@ -152,14 +166,28 @@ function windShader(shader, key) {
       .replace(
         '#include <beginnormal_vertex>',
         `#include <beginnormal_vertex>
-    vec3 windRest = (modelMatrix * vec4(position, 1.)).xyz, windShift = vec3(0.);
-    float windNear = (1. - smoothstep(110., 160., distance(windRest, cameraPosition))) * min(1., windTime * .4);
+    vec3 windShift = vec3(0.);
+    if (${marked}) {
+    vec3 windRest = (modelMatrix * vec4(position, 1.)).xyz;
+    float windFar = distance(windRest, cameraPosition), windNear = (1. - smoothstep(60., 90., windFar)) * min(1., windTime * .4);
     if (windNear > 0.) {
     ${body}
+    }
     }`,
       )
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n    transformed += windShift;')
-      .replace('#include <shadowmap_vertex>', '{\n    vec4 worldPosition = vec4(windRest, 1.);\n    #include <shadowmap_vertex>\n    }');
+      .replace(
+        '#include <shadowmap_vertex>',
+        `#if defined( USE_SHADOWMAP ) || NUM_SPOT_LIGHT_COORDS > 0
+    {
+    vec4 windWorld = vec4(worldPosition.xyz - windShift, 1.);
+    vec4 worldPosition = windWorld;
+    #include <shadowmap_vertex>
+    }
+    #else
+    #include <shadowmap_vertex>
+    #endif`,
+      );
 }
 // Places where something sways, so that life draws frames only while one of
 // them is in view: [x, y, z, radius, reach] in cells of 32 m.
