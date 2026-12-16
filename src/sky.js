@@ -547,7 +547,9 @@ function farGlow(districts) {
     for (const [a, b] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
       site.push(x, z, clamp(count / 12, 0.45, 1.6));
       corner.push(a, b);
-      extent.push(radius * 1.6 + 500, 700 + radius * 0.4);
+      // Only the low, brighter part of the glow is drawn: it fades out well
+      // below the top and sides of the sheet.
+      extent.push((radius * 1.6 + 500) * 0.8, (700 + radius * 0.4) * 0.45);
     }
     index.push(n, n + 1, n + 2, n, n + 2, n + 3);
   }
@@ -583,8 +585,8 @@ void main() {
       fragmentShader: `varying vec2 vGlow;
 varying float vStrength;
 void main() {
-  float across = 1. - vGlow.x * vGlow.x;
-  float g = across * across * exp(-vGlow.y * 5.) * vStrength;
+  float across = 1. - .64 * vGlow.x * vGlow.x;
+  float g = across * across * (1. - vGlow.x * vGlow.x) * exp(-vGlow.y * 2.25) * (1. - vGlow.y * vGlow.y) * vStrength;
   gl_FragColor = vec4(vec3(1., .6, .34) * g * .055, 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -729,16 +731,19 @@ float farFade(float m, float p, float r) { return mix(m, p, r); }
 // The lamp of a home: one random per window or dwelling picks it lit or not
 // (share), warm or in cool LED light, dimmer behind thicker curtains.
 vec3 farLamp(float bay, float storey, float seed, float share, float r) {
+  vec3 home = fract(seed * 13.7) < .2 ? vec3(.8, .86, 1.) : mix(vec3(1., .5, .22), vec3(1., .72, .45), fract(seed * 3.7));
+  // Windows too fine to tell apart give their average.
+  if (r <= 0.) return mix(home, vec3(.82, .88, 1.), .15) * share * .72;
   float room = farHash(vec2(bay, storey) + seed * 113.);
   float on = farFade(share * .72, step(1. - share, room) * (.45 + .55 * fract(room * 7.3)), r);
-  vec3 home = fract(seed * 13.7) < .2 ? vec3(.8, .86, 1.) : mix(vec3(1., .5, .22), vec3(1., .72, .45), fract(seed * 3.7));
   return mix(home, vec3(.82, .88, 1.), farFade(.15, step(.85, fract(room * 3.1)), r)) * on;
 }
 // Offices light floor by floor and tenancy by tenancy (about 13 m), in cool
 // white or warmer light.
 vec3 farOffice(float storey, float u, float seed, float share, float r) {
-  float lot = farHash(vec2(storey, floor(u / 13.)) + seed * 71.);
-  return mix(vec3(.74, .87, 1.), vec3(1., .88, .7), step(.75, fract(seed * 5.9))) * farFade(share, step(1. - share, lot), r);
+  vec3 light = mix(vec3(.74, .87, 1.), vec3(1., .88, .7), step(.75, fract(seed * 5.9)));
+  if (r <= 0.) return light * share;
+  return light * farFade(share, step(1. - share, farHash(vec2(storey, floor(u / 13.)) + seed * 71.)), r);
 }\n` +
     shader.fragmentShader
       .replace(
