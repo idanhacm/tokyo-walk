@@ -428,16 +428,22 @@ function roadsArcDraw(V, arc, len, k, seed, y, off) {
   ring(edgeKerbProfile(2 * h, y), [K, K, K, K]);
   ring([[h - 0.26, y + 0.02], [h + 0.006, y + 0.02]], [edgeApronTint]);
 }
-// The fill, kerb or gutter, and apron of one rounded corner, in world space.
-// Asphalt texture coordinates continue the current segment's, which start
+// Points round a rounded corner: step i of n at radius r from its centre.
+// Steps keep the chords within 2.5 cm of the arc.
+function roadsCornerSteps(f) {
+  return Math.max(2, Math.ceil(Math.abs(f.delta) / Math.sqrt(0.2 / f.R)));
+}
+function roadsCornerAt(f, n, i, r) {
+  const phi = f.phiA + (f.delta * i) / n;
+  return [f.O[0] + r * Math.cos(phi), f.O[1] + r * Math.sin(phi)];
+}
+// The asphalt fill of one rounded corner, in world space, for the city
+// layer. Texture coordinates continue the current segment's, which start
 // off metres along its mapped road.
 function roadsCornerDraw(f, len, k, seed, off) {
-  const { O, R, phiA, delta, C, TA, TB } = f,
-    steps = Math.max(3, Math.ceil(Math.abs(delta) / 0.18)),
-    at = (i, r) => {
-      const phi = phiA + (delta * i) / steps;
-      return [O[0] + r * Math.cos(phi), O[1] + r * Math.sin(phi)];
-    },
+  const { R, C, TA, TB } = f,
+    steps = roadsCornerSteps(f),
+    at = (i, r) => roadsCornerAt(f, steps, i, r),
     [mx, mz] = world(0, 0),
     fx = frame[2],
     fz = frame[3],
@@ -457,8 +463,16 @@ function roadsCornerDraw(f, len, k, seed, off) {
   for (let i = 1; i < steps; i++) vert(at(i, R));
   vert(TB);
   for (let i = 0; i < steps; i++) g.i.push(n, up ? n + i + 1 : n + i + 2, up ? n + i + 2 : n + i + 1);
-  // The kerb or gutter on the arc; the pavement lies towards O.
-  const y = f.y - 0.003,
+}
+// The kerb or gutter and apron round a rounded corner, for the detail layer
+// (streets-edge.js): far off, the fill's edge against the pavement reads
+// as the corner without them.
+function roadsCornerKerb(f) {
+  const { R } = f,
+    steps = roadsCornerSteps(f),
+    at = (i, r) => roadsCornerAt(f, steps, i, r),
+    // The pavement lies towards the centre.
+    y = f.y - 0.003,
     sweep = (P, tints) => {
       for (let i = 0; i < steps; i++)
         for (let j = 0; j + 1 < P.length; j++) {

@@ -140,6 +140,13 @@ function edgeDetail(s) {
     const w = widths[k],
       y = -0.017 + k * 0.003;
     segment(a, b, c, d, (len) => {
+      // The kerb round each corner whose fill this segment laid (roadsAsphalt).
+      if (typeof roadsCornerKerb === 'function') {
+        const dx = (c - a) / len,
+          dz = (d - b) / len;
+        for (const e of [roadsEnd(a, b, dx, dz, k), roadsEnd(c, d, -dx, -dz, k)])
+          if (e?.own && e.cornerL?.type === 'round') roadsCornerKerb(e.cornerL);
+      }
       if (len < 6) return;
       const runs = edgeRuns(len, k),
         h = w / 2,

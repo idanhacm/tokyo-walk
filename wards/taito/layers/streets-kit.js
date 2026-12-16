@@ -564,8 +564,16 @@ function kerbBuilt(u, v, r = 0) {
       return true;
   return false;
 }
+// Water or land, remembered per 8 m cell where no shoreline comes near
+// (kerbNearShore), since all of such a cell is one or the other.
+const kerbWetCells = new Map();
 function kerbWet(u, v) {
-  return data.water.some(([outer, ...holes]) => inside(u, v, outer) && !holes.some((h) => inside(u, v, h)));
+  const id = hash(u, v, 8);
+  let wet = kerbWetCells.get(id);
+  if (wet !== undefined) return wet;
+  wet = data.water.some(([outer, ...holes]) => inside(u, v, outer) && !holes.some((h) => inside(u, v, h)));
+  if (!kerbNearShore(u, v)) kerbWetCells.set(id, wet);
+  return wet;
 }
 // 8 m cells crossed by a mapped shoreline. Embankment walks and canal edges
 // keep their open views, so no poles or kerb props stand within a cell of them.

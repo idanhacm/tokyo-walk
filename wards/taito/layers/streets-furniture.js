@@ -75,7 +75,7 @@ function* furniturePlan() {
       const [cu, cv] = furnitureAt(seg, 0, 0);
       if (kerbBanned(cu, cv)) return;
       // Crossings set back past the corners at junctions (roads-junctions.js).
-      const crossings = typeof roadsCrossSpans === 'function' ? roadsCrossSpans(a, b, c, d, k) : k >= 3 && len > 24 ? [[-len / 2 + 4.35, -len / 2 + 7.65]] : [];
+      const crossings = k < 2 ? [] : typeof roadsCrossSpans === 'function' ? roadsCrossSpans(a, b, c, d, k) : k >= 3 && len > 24 ? [[-len / 2 + 4.35, -len / 2 + 7.65]] : [];
       if (k >= 3) furnitureMain(seg, len, w, k, row, seed, angle, crossings);
       else if (k === 2) furnitureCrossingSigns(seg, w, row, angle, crossings);
       furnitureKerb(seg, len, w, k, row, rnd, angle);
