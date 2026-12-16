@@ -8,7 +8,7 @@ const surfaceWet = {
   },
 };
 // Keys whose shaders differ from the shared street program.
-const surfaceKeys = new Set(['worn_asphalt', 'paving', 'water', 'lane', 'grass_ground', 'dirty_concrete']);
+const surfaceKeys = new Set(['worn_asphalt', 'paving', 'water', 'lane', 'grass_ground', 'dirty_concrete', 'tactile']);
 function surfaceKey(key) {
   return surfaceKeys.has(key);
 }
@@ -303,6 +303,7 @@ function surfaceShader(shader, key) {
   else if (key === 'lane') laneShader(shader);
   else if (key === 'grass_ground') grassShader(shader);
   else if (key === 'dirty_concrete') bareGroundShader(shader);
+  else if (key === 'tactile') tactileShader(shader);
 }
 function asphaltShader(shader, head) {
   shader.uniforms.asphaltRelief = { value: surfaceTextures.relief };
@@ -312,7 +313,7 @@ function asphaltShader(shader, head) {
     .replace('#include <map_fragment>', 'vec4 grain = texture2D(map, vMapUv * 4.);')
     .replace(
       '#include <color_fragment>',
-      `${head}float trackMask = 0., coverMask = 0., tar = 0., freshFlat = 0., drip = 0., patchFresh = 0., mainRoad = 0., ageC = 0.;
+      `${head}float trackMask = 0., coverMask = 0., tar = 0., freshFlat = 0., drip = 0., patchFresh = 0., mainRoad = 0., ageC = 0., waitTrack = 0.;
     {
     ${groundSamples}
     // road() stores the width rank in whole multiples of 16 across the road.
@@ -331,6 +332,7 @@ function asphaltShader(shader, head) {
     float queue = across < 0. ? vColor.r : vColor.g;
     float waiting = smoothstep(.2, 1.5, queue) * (1. - smoothstep(9., 22., queue));
     trackMask = exp(-pow((abs(lx) - .78) / .2, 2.)) * (1. - kerb);
+    waitTrack = waiting;
     float centre = exp(-lx * lx * 7.) * (1. - kerb);
     float crack = 1. - gFine.g;
     // Each 38 m stretch of a road was resurfaced at its own time: fresh
@@ -388,7 +390,9 @@ function asphaltShader(shader, head) {
     float expose = mix(.12, .8, ageC) * (1. - .4 * trackMask);
     vec3 c = vec3(mix(.045, .125, ageC) * (1. - expose * grain.g) * (.86 + .28 * grain.a))
       + .34 * expose * (vec3(grain.r) + vec3(.06, 0., -.07) * (grain.b - .5 * grain.g));
-    c *= vec3(1., .975, .94) * (1. + .2 * macroTone + .16 * (gFine.r - .5)) * (1. + .05 * lane - .04 * mainRoad);
+    // Blotches a few metres across where the mix laid richer or leaner.
+    float blot = texture2D(groundDetail, mat2(.6, -.8, .8, .6) * site.xz * .085 + .37).a;
+    c *= vec3(1., .975, .94) * (1. + .2 * macroTone + .16 * (gFine.r - .5) + .16 * (blot - .5)) * (1. + .05 * lane - .04 * mainRoad);
     c *= 1. + .08 * (gWide.a - .5) * inPatch;
     // Tyres polish the wheel paths and leave rubber on them, most on busy
     // roads and where cars wait at the lights; between them the surface is
@@ -429,7 +433,7 @@ function asphaltShader(shader, head) {
       `#include <roughnessmap_fragment>
     // Old open-textured surfaces are rough, fresh binder less so; tyres
     // polish the wheel paths, and the tar fills are glossy.
-    roughnessFactor = mix(.76, .93, ageC) * (1. - (.15 + .12 * mainRoad) * trackMask) * mix(1., .5, wetAmount) * (1. - .35 * drip) * (1. - .1 * patchFresh);
+    roughnessFactor = mix(.76, .93, ageC) * (1. - (.3 + .12 * mainRoad + .1 * waitTrack) * trackMask) * mix(1., .5, wetAmount) * (1. - .35 * drip) * (1. - .1 * patchFresh);
     roughnessFactor = mix(roughnessFactor, mix(.34, .12, wetAmount), tar);
     roughnessFactor = mix(roughnessFactor, .04, puddleMask);
     roughnessFactor = mix(roughnessFactor, mix(.42, .16, wetAmount), coverMask);`,
@@ -547,18 +551,33 @@ function bareGroundShader(shader) {
     ${groundSamples}
     // Stone of 30 to 50 mm: the aggregate sheet at four times its scale.
     vec4 grain = texture2D(bareGrain, site.xz * .16);
-    vec3 gravel = vec3(.12, .116, .108) * (1. - grain.g) + .5 * (vec3(grain.r) + vec3(.03, .01, -.03) * (grain.b - .5 * grain.g));
+    vec3 gravel = vec3(.12, .112, .1) * (1. - grain.g) + .44 * (vec3(grain.r) + vec3(.05, .015, -.04) * (grain.b - .3 * grain.g));
     vec3 slab = diffuseColor.rgb * vec3(.8, .8, .82);
     vec3 earth = vec3(.16, .13, .1) * (.8 + .4 * gFine.r);
     float packed = smoothstep(.7, .9, gWide.a * .7 + gFine.a * .5 + .15 * macroTone);
     float old = smoothstep(.74, .86, gWide.r * .8 + gFine.r * .35);
     vec3 c = mix(mix(gravel, earth, packed * .8), slab, old);
-    c *= (1. + .18 * macroTone + .12 * (gFine.r - .5)) * (1. - .3 * (1. - gFine.g));
+    // Dust from the earth below keeps it from reading cold in the shade.
+    c *= (1. + .18 * macroTone + .12 * (gFine.r - .5)) * (1. - .3 * (1. - gFine.g)) * vec3(1.04, 1., .9);
     // Weeds take hold in the damper hollows.
-    float weeds = smoothstep(.6, .85, gFine.a * .5 + (1. - gWide.r) * .6) * (1. - old);
-    c = mix(c, c * vec3(.78, 1.02, .66), weeds * .6);
+    float weeds = smoothstep(.66, .88, gFine.a * .5 + (1. - gWide.r) * .6) * (1. - old);
+    c = mix(c, c * vec3(.84, .9, .62), weeds * .5);
     diffuseColor.rgb = c * (1. - .4 * wetness);
     }`,
   );
 }
 
+// Tactile warning strips (streets.js paints them ochre): the strong yellow of
+// the real blocks, scuffed and grimy, and darker in the wet.
+function tactileShader(shader) {
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <color_fragment>',
+    `#include <color_fragment>
+    {
+    vec4 gFine = texture2D(groundDetail, site.xz * .0208333);
+    vec3 c = min(diffuseColor.rgb * vec3(1.18, 1.42, .55), vec3(1.));
+    c *= (1. - .25 * (1. - gFine.r) * gFine.a) * (.75 + .25 * gFine.g);
+    diffuseColor.rgb = c * (1. - .3 * wetness);
+    }`,
+  );
+}

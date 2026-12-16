@@ -102,6 +102,17 @@ function pavingShader(shader) {
       diffuseColor.rgb = mix(tone * (1. - .6 * joint), avg * (1. + .14 * macroTone), 1. - detail);
       pavingSeam = joint * detail;
       roughnessFactor = .88 - .08 * h2;
+      // Grime gathers along both edges, at the kerb and at the building
+      // line, with old spills and flattened gum; the walked middle is a
+      // little cleaner and smoother. Corner fans (a greener tint) have no
+      // across coordinate.
+      float acrossM = vMapUv.y * 4.;
+      float edgeD = vColor.g > .524 ? 1. : min(acrossM, 1.68 - acrossM);
+      float grime = (1. - smoothstep(.02, .24, edgeD)) * (.55 + .45 * gFine.r);
+      float spill = smoothstep(.6, .82, gFine.a * .6 + gWide.a * .5);
+      float gum = (1. - smoothstep(.12, .4, gFine.b)) * detail * (1. - grime);
+      diffuseColor.rgb *= (1. - .34 * grime) * (1. - .16 * spill) * (1. - .4 * gum) * vec3(1., .99, .97);
+      roughnessFactor += .06 * grime - .05 * (1. - grime) * smoothstep(.4, .7, edgeD);
       vec2 lean = sign(f) * (1. - smoothstep(.0, .012, edge)) * detail;
       pavingTilt = (edge.x < edge.y ? vec2(lean.x, 0.) : vec2(0., lean.y)) * .5;
     } else if (park) {

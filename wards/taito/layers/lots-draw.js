@@ -24,6 +24,7 @@ const lotsCellsKit = {
   pallet: [640, 128, 128, 128],
   crate: [768, 128, 128, 128],
   ribs: [896, 128, 128, 128],
+  lid: [0, 256, 128, 128],
 };
 // Small props: plain colours that cast no shadow.
 const lotsKey = 'lotProp';
@@ -405,6 +406,36 @@ function lotsMaterials() {
       c.fillStyle = '#3b7cc4';
       c.fillRect(0, 0, w, 14);
     });
+    cell('lid', (w, h) => {
+      // A cast-iron lid in its frame, for meters, valves and cable pits:
+      // raised bars in a checker, two lifting slots and a little rust.
+      c.fillStyle = '#353433';
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = '#4b4946';
+      c.fillRect(9, 9, w - 18, h - 18);
+      for (let y = 15; y < h - 16; y += 9)
+        for (let x = 15; x < w - 16; x += 9) {
+          const across = ((x + y) / 9) % 2 < 1;
+          c.fillStyle = '#625f5b';
+          c.fillRect(x, y, across ? 6 : 2, across ? 2 : 6);
+          c.fillStyle = '#2d2c2b';
+          c.fillRect(x + 1, y + (across ? 2 : 6), across ? 6 : 2, 1);
+        }
+      c.fillStyle = '#1b1a1a';
+      for (const x of [26, w - 38]) c.fillRect(x, h / 2 - 3, 12, 6);
+      for (let i = 0; i < 6; i++) {
+        const x = r() * w,
+          y = r() * h,
+          g = c.createRadialGradient(x, y, 0, x, y, 10 + r() * 22);
+        g.addColorStop(0, 'rgba(112,70,40,.32)');
+        g.addColorStop(1, 'rgba(112,70,40,0)');
+        c.fillStyle = g;
+        c.fillRect(0, 0, w, h);
+      }
+      c.strokeStyle = '#1e1d1c';
+      c.lineWidth = 2;
+      c.strokeRect(8, 8, w - 16, h - 16);
+    });
     cell('ribs', (w, h) => {
       // Corrugated sheet seen from below or above: light and dark ribs.
       for (let x = 0; x < w; x += 16) {
@@ -589,6 +620,12 @@ function lotsDecal(x0, z0, x1, z1, w, name, y = lotsY + 0.014) {
       uw = ((u1 - u0) * (t1 - t)) / 3;
     quad(pos(ax, y, az), pos(bx, y, bz), pos(bx + nx * w, y, bz + nz * w), pos(ax + nx * w, y, az + nz * w), white, 'lotKit', uw, v1 - v0, u0, v0);
   }
+}
+// A square iron lid of half-width a lying at height y in the current frame,
+// for streets-edge.js as well as the lots.
+function lotsLid(x, z, a, y) {
+  const [cx, cy, cw, ch] = lotsCellsKit.lid;
+  quad(pos(x - a, y, z + a), pos(x + a, y, z + a), pos(x + a, y, z - a), pos(x - a, y, z - a), white, 'lotKit', (cw - 2) / 1024, (ch - 2) / 1024, (cx + 1) / 1024, 1 - (cy + ch - 1) / 1024);
 }
 // A disc of radius r and width w turning about the local x axis.
 function lotsDisc(x, y, z, rad, w, tint, n = 10) {
