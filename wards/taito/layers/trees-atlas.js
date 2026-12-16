@@ -133,10 +133,10 @@ function paintFoliage() {
     return { sheet, hues, n: variants.length };
   }
   const kinds = {
-    zelkova: stamps([blade(0.2, 0.36, 8, 5, 0.1), blade(0.18, 0.4, 9, 5, -0.12), blade(0.22, 0.34, 7, 4, 0.05)], [80, 96], 37),
-    cherry: stamps([blade(0.25, 0.58, 11, 6, 0.08), blade(0.22, 0.62, 12, 6, -0.1), blade(0.27, 0.55, 10, 5, 0)], [88, 104], 32),
-    camphor: stamps([blade(0.23, 0.5, 0, 3, 0.06), blade(0.2, 0.46, 0, 3, -0.08), blade(0.25, 0.52, 0, 3, 0)], [76, 90], 42, 1),
-    ginkgo: stamps([fan(true), fan(false), fan(true)], [70, 84], 45),
+    zelkova: stamps([blade(0.2, 0.36, 8, 5, 0.1), blade(0.18, 0.4, 9, 5, -0.12), blade(0.22, 0.34, 7, 4, 0.05)], [80, 96], 44),
+    cherry: stamps([blade(0.25, 0.58, 11, 6, 0.08), blade(0.22, 0.62, 12, 6, -0.1), blade(0.27, 0.55, 10, 5, 0)], [88, 104], 37),
+    camphor: stamps([blade(0.23, 0.5, 0, 3, 0.06), blade(0.2, 0.46, 0, 3, -0.08), blade(0.25, 0.52, 0, 3, 0)], [76, 90], 48, 1),
+    ginkgo: stamps([fan(true), fan(false), fan(true)], [70, 84], 54),
     azalea: stamps([blade(0.27, 0.5, 0, 0, 0.05), blade(0.23, 0.45, 0, 0, -0.05), blade(0.3, 0.55, 0, 0, 0)], [94, 112], 37, 0.5),
     clump: stamps([blade(0.27, 0.5, 0, 0, 0.05), blade(0.23, 0.45, 0, 0, -0.05), blade(0.3, 0.55, 0, 0, 0)], [84, 100], 34),
   };
@@ -283,19 +283,19 @@ function paintFoliage() {
   }
   spray(leafCells.zelkova, {
     reach: 0.84, twigs: 13, side: 0.5, spread: 0.9, curl: 0.05, fork: 0.85, gap: 6.5, len: [15, 24], angle: 0.85,
-    shape: 'zelkova', hue: [80, 96], sat: [30, 44], light: [24, 42], bark: '#5d5046',
+    shape: 'zelkova', hue: [80, 96], light: [31, 49], bark: '#5d5046',
   });
   spray(leafCells.ginkgo, {
     reach: 0.84, twigs: 10, side: 0.48, spread: 0.95, curl: 0.03, fork: 0.7, gap: 10, len: [26, 38], angle: 1,
-    spur: true, hue: [70, 84], sat: [38, 52], light: [30, 48], yellow: 0.03, bark: '#6b6155',
+    spur: true, hue: [70, 84], light: [36, 54], yellow: 0.03, bark: '#6b6155',
   });
   spray(leafCells.cherry, {
     reach: 0.82, twigs: 10, side: 0.55, spread: 1.05, curl: 0.1, fork: 0.7, gap: 11, len: [30, 46], angle: 0.7,
-    shape: 'cherry', hue: [88, 104], sat: [26, 38], light: [18, 34], yellow: 0.08, bark: '#4a3a3a',
+    shape: 'cherry', hue: [88, 104], light: [22, 38], yellow: 0.08, bark: '#4a3a3a',
   });
   spray(leafCells.camphor, {
     reach: 0.85, twigs: 13, side: 0.5, spread: 0.82, curl: 0.05, fork: 0.85, gap: 8.5, len: [22, 32], angle: 0.8,
-    shape: 'camphor', hue: [76, 90], sat: [34, 50], light: [26, 44], gloss: 1, flush: 10, bark: '#58503f',
+    shape: 'camphor', hue: [76, 90], light: [32, 50], gloss: 1, flush: 10, bark: '#58503f',
   });
   // Black pine: a flat cloud of needle shoots over a short stem, dark below
   // and lighter on top, where pale new shoots (candles) stand up.
@@ -309,7 +309,7 @@ function paintFoliage() {
           const a = angle + (r() - 0.5) * 2,
             l = len * (0.55 + 0.45 * r()),
             sag = 2 + 4 * r();
-          c.strokeStyle = hsl(h + (r() - 0.5) * 8, s, pick([9, 20]) + light + (n > 19 ? 7 : 0));
+          c.strokeStyle = hsl(h + (r() - 0.5) * 8, s + 4, pick([13, 25]) + light + (n > 19 ? 7 : 0));
           c.lineWidth = 1.3;
           c.beginPath();
           c.moveTo(x, y);
@@ -414,7 +414,7 @@ function paintFoliage() {
   for (let y = 0; y < 96; y += 2)
     for (let x = 0; x < 96; x += 2) {
       const v = r();
-      g.fillStyle = v < 0.5 ? 'rgba(0,10,0,' + (0.3 * (0.5 - v)).toFixed(3) + ')' : 'rgba(255,255,220,' + (0.16 * (v - 0.5)).toFixed(3) + ')';
+      g.fillStyle = v < 0.5 ? 'rgba(0,10,0,' + (0.22 * (0.5 - v)).toFixed(3) + ')' : 'rgba(255,255,220,' + (0.16 * (v - 0.5)).toFixed(3) + ')';
       g.fillRect(x, y, 2, 2);
     }
   c.globalCompositeOperation = 'source-atop';
@@ -424,8 +424,8 @@ function paintFoliage() {
     const x = (cell % 4) * S + S / 2,
       y = Math.floor(cell / 4) * S + S * (cell === 7 ? 0.5 : 0.62),
       shade = c.createRadialGradient(x, y, 0, x, y, S * 0.5);
-    shade.addColorStop(0, 'rgba(6,14,4,0.42)');
-    shade.addColorStop(0.55, 'rgba(6,14,4,0.16)');
+    shade.addColorStop(0, 'rgba(6,14,4,0.26)');
+    shade.addColorStop(0.55, 'rgba(6,14,4,0.09)');
     shade.addColorStop(1, 'rgba(6,14,4,0)');
     c.fillStyle = shade;
     c.fillRect(x - S / 2, y - S * 0.62, S, S);

@@ -347,7 +347,10 @@ function laneShader(shader) {
     roughnessFactor = mix(roughnessFactor, .2, wetness * .8);`,
   );
 }
-// Lawns: dry and lush patches, faint mowing stripes and trodden earth.
+// Lawns: lush and dry patches at three scales (397, 48 and 12 m), clover
+// flecks, faint mowing stripes, grass thinning to trodden earth, and close by
+// a second, finer look at the lawn photo on a turned grid, so the 9 m tile
+// breaks up into blades.
 function grassShader(shader) {
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <color_fragment>',
@@ -355,12 +358,25 @@ function grassShader(shader) {
     {
     ${groundSamples}
     vec3 c = diffuseColor.rgb;
-    float dry = clamp(.5 + .9 * macroTone + .5 * (gFine.r - .5), 0., 1.);
-    c *= mix(vec3(.82, 1.03, .9), vec3(1.2, 1.04, .62), dry);
+    float close = 1. - smoothstep(3., 15., length(vViewPosition));
+    if (close > 0.) {
+      vec3 fine = texture2D(map, mat2(.6, -.8, .8, .6) * site.xz * .71).rgb;
+      vec3 mean = texture2D(map, vMapUv, 10.).rgb;
+      c *= mix(vec3(1.), clamp(fine / max(mean, vec3(.01)), .45, 1.7), close * .6);
+    }
+    float mid = texture2D(groundDetail, mat2(.6, .8, -.8, .6) * site.xz * .083 + .37).r;
+    float dry = clamp(.45 + .75 * macroTone + .5 * (gFine.r - .5) + .55 * (mid - .5), 0., 1.);
+    c *= mix(vec3(.8, 1.04, .84), vec3(1.24, 1.05, .62), smoothstep(.1, .9, dry));
+    // Clover and low weeds: small darker, bluer flecks in the lusher grass.
+    float clover = smoothstep(.55, .7, texture2D(groundDetail, site.xz * .31 + .11).r) * (1. - dry);
+    c *= mix(vec3(1.), vec3(.82, .95, .9), clover * .6);
     float stripe = sin(dot(site.xz, vec2(.8, .6)) * 1.2566);
-    c *= 1. + .12 * smoothstep(-.12, .12, stripe) - .06;
-    float trodden = smoothstep(.8, .88, gFine.a * .75 + gWide.a * .45) * step(site.y, .1);
-    c = mix(c, vec3(.2, .15, .1) * (.8 + .4 * gFine.r), trodden * .85);
+    c *= 1. + .1 * smoothstep(-.12, .12, stripe) - .05;
+    // Where feet wear the lawn it thins and yellows before the earth shows.
+    float wear = gFine.a * .75 + gWide.a * .45;
+    float thin = smoothstep(.68, .84, wear) * step(site.y, .1), bare = smoothstep(.8, .9, wear) * step(site.y, .1);
+    c = mix(c, c * vec3(1.12, .98, .66) * .92, thin * .7);
+    c = mix(c, vec3(.2, .15, .1) * (.8 + .4 * gFine.r), bare * .85);
     diffuseColor.rgb = c * (1. - .25 * wetness);
     }`,
   );

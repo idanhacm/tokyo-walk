@@ -157,7 +157,7 @@ function crownShade(C, A, B, P, s, tone, hue) {
       e = [q[0] - P[0], q[1] - P[1], q[2] - P[2]],
       el = Math.hypot(e[0], e[1], e[2]) || 1,
       n = norm([g[0] * 0.68 + (e[0] / el) * 0.32, g[1] * 0.68 + (e[1] / el) * 0.32 + 0.16, g[2] * 0.68 + (e[2] / el) * 0.32]),
-      inner = 0.45 + 0.55 * Math.min(1, Math.max(0, (depth - 0.2) / 0.8)) ** 1.2,
+      inner = 0.5 + 0.5 * Math.min(1, Math.max(0, (depth - 0.2) / 0.8)) ** 1.2,
       low = 0.84 + 0.16 * Math.min(1, Math.max(0, (d[1] + 1) / 2)),
       under = 0.86 + 0.14 * Math.min(1, Math.max(0, e[1] / s + 0.5));
     return [n, inner * low * under * tone, hue];
