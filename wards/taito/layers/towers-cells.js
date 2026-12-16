@@ -95,6 +95,19 @@ function towerPlants(c, x, y, rnd) {
     }
   }
 }
+// What stands on each of the four balconies of a cell: dealt from a
+// shuffled hand, so a cell shows one of each and no column repeats a unit.
+let towerHand = [];
+function towerStuff(rnd) {
+  if (!towerHand.length) {
+    towerHand = ['unit', 'plants', 'unit', 'none'];
+    for (let i = 3; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [towerHand[i], towerHand[j]] = [towerHand[j], towerHand[i]];
+    }
+  }
+  return towerHand.pop();
+}
 // Mansion front: sliding doors onto continuous balconies, frosted glass
 // balustrades on aluminium posts, slab edges, partitions between dwellings
 // at the cell edges and fine mosaic tile on the recessed wall.
@@ -110,9 +123,9 @@ function towerBalcony(c, rect, rnd, m) {
     towerShade(c, top + 20, 76, 0.5);
     // What stands on the balcony floor shows through the frosted glass.
     for (const bay of [0, 256]) {
-      const what = rnd();
-      if (what < 0.6) towerCondenser(c, bay + 18 + rnd() * 140, top + 192, 74, 56);
-      else if (what < 0.85) towerPlants(c, bay + 40 + rnd() * 120, b1, rnd);
+      const what = towerStuff(rnd);
+      if (what === 'unit') towerCondenser(c, bay + 18 + rnd() * 140, top + 192, 74, 56);
+      else if (what === 'plants') towerPlants(c, bay + 40 + rnd() * 120, b1, rnd);
     }
     c.fillStyle = 'rgba(214,224,229,0.8)';
     c.fillRect(0, b0, 512, b1 - b0);
@@ -151,12 +164,12 @@ function towerRailing(c, rect, rnd, m) {
     for (const bay of [0, 256]) towerSliding(c, m, bay + rect[0] * 256, y0, bay + rect[2] * 256, y1, '#aeb1b1', rnd);
     towerShade(c, top + 22, 70, 0.48);
     for (const bay of [0, 256]) {
-      const what = rnd();
-      if (what < 0.55) {
+      const what = towerStuff(rnd);
+      if (what === 'unit') {
         const x = bay + 16 + rnd() * 150;
         towerCondenser(c, x, r1 - 52, 72, 52);
         towerRect(null, m, x, r1 - 52, 72, 52, null, 1);
-      } else if (what < 0.8) towerPlants(c, bay + 50 + rnd() * 110, r1, rnd);
+      } else if (what === 'plants') towerPlants(c, bay + 50 + rnd() * 110, r1, rnd);
     }
     // Upstand, rails and bars.
     towerRect(c, m, 0, r1, 512, top + 256 - r1, '#cbc7be', 1);

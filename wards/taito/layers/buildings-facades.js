@@ -452,8 +452,10 @@ function facadeFace(w, h, first, floors, shop, look) {
   }
   if (floors > 1)
     quad(pos(-w / 2, first, 0), pos(w / 2, first, 0), pos(w / 2, h, 0), pos(-w / 2, h, 0), tint, key, across, (floors - 1) / 2, ox, oy);
+  // A tower's street storey in stone and glass (look.foot), else its cell.
+  const foot = tower && front && look.foot;
   if (!shop)
-    quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, first, 0), pos(-w / 2, first, 0), tint, key, ground, 0.5, ox, oy + 2);
+    quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, first, 0), pos(-w / 2, first, 0), foot || tint, key, ground, 0.5, foot ? facadeCell.lobby * 64 : ox, oy + 2);
 }
 // Choose a wall type per building from its height, footprint and street.
 function facadeLook(b, f) {

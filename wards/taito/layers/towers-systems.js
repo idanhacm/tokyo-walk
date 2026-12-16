@@ -40,10 +40,13 @@ function towerSystem(b, area, road, busy) {
     back: mansion && t() < 0.8 ? facadeCell.corridor : -1,
     side: mansion ? pick([facadeCell.banded, facadeCell.mosaic, facadeCell.grey]) : -1,
     base: road && typeof kind === 'string' && t() < (office ? 0.8 : 0.5) ? pick(tones) : 0,
+    // Off the main roads the street storey alone is clad.
+    foot: 0,
     crown: null,
   };
+  if (!extra.base && typeof kind === 'string' && t() < 0.7) extra.foot = pick(tones);
   // A recessed top floor behind a terrace on some of the taller blocks.
-  if (n >= 7 && area >= 140 && longest < 70 && t() < 0.45) {
+  if (typeof kind === 'string' && n >= 7 && area >= 140 && longest < 70 && t() < 0.45) {
     const inset = 1.3 + t() * 1.2,
       ring = towerInset(b.p, inset);
     if (ring) extra.crown = { ring, inset };
