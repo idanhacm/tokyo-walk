@@ -490,6 +490,7 @@ function* cityWork(force) {
     registering = !s.registered;
     s.group = combine(() => {
       if (typeof streetSector === 'function') streetSector(s);
+      if (typeof lotsSector === 'function') lotsSector(s);
       s.details = [];
       s.buildings.forEach((building) => house(building, s.details));
       s.roads.forEach((r) => road(...r));
@@ -519,6 +520,7 @@ function* cityWork(force) {
         for (const [a, b, c, d, ...args] of s.details)
           segment(a, b, c, d, (w) => buildingDetail(w, ...args));
         if (typeof streetSectorDetail === 'function') streetSectorDetail(s);
+        if (typeof lotsDetail === 'function') lotsDetail(s);
       });
       yield;
     }
