@@ -38,7 +38,7 @@ const LINE = process.env.RIVER_APPROACH
 const HOOKS = {
   'function road(a, b, c, d, k) {': "__rec('road+'); try { return __road(a, b, c, d, k); } finally { __rec('road-'); } } function __road(a, b, c, d, k) {",
   'function lamp(x, z, traditional = false) {': "__rec('lamp', world(x, z));",
-  'function car(x, z, k) {': "__rec('car', world(x, z));",
+  'function car(x, z, k, kind) {': "__rec('car', world(x, z));",
   'function signals(x, z, side) {': "__rec('signal', world(x, z));",
   'function floor(x, y, z, w, d, tint, key, repeat = 1) {': "__rec('floor', x, z, w, d);",
 };
