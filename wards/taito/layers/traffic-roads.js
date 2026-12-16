@@ -379,7 +379,7 @@ function trafficConflict(A, B) {
     Q = B.pts;
   for (let i = 0; !c && i < P.length; i += 2)
     for (let j = 0; j < Q.length; j += 2)
-      if (Math.abs(P[i] - Q[j]) < 2.6 && Math.abs(P[i + 1] - Q[j + 1]) < 2.6 && Math.hypot(P[i] - Q[j], P[i + 1] - Q[j + 1]) < 2.4) {
+      if (Math.abs(P[i] - Q[j]) < 3.3 && Math.abs(P[i + 1] - Q[j + 1]) < 3.3 && Math.hypot(P[i] - Q[j], P[i + 1] - Q[j + 1]) < 3.3) {
         c = true;
         break;
       }
@@ -417,16 +417,27 @@ function trafficSignalPlan(node) {
         s = (A.k + B.k) * 2 - (A.dx * B.dx + A.dz * B.dz) * 3;
       if (s > score) (score = s), (best = [A, B]);
     }
-  const ax = best[0].dx - best[1].dx,
-    az = best[0].dz - best[1].dz,
-    al = Math.hypot(ax, az) || 1,
-    group = new Map();
-  for (const A of arms) group.set(A, Math.abs((A.dx * ax + A.dz * az) / al) > 0.6 ? 0 : 1);
-  const h = roadsHash(node.V[0], node.V[1], 21),
+  const al = Math.hypot(best[0].dx - best[1].dx, best[0].dz - best[1].dz) || 1,
+    h = roadsHash(node.V[0], node.V[1], 21),
     C = 60 + Math.round(h * 30),
     G0 = Math.round((C - 10) * (0.52 + 0.12 * roadsHash(node.V[0], node.V[1], 22)));
-  node.signal = { C, G0, G1: C - 10 - G0, offset: roadsHash(node.V[0], node.V[1], 23) * C, group };
-  return node.signal;
+  let plan = { C, G0, G1: C - 10 - G0, offset: roadsHash(node.V[0], node.V[1], 23) * C, ax: (best[0].dx - best[1].dx) / al, az: (best[0].dz - best[1].dz) / al };
+  // Signals less than 30 m apart (a wide junction mapped as two) keep one
+  // timing and one main axis, as one controller would, so nobody is caught
+  // between a green and a red.
+  for (const A of arms) {
+    if (A.link.len > 30 || !A.link.drive) continue;
+    const nb = trafficNet.nodes.get(A.dir > 0 ? A.link.to : A.link.from),
+      other = nb && nb !== node ? trafficSignalPlan(nb) : null;
+    if (other) {
+      plan = { C: other.C, G0: other.G0, G1: other.G1, offset: other.offset, ax: other.ax, az: other.az };
+      break;
+    }
+  }
+  plan.group = new Map();
+  for (const A of arms) plan.group.set(A, Math.abs(A.dx * plan.ax + A.dz * plan.az) > 0.6 ? 0 : 1);
+  node.signal = plan;
+  return plan;
 }
 // The light shown to an arm's group at life time t: 0 green, 1 yellow, 2 red,
 // and the seconds left in it.

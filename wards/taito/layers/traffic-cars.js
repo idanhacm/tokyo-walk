@@ -186,6 +186,21 @@ function trafficRoute(car) {
   car.committed = false;
   car.stopped = 0;
   if (P.turn) return;
+  // Chosen already when the lane before was short (see below).
+  const after = car.after;
+  car.after = null;
+  const pick = after && after.from === P ? [after.exit, after.turn] : trafficChoose(car, P);
+  if (!pick) return;
+  [car.exit, car.turn] = pick;
+  // Past a lane shorter than 15 m (two junctions close together) the way on
+  // beyond it is chosen now, so the car can judge both junctions before it
+  // goes into the first.
+  if (car.exit.len < 15) {
+    const next = trafficChoose(car, car.exit);
+    if (next) car.after = { from: car.exit, exit: next[0], turn: next[1] };
+  }
+}
+function trafficChoose(car, P) {
   const node = P.endNode,
     inx = -P.endArm.dx,
     inz = -P.endArm.dz,
@@ -205,20 +220,21 @@ function trafficRoute(car) {
     if (k < 2 && P.k >= 2) w *= 0.1;
     if (k >= 2 && P.k < 2) w *= 2;
     const far = trafficNet.nodes.get(A.dir > 0 ? A.link.to : A.link.from);
-    if (!far.arms.some((B) => B.link !== A.link && B.link.drive)) w *= 0.03;
+    // Never into a dead end: there is no way on from it.
+    if (!far.arms.some((B) => B.link !== A.link && B.link.drive)) continue;
     const out = trafficLaneOffsets[k].length,
       j = type === 1 ? out - 1 : type === 2 ? 0 : Math.min(P.j, out - 1);
     options.push([w, A, j]);
     total += w;
   }
-  if (!options.length) return;
+  if (!options.length) return null;
   let pick = car.rnd() * total;
   for (const [w, A, j] of options)
     if ((pick -= w) <= 0 || options.length === 1) {
-      car.exit = trafficPath(A.link, A.dir, j);
-      car.turn = trafficTurn(P, car.exit);
-      return;
+      const exit = trafficPath(A.link, A.dir, j);
+      return [exit, trafficTurn(P, exit)];
     }
+  return null;
 }
 // Leaves the current path for the next: a lane into its turn, a turn into
 // its exit lane.
@@ -236,9 +252,11 @@ function trafficAdvance(car) {
     trafficRoute(car);
   }
 }
-// A car is in a junction box from when its front enters until its rear leaves.
+// A car is in a junction box from when its front enters until its rear
+// leaves, or until it enters the next box past a lane shorter than itself.
 function trafficEnter(car) {
-  if (car.boxNode || !car.turn) return;
+  if (!car.turn || car.boxNode === car.turn.node) return;
+  if (car.boxNode) trafficLeave(car);
   car.boxNode = car.turn.node;
   car.boxTurn = car.turn;
   car.boxNode.box.push(car);
@@ -355,19 +373,86 @@ function trafficSwerve(c, P, s) {
   }
   return lat;
 }
-// Whether the car must wait before easing out over the centre line because
-// a car comes the other way.
+// The stretches of a lane where a vehicle of half width hw eases out round
+// parked cars, in lane terms, with how far its right side then comes over
+// the centre line (negative: short of it). Parked cars less than 14 m apart
+// make one stretch: a vehicle does not get back to its lane between them.
+function trafficNarrow(P, hw) {
+  const cache = P.narrow || (P.narrow = new Map());
+  let out = cache.get(hw);
+  if (out) return out;
+  out = [];
+  for (const [s0, s1, inner] of [...P.parked].sort((a, b) => a[0] - b[0])) {
+    const over = 2 * hw + 0.35 - inner,
+      last = out[out.length - 1];
+    if (last && s0 - last[1] < 14) (last[1] = Math.max(last[1], s1)), (last[2] = Math.max(last[2], over));
+    else out.push([s0, s1, over]);
+  }
+  cache.set(hw, out);
+  return out;
+}
+// Whether to wait on this side of the junction for the light at the end of
+// the lane beyond it (or beyond the next, past a short lane): that lane is
+// too short to stop on after the turn, and its light is not green or will
+// not stay green until the car is through. Too close to stop firmly, the
+// car goes on.
+function trafficRedAhead(c, P, front, time) {
+  const toEnd = P.len - front;
+  if (!c.exit || toEnd < (c.v * c.v) / 12) return false;
+  const vt = Math.min(c.v0, c.turn.vmax || c.v0);
+  let before = toEnd + c.turn.len;
+  for (const [E, T2] of [[c.exit, c.after?.turn], [c.after?.exit, null]]) {
+    if (!E || E.turn) break;
+    const sig = trafficSignalPlan(E.endNode);
+    if (sig && sig.group.has(E.endArm) && before - toEnd + E.stop < c.len + 2 + (vt * vt) / 5) {
+      const [state, left] = trafficLight(sig, sig.group.get(E.endArm), time);
+      if (state !== 0 || left < (before + E.stop + c.len) / Math.max(c.v, 3) + 1.5) return true;
+    }
+    if (!T2) break;
+    before += E.len + T2.len;
+  }
+  return false;
+}
+// Whether s lies in or near a stretch of a two-lane road where a vehicle of
+// half width hw comes close to the centre line: no vehicle appears there,
+// so none can appear face to face with one already easing out.
+function trafficInNarrow(P, s, hw) {
+  if (P.k !== 2 || !P.parked.length) return false;
+  for (const [s0, s1, over] of trafficNarrow(P, hw)) if (over > -0.5 && s > s0 - 12 && s < s1 + 12) return true;
+  return false;
+}
+// Whether the car must wait before a narrow stretch of a two-lane road (its
+// front stops 8 m short): an oncoming vehicle that would pass within 25 cm
+// of it there is in the stretch or nearer to it. Both sides judge alike, so
+// one goes and the other waits.
 function trafficYield(c, P, front) {
-  if (P.k !== 2) return Infinity;
-  for (const [s0, s1, inner] of P.parked) {
-    if (s1 < front - c.len || s0 > front + 30) continue;
-    if (inner - 0.35 - c.hw * 2 > 0.05) continue;
-    if (front > s0 - 6) return Infinity;
-    const Q = trafficNet.paths.get(P.link.id * 8 + (P.dir > 0 ? 0 : 4));
-    if (!Q) return Infinity;
-    for (const o of Q.cars) {
-      const so = Q.len - o.s;
-      if (so > s0 - 20 && so < s1 + 35 && !(o.v < 0.3 && o.wait > 1.5 && o.id > c.id)) return s0 - 4 - front;
+  if (P.k !== 2 || !P.parked.length) return Infinity;
+  const Q = trafficNet.paths.get(P.link.id * 8 + (P.dir > 0 ? 0 : 4));
+  if (!Q) return Infinity;
+  // Those coming the other way: on that lane, and those about to go onto it
+  // from its junction box or the lanes into the box (their fronts short of
+  // its start, so negative).
+  const coming = Q.cars.map((o) => [o, o.s + o.len / 2]),
+    start = Q.startNode;
+  for (const o of start.box) if (o.path === o.boxTurn && o.boxTurn.to === Q) coming.push([o, o.s + o.len / 2 - o.path.len]);
+  for (const o of start.frame === traffic.frame ? start.near : [])
+    if (o.exit === Q && o.path.endNode === start && !o.path.turn) coming.push([o, o.s + o.len / 2 - o.path.len - o.turn.len]);
+  if (!coming.length) return Infinity;
+  for (const [s0, s1, over] of trafficNarrow(P, c.hw)) {
+    if (over < -0.75 || s1 + 10 < front - c.len || s0 - 8 > front + 40 || front > s0 - 7.5) continue;
+    const mine = s0 - 7.5 - front;
+    for (const [o, of] of coming) {
+      // Where it eases out over against our stretch (in its own lane's
+      // terms), else our stretch mirrored with it keeping its lane.
+      let zone = null,
+        reach = o.hw - Q.off;
+      for (const [t0, t1, o2] of trafficNarrow(Q, o.hw))
+        if (Q.len - t0 + 12 >= s0 && Q.len - t1 - 12 <= s1 && o2 > reach) (reach = o2), (zone = [t0, t1]);
+      if (over + reach < -0.25) continue;
+      const [t0, t1] = zone || [Q.len - s1, Q.len - s0];
+      if (of >= t0 - 7.5 && of - o.len <= t1 + 10) return s0 - 8 - front;
+      const near = t0 - 7.5 - of;
+      if (near < 30 && (near < mine || (near === mine && o.id < c.id))) return s0 - 8 - front;
     }
   }
   return Infinity;
@@ -410,6 +495,17 @@ function trafficStep(dt, time) {
           const r2 = trafficRear(c.exit);
           if (r2) (lead = r2), (gap = ahead + next.len + r2.s - r2.len / 2);
         }
+        // Past a short lane between two junctions: whoever has just gone on
+        // from its end into the next box.
+        const E = c.exit;
+        if (!lead && E && E.len < 25) {
+          const before = ahead + (P.turn ? 0 : next.len) + E.len;
+          for (const o of E.endNode.box)
+            if (o.boxTurn.from === E && o.path === o.boxTurn) {
+              const g = before + o.s - o.len / 2;
+              if (g < gap) (lead = o), (gap = g);
+            }
+        }
       }
       // A car just gone into the box from this lane on another turn.
       if (!P.turn && P.endNode.box.length)
@@ -435,14 +531,18 @@ function trafficStep(dt, time) {
         toEnd = P.len - front;
       let hold = false;
       if (sig) {
+        // Past the line it goes on; at yellow it stops if it can; at red
+        // it stops, even having meant to go, unless it is over the line.
         const [state] = trafficLight(sig, sig.group.get(P.endArm), time);
-        if (toLine < -0.3) {
-          if (state !== 2) c.committed = true;
-        } else if (state === 2 || (state === 1 && toLine > (c.v * c.v) / 7 + 1)) {
+        if (toLine < 0) c.committed = true;
+        else if (state === 2) c.committed = false;
+        // At yellow, go on only if it cannot stop firmly and will be over the
+        // line before red.
+        else if (state === 1 && !c.committed && c.v > 3 && toLine < (c.v * c.v) / 7 + 1 && toLine / c.v < trafficLight(sig, sig.group.get(P.endArm), time)[1]) c.committed = true;
+        if (!c.committed && state !== 0) {
           limit(Math.max(toLine, 0.05), 0);
           hold = true;
-        } else if (toLine < 1.5) c.committed = true;
-        if (!hold && toEnd < 18 && !c.committed && state === 2) hold = true;
+        }
       } else if (node.arms.length > 2 && (P.k < node.major || (node.major <= 1 && P.k <= 1))) {
         // Minor roads come to a stop at the marking first.
         if (c.stopped < 0.8 && toLine > -0.5) {
@@ -452,7 +552,17 @@ function trafficStep(dt, time) {
         }
       }
       if (!c.turn) limit(Math.max(toEnd, 0.05), 0);
-      else if (!hold && toEnd < Math.max(6, (c.v * c.v) / 3 + 3) && !trafficMayEnter(c, time)) limit(Math.max(toEnd, 0.05), 0);
+      else if (
+        !hold &&
+        toEnd < Math.max(6, (c.v * c.v) / 3 + 3) &&
+        // Into the box only with the way on clear, also past parked cars
+        // just beyond it that take the way on over the centre line.
+        (!trafficMayEnter(c, time) ||
+          trafficRedAhead(c, P, front, time) ||
+          (c.exit && trafficYield(c, c.exit, front - P.len - c.turn.len) < Infinity) ||
+          (c.after && trafficYield(c, c.after.exit, front - P.len - c.turn.len - c.exit.len - c.after.turn.len) < Infinity))
+      )
+        limit(Math.max(toEnd, 0.05), 0);
       // Parked cars: wait for the other way to clear before easing out.
       const y = trafficYield(c, P, front);
       if (y < Infinity) limit(Math.max(y, 0.05), 0);
@@ -461,7 +571,7 @@ function trafficStep(dt, time) {
     const ahead = 6 + (c.v * c.v) / 3;
     const w = trafficWalker(c, ahead + 4);
     if (w < Infinity) limit(Math.max(w - 1.4, 0.05), 0);
-    c.a = clamp(acc, -7, 3);
+    c.a = clamp(acc, -8, 3);
     const v = Math.max(0, c.v + c.a * dt);
     let ds = (c.v + v) * 0.5 * dt;
     // Never closer than half a metre to the car ahead.
@@ -582,7 +692,7 @@ function trafficFill(path, fresh) {
         dz = q[1] - player.z,
         clash = traffic.cars.some((o) => o.path === path && Math.abs(o.s - mid) < (o.len + car.len) / 2 + 3) || placed.some((o) => Math.abs(o.s - mid) < (o.len + car.len) / 2 + 3);
       const seen = !fresh && (dx * dx + dz * dz < 140 * 140 && trafficInView(q[0], q[1], 4));
-      if (!clash && !seen && mid > 0) {
+      if (!clash && !seen && mid > 0 && !trafficInNarrow(path, mid, car.hw)) {
         placed.push(car);
         traffic.cars.push(car);
         if (path.k <= 1) return;
@@ -628,10 +738,11 @@ function trafficSpawn(dt) {
       const Q = trafficNet.paths.get(P.link.id * 8 + (P.dir > 0 ? 0 : 4));
       if (Q && Q.cars.length) continue;
     } else if (n >= (r1 - r0) * trafficDensity[P.k]) continue;
-    // Join where the lane enters reach, out of sight.
-    const s = r0 > 0.5 ? r0 + 3 : 5,
+    // Join where the lane enters reach, out of sight, clear of anyone
+    // coming out of the junction box onto it.
+    const s = r0 > 0.5 ? r0 + 3 : 9,
       q = traffic.q;
-    if (s > P.len - 4) continue;
+    if (s > P.len - 4 || (r0 <= 0.5 && P.startNode.box.some((o) => o.boxTurn.to === P)) || trafficInNarrow(P, s, 1)) continue;
     trafficAt(P, s, q);
     const d = Math.hypot(q[0] - x, q[1] - z);
     if ((d < 130 && trafficInView(q[0], q[1], 5)) || d < 30) continue;
