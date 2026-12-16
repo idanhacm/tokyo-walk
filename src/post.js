@@ -412,6 +412,9 @@ function postResize() {
   occB.setSize(hw, hh);
   shaftA.setSize(Math.max(1, Math.round(w / 4)), Math.max(1, Math.round(h / 4)));
   shaftB.setSize(shaftA.width, shaftA.height);
+  // Allocate now: the shaft targets are drawn only while the sun is in view,
+  // and the effects should hold the same buffers whichever way you face.
+  for (const t of postFx.extra) renderer.initRenderTarget(t);
   const a = postFx.ao.uniforms;
   a.depth.value = depth;
   a.depthTexel.value.set(1 / w, 1 / h);
