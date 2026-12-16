@@ -802,7 +802,72 @@ function step(t) {
     dirty = true;
   }
 }
+// Dynamic resolution. While the view moves in frames that come back to back
+// (walking, turning) and they come clearly slower than the target rate, the
+// scene draws at a smaller scale (postScale in src/post.js). A frame in which
+// the view does not move (it has come to rest, or only a reflection fades)
+// draws at full scale, so a still view is exactly as sharp as ever. The
+// median of the last six intervals between back-to-back moving frames
+// decides: well over the target drops one level, and a level must keep the
+// target for a while before the next finer one is tried. A try that fails
+// within 3 s doubles that wait (up to 32 s), so the scale does not hunt.
+// Slowness the scale cannot cure, a frame whose own script time already
+// fills the interval, leaves it alone. The target is 60 fps with "Limit to
+// 60 fps" and the screen's refresh rate without.
+const dynamicRes = {
+  scales: [1, 0.85, 0.7],
+  level: 0,
+  gaps: [],
+  // The screen's refresh interval: the shortest recent gap between ticks
+  // that followed an undrawn tick.
+  refresh: 1000 / 60,
+  tick: 0,
+  idle: false,
+  held: 0,
+  wait: 2000,
+  raised: -Infinity,
+  script: 0,
+  // The scale of the last drawn frame.
+  drawn: 1,
+};
+// The scale for a frame in which the view moves; since is the time from the
+// last tick.
+function dynamicResScale(now, since) {
+  const d = dynamicRes;
+  // The first frame after a pause draws at full scale: it may be the only one.
+  if (!drewLastTick || !look.rich) {
+    d.gaps.length = 0;
+    return 1;
+  }
+  const target = look.cap ? Math.max(1000 / 60, d.refresh) : d.refresh;
+  d.gaps.push(since);
+  if (d.gaps.length > 6) d.gaps.shift();
+  if (d.gaps.length === 6) {
+    const median = [...d.gaps].sort((a, b) => a - b)[3];
+    if (median > target * 1.25 && d.level < d.scales.length - 1 && d.script < median * 0.8) {
+      if (now - d.raised < 3000) d.wait = Math.min(d.wait * 2, 32000);
+      d.level++;
+      d.gaps.length = 0;
+      d.held = 0;
+    } else if (median <= target * 1.1) {
+      d.held += since;
+      if (d.level && d.held >= d.wait) {
+        d.level--;
+        d.raised = now;
+        d.gaps.length = 0;
+        d.held = 0;
+      }
+    } else d.held = 0;
+  }
+  return d.scales[d.level];
+}
 function tick(now) {
+  // The refresh interval, from ticks that drew nothing before them.
+  const gap = now - dynamicRes.tick;
+  if (dynamicRes.idle && gap > 2 && gap < 50)
+    dynamicRes.refresh = gap < dynamicRes.refresh ? gap : dynamicRes.refresh + (gap - dynamicRes.refresh) * 0.02;
+  dynamicRes.tick = now;
+  dynamicRes.idle = true;
   // "Limit to 60 fps" skips a refresh that comes less than about 12.7 ms after
   // the last tick. A 120 Hz or faster screen would otherwise draw on every
   // refresh while walking: about twice the GPU work for motion that looks the
@@ -816,27 +881,41 @@ function tick(now) {
   }
   // Keep full walking speed down to 4 frames a second on slow devices, while
   // a long gap such as a hidden tab still moves at most a quarter second.
-  const t = clamp((now - clock) / 1000, 0, 0.25);
+  const t = clamp((now - clock) / 1000, 0, 0.25),
+    { x: x0, z: z0, yaw: yaw0, pitch: pitch0 } = player,
+    bob0 = bob;
   if (session?.frame()) dirty = true;
   if (overlay.hidden && clock) step(t);
   else if (clock) gamepad(t);
   clock = now;
-  if (dirty) {
+  // Only frames where the view itself moves may draw at a smaller scale.
+  const moved = player.x !== x0 || player.z !== z0 || player.yaw !== yaw0 || player.pitch !== pitch0 || bob !== bob0;
+  // A view drawn at a smaller scale draws again at full scale once it rests.
+  const rest = !dirty && dynamicRes.drawn < 1;
+  if (dirty || rest) {
     const { x, z } = player;
     if (Math.hypot(x - lastX, z - lastZ) > 25) {
       updateCity();
       lastX = x;
       lastZ = z;
     }
+    const begun = performance.now();
     placeCamera();
     shadow();
     // A reflection cross-fade keeps drawing frames until it completes.
     const fading = typeof reflectWard === 'function' && reflectWard(drewLastTick);
-    renderView();
+    postScale = moved ? dynamicResScale(now, since) : 1;
+    try {
+      dynamicRes.drawn = renderView();
+    } finally {
+      postScale = 1;
+    }
     hud();
     promptInspect(nearInspectable());
     dirty = fading;
     drewLastTick = true;
+    dynamicRes.idle = false;
+    dynamicRes.script = dynamicRes.script * 0.8 + (performance.now() - begun) * 0.2;
     showFrameStats(now, true);
   } else {
     drewLastTick = false;

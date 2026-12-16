@@ -9,11 +9,19 @@
 // in over the old one, so a refresh never pops. The capture leads the turn
 // direction so the edge being revealed is already covered. Travel, a lighting
 // change or a new aspect ratio replaces both images at once.
+// Streets show the capture only when wet or lamplit; dry daylight streets
+// skip its lookups, and by day the capture is taken only while open water is
+// in view (it is taken afresh when water comes back into view).
 const reflection = {
   camera: new T.PerspectiveCamera(),
   matrix: { value: new T.Matrix4() },
   matrixOld: { value: new T.Matrix4() },
   strength: { value: 0 },
+  // The strength the streets use: zero while they cannot show the capture.
+  streets: { value: 0 },
+  frustum: new T.Frustum(),
+  view: new T.Matrix4(),
+  box: new T.Box3(),
   image: { value: null },
   imageOld: { value: null },
   blend: { value: 1 },
@@ -50,6 +58,14 @@ function nearWater(x, z) {
     return near;
   });
 }
+// Whether any open water could be on screen: its bounding box, from a little
+// below the surface to a little above, meets the camera's view.
+function reflectionWaterInView() {
+  const r = reflection;
+  camera.updateMatrixWorld();
+  r.frustum.setFromProjectionMatrix(r.view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  return r.water.some(({ box: [a, b, c, d] }) => r.frustum.intersectsBox(r.box.set(r.box.min.set(a, -4, b), r.box.max.set(c, 2, d))));
+}
 function prepareReflection() {
   const make = () =>
     new T.WebGLRenderTarget(512, 320, {
@@ -84,7 +100,11 @@ function reflectWard(steady = false) {
   const turnRate = dt ? (yaw - r.seen.yaw) / dt : 0;
   r.rate = (r.rate || 0) * 0.6 + turnRate * 0.4;
   r.seen = { t: now, yaw };
-  r.strength.value = mode === 0 && !nearWater(x, z) ? 0 : 1;
+  r.strength.value = mode === 0 && !(nearWater(x, z) && reflectionWaterInView()) ? 0 : 1;
+  // Dry streets without lamplight add nothing from the capture (daylight).
+  const wet = typeof surfaceWet === 'object' && surfaceWet.value > 0,
+    lit = typeof localLighting === 'object' && localLighting.amount.value > 0;
+  r.streets.value = r.strength.value && (wet || lit) ? 1 : 0;
   if (!r.strength.value) {
     r.last = null;
     return false;
@@ -146,7 +166,7 @@ function reflectWard(steady = false) {
 function reflectionShader(shader, water) {
   shader.uniforms.mirrorTransform = reflection.matrix;
   shader.uniforms.mirrorImage = reflection.image;
-  shader.uniforms.mirrorAmount = reflection.strength;
+  shader.uniforms.mirrorAmount = water ? reflection.strength : reflection.streets;
   shader.uniforms.mirrorTransformOld = reflection.matrixOld;
   shader.uniforms.mirrorImageOld = reflection.imageOld;
   shader.uniforms.mirrorBlend = reflection.blend;

@@ -10,6 +10,11 @@
 // renderer.render, so the frame time readout counts it. Unticked, or where the
 // browser cannot render to float targets, the view draws straight to the
 // canvas with the renderer's own tone mapping, as before.
+// While the player moves on a GPU that cannot keep up, the view may draw into
+// the lower left part of its target at a smaller scale (renderView's scale,
+// chosen in walk.js): the passes that read the view and its depth map the
+// screen onto that part (viewScale) and never read past its drawn edge
+// (viewLimit). The targets keep their size, so nothing is reallocated.
 
 // One look per light mode: daylight, golden hour, night.
 //   exposure     multiplies the ward's renderer.toneMappingExposure
@@ -78,8 +83,15 @@ const postFx = {
     threshold: { value: 1 },
     knee: { value: 0.5 },
     scatter: { value: 0.65 },
+    // The drawn part of the view target as a fraction of it, and the centre
+    // of its last drawn texel: (1, 1) and the target's edge at full scale.
+    viewScale: { value: new T.Vector2(1, 1) },
+    viewLimit: { value: new T.Vector2(1, 1) },
   },
 };
+// The scale the next renderView() draws the scene at; walk.js sets it for a
+// frame in which the view moves and puts it back to 1 after.
+let postScale = 1;
 const postVertex = 'varying vec2 vUv;\nvoid main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}';
 // 13 taps in the pattern from the Call of Duty bloom: a centre box weighted
 // one half and four corner boxes one eighth each. The first pass weights each
@@ -88,7 +100,12 @@ const postVertex = 'varying vec2 vUv;\nvoid main(){vUv=uv;gl_Position=vec4(posit
 const postDownShader = `
 uniform sampler2D source;uniform vec2 texel;uniform float exposure,threshold,knee;
 varying vec2 vUv;
+#ifdef PREFILTER
+uniform vec2 viewScale,viewLimit;
+vec3 tap(float x,float y){return texture2D(source,min((vUv+vec2(x,y)*texel)*viewScale,viewLimit)).rgb;}
+#else
 vec3 tap(float x,float y){return texture2D(source,vUv+vec2(x,y)*texel).rgb;}
+#endif
 float weight(vec3 c){return 1./(1.+dot(c,vec3(.2126,.7152,.0722))*exposure);}
 void main(){
   vec3 a=tap(-2.,2.),b=tap(0.,2.),c=tap(2.,2.),d=tap(-2.,0.),e=tap(0.,0.),f=tap(2.,0.);
@@ -123,19 +140,22 @@ void main(){
 // spiral from pixel to pixel and the blur below averages it out. The result
 // fades with distance and keeps the pixel's depth for the blur and upsample.
 const postAoShader = `
-uniform sampler2D depth;uniform vec2 depthTexel,proj,clip;uniform vec4 ao;
+uniform sampler2D depth;uniform vec2 depthTexel,proj,clip,viewScale,viewLimit;uniform vec4 ao;
 varying vec2 vUv;
 float postViewZ(float d){return clip.x*clip.y/((clip.y-clip.x)*d-clip.y);}
 vec3 postViewPos(vec2 uv,float d){float z=postViewZ(d);return vec3((uv*2.-1.)*-z/proj,z);}
-vec3 postTap(vec2 uv){return postViewPos(uv,texture2D(depth,uv).r);}
+float postDepth(vec2 uv){return texture2D(depth,min(uv*viewScale,viewLimit)).r;}
+vec3 postTap(vec2 uv){return postViewPos(uv,postDepth(uv));}
 void main(){
-  float d=texture2D(depth,vUv).r;
+  float d=postDepth(vUv);
   if(d>=1.){gl_FragColor=vec4(1.,0.,0.,1.);return;}
   vec3 P=postViewPos(vUv,d);
   float rz=-P.z;
   if(rz>ao.w){gl_FragColor=vec4(1.,rz,0.,1.);return;}
-  vec3 r=postTap(vUv+vec2(depthTexel.x,0.))-P,l=P-postTap(vUv-vec2(depthTexel.x,0.));
-  vec3 u=postTap(vUv+vec2(0.,depthTexel.y))-P,b=P-postTap(vUv-vec2(0.,depthTexel.y));
+  // Neighbours one drawn depth texel away, on screen.
+  vec2 px=depthTexel/viewScale;
+  vec3 r=postTap(vUv+vec2(px.x,0.))-P,l=P-postTap(vUv-vec2(px.x,0.));
+  vec3 u=postTap(vUv+vec2(0.,px.y))-P,b=P-postTap(vUv-vec2(0.,px.y));
   vec3 N=normalize(cross(abs(r.z)<abs(l.z)?r:l,abs(u.z)<abs(b.z)?u:b));
   vec2 disk=ao.x*.5*proj/rz;
   disk*=min(1.,.11/disk.y);
@@ -172,12 +192,13 @@ void main(){
 }`;
 // Light shafts: the open sky around the sun, everything else black...
 const postShaftMaskShader = `
-uniform sampler2D view,depth;uniform vec2 sun;uniform float aspect;
+uniform sampler2D view,depth;uniform vec2 sun,viewScale,viewLimit;uniform float aspect;
 varying vec2 vUv;
 void main(){
-  float sky=step(1.,texture2D(depth,vUv).r);
+  vec2 at=min(vUv*viewScale,viewLimit);
+  float sky=step(1.,texture2D(depth,at).r);
   vec2 o=(vUv-sun)*vec2(aspect,1.);
-  gl_FragColor=vec4(min(texture2D(view,vUv).rgb,vec3(6.))*sky*exp(-dot(o,o)*5.),1.);
+  gl_FragColor=vec4(min(texture2D(view,at).rgb,vec3(6.))*sky*exp(-dot(o,o)*5.),1.);
 }`;
 // ...smeared towards the sun with decaying weights: a long pass, then a short
 // one that fills the gaps between its taps.
@@ -192,20 +213,21 @@ void main(){
 }`;
 const postFinalShader = `
 #include <tonemapping_pars_fragment>
-uniform sampler2D view,bloom,depth,occlusion,shafts;uniform vec2 viewTexel,bloomTexel,occlusionTexel,clip;
+uniform sampler2D view,bloom,depth,occlusion,shafts;uniform vec2 viewTexel,bloomTexel,occlusionTexel,clip,viewScale,viewLimit;
 uniform float strength,trim,sharpen,contrast,pivot,saturation,vibrance,polarizer,vignette,aspect,exposure,occlude;
 uniform vec3 balance,lift,gamma,gain,shadows,highlights,shaftTint;
 varying vec2 vUv;
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+vec3 viewTap(vec2 uv){return texture2D(view,min(uv*viewScale,viewLimit)).rgb;}
 void main(){
-  vec3 c=texture2D(view,vUv).rgb;
-  vec3 up=texture2D(view,vUv+vec2(0.,viewTexel.y)).rgb,dn=texture2D(view,vUv-vec2(0.,viewTexel.y)).rgb;
-  vec3 rt=texture2D(view,vUv+vec2(viewTexel.x,0.)).rgb,lf=texture2D(view,vUv-vec2(viewTexel.x,0.)).rgb;
+  vec3 c=viewTap(vUv);
+  vec3 up=viewTap(vUv+vec2(0.,viewTexel.y)),dn=viewTap(vUv-vec2(0.,viewTexel.y));
+  vec3 rt=viewTap(vUv+vec2(viewTexel.x,0.)),lf=viewTap(vUv-vec2(viewTexel.x,0.));
   c=clamp(c+(c-(up+dn+rt+lf)*.25)*sharpen,min(c,min(min(up,dn),min(rt,lf))),max(c,max(max(up,dn),max(rt,lf))));
   // Occlusion, upsampled from the four nearest half-resolution pixels by how
   // close their depth is to this one's. Practical lights and the brightest
   // sunlit surfaces keep their light; the sky has none to lose.
-  float zd=texture2D(depth,vUv).r;
+  float zd=texture2D(depth,min(vUv*viewScale,viewLimit)).r;
   if(zd<1.&&occlude>0.){
     float rz=clip.x*clip.y/(clip.y-(clip.y-clip.x)*zd);
     vec2 t=vUv/occlusionTexel-.5,f=fract(t),o=(floor(t)+.5)*occlusionTexel;
@@ -294,9 +316,10 @@ function postSetup() {
   for (let i = 0; i < 4; i++) postFx.extra.push(postTarget(1, 1));
   postFx.width = 0; // postResize() sizes the targets and points the passes at them
   if (postFx.passes.length) return true; // rebuilt after postRelease(): the passes remain
-  const s = postFx.shared;
+  const s = postFx.shared,
+    scaled = { viewScale: s.viewScale, viewLimit: s.viewLimit };
   // Occlusion, its two blur directions, the shaft mask and two shaft passes.
-  const depthUniforms = () => ({ depth: { value: null }, clip: { value: new T.Vector2() } });
+  const depthUniforms = () => ({ depth: { value: null }, clip: { value: new T.Vector2() }, ...scaled });
   postFx.ao = postPass(
     postAoShader,
     { ...depthUniforms(), depthTexel: { value: new T.Vector2() }, proj: { value: new T.Vector2() }, ao: { value: new T.Vector4() } },
@@ -316,7 +339,7 @@ function postSetup() {
   // Each pass keeps its own material, so its textures and texel size are set
   // only when the view changes size. Passes with the same shader share a program.
   postFx.passes.push(
-    postPass(postDownShader, { source: { value: null }, texel: { value: new T.Vector2() }, ...s }, { PREFILTER: '' }),
+    postPass(postDownShader, { source: { value: null }, texel: { value: new T.Vector2() }, ...s, ...scaled }, { PREFILTER: '' }),
   );
   for (let i = 1; i < 6; i++)
     postFx.passes.push(postPass(postDownShader, { source: { value: null }, texel: { value: new T.Vector2() }, ...s }));
@@ -335,6 +358,7 @@ function postSetup() {
     occlusionTexel: { value: new T.Vector2() },
     clip: { value: new T.Vector2() },
     exposure: s.exposure,
+    ...scaled,
   };
   for (const k of ['strength', 'trim', 'sharpen', 'contrast', 'pivot', 'saturation', 'vibrance', 'polarizer', 'vignette', 'aspect', 'occlude'])
     uniforms[k] = { value: 1 };
@@ -532,25 +556,48 @@ function postFog(color, exposure) {
 // loading card. The next call only adds the last pass, if the camera, the
 // size and the light are still the same; the draw counts of the held passes
 // are added back so the frame time readout sees one whole frame.
+// With postScale below 1 the scene draws with that share of the pixels on
+// each axis and the passes after it at their usual size. Returns the scale
+// drawn: 1 without the effects, which always draw directly at full size.
 function renderView(ahead = false) {
+  const scale = postScale;
   if (!look.rich || !postSetup()) {
     if (!look.rich) postRelease();
     if (!ahead) renderer.render(scene, camera);
-    return;
+    return 1;
   }
   postResize();
   postGrade(postLooks[mode]);
-  const count = renderer.info.render,
-    sign = [camera.position.toArray(), camera.quaternion.toArray(), camera.projectionMatrix.elements, postFx.width, postFx.height, mode].join(),
+  const view = postFx.view,
+    { width: w, height: h } = postFx,
+    vw = scale < 1 ? Math.max(1, Math.round(w * scale)) : w,
+    vh = scale < 1 ? Math.max(1, Math.round(h * scale)) : h,
+    count = renderer.info.render,
+    sign = [camera.position.toArray(), camera.quaternion.toArray(), camera.projectionMatrix.elements, w, h, vw, vh, mode].join(),
     held = postFx.held?.sign === sign && postFx.held;
   postFx.held = null;
+  postFx.shared.viewScale.value.set(vw / w, vh / h);
+  postFx.shared.viewLimit.value.set((vw - 0.5) / w, (vh - 0.5) / h);
   if (held) for (const k of ['calls', 'triangles', 'points', 'lines']) count[k] += held[k];
   else {
     const fog = scene.fog && postCurve === 'ACESFilmic' ? scene.fog.color : null,
       haze = fog && fog.clone();
     if (fog) fog.copy(postFog(haze, renderer.toneMappingExposure * postLooks[mode].exposure));
-    renderer.setRenderTarget(postFx.view);
-    renderer.render(scene, camera);
+    view.viewport.set(0, 0, vw, vh);
+    renderer.setRenderTarget(view);
+    // The target is bound and allocated at its full size; for the draw it
+    // reports the drawn part, so the multisample resolve at the end of the
+    // render copies only that part. Its clear still covers the whole
+    // target, which a tiled GPU does for free.
+    view.width = vw;
+    view.height = vh;
+    try {
+      renderer.render(scene, camera);
+    } finally {
+      view.width = w;
+      view.height = h;
+      view.viewport.set(0, 0, w, h);
+    }
     if (fog) fog.copy(haze);
   }
   // After the view is drawn, so the camera's matrices are current.
@@ -561,9 +608,10 @@ function renderView(ahead = false) {
     renderer.setRenderTarget(target);
     renderer.render(postFx.scene, postFx.camera);
   }
-  if (!ahead) return;
+  if (!ahead) return vw === w && vh === h ? 1 : scale;
   renderer.setRenderTarget(null);
   postFx.held = { sign, calls: count.calls, triangles: count.triangles, points: count.points, lines: count.lines };
+  return vw === w && vh === h ? 1 : scale;
 }
 // Compiles the programs that the next renderView() draws with, each for the
 // target it draws into, without drawing. Resolves when three.js can tell they
