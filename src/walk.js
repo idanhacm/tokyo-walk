@@ -10,6 +10,7 @@ let mapImage,
   stride = 0,
   clock = 0,
   drewLastTick = false,
+  spotHash = '', // the spot link the walker was last placed by
   lastX,
   lastZ,
   hintTimer,
@@ -878,6 +879,7 @@ function linkedPlace() {
 function shareSpot() {
   const link = spotLink();
   history.replaceState(null, '', link);
+  spotHash = location.hash;
   const done = () => ($('shareNote').textContent = 'Link copied. It is also in the address bar.'),
     fallback = () => ($('shareNote').textContent = 'Copy the link from the address bar.');
   navigator.clipboard?.writeText(link).then(done, fallback) ?? fallback();
@@ -885,9 +887,14 @@ function shareSpot() {
 function savePlace() {
   const { x, z, yaw, pitch } = player;
   // Drop a spot link from the address bar once you walk away, so a reload
-  // resumes where you are rather than where the link pointed.
-  const linked = linkedPlace();
-  if (linked && Math.hypot(linked.x - x, linked.z - z) > 3) history.replaceState(null, '', location.href.split('#')[0]);
+  // resumes where you are rather than where the link pointed. A new link
+  // whose hashchange has not been handled yet stays: dropping it then would
+  // leave the walker where they were.
+  const linked = location.hash === spotHash && linkedPlace();
+  if (linked && Math.hypot(linked.x - x, linked.z - z) > 3) {
+    history.replaceState(null, '', location.href.split('#')[0]);
+    spotHash = '';
+  }
   try {
     // A street pin is kept as its own field; stop guides stay an index.
     const pin = guide && !stops.includes(guide) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
@@ -968,8 +975,10 @@ async function start() {
   const linked = linkedPlace(),
     saved = linked ? null : savedPlace();
   let place = stops[0];
-  if (linked) place = [null, null, linked.x, linked.z, linked.yaw, 0];
-  else if (saved) {
+  if (linked) {
+    place = [null, null, linked.x, linked.z, linked.yaw, 0];
+    spotHash = location.hash;
+  } else if (saved) {
     if ([0, 1, 2].includes(saved.mode) && saved.mode !== mode) setLight(saved.mode);
     place = [null, null, saved.x, saved.z, saved.yaw, saved.pitch];
   }
@@ -993,6 +1002,7 @@ async function start() {
   $('loading').hidden = true;
   addEventListener('hashchange', () => {
     const p = linkedPlace();
+    spotHash = p ? location.hash : '';
     if (p) travel([null, null, p.x, p.z, p.yaw, 0]);
   });
   if (linked) hint('Arrived at a shared spot. Press R to return to ' + stops[0][0]);

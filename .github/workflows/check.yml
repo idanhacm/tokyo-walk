@@ -41,7 +41,8 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     # The map pin check reloads the ward about fifteen times and takes about
-    # 22 minutes on hosted runners.
+    # 22 minutes on hosted runners; the tea stall kettle check takes about 27,
+    # so the doorway walk has a job of its own.
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -69,9 +70,9 @@ jobs:
               node tests/river-south/fixtures.cjs build/taito.html
               node tests/walk-in/enter.cjs build/taito.html
           - name: Inspect the tea stall kettle on desktop, gamepad and touch
-            run: |
-              node tests/tea-kettle/kettle.cjs build/taito.html
-              node tests/tea-doorway/doorway.cjs build/taito.html
+            run: node tests/tea-kettle/kettle.cjs build/taito.html
+          - name: Walk into the tea stall's posts and through its opening
+            run: node tests/tea-doorway/doorway.cjs build/taito.html
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
