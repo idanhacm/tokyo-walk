@@ -253,19 +253,19 @@ function facadeMixGlsl() {
         float folds=mix(1.,.8+.2*sin(wx*95.+k*20.),fine);
         float side=.07+.13*fract(k*5.3);
         float drapes=max(1.-smoothstep(side-aa.x,side+aa.x,wx),smoothstep(1.-side-aa.x,1.-side+aa.x,wx));
-        if(k<.26){
+        if(k<.4){
           // Open, the drapes pulled to the sides.
           facadeCover=drapes*.97;facadeCloth=tone*folds;facadeShine=.22;
-        }else if(k<.62){
+        }else if(k<.68){
           // Lace across, drapes at the sides.
           float lace=mix(.84,.8+.08*sin(wx*170.)*sin(wy*120.),fine)*mix(1.,.93+.07*sin(wx*60.+k*9.),fine);
           facadeCover=max(drapes*.97,.66);facadeCloth=mix(vec3(.88,.87,.83)*lace,tone*folds,drapes);facadeShine=mix(.62,.22,drapes);
-        }else if(k<.75){
+        }else if(k<.79){
           // Drapes drawn, with a gap where they meet.
           float w=.03+.03*k2;
           float gap=1.-smoothstep(w-aa.x,w+aa.x,abs(wx-.35-.3*k2));
           facadeCover=(1.-gap)*.97;facadeCloth=tone*folds;facadeShine=.24;
-        }else if(k<.9){
+        }else if(k<.92){
           // A blind part way down.
           float down=.3+.7*k2;
           facadeCover=smoothstep(1.-down-aa.y,1.-down+aa.y,wy)*.95;
@@ -374,8 +374,8 @@ function facadePaneGlsl() {
       vec2 pid=vec2(floor(vMapUv.x*2.)*8.+floor(facadeWin.x*pn),facadeId.y);
       float pa=fract(sin(dot(pid,vec2(27.17,63.41)))*35123.7),pb=fract(pa*41.3),pc=fract(pa*97.1);
       vec2 pl=vec2(fract(facadeWin.x*pn),facadeWin.y)-.5;
-      vec2 slope=(vec2(pa,pb)-.5)*.012+pl*(pc-.5)*.022;
-      slope+=vec2(sin(facadeLocal.y*41.+pa*30.),sin(facadeLocal.x*33.+pb*30.))*.0025*facadeFine;
+      vec2 slope=(vec2(pa,pb)-.5)*.01+pl*(pc-.5)*.01;
+      slope+=vec2(sin(facadeLocal.y*41.+pa*30.),sin(facadeLocal.x*33.+pb*30.))*.0018*facadeFine;
       normal=normalize(normal+(tbn[0]*slope.x+tbn[1]*slope.y)*facadeGlass*(1.-smoothstep(110.,160.,facadeDist)));
     }`;
 }

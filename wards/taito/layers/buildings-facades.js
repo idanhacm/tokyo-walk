@@ -610,7 +610,9 @@ function facadeWindowGlsl() {
       vec3 F=facadeF0+(1.-facadeF0)*pow(1.-NdV,5.);
       float shade=mix(.26,1.,ao);
       vec3 glow=lit*roomHome.y*tone*facadeShine*.8;
-      vec3 behind=mix(inside,totalDiffuse*shade+glow*facadeCloth,facadeCover)*facadeTrans*(1.-facadeDirt*.35);
+      // Cloth behind the glass sees only the sky through the window, so it
+      // stays darker than the wall outside and windows read from afar.
+      vec3 behind=mix(inside,totalDiffuse*shade*.5+glow*facadeCloth,facadeCover)*facadeTrans*(1.-facadeDirt*.35);
       vec3 glass=behind*(1.-F)+totalSpecular*shade*(1.-facadeDirt*.3);
       glass+=facadeDirt*vec3(.36,.34,.3)*(irradiance+iblIrradiance)*RECIPROCAL_PI*.45;
       outgoingLight=mix(outgoingLight,glass,facadeGlass);
