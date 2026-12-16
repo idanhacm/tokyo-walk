@@ -196,8 +196,8 @@ function edgePlan(a, b, c, d, k) {
   }
   return items;
 }
-// Registers footprints (city layer) and draws the extras of a sector's
-// roads: tall ones in the city layer, small ones in the detail layer.
+// Registers footprints in the city layer and draws the extras in the detail
+// layer, in materials every detail group already has.
 function edgeExtras(s, detail) {
   for (const [a, b, c, d, k] of s.roads)
     for (const item of edgePlan(a, b, c, d, k))
@@ -211,13 +211,13 @@ function edgeDraw(item, detail) {
   switch (item.type) {
     case 'bollard':
       if (!detail) return;
-      pole(0, 0, 0, 0.075, 0.82, 0x9ea3a7, 8, 0.07, 'iron');
-      pole(0, 0.82, 0, 0.07, 0.05, 0x6f7377, 8, 0.03, 'iron');
+      pole(0, 0, 0, 0.075, 0.82, 0x9ea3a7, 8, 0.07);
+      pole(0, 0.82, 0, 0.07, 0.05, 0x6f7377, 8, 0.03);
       pole(0, 0.6, 0, 0.078, 0.08, 0xf2f1ea, 8);
       pole(0, -0.02, 0, 0.12, 0.04, 0x6f7377, 8, 0.09);
       return;
     case 'transformer': {
-      if (detail) return;
+      if (!detail) return;
       const body = item.green ? 0x7f8b80 : 0xa9aca8;
       box(0, -0.02, 0, 1.18, 0.12, 0.62, 0xbdb4a5);
       box(0, 0.1, 0, 1.06, 1.16, 0.5, body);
@@ -238,11 +238,11 @@ function edgeDraw(item, detail) {
       box(0, 1.94, 0, 0.44, 0.44, 0.07, 0x9a9da0);
       return;
     case 'bench':
-      if (detail) return;
+      if (!detail) return;
       // Seat and back slats on two cast legs, facing the road (local +z).
       for (const x of [-0.7, 0.7]) {
-        box(x, 0, 0, 0.07, 0.42, 0.48, 0x4a4c4f, 'iron');
-        box(x, 0.42, -0.2, 0.07, 0.45, 0.06, 0x4a4c4f, 'iron');
+        box(x, 0, 0, 0.07, 0.42, 0.48, 0x4a4c4f);
+        box(x, 0.42, -0.2, 0.07, 0.45, 0.06, 0x4a4c4f);
       }
       for (let i = 0; i < 3; i++) box(0, 0.42, -0.16 + i * 0.15, 1.7, 0.035, 0.11, 0x8a6a4a);
       for (let i = 0; i < 2; i++) box(0, 0.58 + i * 0.14, -0.23, 1.7, 0.1, 0.03, 0x8a6a4a);

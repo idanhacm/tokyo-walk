@@ -249,9 +249,9 @@ function furnitureDraw(item) {
       // Every third row stands in a steel rack: a front-wheel rail on posts.
       if (item.seed % 3 === 0) {
         const L = item.n * 0.62;
-        box(0, 0.3, 0.36, L, 0.035, 0.035, steel, 'iron');
-        box(0, 0.02, 0.36, L, 0.03, 0.05, steel, 'iron');
-        for (const x of [-L / 2, L / 2]) box(x, 0, 0.36, 0.05, 0.34, 0.05, steel, 'iron');
+        box(0, 0.3, 0.36, L, 0.035, 0.035, steel);
+        box(0, 0.02, 0.36, L, 0.03, 0.05, steel);
+        for (const x of [-L / 2, L / 2]) box(x, 0, 0.36, 0.05, 0.34, 0.05, steel);
       }
       return;
     }
