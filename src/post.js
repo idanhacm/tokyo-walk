@@ -44,7 +44,7 @@ const postLooks = [
     exposure: 1, threshold: 0, knee: 0.5, bloom: 0.015, scatter: 0.62, glow: [1.04, 1, 0.94],
     sharpen: 0.3, soften: 0.14, fringe: 0.0011,
     balance: [1, 1, 1], contrast: 1, pivot: 0.18, saturation: 1.04, vibrance: 0.04, polarizer: 0.04,
-    lift: [0.004, 0.004, 0.005], gamma: [1, 1, 1], gain: [1, 1, 1],
+    lift: [0, 0, 0.001], gamma: [1, 1, 1], gain: [1, 1, 1],
     shadows: [-0.004, 0, 0.006], highlights: [0.006, 0.003, -0.004], vignette: 0.16, grain: 0.007,
     ao: 0.9, aoRadius: 1, shafts: 0.2,
   },
@@ -52,14 +52,14 @@ const postLooks = [
     exposure: 1, threshold: 0, knee: 0.5, bloom: 0.035, scatter: 0.7, glow: [1.06, 1, 0.9],
     sharpen: 0.25, soften: 0.14, fringe: 0.0011,
     balance: [1.03, 1, 0.95], contrast: 1, pivot: 0.14, saturation: 1.03, vibrance: 0.04, polarizer: 0.02,
-    lift: [0.005, 0.004, 0.004], gamma: [1, 1, 1], gain: [1, 1, 1],
+    lift: [0.001, 0, 0], gamma: [1, 1, 1], gain: [1, 1, 1],
     shadows: [-0.006, -0.002, 0.01], highlights: [0.012, 0.004, -0.008], vignette: 0.18, grain: 0.009,
     ao: 0.9, aoRadius: 1, shafts: 0.6,
   },
   {
     exposure: 1, threshold: 0.7, knee: 0.5, bloom: 0.22, scatter: 0.72, glow: [1.08, 1, 0.88],
     sharpen: 0.15, soften: 0.16, fringe: 0.0011,
-    balance: [1, 1, 1], contrast: 1.04, pivot: 0.05, saturation: 1.02, vibrance: 0.03, polarizer: 0,
+    balance: [1, 1, 1], contrast: 1, pivot: 0.05, saturation: 1.02, vibrance: 0.03, polarizer: 0,
     lift: [0.004, 0.004, 0.005], gamma: [1, 1, 1], gain: [1, 1, 1],
     shadows: [-0.004, 0, 0.006], highlights: [0.008, 0.003, -0.006], vignette: 0.18, grain: 0.016,
     ao: 0.85, aoRadius: 0.9, shafts: 0,
@@ -88,15 +88,22 @@ const postScalars = ['sharpen', 'soften', 'fringe', 'contrast', 'pivot', 'satura
 // with the channels spread a little further apart (saturation), as a camera's
 // curve on each channel does to colours in the mid tones; near white the
 // channels bleed into each other (cross talk), so a very bright light still
-// turns white at its core, as on a sensor or film.
-const postToneCurve = { hdrMax: 8, contrast: 1.5, shoulder: 1, midIn: 0.18, midOut: 0.18, saturation: 1.2, crossTalk: 6, crossSaturation: 16 };
+// turns white at its core, as on a sensor or film. Green, between the other
+// two in the spectrum, takes their light first (greenLead), so a bright red
+// lantern burns through orange to white rather than through pink.
+const postToneCurve = { hdrMax: 8, contrast: 1.6, shoulder: 1, midIn: 0.18, midOut: 0.18, saturation: 1.25, crossTalk: 7, greenLead: 0.65, crossSaturation: 16 };
 (() => {
   const { hdrMax: m, contrast: a, shoulder: d, midIn: i, midOut: o } = postToneCurve,
     // b and c put middle grey at midOut and hdrMax at white.
     c = (m ** (a * d) * i ** a - m ** a * i ** (a * d) * o) / (m ** (a * d) * o - i ** (a * d) * o),
     b = (i ** a - o * c) / (i ** (a * d) * o);
   Object.assign(postToneCurve, { b, c });
-  const f = (v) => v.toFixed(7),
+  // Runs for every fragment when the effects are off, so the powers go
+  // through one log2 each and the last one, a power of two, by squaring.
+  const { saturation, crossTalk, greenLead, crossSaturation: n } = postToneCurve,
+    f = (v) => v.toFixed(7),
+    squares = Math.log2(n),
+    spread = Number.isInteger(squares) ? 'ratio *= ratio; '.repeat(squares) : `ratio = pow( ratio, vec3( ${f(n)} ) );`,
     stub = 'vec3 CustomToneMapping( vec3 color ) { return color; }',
     chunk = T.ShaderChunk.tonemapping_pars_fragment;
   postToneCurve.ready = chunk.includes(stub);
@@ -106,10 +113,12 @@ const postToneCurve = { hdrMax: 8, contrast: 1.5, shoulder: 1, midIn: 0.18, midO
 	color = max( color * toneMappingExposure, 0. );
 	float peak = max( max( color.r, color.g ), max( color.b, 1e-6 ) );
 	float z = pow( peak, ${f(a)} );
-	float y = z / ( pow( z, ${f(d)} ) * ${f(b)} + ${f(c)} );
-	vec3 ratio = pow( color / peak, vec3( ${f(postToneCurve.saturation / postToneCurve.crossSaturation)} ) );
-	ratio = pow( mix( ratio, vec3( 1. ), pow( min( y, 1. ), ${f(postToneCurve.crossTalk)} ) ), vec3( ${f(postToneCurve.crossSaturation)} ) );
-	return saturate( y * ratio );
+	float y = min( z / ( ${d === 1 ? 'z' : `pow( z, ${f(d)} )`} * ${f(b)} + ${f(c)} ), 1. );
+	vec3 ratio = exp2( log2( max( color / peak, 1e-30 ) ) * ${f(saturation / n)} );
+	float bleed = log2( max( y, 1e-6 ) ) * ${f(crossTalk)};
+	ratio = mix( ratio, vec3( 1. ), exp2( vec3( bleed, bleed * ${f(greenLead)}, bleed ) ) );
+	${spread}
+	return y * ratio;
 }`,
   );
 })();
