@@ -2,14 +2,17 @@
 // into a multisampled half-float target whose depth is resolved into a
 // texture. Ambient occlusion is estimated from that depth at half resolution
 // and smoothed with a depth-aware blur; light shafts stream from a visible sun
-// through gaps in the skyline at quarter resolution. Light brighter than a
-// soft threshold blooms through a mip chain at half resolution and below, then
-// one last pass darkens creases by the occlusion, adds the shafts, sets the
-// exposure, applies the filmic curve, grades for the light mode, darkens the
-// corners a touch and dithers away banding. Every pass draws through
+// through gaps in the skyline at quarter resolution. A small share of all the
+// light scatters through a mip chain at half resolution and below, as a lens
+// spreads it, then one last pass softens hard edges and crisps fine detail,
+// shifts red and blue apart toward the edges of the frame, darkens creases by
+// the occlusion, adds the shafts and the scattered light, darkens the corners
+// as a lens does, sets the exposure and the white balance, applies the
+// photographic curve (postToneCurve), grades for the light mode and adds a
+// fine grain that also hides banding. Every pass draws through
 // renderer.render, so the frame time readout counts it. Unticked, or where the
 // browser cannot render to float targets, the view draws straight to the
-// canvas with the renderer's own tone mapping, as before.
+// canvas through the same curve (renderer.toneMapping), without the grade.
 // While the player moves on a GPU that cannot keep up, the view may draw into
 // the lower left part of its target at a smaller scale (renderView's scale,
 // chosen in walk.js): the passes that read the view and its depth map the
@@ -18,51 +21,113 @@
 
 // One look per light mode: daylight, golden hour, night.
 //   exposure     multiplies the ward's renderer.toneMappingExposure
-//   threshold    exposed brightness where bloom starts; knee softens the start
-//   bloom        strength of the scattered light; scatter (0-1) is its reach
+//   threshold    exposed brightness where the scattered light starts (0: all
+//                light scatters, as in a lens); knee softens the start
+//   bloom        share of the light scattered; scatter (0-1) is its reach;
+//                glow tints it (the wide scatter of a lens runs a little red)
 //   balance      white balance, a linear RGB multiplier before the curve
 //   contrast     in log space about the pivot brightness, before the curve
-//   sharpen      crispness, limited to each pixel's neighbours so it cannot ring
+//   sharpen      crispness of fine, low-contrast detail; soften blurs hard,
+//                high-contrast edges a touch, as a lens does. Both stay within
+//                each pixel's neighbours, so neither can ring
+//   fringe       lateral colour: red and blue shift apart by this share of
+//                the distance from the centre
 //   saturation   overall; vibrance lifts muted colours; polarizer deepens blue sky
 //   lift, gamma, gain    per channel on the display image
 //   shadows, highlights  split toning added to dark and bright display tones
-//   vignette     darkening towards the corners
+//   vignette     light lost towards the corners, falling off as a lens does
+//   grain        amplitude of the sensor grain on mid tones, in display units
 //   ao           strength of the ambient occlusion; aoRadius its reach in metres
 //   shafts       strength of the light shafts from a sun in or near the view
 const postLooks = [
   {
-    exposure: 1.02, threshold: 2.2, knee: 0.5, bloom: 0.04, scatter: 0.6, sharpen: 0.35,
-    balance: [1.01, 1, 0.995], contrast: 1.11, pivot: 0.18, saturation: 1.08, vibrance: 0.18, polarizer: 0.35,
-    lift: [-0.02, -0.018, -0.012], gamma: [1, 1, 1], gain: [1.015, 1.01, 1.005],
-    shadows: [-0.006, 0, 0.008], highlights: [0.012, 0.006, -0.004], vignette: 0.17,
-    ao: 1.2, aoRadius: 1.5, shafts: 0.22,
+    exposure: 1, threshold: 0, knee: 0.5, bloom: 0.015, scatter: 0.62, glow: [1.04, 1, 0.94],
+    sharpen: 0.3, soften: 0.14, fringe: 0.0011,
+    balance: [1, 1, 1], contrast: 1, pivot: 0.18, saturation: 1.04, vibrance: 0.04, polarizer: 0.04,
+    lift: [0, 0, 0.001], gamma: [1, 1, 1], gain: [1, 1, 1],
+    shadows: [-0.004, 0, 0.006], highlights: [0.006, 0.003, -0.004], vignette: 0.16, grain: 0.007,
+    ao: 0.9, aoRadius: 1, shafts: 0.2,
   },
   {
-    exposure: 1, threshold: 1.5, knee: 0.5, bloom: 0.16, scatter: 0.72, sharpen: 0.25,
-    balance: [1.05, 1, 0.92], contrast: 1.1, pivot: 0.14, saturation: 1.06, vibrance: 0.1, polarizer: 0.12,
-    lift: [0.002, -0.004, -0.012], gamma: [1.02, 1, 0.97], gain: [1.03, 1, 0.96],
-    shadows: [-0.008, 0, 0.012], highlights: [0.028, 0.01, -0.018], vignette: 0.2,
-    ao: 1.15, aoRadius: 1.5, shafts: 0.7,
+    exposure: 1, threshold: 0, knee: 0.5, bloom: 0.035, scatter: 0.7, glow: [1.06, 1, 0.9],
+    sharpen: 0.25, soften: 0.14, fringe: 0.0011,
+    balance: [1.03, 1, 0.95], contrast: 1, pivot: 0.14, saturation: 1.03, vibrance: 0.04, polarizer: 0.02,
+    lift: [0.001, 0, 0], gamma: [1, 1, 1], gain: [1, 1, 1],
+    shadows: [-0.006, -0.002, 0.01], highlights: [0.012, 0.004, -0.008], vignette: 0.18, grain: 0.009,
+    ao: 0.9, aoRadius: 1, shafts: 0.6,
   },
   {
-    exposure: 1.04, threshold: 0.75, knee: 0.5, bloom: 0.62, scatter: 0.8, sharpen: 0.15,
-    balance: [0.95, 1.01, 0.98], contrast: 1.06, pivot: 0.02, saturation: 1.02, vibrance: 0.08, polarizer: 0,
-    lift: [-0.004, -0.002, 0.004], gamma: [0.98, 1, 1.02], gain: [1.02, 1, 0.98],
-    shadows: [-0.014, 0.01, 0.022], highlights: [0.03, 0.012, -0.016], vignette: 0.2,
-    ao: 1, aoRadius: 1.2, shafts: 0,
+    exposure: 1, threshold: 0.7, knee: 0.5, bloom: 0.22, scatter: 0.72, glow: [1.08, 1, 0.88],
+    sharpen: 0.15, soften: 0.16, fringe: 0.0011,
+    balance: [1, 1, 1], contrast: 1, pivot: 0.05, saturation: 1.02, vibrance: 0.03, polarizer: 0,
+    lift: [0.004, 0.004, 0.005], gamma: [1, 1, 1], gain: [1, 1, 1],
+    shadows: [-0.004, 0, 0.006], highlights: [0.008, 0.003, -0.006], vignette: 0.18, grain: 0.016,
+    ao: 0.85, aoRadius: 0.9, shafts: 0,
   },
 ];
 // Practical lights burn brighter at golden hour and night with the effects
-// on, which gives the bloom its light: a multiplier per light mode for the
-// emissive materials whose names match. The direct render keeps the ward's
-// own levels.
+// on, which gives the scattered light its source: a multiplier per light mode
+// for the emissive materials whose names match. The direct render keeps the
+// ward's own levels.
 const postPractical = [
   [/^lantern/, [1, 1.3, 1.45]],
   [/^(sign|shop|wares)/, [1, 1.12, 1.3]],
   [/^glow$/, [1, 1.15, 1.35]],
 ];
-// The tone curve from three.js: ACESFilmic, AgX or Neutral.
-const postCurve = 'ACESFilmic';
+// The look's values that the last pass takes as they are.
+const postScalars = ['sharpen', 'soften', 'fringe', 'contrast', 'pivot', 'saturation', 'vibrance', 'polarizer', 'vignette', 'grain'],
+  postColors = ['balance', 'lift', 'gamma', 'gain', 'shadows', 'highlights', 'glow'];
+// The tone curve, the same with the effects and without them (three.js's
+// CustomToneMapping, replaced below before any material compiles). A
+// photographic response, x^a / (x^(a*d)*b + c) from Timothy Lottes's
+// "Advanced Techniques and Optimization of HDR Color Pipelines" (GDC 2016):
+// contrast a about middle grey, a shoulder that rolls highlights off over
+// several stops up to white at hdrMax, and a toe that keeps shadows readable.
+// It maps the brightest channel and scales the others with it, so hues keep
+// their place instead of reds running orange and blues cyan as they brighten,
+// with the channels spread a little further apart (saturation), as a camera's
+// curve on each channel does to colours in the mid tones; near white the
+// channels bleed into each other (cross talk), so a very bright light still
+// turns white at its core, as on a sensor or film. Green, between the other
+// two in the spectrum, takes their light first (greenLead), so a bright red
+// lantern burns through orange to white rather than through pink.
+const postToneCurve = { hdrMax: 8, contrast: 1.6, shoulder: 1, midIn: 0.18, midOut: 0.18, saturation: 1.25, crossTalk: 7, greenLead: 0.65, crossSaturation: 16 };
+(() => {
+  const { hdrMax: m, contrast: a, shoulder: d, midIn: i, midOut: o } = postToneCurve,
+    // b and c put middle grey at midOut and hdrMax at white.
+    c = (m ** (a * d) * i ** a - m ** a * i ** (a * d) * o) / (m ** (a * d) * o - i ** (a * d) * o),
+    b = (i ** a - o * c) / (i ** (a * d) * o);
+  Object.assign(postToneCurve, { b, c });
+  // Runs for every fragment when the effects are off, so the powers go
+  // through one log2 each and the last one, a power of two, by squaring.
+  const { saturation, crossTalk, greenLead, crossSaturation: n } = postToneCurve,
+    f = (v) => v.toFixed(7),
+    squares = Math.log2(n),
+    spread = Number.isInteger(squares) ? 'ratio *= ratio; '.repeat(squares) : `ratio = pow( ratio, vec3( ${f(n)} ) );`,
+    stub = 'vec3 CustomToneMapping( vec3 color ) { return color; }',
+    chunk = T.ShaderChunk.tonemapping_pars_fragment;
+  postToneCurve.ready = chunk.includes(stub);
+  T.ShaderChunk.tonemapping_pars_fragment = chunk.replace(
+    stub,
+    `vec3 CustomToneMapping( vec3 color ) {
+	color = max( color * toneMappingExposure, 0. );
+	float peak = max( max( color.r, color.g ), max( color.b, 1e-6 ) );
+	float z = pow( peak, ${f(a)} );
+	float y = min( z / ( ${d === 1 ? 'z' : `pow( z, ${f(d)} )`} * ${f(b)} + ${f(c)} ), 1. );
+	vec3 ratio = exp2( log2( max( color / peak, 1e-30 ) ) * ${f(saturation / n)} );
+	float bleed = log2( max( y, 1e-6 ) ) * ${f(crossTalk)};
+	ratio = mix( ratio, vec3( 1. ), exp2( vec3( bleed, bleed * ${f(greenLead)}, bleed ) ) );
+	${spread}
+	return y * ratio;
+}`,
+  );
+})();
+// The same curve on the brightest channel, for postFog().
+function postToneMap(x) {
+  const { contrast: a, shoulder: d, b, c } = postToneCurve,
+    z = Math.max(x, 0) ** a;
+  return Math.min(1, z / (z ** d * b + c));
+}
 const postFx = {
   scene: new T.Scene(),
   camera: new T.OrthographicCamera(-1, 1, 1, -1, 0, 1),
@@ -95,8 +160,9 @@ let postScale = 1;
 const postVertex = 'varying vec2 vUv;\nvoid main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}';
 // 13 taps in the pattern from the Call of Duty bloom: a centre box weighted
 // one half and four corner boxes one eighth each. The first pass weights each
-// box by 1/(1+luma) so a single hot pixel cannot flicker, then keeps only
-// light above the soft threshold.
+// box by 1/(1+luma/4) so a single hot pixel cannot flicker, yet a lamp a few
+// pixels wide still spreads its light, then keeps only light above the soft
+// threshold.
 const postDownShader = `
 uniform sampler2D source;uniform vec2 texel;uniform float exposure,threshold,knee;
 varying vec2 vUv;
@@ -106,7 +172,7 @@ vec3 tap(float x,float y){return texture2D(source,min((vUv+vec2(x,y)*texel)*view
 #else
 vec3 tap(float x,float y){return texture2D(source,vUv+vec2(x,y)*texel).rgb;}
 #endif
-float weight(vec3 c){return 1./(1.+dot(c,vec3(.2126,.7152,.0722))*exposure);}
+float weight(vec3 c){return 1./(1.+dot(c,vec3(.2126,.7152,.0722))*exposure*.25);}
 void main(){
   vec3 a=tap(-2.,2.),b=tap(0.,2.),c=tap(2.,2.),d=tap(-2.,0.),e=tap(0.,0.),f=tap(2.,0.);
   vec3 g=tap(-2.,-2.),h=tap(0.,-2.),i=tap(2.,-2.),j=tap(-1.,1.),k=tap(1.,1.),l=tap(-1.,-1.),m=tap(1.,-1.);
@@ -213,20 +279,35 @@ void main(){
 }`;
 const postFinalShader = `
 #include <tonemapping_pars_fragment>
-uniform sampler2D view,bloom,depth,occlusion,shafts;uniform vec2 viewTexel,bloomTexel,occlusionTexel,clip,viewScale,viewLimit;
-uniform float strength,trim,sharpen,contrast,pivot,saturation,vibrance,polarizer,vignette,aspect,exposure,occlude;
-uniform vec3 balance,lift,gamma,gain,shadows,highlights,shaftTint;
+uniform sampler2D view,bloom,depth,occlusion,shafts;uniform vec2 viewTexel,occlusionTexel,clip,viewScale,viewLimit;
+uniform float strength,threshold,knee,trim,sharpen,soften,fringe,contrast,pivot,saturation,vibrance,polarizer,vignette,aspect,exposure,occlude,grain,seed;
+uniform vec3 balance,lift,gamma,gain,shadows,highlights,shaftTint,glow;
 varying vec2 vUv;
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 vec3 viewTap(vec2 uv){return texture2D(view,min(uv*viewScale,viewLimit)).rgb;}
+float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 void main(){
   vec3 c=viewTap(vUv);
   vec3 up=viewTap(vUv+vec2(0.,viewTexel.y)),dn=viewTap(vUv-vec2(0.,viewTexel.y));
   vec3 rt=viewTap(vUv+vec2(viewTexel.x,0.)),lf=viewTap(vUv-vec2(viewTexel.x,0.));
-  c=clamp(c+(c-(up+dn+rt+lf)*.25)*sharpen,min(c,min(min(up,dn),min(rt,lf))),max(c,max(max(up,dn),max(rt,lf))));
+  vec3 lo=min(c,min(min(up,dn),min(rt,lf))),hi=max(c,max(max(up,dn),max(rt,lf)));
+  // A lens resolves fine, faint detail but cannot draw a hard edge between
+  // light and dark as crisply as a renderer: sharpen where the neighbours
+  // differ little and blur a touch where they differ a lot.
+  float edge=smoothstep(.12,.55,(luma(hi)-luma(lo))/(luma(hi)+luma(lo)+.02));
+  c=clamp(c+(c-(up+dn+rt+lf)*.25)*mix(sharpen,-soften,edge),lo,hi);
+  // Lateral colour: the red image is a little larger than the blue, so
+  // toward the edges red comes from nearer the centre and blue from further
+  // out, read along the local slope of each channel.
+  vec2 s=(vUv-.5)*fringe/viewTexel;
+  vec3 gx=(rt-lf)*.5,gy=(up-dn)*.5;
+  c.r=clamp(c.r-s.x*gx.r-s.y*gy.r,lo.r,hi.r);
+  c.b=clamp(c.b+s.x*gx.b+s.y*gy.b,lo.b,hi.b);
   // Occlusion, upsampled from the four nearest half-resolution pixels by how
-  // close their depth is to this one's. Practical lights and the brightest
-  // sunlit surfaces keep their light; the sky has none to lose.
+  // close their depth is to this one's. It shades the light from the sky and
+  // the surroundings, so practical lights and sunlit surfaces, which owe
+  // most of their light to the lamp or the sun, keep most of theirs; the sky
+  // has none to lose.
   float zd=texture2D(depth,min(vUv*viewScale,viewLimit)).r;
   if(zd<1.&&occlude>0.){
     float rz=clip.x*clip.y/(clip.y-(clip.y-clip.x)*zd);
@@ -235,29 +316,41 @@ void main(){
     vec2 g=texture2D(occlusion,o+vec2(0.,occlusionTexel.y)).rg,h=texture2D(occlusion,o+occlusionTexel).rg;
     vec4 w=vec4((1.-f.x)*(1.-f.y),f.x*(1.-f.y),(1.-f.x)*f.y,f.x*f.y)/(abs(vec4(a.y,e.y,g.y,h.y)-rz)/rz*60.+.02);
     float ao=dot(w,vec4(a.x,e.x,g.x,h.x))/max(dot(w,vec4(1.)),1e-6);
-    c*=mix(1.,ao,occlude*(1.-.75*smoothstep(.55,2.6,luma(c)*exposure)));
+    c*=mix(1.,ao,occlude*(1.-.7*smoothstep(.25,1.2,luma(c)*exposure)));
   }
   c+=texture2D(shafts,vUv).rgb*shaftTint;
-  // The bloom is smooth enough at half resolution for one filtered tap.
-  c+=texture2D(bloom,vUv).rgb*strength;
-  // A lens loses a little light towards the corners.
+  // The lens scatters a share of the light wide: of all of it by day, a
+  // faint veil, and at night of the light above the threshold, a broad low
+  // glow round lamps and signs. Each pixel gives up the share it scatters,
+  // so the glow makes no light. Smooth enough at half resolution for one
+  // filtered tap.
+  float bright=max(c.r,max(c.g,c.b))*exposure,soft=clamp(bright-threshold+knee,0.,2.*knee);
+  soft=soft*soft/(4.*knee+1e-4);
+  c=c*(1.-strength*max(soft,bright-threshold)/max(bright,1e-4))+texture2D(bloom,vUv).rgb*glow*strength;
+  // Natural vignetting: light falls off toward the corners as cos^4 of the
+  // angle off the axis would, scaled down to a gentle half stop or so.
   vec2 d=(vUv-.5)*vec2(aspect,1.)/length(vec2(aspect,1.)*.5);
-  c*=1.-vignette*smoothstep(.15,1.,dot(d,d));
-  c*=balance*trim;
+  float k=1.+vignette*dot(d,d);
+  c*=balance*trim/(k*k);
   c=pivot*pow(max(c,0.)/pivot,vec3(contrast));
   float top=max(c.r,max(c.g,c.b)),y=luma(c);
   float muted=1.-(top-min(c.r,min(c.g,c.b)))/max(top,1e-4);
   float sky=polarizer*smoothstep(.18,.5,(c.b-max(c.r,c.g))/max(c.b,1e-4));
   c=max(mix(vec3(y),c,saturation+vibrance*muted+sky),0.)*(1.-.45*sky);
-  gl_FragColor=vec4(CURVE(c),1.);
+  gl_FragColor=vec4(CustomToneMapping(c),1.);
   #include <colorspace_fragment>
   vec3 v=gl_FragColor.rgb;
   float l=luma(v);
   v+=shadows*(1.-smoothstep(0.,.5,l))+highlights*smoothstep(.4,1.,l);
   v=pow(max(gain*(v+lift*(1.-v)),0.),1./gamma);
-  // Interleaved gradient noise of under one code value hides banding.
+  // Grain: strongest in the shadows, fading toward white where a sensor's
+  // noise is smallest against the signal. Two hashes make it roughly
+  // Gaussian; it changes only when a frame is drawn. With the interleaved
+  // gradient noise it also hides banding.
+  vec2 q=gl_FragCoord.xy+seed;
+  float n=hash(q)+hash(q.yx+17.17)-1.;
   float ign=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-  gl_FragColor=vec4(v+(ign-.5)/255.,1.);
+  gl_FragColor=vec4(v+n*grain*(1.-.65*smoothstep(.45,1.,l))+(ign-.5)/255.,1.);
 }`;
 function postPass(fragmentShader, uniforms, defines = {}) {
   return new T.ShaderMaterial({
@@ -354,16 +447,16 @@ function postSetup() {
     occlusion: { value: null },
     shafts: { value: null },
     viewTexel: { value: new T.Vector2() },
-    bloomTexel: { value: new T.Vector2() },
     occlusionTexel: { value: new T.Vector2() },
     clip: { value: new T.Vector2() },
     exposure: s.exposure,
+    threshold: s.threshold,
+    knee: s.knee,
     ...scaled,
   };
-  for (const k of ['strength', 'trim', 'sharpen', 'contrast', 'pivot', 'saturation', 'vibrance', 'polarizer', 'vignette', 'aspect', 'occlude'])
-    uniforms[k] = { value: 1 };
-  for (const k of ['balance', 'lift', 'gamma', 'gain', 'shadows', 'highlights', 'shaftTint']) uniforms[k] = { value: new T.Vector3() };
-  postFx.final = postPass(postFinalShader, uniforms, { CURVE: postCurve + 'ToneMapping' });
+  for (const k of [...postScalars, 'strength', 'trim', 'aspect', 'occlude', 'seed']) uniforms[k] = { value: 1 };
+  for (const k of [...postColors, 'shaftTint']) uniforms[k] = { value: new T.Vector3() };
+  postFx.final = postPass(postFinalShader, uniforms);
   postFx.passes.push(postFx.final);
   const triangle = new T.BufferGeometry();
   triangle.setAttribute('position', new T.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
@@ -424,7 +517,6 @@ function postResize() {
   f.view.value = postFx.view.texture;
   f.viewTexel.value.set(1 / w, 1 / h);
   f.bloom.value = source.texture;
-  f.bloomTexel.value.set(1 / source.width, 1 / source.height);
   f.aspect.value = w / h;
   // Occlusion at half resolution: estimate into the first target, blur
   // across into the second and back down into the first. Shafts at a quarter.
@@ -511,40 +603,38 @@ function postGrade(look) {
   postFx.ao.uniforms.proj.value.set(e[0], e[5]);
   // Radius, strength, and the distances over which the occlusion fades out.
   postFx.ao.uniforms.ao.value.set(look.aoRadius, look.ao > 0 ? 3.6 : 0, 70, 150);
-  for (const k of ['sharpen', 'contrast', 'pivot', 'saturation', 'vibrance', 'polarizer', 'vignette']) f[k].value = look[k];
-  for (const k of ['balance', 'lift', 'gamma', 'gain', 'shadows', 'highlights']) f[k].value.fromArray(look[k]);
+  for (const k of postScalars) f[k].value = look[k];
+  for (const k of postColors) f[k].value.fromArray(look[k]);
 }
-// three.js mixes fog in after the tone curve when it draws to the canvas but
-// before it when it draws into a target, which would turn the haze paler and
-// the distance washed out. For the view, swap in the fog colour that leaves the
-// curve as bright as the canvas shows it, found by iterating the ACES fit.
-function postAces([r, g, b], e) {
-  const k = e / 0.6,
-    v = [
-      (0.59719 * r + 0.35458 * g + 0.04823 * b) * k,
-      (0.076 * r + 0.90834 * g + 0.01566 * b) * k,
-      (0.0284 * r + 0.13383 * g + 0.83777 * b) * k,
-    ].map((x) => (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.432951) + 0.238081));
-  return [
-    1.60475 * v[0] - 0.53108 * v[1] - 0.07367 * v[2],
-    -0.10208 * v[0] + 1.10813 * v[1] - 0.00605 * v[2],
-    -0.00327 * v[0] - 0.07276 * v[1] + 1.07602 * v[2],
-  ].map((x) => clamp(x, 0, 1));
+// The aerial perspective of src/sky.js mixes the haze into the lit colour
+// before the tone curve, in the view target as on the canvas, so the view
+// takes the fog colour as it is and hazed towers melt into the sky behind
+// them. Three.js's own fog (a ward without that haze) mixes in after the
+// curve on the canvas but before it in a target, which would turn the haze
+// paler and the distance washed out: for that fog, swap in the colour that
+// leaves the curve as bright as the canvas shows it.
+function postFogAfterCurve() {
+  if (postFx.fogAfter === undefined) postFx.fogAfter = !T.ShaderChunk.opaque_fragment.includes('hazeMix');
+  return postFx.fogAfter;
 }
 function postFog(color, exposure) {
   const key = color.r + ',' + color.g + ',' + color.b + ',' + exposure;
   if (postFx.fogKey === key) return postFx.fog;
-  // The canvas shows the linear fog values as display values.
-  const want = [color.r, color.g, color.b].map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)),
-    x = want.slice();
+  // The canvas shows the linear fog values as display values. The curve
+  // scales every channel with the brightest one, so match the brightness on
+  // that channel and keep the hue of the fog.
+  const rgb = [color.r, color.g, color.b],
+    lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2],
+    peak = Math.max(...rgb, 1e-5),
+    goal = Math.min(0.999, (lum(rgb.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))) * peak) / Math.max(lum(rgb), 1e-5));
+  let lo = 0,
+    hi = 4 * postToneCurve.hdrMax;
   for (let i = 0; i < 40; i++) {
-    const got = postAces(x, exposure);
-    for (let c = 0; c < 3; c++) x[c] = Math.min(16, x[c] * clamp(want[c] / Math.max(got[c], 1e-5), 0.6, 1.6));
+    const mid = (lo + hi) / 2;
+    if (postToneMap(mid) < goal) lo = mid;
+    else hi = mid;
   }
-  // Keep the hue of the fog and match only its brightness: mixing the full
-  // inverse in before the curve tints nearby fogged walls too strongly.
-  const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2],
-    k = lum(x) / Math.max(lum([color.r, color.g, color.b]), 1e-5);
+  const k = (lo + hi) / 2 / (peak * exposure);
   postFx.fogKey = key;
   postFx.fog = new T.Color().setRGB(color.r * k, color.g * k, color.b * k);
   return postFx.fog;
@@ -580,7 +670,7 @@ function renderView(ahead = false) {
   postFx.shared.viewLimit.value.set((vw - 0.5) / w, (vh - 0.5) / h);
   if (held) for (const k of ['calls', 'triangles', 'points', 'lines']) count[k] += held[k];
   else {
-    const fog = scene.fog && postCurve === 'ACESFilmic' ? scene.fog.color : null,
+    const fog = scene.fog && postFogAfterCurve() ? scene.fog.color : null,
       haze = fog && fog.clone();
     if (fog) fog.copy(postFog(haze, renderer.toneMappingExposure * postLooks[mode].exposure));
     view.viewport.set(0, 0, vw, vh);
@@ -602,6 +692,8 @@ function renderView(ahead = false) {
   }
   // After the view is drawn, so the camera's matrices are current.
   postSun(postLooks[mode]);
+  // Fresh grain for each frame drawn; standing still draws none.
+  if (!ahead) postFx.final.uniforms.seed.value = (postFx.final.uniforms.seed.value + 61.7) % 1987;
   for (const [pass, target] of postSteps()) {
     if ((held && target) || (ahead && !target)) continue;
     postFx.screen.material = pass;
@@ -631,9 +723,11 @@ function compileView() {
   renderer.setRenderTarget(null);
   return ready;
 }
-// Called by setLight() after the ward sets its levels. Several keys can share
-// one material, so each is scaled once.
+// Called by setLight() after the ward sets its levels. The direct draw takes
+// the same curve as the effects. Several keys can share one material, so
+// each is scaled once.
 function postLights(n) {
+  if (postToneCurve.ready) renderer.toneMapping = T.CustomToneMapping;
   if (!look.rich) return;
   const seen = new Set();
   for (const [k, m] of Object.entries(materials)) {

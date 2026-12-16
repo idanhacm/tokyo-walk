@@ -258,10 +258,12 @@ async function configureWard() {
   prepareReflection();
 }
 function illuminateWard(n) {
+  // The sun against the sky's fill as on a clear day (see setLight()), the
+  // exposure set so sunlit walls sit just below white and shade reads.
   const [sky, intensity, ambientFill, sunPower, local, exposure] = [
-    [1.16, 0.4, 1.12, 3.15, 0, 1.02],
-    [0.72, 0.27, 0.85, 3.7, 0.54, 1.1],
-    [0.098, 0.055, 0.36, 0.31, 1.55, 1.22],
+    [1.16, 0.4, 0.78, 4.6, 0, 1.15],
+    [0.72, 0.27, 0.62, 4.6, 0.54, 1.22],
+    [0.098, 0.055, 0.32, 0.22, 1.55, 1.3],
   ][n];
   scene.background = skies[n];
   renderer.toneMappingExposure = exposure;
