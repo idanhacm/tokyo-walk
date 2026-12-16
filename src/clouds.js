@@ -55,9 +55,17 @@ const cloudUniforms = {
   // being drawn, for the sky pass to find its pixel in them.
   cloudImage: { value: null },
   cloudScreen: { value: new T.Vector4(1, 1, 1, 0) },
+  // For captures without history (the water's reflection): the main view's
+  // rotation-only view-projection when its settled image was made, and
+  // whether that image may stand in for a march (x) with one over the
+  // stored light's scale (y).
+  cloudReuseView: { value: new T.Matrix4() },
+  cloudReuse: { value: new T.Vector4() },
 };
 const cloudState = {
   ready: false,
+  // Whether the settled image shows this light and place (cloudReset).
+  valid: false,
   march: null,
   history: [],
   front: 0,
@@ -542,8 +550,13 @@ uniform mat4 cloudInverse, cloudPrevious;
 // whether there is history. cloudGrid: this frame's pixel in each block, and
 // one over the settled image's size.
 uniform vec4 cloudBlend, cloudGrid;
-uniform float cloudStride;
+// cloudStride: 1 when every pixel was marched, else 2. cloudBright: the
+// luminance of a plainly sunlit cloud as stored, the scale for "too bright".
+uniform float cloudStride, cloudBright;
 varying vec2 vUv;
+float cloudLuma(vec4 c) {
+  return dot(c.rgb, vec3(.2126, .7152, .0722));
+}
 // The history at uv through a Catmull-Rom filter in five bilinear taps: the
 // image is turned with the view every frame, and plain bilinear lookups would
 // soften it a little more with every turn.
@@ -579,11 +592,35 @@ void main() {
     // The clouds are as good as at infinity, so the turned history is not
     // held to its new neighbours.
     vec4 old = cloudHistory(uv);
-    gl_FragColor = all(equal(mod(p, cloudStride), vec2(0.))) ? mix(old, texture2D(current, at), cloudBlend.z) : old;
+    if (all(equal(mod(p, cloudStride), vec2(0.)))) {
+      // A march that grazes a cloud's edge toward the sun or moon can come
+      // back far brighter than its neighbours settled: keep such a lone
+      // sample from speckling the image while the average is still young.
+      vec4 add = texture2D(current, at);
+      float cap = 4. * cloudLuma(old) + .3 * cloudBright, lum = cloudLuma(add);
+      if (lum > cap) add.rgb *= cap / lum;
+      old = mix(old, add, cloudBlend.z);
+    }
+    gl_FragColor = old;
+  } else if (cloudStride < 1.5) {
+    // The first frame after a jump: every pixel's own sample, smoothed with a
+    // three by three tent that also hides the banding of a short march (each
+    // pixel's steps were shifted differently). Each sample counts less the
+    // brighter it is, so a lone bright one cannot speckle the image.
+    ivec2 c = ivec2(m), top = textureSize(current, 0) - 1;
+    vec4 sum = vec4(0.);
+    float total = 0.;
+    for (int y = -1; y <= 1; y++)
+      for (int x = -1; x <= 1; x++) {
+        vec4 tap = texelFetch(current, clamp(c + ivec2(x, y), ivec2(0), top), 0);
+        float w = (2. - abs(float(x))) * (2. - abs(float(y))) / (1. + cloudLuma(tap) / max(cloudBright, 1e-4));
+        sum += tap * w;
+        total += w;
+      }
+    gl_FragColor = sum / total;
   } else {
-    // No history: the new samples, smoothed with a tent over their
-    // neighbours (four bilinear taps), which also hides the banding of a
-    // short march, as each pixel's steps were shifted differently.
+    // Turned into view since the last frame: the new samples, interpolated
+    // with a tent over their neighbours (four bilinear taps).
     gl_FragColor = (texture2D(current, at + vec2(-.5, -.5) * texel) + texture2D(current, at + vec2(.5, -.5) * texel) +
       texture2D(current, at + vec2(-.5, .5) * texel) + texture2D(current, at + vec2(.5, .5) * texel)) * .25;
   }
@@ -657,6 +694,7 @@ function cloudSetup() {
       cloudBlend: { value: new T.Vector4() },
       cloudGrid: { value: s.grid },
       cloudStride: s.stride,
+      cloudBright: { value: 1 },
     },
     depthTest: false,
     depthWrite: false,
@@ -667,6 +705,8 @@ function cloudSetup() {
 function cloudReset() {
   cloudState.frames = 0;
   cloudState.wanted = CLOUD_SETTLE;
+  // The settled image shows the old light or place until the next march.
+  cloudState.valid = false;
 }
 // Size the settled image to half the drawing buffer, and the march to half
 // of that: each frame marches one pixel of every block of two by two.
@@ -738,12 +778,16 @@ function cloudPass(view) {
   // the first frame, then one every four frames), then a steady blend.
   r.cloudBlend.value.z = n > 0 ? Math.max(1 / (2 + Math.floor((n - 1) / 4)), 0.125) : 1;
   r.cloudBlend.value.w = n > 0 ? 1 : 0;
+  const sun = cloudUniforms.cloudSun.value;
+  r.cloudBright.value = (0.2126 * sun.x + 0.7152 * sun.y + 0.0722 * sun.z) * s.scale;
   s.screen.material = s.resolvePass;
   renderer.setRenderTarget(into);
   renderer.render(s.scene, s.camera);
   s.front = 1 - s.front;
   s.frames++;
   cloudUniforms.cloudImage.value = into.texture;
+  cloudUniforms.cloudReuseView.value.copy(s.view);
+  s.valid = true;
 }
 // Before every render of the scene: the main view gets the settled clouds;
 // any other camera (the water's reflection) marches them directly.
@@ -753,6 +797,9 @@ function cloudBeforeRender(r, view, target) {
   if (view !== camera) {
     skyDome.material = skyDirect;
     cloudUniforms.cloudSteps.value.set(12, 2, 0, 0);
+    // The reflection is captured before the main view draws: the last
+    // settled image still fits unless the eye has since jumped.
+    cloudUniforms.cloudReuse.value.set(s.valid && camera.position.distanceTo(s.eye) < 60 ? 1 : 0, 1 / s.scale, 0, 0);
     return;
   }
   const face = r.getActiveCubeFace(),

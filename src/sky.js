@@ -193,10 +193,15 @@ uniform vec4 hazeToward, hazeSun, hazeDome, skyDisc, skyGlow, skyAureole, skyCir
 varying vec3 vSkyDir;
 ${skyClearGlsl}
 ${cloudGlsl}
+uniform sampler2D cloudImage;
 #ifdef SKY_DIRECT
 uniform vec4 cloudSteps;
+// The main view's settled clouds, for a capture that looks where the main
+// view looked: its rotation-only view-projection, and whether it may be used
+// with one over the stored light's scale.
+uniform mat4 cloudReuseView;
+uniform vec4 cloudReuse;
 #else
-uniform sampler2D cloudImage;
 uniform vec4 cloudScreen;
 // The settled clouds, enlarged from half resolution with a cubic B-spline in
 // four bilinear taps, which rounds off the steps a plain bilinear lookup
@@ -251,8 +256,19 @@ void main() {
     sky = mix(sky, skyCirrus.rgb * (.55 + .45 * skyPhase(mu, .6)), veil);
   }
   #ifdef SKY_DIRECT
-  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
-  vec4 clouds = cloudTrace(cameraPosition, d, j, cloudSteps.x, cloudSteps.y);
+  // The water mirrors mostly sky the main view sees too: take the clouds
+  // from its settled image where the direction falls inside it (the eye is
+  // a few metres away, nothing to clouds kilometres off), and march them
+  // only beyond its edges.
+  vec4 seen = cloudReuseView * vec4(d, 0.);
+  vec2 ruv = seen.xy / max(seen.w, 1e-6) * .5 + .5;
+  vec4 clouds;
+  if (cloudReuse.x > 0. && seen.w > 0. && all(greaterThan(ruv, vec2(.003))) && all(lessThan(ruv, vec2(.997))))
+    clouds = texture2D(cloudImage, ruv) * vec4(vec3(cloudReuse.y), 1.);
+  else {
+    float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+    clouds = cloudTrace(cameraPosition, d, j, cloudSteps.x, cloudSteps.y);
+  }
   #else
   vec4 clouds = skyClouds(gl_FragCoord.xy * cloudScreen.xy) * vec4(vec3(cloudScreen.z), 1.);
   #endif
