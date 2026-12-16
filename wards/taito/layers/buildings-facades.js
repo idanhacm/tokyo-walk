@@ -456,6 +456,7 @@ function facadeFace(w, h, first, floors, shop, look) {
   const foot = tower && front && look.foot;
   if (!shop)
     quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, first, 0), pos(-w / 2, first, 0), foot || tint, key, ground, 0.5, foot ? facadeCell.lobby * 64 : ox, oy + 2);
+  if (tower && !front && look.core && cell === look.back && typeof towerCore === 'function') towerCore(look, w, h, first, floors);
 }
 // Choose a wall type per building from its height, footprint and street.
 function facadeLook(b, f) {

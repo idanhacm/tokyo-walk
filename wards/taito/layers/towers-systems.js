@@ -53,7 +53,43 @@ function towerSystem(b, area, road, busy) {
   }
   extra.screen = office || area > 500 ? t() < 0.7 : t() < 0.25;
   extra.frame = busy && t() < 0.35;
+  // A stair and lift core standing out of some corridor walls (towerCore).
+  extra.core = extra.back >= 0 && t() < 0.65 ? pick([0xc9c4ba, 0xb3afa6, 0xd9d4ca, 0xa39f98]) : 0;
+  extra.towerSeed = b.seed;
   return { kind, extra };
+}
+// An expressed stair and lift core on a mansion's open-corridor wall: a
+// blank shaft standing out of the corridors, with a steel door at its foot
+// and a slot window at each landing, rising a storey above the roof. It is
+// built in house()'s wall frame from the building's own seed, only where
+// the ground in front is clear of buildings, roads, shorelines and map
+// stops, and it registers itself as an obstacle like any wall.
+function towerCore(look, w, h, first, floors) {
+  const seed = look.towerSeed,
+    [u0, v0] = world(0, 0),
+    id = Math.round(u0 * 10) + ':' + Math.round(v0 * 10);
+  // One core a building: the first wall in its outline order that has room.
+  if (w < 8 || floors < 6 || (look.coreWall && look.coreWall !== id)) return;
+  const cw = 2.6 + ((seed >> 5) % 3) * 0.4,
+    d = 1.5 + ((seed >> 7) % 3) * 0.25,
+    x = w >= 10.5 ? ((seed >> 3) & 1 ? 1 : -1) * (w / 2 - cw / 2 - 1.6) : 0;
+  for (let s = x - cw / 2 - 0.3; s <= x + cw / 2 + 0.31; s += 0.5)
+    for (let z = 0.3; z <= d + 1.4; z += 0.4) {
+      const [u, v] = world(s, z);
+      if (!inside(u, v, data.border) || nearRoad(u, v)) return;
+      if (typeof kerbNearShore === 'function' && kerbNearShore(u, v)) return;
+      for (const path of solids.get(hash(u, v)) || []) if (fixedSolids.has(path) && inside(u, v, path)) return;
+    }
+  const [u, v] = world(x, d / 2);
+  if (stops.some((stop) => Math.hypot(stop[2] - u, stop[3] - v) < 12)) return;
+  look.coreWall = id;
+  const top = h + 2.5 + ((seed >> 9) % 3) * 0.35,
+    storey = (h - first) / (floors - 1);
+  box(x, 0, (d - 0.3) / 2, cw, top, d + 0.3, look.core);
+  box(x, top, (d - 0.3) / 2, cw + 0.12, 0.15, d + 0.42, 0xe4e0d8);
+  wall(x, 0, d + 0.012, 0.95, 2.1, 0x7b8086);
+  for (let j = 0; j < floors - 1; j++) wall(x, first + (j + 0.45) * storey, d + 0.012, 0.5, 0.9, 0x4d5660);
+  if (registering) obstacle(x, d / 2, cw, d);
 }
 // Whether the wall of the current frame faces a street (shop walls always do).
 function towerFront(shop) {
