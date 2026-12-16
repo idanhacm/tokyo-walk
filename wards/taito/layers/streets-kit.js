@@ -686,10 +686,12 @@ function streetSector(s) {
   const id = hash(s.x, s.z, size);
   if (typeof utilityPoles === 'function') utilityPoles(id);
   if (typeof furnitureSector === 'function') furnitureSector(id, false);
+  if (typeof edgeExtras === 'function') edgeExtras(s, false);
 }
 function streetSectorDetail(s) {
   const id = hash(s.x, s.z, size);
   if (typeof utilityWires === 'function') utilityWires(id);
   if (typeof furnitureSector === 'function') furnitureSector(id, true);
   if (typeof viaductDetail === 'function') viaductDetail(s);
+  if (typeof edgeDetail === 'function') edgeDetail(s);
 }
