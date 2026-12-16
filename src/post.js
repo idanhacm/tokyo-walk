@@ -41,25 +41,25 @@
 //   shafts       strength of the light shafts from a sun in or near the view
 const postLooks = [
   {
-    exposure: 1, threshold: 0, knee: 0.5, bloom: 0.02, scatter: 0.62, glow: [1.04, 1, 0.94],
-    sharpen: 0.3, soften: 0.18, fringe: 0.0011,
-    balance: [1, 1, 1], contrast: 1, pivot: 0.18, saturation: 1.12, vibrance: 0.06, polarizer: 0.04,
-    lift: [0.006, 0.006, 0.007], gamma: [1, 1, 1], gain: [1, 1, 1],
+    exposure: 1, threshold: 0, knee: 0.5, bloom: 0.015, scatter: 0.62, glow: [1.04, 1, 0.94],
+    sharpen: 0.3, soften: 0.14, fringe: 0.0011,
+    balance: [1, 1, 1], contrast: 1, pivot: 0.18, saturation: 1.04, vibrance: 0.04, polarizer: 0.04,
+    lift: [0.004, 0.004, 0.005], gamma: [1, 1, 1], gain: [1, 1, 1],
     shadows: [-0.004, 0, 0.006], highlights: [0.006, 0.003, -0.004], vignette: 0.16, grain: 0.007,
     ao: 0.9, aoRadius: 1, shafts: 0.2,
   },
   {
-    exposure: 1, threshold: 0, knee: 0.5, bloom: 0.045, scatter: 0.7, glow: [1.06, 1, 0.9],
-    sharpen: 0.25, soften: 0.18, fringe: 0.0011,
-    balance: [1.03, 1, 0.95], contrast: 1, pivot: 0.14, saturation: 1.1, vibrance: 0.05, polarizer: 0.02,
-    lift: [0.007, 0.006, 0.006], gamma: [1, 1, 1], gain: [1, 1, 1],
+    exposure: 1, threshold: 0, knee: 0.5, bloom: 0.035, scatter: 0.7, glow: [1.06, 1, 0.9],
+    sharpen: 0.25, soften: 0.14, fringe: 0.0011,
+    balance: [1.03, 1, 0.95], contrast: 1, pivot: 0.14, saturation: 1.03, vibrance: 0.04, polarizer: 0.02,
+    lift: [0.005, 0.004, 0.004], gamma: [1, 1, 1], gain: [1, 1, 1],
     shadows: [-0.006, -0.002, 0.01], highlights: [0.012, 0.004, -0.008], vignette: 0.18, grain: 0.009,
     ao: 0.9, aoRadius: 1, shafts: 0.6,
   },
   {
-    exposure: 1, threshold: 0, knee: 0.5, bloom: 0.09, scatter: 0.72, glow: [1.08, 1, 0.88],
-    sharpen: 0.15, soften: 0.2, fringe: 0.0011,
-    balance: [1, 1, 1], contrast: 1.04, pivot: 0.05, saturation: 1.08, vibrance: 0.04, polarizer: 0,
+    exposure: 1, threshold: 0.7, knee: 0.5, bloom: 0.22, scatter: 0.72, glow: [1.08, 1, 0.88],
+    sharpen: 0.15, soften: 0.16, fringe: 0.0011,
+    balance: [1, 1, 1], contrast: 1.04, pivot: 0.05, saturation: 1.02, vibrance: 0.03, polarizer: 0,
     lift: [0.004, 0.004, 0.005], gamma: [1, 1, 1], gain: [1, 1, 1],
     shadows: [-0.004, 0, 0.006], highlights: [0.008, 0.003, -0.006], vignette: 0.18, grain: 0.016,
     ao: 0.85, aoRadius: 0.9, shafts: 0,
@@ -84,10 +84,12 @@ const postScalars = ['sharpen', 'soften', 'fringe', 'contrast', 'pivot', 'satura
 // contrast a about middle grey, a shoulder that rolls highlights off over
 // several stops up to white at hdrMax, and a toe that keeps shadows readable.
 // It maps the brightest channel and scales the others with it, so hues keep
-// their place instead of reds running orange and blues cyan as they brighten;
-// near white the channels bleed into each other (cross talk), so a very
-// bright light still turns white at its core, as on a sensor or film.
-const postToneCurve = { hdrMax: 8, contrast: 1.5, shoulder: 1, midIn: 0.18, midOut: 0.18, crossTalk: 6, crossSaturation: 16 };
+// their place instead of reds running orange and blues cyan as they brighten,
+// with the channels spread a little further apart (saturation), as a camera's
+// curve on each channel does to colours in the mid tones; near white the
+// channels bleed into each other (cross talk), so a very bright light still
+// turns white at its core, as on a sensor or film.
+const postToneCurve = { hdrMax: 8, contrast: 1.5, shoulder: 1, midIn: 0.18, midOut: 0.18, saturation: 1.2, crossTalk: 6, crossSaturation: 16 };
 (() => {
   const { hdrMax: m, contrast: a, shoulder: d, midIn: i, midOut: o } = postToneCurve,
     // b and c put middle grey at midOut and hdrMax at white.
@@ -105,7 +107,7 @@ const postToneCurve = { hdrMax: 8, contrast: 1.5, shoulder: 1, midIn: 0.18, midO
 	float peak = max( max( color.r, color.g ), max( color.b, 1e-6 ) );
 	float z = pow( peak, ${f(a)} );
 	float y = z / ( pow( z, ${f(d)} ) * ${f(b)} + ${f(c)} );
-	vec3 ratio = pow( color / peak, vec3( ${f(1 / postToneCurve.crossSaturation)} ) );
+	vec3 ratio = pow( color / peak, vec3( ${f(postToneCurve.saturation / postToneCurve.crossSaturation)} ) );
 	ratio = pow( mix( ratio, vec3( 1. ), pow( min( y, 1. ), ${f(postToneCurve.crossTalk)} ) ), vec3( ${f(postToneCurve.crossSaturation)} ) );
 	return saturate( y * ratio );
 }`,
@@ -149,8 +151,9 @@ let postScale = 1;
 const postVertex = 'varying vec2 vUv;\nvoid main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}';
 // 13 taps in the pattern from the Call of Duty bloom: a centre box weighted
 // one half and four corner boxes one eighth each. The first pass weights each
-// box by 1/(1+luma) so a single hot pixel cannot flicker, then keeps only
-// light above the soft threshold.
+// box by 1/(1+luma/4) so a single hot pixel cannot flicker, yet a lamp a few
+// pixels wide still spreads its light, then keeps only light above the soft
+// threshold.
 const postDownShader = `
 uniform sampler2D source;uniform vec2 texel;uniform float exposure,threshold,knee;
 varying vec2 vUv;
@@ -160,7 +163,7 @@ vec3 tap(float x,float y){return texture2D(source,min((vUv+vec2(x,y)*texel)*view
 #else
 vec3 tap(float x,float y){return texture2D(source,vUv+vec2(x,y)*texel).rgb;}
 #endif
-float weight(vec3 c){return 1./(1.+dot(c,vec3(.2126,.7152,.0722))*exposure);}
+float weight(vec3 c){return 1./(1.+dot(c,vec3(.2126,.7152,.0722))*exposure*.25);}
 void main(){
   vec3 a=tap(-2.,2.),b=tap(0.,2.),c=tap(2.,2.),d=tap(-2.,0.),e=tap(0.,0.),f=tap(2.,0.);
   vec3 g=tap(-2.,-2.),h=tap(0.,-2.),i=tap(2.,-2.),j=tap(-1.,1.),k=tap(1.,1.),l=tap(-1.,-1.),m=tap(1.,-1.);
@@ -268,7 +271,7 @@ void main(){
 const postFinalShader = `
 #include <tonemapping_pars_fragment>
 uniform sampler2D view,bloom,depth,occlusion,shafts;uniform vec2 viewTexel,occlusionTexel,clip,viewScale,viewLimit;
-uniform float strength,trim,sharpen,soften,fringe,contrast,pivot,saturation,vibrance,polarizer,vignette,aspect,exposure,occlude,grain,seed;
+uniform float strength,threshold,knee,trim,sharpen,soften,fringe,contrast,pivot,saturation,vibrance,polarizer,vignette,aspect,exposure,occlude,grain,seed;
 uniform vec3 balance,lift,gamma,gain,shadows,highlights,shaftTint,glow;
 varying vec2 vUv;
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
@@ -307,10 +310,14 @@ void main(){
     c*=mix(1.,ao,occlude*(1.-.7*smoothstep(.25,1.2,luma(c)*exposure)));
   }
   c+=texture2D(shafts,vUv).rgb*shaftTint;
-  // The lens scatters a small share of all light wide: a veil by day, a
-  // broad low glow round lamps at night. Smooth enough at half resolution
-  // for one filtered tap.
-  c=mix(c,texture2D(bloom,vUv).rgb*glow,strength);
+  // The lens scatters a share of the light wide: of all of it by day, a
+  // faint veil, and at night of the light above the threshold, a broad low
+  // glow round lamps and signs. Each pixel gives up the share it scatters,
+  // so the glow makes no light. Smooth enough at half resolution for one
+  // filtered tap.
+  float bright=max(c.r,max(c.g,c.b))*exposure,soft=clamp(bright-threshold+knee,0.,2.*knee);
+  soft=soft*soft/(4.*knee+1e-4);
+  c=c*(1.-strength*max(soft,bright-threshold)/max(bright,1e-4))+texture2D(bloom,vUv).rgb*glow*strength;
   // Natural vignetting: light falls off toward the corners as cos^4 of the
   // angle off the axis would, scaled down to a gentle half stop or so.
   vec2 d=(vUv-.5)*vec2(aspect,1.)/length(vec2(aspect,1.)*.5);
@@ -434,6 +441,8 @@ function postSetup() {
     occlusionTexel: { value: new T.Vector2() },
     clip: { value: new T.Vector2() },
     exposure: s.exposure,
+    threshold: s.threshold,
+    knee: s.knee,
     ...scaled,
   };
   for (const k of [...postScalars, 'strength', 'trim', 'aspect', 'occlude', 'seed']) uniforms[k] = { value: 1 };
