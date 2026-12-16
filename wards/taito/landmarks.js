@@ -588,6 +588,7 @@ async function landmarks() {
   await loadPause();
   hozomon(axis(-341), -341, 0.076);
   mainHall(8, -453, 0.08);
+  combine(() => at(24, -401, 0.076, omizuya));
   combine(() => {
     pagoda(-56, -373);
     floor(3, 0.012, -386, 76, 94, white, 'paving', 7);
