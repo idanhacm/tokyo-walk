@@ -285,18 +285,9 @@ function reliefInside(b, u, v, half) {
 // buildings-roofs.js and buildings-signs.js): a test for a square of half
 // size half at (u, v).
 function reliefKeepOut(b, look) {
-  const { x, z, p, floors } = b,
-    tests = [];
-  if (floors >= 4 && look.area >= 70) {
-    let angle = 0,
-      longest = 0;
-    edges(p, (a, c, d, e) => {
-      const len = Math.hypot(d - a, e - c);
-      if (len > longest) (longest = len), (angle = Math.atan2(e - c, d - a));
-    }, true);
-    const side = Math.sqrt(look.area),
-      pw = clamp(side * 0.32, 2.4, 5.5),
-      pd = clamp(side * 0.24, 2.2, 4),
+  const tests = [];
+  if (look.roofSpot) {
+    const [x, z, angle, pw, pd] = look.roofSpot,
       c = Math.cos(angle),
       s = Math.sin(angle);
     // Towers add a lift overrun on the left and may screen the plant on the
@@ -309,6 +300,10 @@ function reliefKeepOut(b, look) {
       return (lx > -pw / 2 - 0.5 - left - half && lx < pw / 2 + 0.5 + half && Math.abs(lz) < pd / 2 + 0.5 + half) || (lx > 0 && lx < pw / 2 + 5.4 + half && Math.abs(lz) < wide + half);
     });
   }
+  if (look.roofTank) {
+    const [x, z, r] = look.roofTank;
+    tests.push((u, v, half) => Math.abs(u - x) < r + half + 0.2 && Math.abs(v - z) < r + half + 0.2);
+  }
   if ((look.billboard || look.frame) && look.road) {
     const [a, c, d, e] = look.road,
       angle = Math.atan2(e - c, d - a),
@@ -316,8 +311,8 @@ function reliefKeepOut(b, look) {
       co = Math.cos(angle),
       si = Math.sin(angle);
     tests.push((u, v, half) => {
-      const lx = (u - x) * co + (v - z) * si,
-        lz = -(u - x) * si + (v - z) * co;
+      const lx = (u - b.x) * co + (v - b.z) * si,
+        lz = -(u - b.x) * si + (v - b.z) * co;
       return Math.abs(lx) < bw / 2 + 0.4 + half && Math.abs(lz) < 1.1 + half;
     });
   }
@@ -375,7 +370,8 @@ function reliefLowRoof(b, look) {
   const { x, z, height: h, seed } = b,
     r = random(seed ^ 0x0badf00d);
   if (look.area < 28 || look.area > 300) return;
-  if (r() < 0.32 && reliefInside(b, x, z, 1.5)) {
+  const taken = reliefKeepOut(b, look);
+  if (r() < 0.32 && reliefInside(b, x, z, 1.5) && !taken(x, z, 1.5)) {
     const yaw = r() * PI,
       top = h + 0.7,
       wood = [0x8d8a84, 0x9a7b5c, 0xb7b9b8][Math.floor(r() * 3)];
@@ -406,7 +402,7 @@ function reliefLowRoof(b, look) {
       k = 2 * Math.floor(r() * (p.length / 2)),
       u = x + (p[k] - x) * 0.7,
       v = z + (p[k + 1] - z) * 0.7;
-    if (reliefInside(b, u, v, 0.4)) reliefMast(u, v, h, 2 + r() * 1.8, r);
+    if (reliefInside(b, u, v, 0.4) && !taken(u, v, 0.4)) reliefMast(u, v, h, 2 + r() * 1.8, r);
   }
 }
 // A satellite dish on a short stand, turned to the south-west and up.

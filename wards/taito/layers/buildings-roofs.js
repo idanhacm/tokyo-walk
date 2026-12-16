@@ -1,7 +1,9 @@
 // Roof lines in the streamed city layer: parapets with coping, low hipped and
 // gabled roofs on small wooden houses, and lean rooftop clutter (stair
-// penthouses, water tanks on steel stands, condenser racks and antennas) on
-// taller flat roofs. Everything sits inside the footprint and is seeded per building.
+// penthouses, water tanks on steel stands, condenser racks, antennas and
+// lightning rods) on taller flat roofs, with small tanks and hatches on
+// three-storey and pencil blocks. Everything sits inside the footprint and
+// is seeded per building.
 function nearMainRoad(x, z, reach) {
   let best = null,
     gap = Infinity;
@@ -55,6 +57,10 @@ function buildingTop(b, look) {
   if (look.pitched) return pitchedRoof(b, look);
   horizontal([p], height, look.roof);
   const r = random(seed ^ 0x2c1b3c6d);
+  // Where the furniture stands, for the close-up roof detail to keep clear of
+  // (reliefKeepOut in buildings-relief.js).
+  look.roofSpot = look.roofTank = null;
+  if (floors >= 3 && look.area >= 24 && (floors === 3 || look.area < 70)) return smallRoofTank(b, look);
   if (floors < 4 || look.area < 70) return;
   // A tower's recessed top floor (towers-systems.js) carries the roof
   // furniture on its own roof.
@@ -70,32 +76,61 @@ function buildingTop(b, look) {
   }, true);
   const fits = (u, v, hw, hd) =>
     [[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([i, j]) => inside(...worldAt(u, v, angle, i * hw, j * hd), ring));
-  const side = Math.sqrt(look.area) * (crown ? 0.8 : 1),
-    pw = clamp(side * 0.32, 2.4, 5.5),
-    pd = clamp(side * 0.24, 2.2, 4);
-  if (!fits(x, z, pw / 2 + 0.3, pd / 2 + 0.3)) return;
+  const side = Math.sqrt(look.area) * (crown ? 0.8 : 1);
+  // Centred where it fits; on an odd footprint slid along the long wall or
+  // cut down to a stair hatch, so few flat roofs stay bare on the skyline.
+  let pw = 0,
+    pd = 0,
+    cx = x,
+    cz = z,
+    shift = 0;
+  for (const [t, k] of [[0, 1], [0.22, 1], [-0.22, 1], [0, 0.7], [0.26, 0.7], [-0.26, 0.7]]) {
+    const w = Math.max(2.2, clamp(side * 0.32, 2.4, 5.5) * k),
+      d = Math.max(2, clamp(side * 0.24, 2.2, 4) * k),
+      [u, v] = worldAt(x, z, angle, t * longest, 0);
+    if (fits(u, v, w / 2 + 0.3, d / 2 + 0.3)) {
+      [pw, pd, cx, cz, shift] = [w, d, u, v, t * longest];
+      break;
+    }
+  }
+  if (!pw) return;
+  look.roofSpot = [cx, cz, angle, pw, pd];
   const roofTop = h + look.parapet,
-    tower = look.tower && typeof towerScreen === 'function';
-  at(x, z, angle, () => {
+    tower = look.tower && typeof towerScreen === 'function',
+    // Older blocks raise their tank high on a braced frame for the pressure.
+    old = !tower && ['mosaic', 'beige', 'grey', 'stained', 'alc', 'mortar'].includes(look.kind);
+  at(cx, cz, angle, () => {
     // Stair or lift penthouse with its door and a coping band.
     box(0, h, 0, pw, 2.75, pd, look.wall);
     box(0, h + 2.75, 0, pw + 0.16, 0.14, pd + 0.16, look.coping);
     wall(-pw * 0.22, h, pd / 2 + 0.012, 0.86, 2.05, 0x5d6266);
     // A taller lift overrun against the penthouse on towers.
-    if (tower && fits(...worldAt(x, z, angle, -pw / 2 - 0.95, 0), 1.25, 1.2)) {
+    if (tower && fits(...worldAt(cx, cz, angle, -pw / 2 - 0.95, 0), 1.25, 1.2)) {
       const lh = 3.5 + (seed % 3) * 0.35;
       box(-pw / 2 - 0.95, h, 0.1, 1.9, lh, 2.2, look.wall);
       box(-pw / 2 - 0.95, h + lh, 0.1, 2.02, 0.12, 2.32, look.coping);
       box(-pw / 2 - 0.95, h + lh - 0.9, 1.21, 0.5, 0.35, 0.04, 0x8a8e91);
     }
     const top = h + 2.89;
+    let mast = false;
     if (floors >= 5 && r() < 0.62) {
-      // Panel water tank on a short steel stand.
+      // Panel water tank on a steel stand: short on newer blocks, tall and
+      // cross-braced on older ones.
       const tw = Math.min(pw - 0.4, 2 + r()),
         td = Math.min(pd - 0.3, 1.5 + r() * 0.5),
-        legs = 0.55 + r() * 0.5;
+        high = old && r() < 0.55,
+        legs = high ? 1.5 + r() * 1.1 : 0.55 + r() * 0.5,
+        lx = tw / 2.3,
+        lz = td / 2.3;
       for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]])
-        strut([(i * tw) / 2.3, top, (j * td) / 2.3], [(i * tw) / 2.3, top + legs, (j * td) / 2.3], 0.09, 0x4e5257);
+        strut([i * lx, top, j * lz], [i * lx, top + legs, j * lz], high ? 0.11 : 0.09, 0x4e5257);
+      if (high) {
+        // A diagonal brace on each side.
+        strut([-lx, top, -lz], [lx, top + legs, -lz], 0.06, 0x4e5257);
+        strut([lx, top, lz], [-lx, top + legs, lz], 0.06, 0x4e5257);
+        strut([-lx, top, lz], [-lx, top + legs, -lz], 0.06, 0x4e5257);
+        strut([lx, top, -lz], [lx, top + legs, lz], 0.06, 0x4e5257);
+      }
       box(0, top + legs, 0, tw + 0.1, 0.08, td + 0.1, 0x55595d);
       box(0, top + legs + 0.08, 0, tw, 1.5, td, [0xa9bcc3, 0xd8d3c4, 0xb9c4bf, 0x93a7b4][seed % 4]);
     } else if (r() < 0.5) {
@@ -105,16 +140,19 @@ function buildingTop(b, look) {
         mh = 2.4 + r() * 1.6;
       strut([mx, top, mz], [mx, top + mh, mz], 0.06, 0x6c7074);
       for (let i = 0; i < 3; i++) strut([mx - 0.8, top + mh - 0.3 - i * 0.55, mz], [mx + 0.8, top + mh - 0.3 - i * 0.55, mz], 0.04, 0x8a8e91);
+      mast = true;
     }
+    // A lightning rod on the far corner of most penthouses.
+    if (!mast && (seed >> 3) % 3) strut([-pw / 2 + 0.2, top, pd / 2 - 0.2], [-pw / 2 + 0.2, top + 2.2 + (seed % 5) * 0.35, pd / 2 - 0.2], 0.05, 0x8a8e91);
     // Condensers on a raised frame beside the penthouse, or on towers a
     // louvred screen round the plant.
-    const free = longest / 2 - pw / 2 - 0.6;
+    const free = longest / 2 - shift - pw / 2 - 0.6;
     if (free > 2.4 && r() < 0.7) {
       const n = Math.min(4, Math.floor((free - 0.8) / 1)),
         rx = pw / 2 + 0.6;
-      if (tower && look.screen && n > 1 && fits(...worldAt(x, z, angle, rx + n * 0.5, 0), n * 0.5 + 0.2, 1.1))
+      if (tower && look.screen && n > 1 && fits(...worldAt(cx, cz, angle, rx + n * 0.5, 0), n * 0.5 + 0.2, 1.1))
         towerScreen(rx + n * 0.5, h, n + 0.2, 1.9, 1.8 + (seed % 2) * 0.4);
-      else if (n > 0 && fits(...worldAt(x, z, angle, rx + n * 0.5, 0), n * 0.5 + 0.2, 0.6)) {
+      else if (n > 0 && fits(...worldAt(cx, cz, angle, rx + n * 0.5, 0), n * 0.5 + 0.2, 0.6)) {
         box(rx + n * 0.5, roofTop - 0.2, 0, n + 0.2, 0.08, 0.9, 0x55595d);
         for (const u of [rx, rx + n]) strut([u, h, -0.4], [u, roofTop - 0.2, -0.4], 0.08, 0x55595d), strut([u, h, 0.4], [u, roofTop - 0.2, 0.4], 0.08, 0x55595d);
         for (let i = 0; i < n; i++) box(rx + 0.5 + i, roofTop - 0.12, 0, 0.86, 0.78, 0.38, 0xdcd8cf);
@@ -123,6 +161,37 @@ function buildingTop(b, look) {
   });
   if (look.billboard && look.road) billboard(b, look, roofTop);
   else if (tower && look.frame && !crown) towerSignFrame(b, look, roofTop);
+}
+// Three-storey blocks and narrow pencil buildings: a small panel tank on legs
+// near one corner, or a stair hatch, so their roofs show above the parapet.
+function smallRoofTank(b, look) {
+  const { x, z, p, height: h, seed } = b,
+    r = random(seed ^ 0x7f4a7c15),
+    roll = r();
+  if (roll > 0.55) return;
+  const k = 2 * Math.floor(r() * (p.length / 2)),
+    t = 0.45 + r() * 0.15,
+    u = x + (p[k] - x) * t,
+    v = z + (p[k + 1] - z) * t,
+    tw = 1.1 + r() * 0.6,
+    half = tw / 2 + 0.25;
+  if (![[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([i, j]) => inside(u + i * half, v + j * half, p))) return;
+  look.roofTank = [u, v, half];
+  const yaw = Math.atan2(p[k + 1] - z, p[k] - x),
+    legs = 0.45 + r() * 0.5;
+  at(u, v, yaw, () => {
+    if (roll < 0.2 && b.floors >= 4) {
+      // A stair hatch with a steel door.
+      box(0, h, 0, tw, 2.3, tw * 0.9, look.wall);
+      box(0, h + 2.3, 0, tw + 0.12, 0.1, tw * 0.9 + 0.12, look.coping);
+      wall(0, h, tw * 0.45 + 0.012, 0.7, 1.85, 0x5d6266);
+      return;
+    }
+    const l = tw / 2.4;
+    for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) strut([i * l, h, j * l], [i * l, h + legs, j * l], 0.07, 0x4e5257);
+    box(0, h + legs, 0, tw + 0.08, 0.06, tw + 0.08, 0x55595d);
+    box(0, h + legs + 0.06, 0, tw, 1 + r() * 0.4, tw, [0xa9bcc3, 0xd8d3c4, 0xb9c4bf, 0x93a7b4][seed % 4]);
+  });
 }
 function worldAt(x, z, angle, u, v) {
   const c = Math.cos(angle),
