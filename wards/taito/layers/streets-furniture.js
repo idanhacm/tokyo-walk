@@ -244,9 +244,17 @@ function furnitureDraw(item) {
       if (registering) obstacle(0, -0.4, 2.2, 0.4);
       return;
     }
-    case 'bikes':
+    case 'bikes': {
       for (let i = 0; i < item.n; i++) furnitureBike((i - (item.n - 1) / 2) * 0.62, r);
+      // Every third row stands in a steel rack: a front-wheel rail on posts.
+      if (item.seed % 3 === 0) {
+        const L = item.n * 0.62;
+        box(0, 0.3, 0.36, L, 0.035, 0.035, steel, 'iron');
+        box(0, 0.02, 0.36, L, 0.03, 0.05, steel, 'iron');
+        for (const x of [-L / 2, L / 2]) box(x, 0, 0.36, 0.05, 0.34, 0.05, steel, 'iron');
+      }
       return;
+    }
     case 'planters':
       for (let i = 0; i < 3; i++) {
         const x = (i - 1) * 0.58,
@@ -272,15 +280,26 @@ function furnitureDraw(item) {
       for (const s of [-1, 1])
         quad(pos(-0.27, 0, s * 0.2), pos(0.27, 0, s * 0.2), pos(0.27, 0.92, s * 0.02), pos(-0.27, 0.92, s * 0.02), white, 'streetKit', ...furnitureCell('board'));
       return;
-    case 'cones':
+    case 'cones': {
+      const xs = [];
       for (let i = 0; i < 3; i++) {
         const x = (i - 1) * 0.75 + (r() - 0.5) * 0.2;
+        xs.push(x);
         box(x, 0, 0, 0.36, 0.04, 0.36, 0x2b2b2d);
         pole(x, 0.04, 0, 0.14, 0.3, 0xe2462a, 6, 0.09);
         pole(x, 0.34, 0, 0.09, 0.2, 0xf2f0ea, 6, 0.06);
         pole(x, 0.54, 0, 0.06, 0.18, 0xe2462a, 6, 0.012);
       }
+      // Striped cone bars hooked over the tops.
+      if (item.seed % 2 === 0)
+        for (let i = 0; i < 2; i++) {
+          const a = xs[i],
+            b = xs[i + 1];
+          for (const z of [-0.022, 0.022]) kerbQuad(pos(a, 0.6, z), pos(b, 0.6, z), pos(b, 0.65, z), pos(a, 0.65, z), 'guard');
+          quad(pos(a, 0.65, -0.022), pos(b, 0.65, -0.022), pos(b, 0.65, 0.022), pos(a, 0.65, 0.022), 0xf2c22e);
+        }
       return;
+    }
     case 'scooter': {
       const paint = [0xe9e6de, 0x2d3440, 0xb33a2e, 0x7d9bb0][item.seed % 4];
       for (const x of [-0.6, 0.6]) kerbPanel(x, 0.02, 0, 0.5, 0.5, 'wheel');
