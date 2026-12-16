@@ -246,3 +246,22 @@ function windLinen(x, y, z, w, h, tint, phase) {
   }
   g.i.push(n, n + 1, n + 2, n, n + 2, n + 3);
 }
+// A strip of cloth in the plain material hung by its top edge, such as the
+// valance along a tarp: centred on x with its hem at y, w wide and h tall,
+// facing local +z. Its hem ripples, half as freely as a curtain's.
+function windValance(x, y, z, w, h, tint, phase) {
+  const g = buf('plain'),
+    col = color(tint),
+    n = g.p.length / 3,
+    cols = Math.max(2, Math.round(w / 0.4));
+  for (let i = 0; i <= cols; i++)
+    for (const [b, free] of [
+      [0, 0.5],
+      [1, 0],
+    ]) {
+      g.p.push(...pos(x + w * (i / cols - 0.5), y + b * h, z));
+      g.c.push(col.r, col.g, col.b);
+      g.u.push(-10000 + free, phase);
+    }
+  for (let k = n; k < n + cols * 2; k += 2) g.i.push(k, k + 2, k + 3, k, k + 3, k + 1);
+}

@@ -932,7 +932,11 @@ function marketBay(bw, first, picture, bay, market, vend) {
       out = depth + 0.25,
       low = roof - 0.22;
     quad(pos(cx - span / 2, low, out), pos(cx + span / 2, low, out), pos(cx + span / 2, roof, 0.24), pos(cx - span / 2, roof, 0.24), tarp);
-    wall(cx, low - 0.2, out, span, 0.2, tarp);
+    // The valance along the tarp's edge ripples in the wind (wind.js).
+    if (typeof windValance === 'function') {
+      windValance(cx, low - 0.2, out, span, 0.2, tarp, windPhase(cx, out));
+      windSpot(...pos(cx, low - 0.1, out), span / 2, 40);
+    } else wall(cx, low - 0.2, out, span, 0.2, tarp);
     for (const s of [-1, 1]) box(cx + (s * span) / 2, low - 0.02, out / 2, 0.025, 0.025, out, 0x2a2826);
     const bulbs = Math.max(2, Math.round(span / 0.9));
     for (let i = 0; i < bulbs; i++) marketBulb(cx - span / 2 + ((i + 0.5) * span) / bulbs, low - 0.04, out - 0.1, 0.08 + draw() * 0.12);
@@ -1201,7 +1205,10 @@ function ameyokoStall(i) {
   box(0, 3.38, -1.58, 5.04, 0.1, 5.9, 0x485463);
   const tarp = [0xc8301e, 0x2f5d8c, 0xe0b52c, 0x3f7a4a, 0xd9792b][i % 5];
   quad(pos(-2.55, 2.55, 2.1), pos(2.55, 2.55, 2.1), pos(2.55, 3.1, 1.3), pos(-2.55, 3.1, 1.3), tarp);
-  wall(0, 2.35, 2.1, 5.1, 0.2, tarp);
+  if (typeof windValance === 'function') {
+    windValance(0, 2.35, 2.1, 5.1, 0.2, tarp, windPhase(0, 2.1));
+    windSpot(...pos(0, 2.45, 2.1), 2.6, 40);
+  } else wall(0, 2.35, 2.1, 5.1, 0.2, tarp);
   wall(0, 3.14, 1.356, 5, 0.24, 0x2a2420);
   marketCard(0, 3.15, 1.37, 3.2, 0.22, 'sign' + marketSignOf[kind]);
   marketCard(0, 2.62, -3.76, 2.4, 0.55, 'sign' + marketSignOf[kind]);
