@@ -912,7 +912,8 @@ function tick(now) {
     }
     hud();
     promptInspect(nearInspectable());
-    dirty = fading;
+    // The clouds may ask for a few more frames to settle (src/clouds.js).
+    dirty = fading || (typeof skySettling === 'function' && skySettling(drewLastTick));
     drewLastTick = true;
     dynamicRes.idle = false;
     dynamicRes.script = dynamicRes.script * 0.8 + (performance.now() - begun) * 0.2;
