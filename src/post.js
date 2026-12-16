@@ -89,6 +89,9 @@ const postFx = {
     viewLimit: { value: new T.Vector2(1, 1) },
   },
 };
+// The scale the next renderView() draws the scene at; walk.js sets it for a
+// frame in which the view moves and puts it back to 1 after.
+let postScale = 1;
 const postVertex = 'varying vec2 vUv;\nvoid main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}';
 // 13 taps in the pattern from the Call of Duty bloom: a centre box weighted
 // one half and four corner boxes one eighth each. The first pass weights each
@@ -553,10 +556,11 @@ function postFog(color, exposure) {
 // loading card. The next call only adds the last pass, if the camera, the
 // size and the light are still the same; the draw counts of the held passes
 // are added back so the frame time readout sees one whole frame.
-// scale below 1 draws the scene with that share of the pixels on each axis
-// and the passes after it at their usual size; it returns the scale drawn
-// (1 without the effects, which always draw directly at full size).
-function renderView(ahead = false, scale = 1) {
+// With postScale below 1 the scene draws with that share of the pixels on
+// each axis and the passes after it at their usual size. Returns the scale
+// drawn: 1 without the effects, which always draw directly at full size.
+function renderView(ahead = false) {
+  const scale = postScale;
   if (!look.rich || !postSetup()) {
     if (!look.rich) postRelease();
     if (!ahead) renderer.render(scene, camera);

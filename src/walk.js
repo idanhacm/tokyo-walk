@@ -804,7 +804,7 @@ function step(t) {
 }
 // Dynamic resolution. While the view moves in frames that come back to back
 // (walking, turning) and they come clearly slower than the target rate, the
-// scene draws at a smaller scale (renderView in src/post.js). A frame in which
+// scene draws at a smaller scale (postScale in src/post.js). A frame in which
 // the view does not move (it has come to rest, or only a reflection fades)
 // draws at full scale, so a still view is exactly as sharp as ever. The
 // median of the last six intervals between back-to-back moving frames
@@ -904,7 +904,12 @@ function tick(now) {
     shadow();
     // A reflection cross-fade keeps drawing frames until it completes.
     const fading = typeof reflectWard === 'function' && reflectWard(drewLastTick);
-    dynamic.drawn = renderView(false, moved ? dynamicScale(now, since) : 1);
+    postScale = moved ? dynamicScale(now, since) : 1;
+    try {
+      dynamic.drawn = renderView();
+    } finally {
+      postScale = 1;
+    }
     hud();
     promptInspect(nearInspectable());
     dirty = fading;
