@@ -75,7 +75,10 @@ async function place(page, at, deg) {
     { timeout: 120000, polling: 100 },
   );
 }
-// Hold a key inside the page until the player stops moving or `ms` passes.
+// Hold a key inside the page until the player stops moving or `ms` of game
+// time passes. Game time counts each frame as the game does, capped at a
+// quarter second, so a slow software-rendered frame on CI does not end the
+// walk early.
 // Returns where it ended and how close it came to `watch`. With arrive set,
 // it also stops on reaching `watch` (within 0.15 m, or once it starts to
 // move away within 1 m of it).
@@ -86,13 +89,16 @@ const hold = (page, code, ms, watch, arrive = false) =>
         const key = Object.keys(localStorage).find((k) => /^tokyo-walk:\d+$/.test(k));
         const pos = () => (dispatchEvent(new Event('pagehide')), JSON.parse(localStorage.getItem(key)));
         const send = (type) => dispatchEvent(new KeyboardEvent(type, { code, key: code }));
-        const start = performance.now();
+        let prev = performance.now(),
+          played = 0;
         let last = pos(),
           still = 0,
           closest = Infinity,
           entered = false;
         send('keydown');
-        const step = () => {
+        const step = (now) => {
+          played += Math.min(now - prev, 250);
+          prev = now;
           const p = pos();
           const d = Math.hypot(p.x - watch[0], p.z - watch[1]),
             was = Math.hypot(last.x - watch[0], last.z - watch[1]);
@@ -104,7 +110,7 @@ const hold = (page, code, ms, watch, arrive = false) =>
           still = Math.hypot(p.x - last.x, p.z - last.z) < 0.002 ? still + 1 : 0;
           last = p;
           const arrived = arrive && (d < 0.15 || (d > was && d < 1));
-          if (!arrived && still < 10 && performance.now() - start < ms) return requestAnimationFrame(step);
+          if (!arrived && still < 10 && played < ms) return requestAnimationFrame(step);
           send('keyup');
           resolve({ at: [p.x, p.z], closest, entered });
         };
