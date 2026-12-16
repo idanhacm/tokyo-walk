@@ -132,6 +132,7 @@ function detailMaterials() {
     typeof storeMaterials === 'function' && storeMaterials,
     typeof retailMaterials === 'function' && retailMaterials,
     typeof diningMaterials === 'function' && diningMaterials,
+    typeof viaductMaterials === 'function' && viaductMaterials,
   ])
     if (make) make();
 }

@@ -173,7 +173,8 @@ function facadeRelief(canvas) {
     }
   const tex = dataTexture(bytes, H);
   tex.colorSpace = T.NoColorSpace;
-  tex.anisotropy = 8;
+  // Two taps are plenty for relief that fades with distance anyway.
+  tex.anisotropy = 2;
   return tex;
 }
 const facadeSmooth = (a, b, v) => {
@@ -237,10 +238,13 @@ function facadeAgeGlsl(concrete) {
   return `
     vec3 ageN=normalize(roomNormal);
     vec2 ageUV=vec2(dot(site.xz,normalize(vec2(-ageN.z,ageN.x)+1e-7))*.06,site.y*.011)+.29;
-    vec2 ageDx=dFdx(ageUV),ageDy=dFdy(ageUV);
-    // Beyond 110 m the ageing is below a pixel's worth: skip its lookup.
-    if(length(vViewPosition)<110.){
-      vec4 ageQ=textureGrad(groundDetail,ageUV,ageDx,ageDy);
+    // Beyond 110 m the ageing is below a pixel's worth: skip its lookup. The
+    // streaks are broad, so a mip level chosen by distance stands in for the
+    // derivatives and anisotropic taps of a filtered lookup, at a fraction of
+    // the cost in a fill-bound frame.
+    float ageDist=length(vViewPosition);
+    if(ageDist<110.){
+      vec4 ageQ=textureLod(groundDetail,ageUV,max(log2(ageDist*.094)+2.,2.));
       float age=.45+.9*fract(dot(vColor.rgb,vec3(91.7,53.3,27.1)));
       float streak=smoothstep(.58,.93,ageQ.r)*.1+(1.-ageQ.g)*.2;
       float splash=(1.-smoothstep(0.,1.25,site.y))*(.55+.45*ageQ.a);

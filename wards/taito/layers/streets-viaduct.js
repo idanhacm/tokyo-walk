@@ -12,14 +12,84 @@
 // and parapet joints. Plans depend only on map data and the fixed footprint
 // snapshot, so they come out the same whatever order sectors load in.
 const viaduct = { cells: null, plans: new Map() };
+// Tints of their own, so the viaduct's concrete gets the cast finish below
+// rather than the shared blotchy 'stone'.
 const viaductBay = 12,
   viaductEdge = 2.0,
-  viaductConcrete = 0x8a8881,
-  viaductPier = 0x898782,
-  viaductLight = 0xc9c1b4,
-  viaductBlock = 0xc2bbb1,
+  viaductConcrete = 0x8a8882,
+  viaductPier = 0x898783,
+  viaductLight = 0xc9c1b5,
+  viaductBlock = 0xc2bbb2,
   viaductSteel = 0x8e9499,
   viaductWire = 0x29282b;
+// Cast concrete for the viaduct: smooth faces with faint mottling, the joints
+// of 1.8 m × 0.9 m form panels, tie holes and soft rain streaks, painted once
+// as one 3.6 m repeat. Called from detailMaterials with the other hooks.
+function viaductMaterials() {
+  const r = random(0x51ab7e),
+    S = 512;
+  const map = paint(S, S, (c) => {
+    c.fillStyle = '#bdbab3';
+    c.fillRect(0, 0, S, S);
+    // Broad, low-contrast clouds of the pour, wrapped so the repeat tiles.
+    for (let i = 0; i < 70; i++) {
+      const x = r() * S,
+        y = r() * S,
+        rad = 30 + r() * 110,
+        dark = r() < 0.55,
+        a = 0.025 + r() * 0.045;
+      for (const dx of [-S, 0, S])
+        for (const dy of [-S, 0, S]) {
+          const g = c.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, rad);
+          g.addColorStop(0, dark ? `rgba(70,66,60,${a})` : `rgba(255,252,244,${a})`);
+          g.addColorStop(1, 'rgba(128,128,128,0)');
+          c.fillStyle = g;
+          c.fillRect(x + dx - rad, y + dy - rad, 2 * rad, 2 * rad);
+        }
+    }
+    // Fine pores and grit.
+    for (let i = 0; i < 9000; i++) {
+      c.fillStyle = r() < 0.6 ? `rgba(60,58,54,${0.06 + r() * 0.1})` : `rgba(255,255,250,${0.05 + r() * 0.08})`;
+      c.fillRect(r() * S, r() * S, 1 + r(), 1 + r());
+    }
+    // Rain streaks running down from the panel joints.
+    for (let i = 0; i < 26; i++) {
+      const x = Math.floor(r() * 4) * 128 + (r() - 0.5) * 30,
+        top = Math.floor(r() * 4) * 128,
+        len = 40 + r() * 150,
+        w = 2 + r() * 7,
+        g = c.createLinearGradient(0, top, 0, top + len);
+      g.addColorStop(0, `rgba(72,70,64,${0.05 + r() * 0.06})`);
+      g.addColorStop(1, 'rgba(72,70,64,0)');
+      c.fillStyle = g;
+      c.fillRect(((x % S) + S) % S, top, w, len);
+    }
+    // Form panel joints (texture v runs up the face) and tie holes.
+    c.fillStyle = 'rgba(70,68,62,.34)';
+    for (let x = 0; x < S; x += 256) c.fillRect(x, 0, 2, S);
+    for (let y = 0; y < S; y += 128) c.fillRect(0, y, S, 2);
+    c.fillStyle = 'rgba(255,255,250,.18)';
+    for (let x = 0; x < S; x += 256) c.fillRect(x + 2, 0, 1, S);
+    for (let y = 0; y < S; y += 128) c.fillRect(0, y + 2, S, 1);
+    for (let x = 64; x < S; x += 128)
+      for (let y = 64; y < S; y += 128) {
+        c.fillStyle = 'rgba(58,56,52,.5)';
+        c.beginPath();
+        c.arc(x, y, 3.2, 0, 2 * PI);
+        c.fill();
+        c.fillStyle = 'rgba(255,255,250,.2)';
+        c.fillRect(x - 3, y + 3, 6, 1);
+      }
+  });
+  surface('formwork', map, 0.84, {
+    normalMap: textures.concrete_floor_worn_02_nor_gl_1k,
+    normalScale: new T.Vector2(0.3, 0.3),
+  });
+  finishes.set(viaductConcrete, ['formwork', 0xd7d4cd, 3.6]);
+  finishes.set(viaductPier, ['formwork', 0xcdcac2, 3.6]);
+  finishes.set(viaductLight, ['formwork', 0xe4e1da, 3.6]);
+  finishes.set(viaductBlock, ['formwork', 0xd9d1c3, 3.6]);
+}
 function viaductIndex() {
   if (viaduct.cells) return viaduct.cells;
   const cells = (viaduct.cells = new Map());
