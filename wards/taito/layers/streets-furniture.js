@@ -74,17 +74,21 @@ function* furniturePlan() {
         seed = Math.abs(Math.floor(a * 51 + b * 321));
       const [cu, cv] = furnitureAt(seg, 0, 0);
       if (kerbBanned(cu, cv)) return;
-      if (k >= 3) furnitureMain(seg, len, w, k, row, seed, angle);
+      // Crossings set back past the corners at junctions (roads-junctions.js).
+      const crossings = typeof roadsCrossSpans === 'function' ? roadsCrossSpans(a, b, c, d, k) : k >= 3 && len > 24 ? [[-len / 2 + 4.35, -len / 2 + 7.65]] : [];
+      if (k >= 3) furnitureMain(seg, len, w, k, row, seed, angle, crossings);
+      else if (k === 2) furnitureCrossingSigns(seg, w, row, angle, crossings);
       furnitureKerb(seg, len, w, k, row, rnd, angle);
     });
     yield;
   }
 }
-function furnitureMain(seg, len, w, k, row, seed, angle) {
+function furnitureMain(seg, len, w, k, row, seed, angle, crossings) {
   // White guardrails along the kerb, broken at lamps, signals, crossings,
   // side streets and every so often for people on foot.
   for (const s of [-1, 1]) {
-    const z = s * (w / 2 + 0.2);
+    const z = s * (w / 2 + 0.2),
+      open = (x) => crossings.some(([p, q]) => x > p - 1.4 && x < q + 1.4);
     let run = [];
     const flush = () => {
       if (run.length > 2) {
@@ -97,20 +101,12 @@ function furnitureMain(seg, len, w, k, row, seed, angle) {
     };
     for (let x = -len / 2 + 9, n = 0; x < len / 2 - 5; x += 2, n++) {
       const [u, v] = furnitureAt(seg, x, z);
-      if (n % 8 === 7 || !kerbOpen(u, v, 0.15, row, 0.25)) flush();
+      if (n % 8 === 7 || open(x) || !kerbOpen(u, v, 0.15, row, 0.25)) flush();
       else run.push(x);
     }
     flush();
   }
-  // Crossing signs at the zebra crossing that road() paints.
-  if (len > 24)
-    for (const s of [-1, 1]) {
-      const [u, v] = furnitureAt(seg, -len / 2 + 3.6, s * (w / 2 + 0.42));
-      if (kerbOpen(u, v, 0.2, row)) {
-        kerbTake(u, v, 0.25);
-        furnitureItem(u, v, angle + (s > 0 ? 0 : PI), 'crossingSign', true, [0.12, 0.12]);
-      }
-    }
+  furnitureCrossingSigns(seg, w, row, angle, crossings);
   // A bus stop with a shelter on some long blocks.
   if (len > 38 && seed % 7 === 3) {
     const s = seed % 2 ? 1 : -1,
@@ -123,6 +119,18 @@ function furnitureMain(seg, len, w, k, row, seed, angle) {
       furnitureItem(u, v, angle + (s > 0 ? PI : 0), 'busStop', false, null, { s });
     }
   }
+}
+// Crossing signs at the junction end of each crossing, either side.
+function furnitureCrossingSigns(seg, w, row, angle, crossings) {
+  for (const [p, q] of crossings)
+    for (const s of [-1, 1]) {
+      const x = p < 0 ? p - 0.75 : q + 0.75,
+        [u, v] = furnitureAt(seg, x, s * (w / 2 + 0.42));
+      if (kerbOpen(u, v, 0.2, row)) {
+        kerbTake(u, v, 0.25);
+        furnitureItem(u, v, angle + (s > 0 ? 0 : PI), 'crossingSign', true, [0.12, 0.12]);
+      }
+    }
 }
 // Kerb props against the wall line: types, footprint along and across.
 const furnitureKinds = {
