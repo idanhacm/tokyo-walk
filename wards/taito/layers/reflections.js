@@ -60,7 +60,7 @@ function nearWater(x, z) {
 }
 // Whether any open water could be on screen: its bounding box, from a little
 // below the surface to a little above, meets the camera's view.
-function waterInView() {
+function reflectionWaterInView() {
   const r = reflection;
   camera.updateMatrixWorld();
   r.frustum.setFromProjectionMatrix(r.view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -100,7 +100,7 @@ function reflectWard(steady = false) {
   const turnRate = dt ? (yaw - r.seen.yaw) / dt : 0;
   r.rate = (r.rate || 0) * 0.6 + turnRate * 0.4;
   r.seen = { t: now, yaw };
-  r.strength.value = mode === 0 && !(nearWater(x, z) && waterInView()) ? 0 : 1;
+  r.strength.value = mode === 0 && !(nearWater(x, z) && reflectionWaterInView()) ? 0 : 1;
   // Dry streets without lamplight add nothing from the capture (daylight).
   const wet = typeof surfaceWet === 'object' && surfaceWet.value > 0,
     lit = typeof localLighting === 'object' && localLighting.amount.value > 0;

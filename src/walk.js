@@ -814,7 +814,7 @@ function step(t) {
 // Slowness the scale cannot cure, a frame whose own script time already
 // fills the interval, leaves it alone. The target is 60 fps with "Limit to
 // 60 fps" and the screen's refresh rate without.
-const dynamic = {
+const dynamicRes = {
   scales: [1, 0.85, 0.7],
   level: 0,
   gaps: [],
@@ -832,8 +832,8 @@ const dynamic = {
 };
 // The scale for a frame in which the view moves; since is the time from the
 // last tick.
-function dynamicScale(now, since) {
-  const d = dynamic;
+function dynamicResScale(now, since) {
+  const d = dynamicRes;
   // The first frame after a pause draws at full scale: it may be the only one.
   if (!drewLastTick || !look.rich) {
     d.gaps.length = 0;
@@ -863,11 +863,11 @@ function dynamicScale(now, since) {
 }
 function tick(now) {
   // The refresh interval, from ticks that drew nothing before them.
-  const gap = now - dynamic.tick;
-  if (dynamic.idle && gap > 2 && gap < 50)
-    dynamic.refresh = gap < dynamic.refresh ? gap : dynamic.refresh + (gap - dynamic.refresh) * 0.02;
-  dynamic.tick = now;
-  dynamic.idle = true;
+  const gap = now - dynamicRes.tick;
+  if (dynamicRes.idle && gap > 2 && gap < 50)
+    dynamicRes.refresh = gap < dynamicRes.refresh ? gap : dynamicRes.refresh + (gap - dynamicRes.refresh) * 0.02;
+  dynamicRes.tick = now;
+  dynamicRes.idle = true;
   // "Limit to 60 fps" skips a refresh that comes less than about 12.7 ms after
   // the last tick. A 120 Hz or faster screen would otherwise draw on every
   // refresh while walking: about twice the GPU work for motion that looks the
@@ -891,7 +891,7 @@ function tick(now) {
   // Only frames where the view itself moves may draw at a smaller scale.
   const moved = player.x !== x0 || player.z !== z0 || player.yaw !== yaw0 || player.pitch !== pitch0 || bob !== bob0;
   // A view drawn at a smaller scale draws again at full scale once it rests.
-  const rest = !dirty && dynamic.drawn < 1;
+  const rest = !dirty && dynamicRes.drawn < 1;
   if (dirty || rest) {
     const { x, z } = player;
     if (Math.hypot(x - lastX, z - lastZ) > 25) {
@@ -904,9 +904,9 @@ function tick(now) {
     shadow();
     // A reflection cross-fade keeps drawing frames until it completes.
     const fading = typeof reflectWard === 'function' && reflectWard(drewLastTick);
-    postScale = moved ? dynamicScale(now, since) : 1;
+    postScale = moved ? dynamicResScale(now, since) : 1;
     try {
-      dynamic.drawn = renderView();
+      dynamicRes.drawn = renderView();
     } finally {
       postScale = 1;
     }
@@ -914,8 +914,8 @@ function tick(now) {
     promptInspect(nearInspectable());
     dirty = fading;
     drewLastTick = true;
-    dynamic.idle = false;
-    dynamic.script = dynamic.script * 0.8 + (performance.now() - begun) * 0.2;
+    dynamicRes.idle = false;
+    dynamicRes.script = dynamicRes.script * 0.8 + (performance.now() - begun) * 0.2;
     showFrameStats(now, true);
   } else {
     drewLastTick = false;
