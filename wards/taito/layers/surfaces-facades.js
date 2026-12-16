@@ -71,85 +71,105 @@ function facadeRelief(canvas) {
     const c = i / 255;
     lin[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   }
-  // Half-resolution luminance, rows bottom-up like the texture's v.
+  // Cell column and bay position of every texel column, and of every row
+  // (rows bottom-up, like the texture's v).
+  const colCell = new Uint8Array(H),
+    colBay = new Float32Array(H),
+    rowCell = new Uint8Array(H),
+    rowBay = new Float32Array(H);
+  for (let x = 0; x < H; x++) {
+    colCell[x] = Math.floor(x / cell);
+    colBay[x] = (((x % cell) / cell) * 2) % 1;
+    rowCell[x] = Math.floor(x / cell);
+    rowBay[x] = (((x % cell) / cell) * 2) % 1;
+  }
+  // Half-resolution luminance (gamma), and the linear wall mean per cell
+  // from every second texel outside the window surrounds.
   const lum = new Float32Array(H * H),
-    sums = facadeCells.map(() => [0, 0, 0, 0]);
-  for (let y = 0; y < H; y++)
+    sums = new Float64Array(9 * 4);
+  for (let y = 0; y < H; y++) {
+    const row = H - 1 - y,
+      cy = rowCell[row],
+      bv = rowBay[row],
+      r0 = 2 * y * S * 4,
+      r1 = r0 + S * 4,
+      sample = (y & 1) === 0;
     for (let x = 0; x < H; x++) {
-      let l = 0;
-      for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
-        const i = ((2 * y + dy) * S + 2 * x + dx) * 4;
-        l += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
-      }
-      const row = H - 1 - y;
-      lum[row * H + x] = l / 1020;
-      // Cell and bay position (v up) for the wall mean.
-      const cx = Math.floor(x / cell),
-        cy = Math.floor(row / cell),
-        id = cx + 3 * cy,
+      const i0 = r0 + 8 * x,
+        i1 = r1 + 8 * x;
+      lum[row * H + x] =
+        (0.2126 * (px[i0] + px[i0 + 4] + px[i1] + px[i1 + 4]) +
+          0.7152 * (px[i0 + 1] + px[i0 + 5] + px[i1 + 1] + px[i1 + 5]) +
+          0.0722 * (px[i0 + 2] + px[i0 + 6] + px[i1 + 2] + px[i1 + 6])) /
+        1020;
+      if (!sample || x & 1) continue;
+      const id = colCell[x] + 3 * cy,
         rect = facadeCells[id][1],
-        bu = ((x % cell) / cell * 2) % 1,
-        bv = ((row % cell) / cell * 2) % 1;
-      const out = bu < rect[0] - 0.06 || bu > rect[2] + 0.06 || bv < rect[1] - 0.09 || bv > rect[3] + 0.07;
-      if (out && (x & 1) === 0 && (y & 1) === 0) {
-        const i = (2 * y * S + 2 * x) * 4,
-          s = sums[id];
-        s[0] += lin[px[i]];
-        s[1] += lin[px[i + 1]];
-        s[2] += lin[px[i + 2]];
-        s[3]++;
+        bu = colBay[x];
+      if (bu < rect[0] - 0.06 || bu > rect[2] + 0.06 || bv < rect[1] - 0.09 || bv > rect[3] + 0.07) {
+        const k = id * 4;
+        sums[k] += lin[px[i0]];
+        sums[k + 1] += lin[px[i0 + 1]];
+        sums[k + 2] += lin[px[i0 + 2]];
+        sums[k + 3]++;
       }
     }
+  }
   facadeMeans.length = 0;
-  for (const s of sums) facadeMeans.push(s[3] ? [s[0] / s[3], s[1] / s[3], s[2] / s[3]] : [1, 1, 1]);
-  // Height: painted luminance about the cell's mean, glass sunk in its reveal.
+  for (let id = 0; id < 9; id++) {
+    const k = id * 4,
+      n = sums[k + 3];
+    facadeMeans.push(n ? [sums[k] / n, sums[k + 1] / n, sums[k + 2] / n] : [1, 1, 1]);
+  }
+  // Height: grout, joints and reveal shadows sink; light sills and hoods
+  // stand proud; the faces of tiles and panels stay flat (no per-tile
+  // bumps). Glass sits low in its reveal.
   const height = new Float32Array(H * H);
-  for (let row = 0; row < H; row++)
+  for (let row = 0; row < H; row++) {
+    const cy = rowCell[row],
+      bv = rowBay[row];
     for (let x = 0; x < H; x++) {
-      const cx = Math.floor(x / cell),
-        cy = Math.floor(row / cell),
-        id = cx + 3 * cy,
+      const id = colCell[x] + 3 * cy,
         [name, rect] = facadeCells[id],
-        bu = ((x % cell) / cell * 2) % 1,
-        bv = ((row % cell) / cell * 2) % 1,
+        bu = colBay[x],
         m = facadeMeans[id],
-        ml = 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2],
-        l = lum[row * H + x];
-      // Grout, joints and reveal shadows sink; light sills and hoods stand
-      // proud; the faces of tiles and panels stay flat (no per-tile bumps).
-      const d = l - Math.sqrt(ml);
-      let h = facadeSmooth(-0.13, -0.05, d) + 0.35 * facadeSmooth(0.1, 0.22, d);
-      if (name === 'alc' || name === 'stained' || name === 'mortar') h += d * 0.6;
-      if (name === 'curtain') h = 0.5 * facadeSmooth(0.05, 0.16, d);
+        l = lum[row * H + x],
+        d = l - Math.sqrt(0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]);
+      let h;
       if (rect[2] > rect[0] && bu > rect[0] && bu < rect[2] && bv > rect[1] && bv < rect[3]) h = -0.55 + l * 0.15;
+      else if (name === 'curtain') h = 0.5 * facadeSmooth(0.05, 0.16, d);
+      else {
+        h = facadeSmooth(-0.13, -0.05, d) + 0.35 * facadeSmooth(0.1, 0.22, d);
+        if (name === 'alc' || name === 'stained' || name === 'mortar') h += d * 0.6;
+      }
       height[row * H + x] = h;
     }
-  // Soften by one texel so edges read as bevels, not pixel steps.
-  const soft = new Float32Array(H * H);
+  }
+  // Soften by one texel ([1 2 1] each way) so edges read as bevels.
+  const tmp = new Float32Array(H * H);
   for (let row = 0; row < H; row++)
     for (let x = 0; x < H; x++) {
-      let s = 0;
-      for (let j = -1; j <= 1; j++)
-        for (let i = -1; i <= 1; i++) {
-          const xx = clamp(x + i, 0, H - 1),
-            yy = clamp(row + j, 0, H - 1);
-          s += height[yy * H + xx] * (i || j ? (i && j ? 1 : 2) : 4);
-        }
-      soft[row * H + x] = s / 16;
+      const i = row * H + x;
+      tmp[i] = (height[x ? i - 1 : i] + 2 * height[i] + height[x < H - 1 ? i + 1 : i]) * 0.25;
+    }
+  for (let row = 0; row < H; row++)
+    for (let x = 0; x < H; x++) {
+      const i = row * H + x;
+      height[i] = (tmp[row ? i - H : i] + 2 * tmp[i] + tmp[row < H - 1 ? i + H : i]) * 0.25;
     }
   const bytes = new Uint8Array(H * H * 4),
     k = 5;
   for (let row = 0; row < H; row++)
     for (let x = 0; x < H; x++) {
-      const at = (xx, yy) => soft[clamp(yy, 0, H - 1) * H + clamp(xx, 0, H - 1)],
-        nx = -(at(x + 1, row) - at(x - 1, row)) * k,
-        ny = -(at(x, row + 1) - at(x, row - 1)) * k,
-        l = Math.hypot(nx, ny, 1),
-        i = (row * H + x) * 4;
-      bytes[i] = 127.5 + (127.5 * nx) / l;
-      bytes[i + 1] = 127.5 + (127.5 * ny) / l;
-      bytes[i + 2] = 127.5 + 127.5 / l;
-      bytes[i + 3] = 255;
+      const i = row * H + x,
+        nx = -(height[x < H - 1 ? i + 1 : i] - height[x ? i - 1 : i]) * k,
+        ny = -(height[row < H - 1 ? i + H : i] - height[row ? i - H : i]) * k,
+        l = 127.5 / Math.sqrt(nx * nx + ny * ny + 1),
+        o = i * 4;
+      bytes[o] = 127.5 + nx * l;
+      bytes[o + 1] = 127.5 + ny * l;
+      bytes[o + 2] = 127.5 + l;
+      bytes[o + 3] = 255;
     }
   const tex = dataTexture(bytes, H);
   tex.colorSpace = T.NoColorSpace;
@@ -215,11 +235,12 @@ function facadeMixHead() {
 // pavement, long rain streaks and, on concrete, faint moss in the damp.
 function facadeAgeGlsl(concrete) {
   return `
-    {
-      vec3 ageN=cross(dFdx(site),dFdy(site));
-      vec2 ageT=normalize(vec2(-ageN.z,ageN.x)+1e-7);
-      float ageS=dot(site.xz,ageT);
-      vec4 ageQ=texture2D(groundDetail,vec2(ageS*.06,site.y*.011)+.29);
+    vec3 ageN=normalize(roomNormal);
+    vec2 ageUV=vec2(dot(site.xz,normalize(vec2(-ageN.z,ageN.x)+1e-7))*.06,site.y*.011)+.29;
+    vec2 ageDx=dFdx(ageUV),ageDy=dFdy(ageUV);
+    // Beyond 110 m the ageing is below a pixel's worth: skip its lookup.
+    if(length(vViewPosition)<110.){
+      vec4 ageQ=textureGrad(groundDetail,ageUV,ageDx,ageDy);
       float age=.45+.9*fract(dot(vColor.rgb,vec3(91.7,53.3,27.1)));
       float streak=smoothstep(.58,.93,ageQ.r)*.1+(1.-ageQ.g)*.2;
       float splash=(1.-smoothstep(0.,1.25,site.y))*(.55+.45*ageQ.a);
@@ -246,9 +267,12 @@ function facadeSurfaceShader(shader, key) {
       .replace(
         '#include <normal_fragment_maps>',
         `
-    vec3 facadeN=textureGrad(normalMap,facadeAtlas,facadeGx,facadeGy).xyz*2.-1.;
-    facadeN.xy*=normalScale;
-    normal=normalize(tbn*facadeN);
+    // Relief within 130 m; beyond, a pixel spans whole tiles anyway.
+    if(length(vViewPosition)<130.){
+      vec3 facadeN=textureGrad(normalMap,facadeAtlas,facadeGx,facadeGy).xyz*2.-1.;
+      facadeN.xy*=normalScale;
+      normal=normalize(tbn*facadeN);
+    }
     // Widen the highlight where the relief turns faster than a pixel.
     vec3 facadeNx=dFdx(normal),facadeNy=dFdy(normal);
     roughnessFactor=sqrt(roughnessFactor*roughnessFactor+min(2.*(dot(facadeNx,facadeNx)+dot(facadeNy,facadeNy)),.3));`,
