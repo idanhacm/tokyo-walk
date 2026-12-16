@@ -187,7 +187,7 @@ function asphaltShader(shader, head) {
     .replace(
       '#include <color_fragment>',
       `#include <color_fragment>
-    ${head}float trackMask = 0.;
+    ${head}float trackMask = 0., coverMask = 0., sealMask = 0., freshFlat = 0.;
     {
     ${groundSamples}
     // road() stores the width rank in whole multiples of 16 across the road.
@@ -201,7 +201,23 @@ function asphaltShader(shader, head) {
     float kerb = smoothstep(halfW - 1.2, halfW - .1, abs(across));
     float crack = 1. - gFine.g;
     float repair = 1. - gFine.b;
+    // Each 38 m stretch of a road was resurfaced at its own time: fresh
+    // stretches are blacker and smoother with few cracks, old ones grey and
+    // crazed. A sealed transverse joint marks where two stretches meet.
+    float alongM = vMapUv.x * 6.;
+    float stretch = floor(alongM / 38.);
+    float ageR = fract(sin(stretch * 91.17 + rank * 7.31) * 43758.5453);
+    float fresh = 1. - smoothstep(.22, .34, ageR), aged = smoothstep(.66, .8, ageR);
+    float jointD = abs(alongM - stretch * 38.);
+    float joint = (1. - smoothstep(.03, .08, jointD)) * step(1., stretch);
+    crack *= mix(1., .25, fresh) * mix(1., 1.35, aged);
+    repair *= 1. - .7 * fresh;
+    freshFlat = fresh * .45;
+    sealMask = max(smoothstep(.25, .6, crack), joint);
     vec3 c = diffuseColor.rgb * (1. + .2 * macroTone + .16 * (gFine.r - .5));
+    c *= mix(1., .7, fresh) * mix(1., 1.1, aged);
+    c = mix(c, vec3(dot(c, vec3(.3333))), .35 * aged);
+    c *= 1. - .55 * joint;
     c *= 1. - .13 * trackMask * (.6 + .8 * gWide.a);
     c = mix(c, c * vec3(.5, .52, .56), smoothstep(.04, .14, repair) * (1. - smoothstep(.4, .48, repair)));
     c = mix(c, c * 1.3 + .008, smoothstep(.46, .56, repair));
@@ -211,20 +227,40 @@ function asphaltShader(shader, head) {
     float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerb + .1 * trackMask - .08 * crack;
     float level = mix(1.5, .73, wetAmount);
     puddleMask = smoothstep(level, level + .035, field);
+    // Generic manhole covers in the lane centres: a frame, a gap, a plain rim
+    // and a field of diamond studs (no emblem).
+    float coverCell = floor(alongM / 23.);
+    float coverH = fract(sin(coverCell * 12.9898 + rank * 78.233) * 43758.5453);
+    float coverAcross = rank < 1.5 ? (coverH - .5) * .6 : sign(coverH - .5) * min(halfW * .5, laneW * .5);
+    vec2 coverD = vec2(alongM - (coverCell + .25 + .5 * fract(coverH * 7.7)) * 23., across - coverAcross);
+    float coverR = length(coverD);
+    coverMask = step(coverH, .55) * (1. - smoothstep(.335, .345, coverR));
+    if (coverMask > 0.) {
+      vec2 g = mat2(.7071, .7071, -.7071, .7071) * coverD * 18.;
+      vec2 gf = abs(fract(g) - .5);
+      float fineC = 1. - smoothstep(.2, .45, max(fwidth(g.x), fwidth(g.y)));
+      float stud = mix(.3, step(max(gf.x, gf.y), .3), fineC) * step(coverR, .24);
+      float rim = smoothstep(.252, .258, coverR) * (1. - smoothstep(.282, .288, coverR));
+      float gap = smoothstep(.288, .294, coverR) * (1. - smoothstep(.302, .308, coverR));
+      vec3 iron = vec3(.055, .052, .05) * (1. + 1.1 * stud + .7 * rim) * (1. - .75 * gap) * (.85 + .3 * gFine.r);
+      c = mix(c, iron, coverMask);
+      puddleMask = 0.;
+    }
     c = mix(c, c * .5, wetAmount * .9);
-    diffuseColor.rgb = mix(c, c * .35, puddleMask);
+    diffuseColor.rgb = mix(c, c * .35, puddleMask * (1. - coverMask));
     }`,
     )
     .replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
-    roughnessFactor *= (1. - .07 * trackMask) * mix(1., .5, wetAmount);
-    roughnessFactor = mix(roughnessFactor, .04, puddleMask);`,
+    roughnessFactor *= (1. - .07 * trackMask) * mix(1., .5, wetAmount) * (1. - .4 * sealMask);
+    roughnessFactor = mix(roughnessFactor, .04, puddleMask);
+    roughnessFactor = mix(roughnessFactor, mix(.42, .16, wetAmount), coverMask);`,
     )
     .replace(
       '#include <normal_fragment_maps>',
       `#include <normal_fragment_maps>
-    normal = normalize(mix(normal, nonPerturbedNormal, puddleMask * .9));
+    normal = normalize(mix(normal, nonPerturbedNormal, max(max(puddleMask * .9, coverMask), freshFlat)));
     // Specular anti-aliasing for wet grain, as on open water.
     vec3 grainDx = dFdx(normal), grainDy = dFdy(normal);
     roughnessFactor = sqrt(roughnessFactor * roughnessFactor + min(2. * (dot(grainDx, grainDx) + dot(grainDy, grainDy)), .3));`,
@@ -244,6 +280,11 @@ function laneShader(shader) {
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.06, .062, .07), thin * .75) * (.86 + .14 * gFine.g);
     diffuseColor.rgb *= 1. - .35 * wetness;
     }`,
+  ).replace(
+    '#include <roughnessmap_fragment>',
+    `#include <roughnessmap_fragment>
+    // Glass beads in the paint: a sheen in lamplight, glossier when wet.
+    roughnessFactor = mix(roughnessFactor, .2, wetness * .8);`,
   );
 }
 // Lawns: dry and lush patches, faint mowing stripes and trodden earth.

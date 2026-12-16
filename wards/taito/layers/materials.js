@@ -156,6 +156,8 @@ async function configureWard() {
   for (const normal of [rough, street]) normal.colorSpace = T.NoColorSpace;
   const grain = { normalMap: rough, normalScale: new T.Vector2(0.48, 0.48) };
   surface('paving', sheet('temple', 2, 2, 3, 1), 0.74, grain);
+  // Road paint catches lamplight and the wet at night (surfaces-ground.js).
+  surface('lane', null, 0.58);
   surface('worn_asphalt', textures.worn_asphalt, 0.73, {
     normalMap: street,
     normalScale: new T.Vector2(0.8, 0.8),
