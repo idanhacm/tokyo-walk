@@ -522,6 +522,8 @@ function farCity() {
     g.computeBoundingSphere();
     const mesh = new T.Mesh(g, farMaterial);
     mesh.matrixAutoUpdate = false;
+    // After the near scene, so the walls it hides are never shaded.
+    mesh.renderOrder = 1;
     if (!c.tier) farNear.push(mesh);
     scene.add(mesh);
   }
@@ -704,7 +706,9 @@ function farShader(shader) {
       `#include <project_vertex>
   vFarInfo = vec4(farInfo.xyz, farLook.z);
   vFarSite = vec2(position.y, farLook.x);
-  vFarColour = pow(vec3(floor(farLook.y / 65536.), mod(floor(farLook.y / 256.), 256.), mod(farLook.y, 256.)) / 255., vec3(2.2));
+  vFarColour = vec3(floor(farLook.y / 65536.), mod(floor(farLook.y / 256.), 256.), mod(farLook.y, 256.)) / 255.;
+  // sRGB to linear, near enough.
+  vFarColour *= vFarColour * (vFarColour * .3053 + .6822) + .0125;
   if (farInfo.w >= 0.) {
     int id = int(farInfo.w + .5), cols = textureSize(farSectors, 0).x;
     if (texelFetch(farSectors, ivec2(id % cols, id / cols), 0).r > .5) gl_Position = vec4(0., 0., 2., 1.);
@@ -712,49 +716,56 @@ function farShader(shader) {
     );
   shader.fragmentShader =
     'uniform vec4 farWindows;\nvarying vec4 vFarInfo;\nvarying vec2 vFarSite;\nvarying vec3 vFarColour;\n' +
-    `float farHash(vec2 p) { return fract(sin(dot(p, vec2(41.37, 289.13))) * 43758.55); }
+    `float farHash(vec2 p) {
+  vec3 q = fract(p.xyx * .1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
 // 1 inside [a, b] of t, ramping over w at each edge: a pixel's share of it.
 float farIn(float t, float a, float b, float w) { return clamp(min(t - a, b - t) / max(w, 1e-4) + .5, 0., 1.); }
 // A pattern p across a wall that fades to its average m as it grows finer
 // than a pixel (r is how well it resolves).
-float farFade(float m, float p, float r) { return mix(m, p, r); }\n` +
+float farFade(float m, float p, float r) { return mix(m, p, r); }
+// The lamp of a home: one random per window or dwelling picks it lit or not
+// (share), warm or in cool LED light, dimmer behind thicker curtains.
+vec3 farLamp(float bay, float storey, float seed, float share, float r) {
+  float room = farHash(vec2(bay, storey) + seed * 113.);
+  float on = farFade(share * .72, step(1. - share, room) * (.45 + .55 * fract(room * 7.3)), r);
+  vec3 home = fract(seed * 13.7) < .2 ? vec3(.8, .86, 1.) : mix(vec3(1., .5, .22), vec3(1., .72, .45), fract(seed * 3.7));
+  return mix(home, vec3(.82, .88, 1.), farFade(.15, step(.85, fract(room * 3.1)), r)) * on;
+}
+// Offices light floor by floor and tenancy by tenancy (about 13 m), in cool
+// white or warmer light.
+vec3 farOffice(float storey, float u, float seed, float share, float r) {
+  float lot = farHash(vec2(storey, floor(u / 13.)) + seed * 71.);
+  return mix(vec3(.74, .87, 1.), vec3(1., .88, .7), step(.75, fract(seed * 5.9))) * farFade(share, step(1. - share, lot), r);
+}\n` +
     shader.fragmentShader
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
   float farKind = floor(vFarInfo.z), farSeed = fract(vFarInfo.z), farFh = max(vFarInfo.y, 2.);
   vec3 farN = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
-  vec3 farWN = (vec4(farN, 0.) * viewMatrix).xyz;
-  // How square this wall stands to the front of the building (its homes).
-  float farFront = vFarInfo.w > 8. ? 1. : dot(farWN.xz, vec2(cos(vFarInfo.w), sin(vFarInfo.w)));
   float farY = vFarSite.x, farTop = vFarSite.y;
   float farS = farY / farFh, farStorey = floor(farS), farF = farS - farStorey, farWS = fwidth(farS);
   // Bays: windows of homes, dwellings of mansions, mullions of offices.
   float farBw = farKind == 5. ? 2.8 : farKind == 1. || farKind == 4. ? 6.4 : farKind == 2. ? 1.8 : farKind == 3. ? 1.5 : 3.4;
   float farB = vFarInfo.x / farBw, farBay = floor(farB), farFx = farB - farBay, farWB = fwidth(farB);
-  float farRy = clamp(1.6 - 2.4 * farWS, 0., 1.), farRx = clamp(1.6 - 2.4 * farWB, 0., 1.);
-  // Per building: the share of homes lit, warm or in cool LED light, and
-  // offices in cool white or warmer light.
+  float farRy = clamp(1.6 - 2.4 * farWS, 0., 1.), farRx = clamp(1.6 - 2.4 * farWB, 0., 1.), farRr = farRx * farRy;
+  // The share of rooms lit in this building.
   float farShare = farWindows.x * (.14 + .4 * fract(farSeed * 7.13));
-  vec3 farHome = fract(farSeed * 13.7) < .2 ? vec3(.8, .86, 1.) : mix(vec3(1., .5, .22), vec3(1., .72, .45), fract(farSeed * 3.7));
-  vec3 farWork = mix(vec3(.74, .87, 1.), vec3(1., .88, .7), step(.75, fract(farSeed * 5.9)));
-  // One random per window, dwelling or mullion bay, and per office floor
-  // and tenancy of about 13 m.
-  float farRoom = farHash(vec2(farBay, farStorey) + farSeed * 113.);
-  float farFloor = farHash(vec2(farStorey, floor(vFarInfo.x / 13.)) + farSeed * 71.);
-  float farRr = farRx * farRy;
-  // A lit home: its lamp, cooler in some, dimmer behind thicker curtains.
-  float farOn = farFade(farShare * .72, step(1. - farShare, farRoom) * (.45 + .55 * fract(farRoom * 7.3)), farRr);
-  farHome = mix(farHome, vec3(.82, .88, 1.), farFade(.15, step(.85, fract(farRoom * 3.1)), farRr));
-  float farWall = 1., farGlass = 0., farVision = 0.;
+  float farWall = 1., farGlass = 0.;
   vec3 farLit = vec3(0.);
+  // How square this wall stands to the front of a mansion (its homes).
+  float farFront = 1.;
+  if (farKind == 1. && vFarInfo.w < 8.) farFront = dot((vec4(farN, 0.) * viewMatrix).xz, vec2(cos(vFarInfo.w), sin(vFarInfo.w)));
   if (farKind == 0. || farKind == 5.) {
     // Punched windows in a tiled or rendered wall, a sill under each.
     float gx = farFade(.6, farIn(farFx, .2, .8, farWB), farRx);
     float gy = farFade(.48, farIn(farF, .3, .78, farWS), farRy);
-    farGlass = farVision = gx * gy;
+    farGlass = gx * gy;
     farWall = 1. + .14 * farFade(.05, farIn(farF, .25, .3, farWS), farRy);
-    farLit = farHome * farGlass * farOn * .8;
+    farLit = farLamp(farBay, farStorey, farSeed, farShare, farRr) * farGlass * .8;
   } else if (farKind == 1. && farFront < -.4) {
     // The open corridor side of a mansion: slab edge, waist wall, the shaded
     // corridor with a steel door per dwelling and a lamp over each, lit all night.
@@ -779,26 +790,22 @@ float farFade(float m, float p, float r) { return mix(m, p, r); }\n` +
     float frosted = step(.45, fract(farSeed * 11.3)) * (1. - tower);
     float doors = farFade(.53, farIn(farF, .42, .95, farWS), farRy) * (1. - part);
     farWall = slab * mix(1.12, 1.3, tower) + guard * mix(mix(.55, .95, frosted), .62, tower) + recess * mix(mix(.3, .38, tower), .85, part);
-    farVision = doors;
     farGlass = doors + guard * tower * .7;
     // The balustrade hides the foot of the doors; curtains soften the rest.
-    farLit = farHome * farOn * (doors * .62 + guard * frosted * .2);
+    farLit = farLamp(farBay, farStorey, farSeed, farShare, farRr) * (doors * .62 + guard * frosted * .2);
   } else if (farKind == 2.) {
     // Ribbon windows between metal or concrete spandrels, fine mullions.
     float gy = farFade(.46, farIn(farF, .4, .86, farWS), farRy);
     float mull = farFade(.92, farIn(farFx, .04, 1., farWB), farRx);
-    farGlass = farVision = gy * mull;
-    float floorOn = step(1. - farShare * 1.1, farFloor);
-    farLit = farWork * .95 * farGlass * farFade(farShare * 1.1, floorOn, farRy);
+    farGlass = gy * mull;
+    farLit = farOffice(farStorey, vFarInfo.x, farSeed, farShare * 1.1, farRy) * .95 * farGlass;
   } else if (farKind == 3.) {
     // A curtain wall: vision glass over a spandrel of opaque glass at each
     // floor, on a mullion grid in the frame colour.
     float spandrel = farFade(.2, farIn(farF, -.2, .2, farWS), farRy);
     float mull = farFade(.9, farIn(farFx, .05, 1., farWB), farRx);
     farGlass = mull;
-    farVision = mull * (1. - spandrel);
-    float floorOn = step(1. - farShare * 1.2, farFloor);
-    farLit = farWork * 1.05 * farVision * farFade(farShare * 1.2, floorOn, farRy);
+    farLit = farOffice(farStorey, vFarInfo.x, farSeed, farShare * 1.2, farRy) * 1.05 * mull * (1. - spandrel);
   } else if (farKind == 6.) {
     // Louvres round rooftop plant, or a stair house's plain wall.
     float louvre = farFade(.82, .65 + .35 * step(.45, fract(farY * 3.5)), clamp(1.6 - 2.4 * fwidth(farY * 3.5), 0., 1.));
@@ -813,7 +820,8 @@ float farFade(float m, float p, float r) { return mix(m, p, r); }\n` +
   if (farY < farFh * .97 && farTop > 7. && (farKind == 0. || farKind == 2. || farKind == 3.)) {
     float shopfront = farFade(.62, farIn(farF, .1, .72, farWS), farRy);
     float shopRx = clamp(1.6 - 2.4 * fwidth(vFarInfo.x / 7.), 0., 1.);
-    float shopOn = step(.5, farHash(vec2(floor(vFarInfo.x / 7.), farSeed * 37.))) * (.5 + .5 * farHash(vec2(farSeed, floor(vFarInfo.x / 7.))));
+    float shopLot = farHash(vec2(floor(vFarInfo.x / 7.), farSeed * 37.));
+    float shopOn = step(.5, shopLot) * (.5 + .5 * fract(shopLot * 9.7));
     farGlass = max(farGlass, shopfront);
     farLit = farLit * (1. - shopfront) + shopfront * vec3(1., .84, .64) * farFade(.37, shopOn, shopRx) * .85;
   }
@@ -834,14 +842,14 @@ float farFade(float m, float p, float r) { return mix(m, p, r); }\n` +
   // of the glowing haze, so their outlines stay apart from the sky.
   totalEmissiveRadiance += diffuseColor.rgb * farWindows.w * (.006 + .03 * (1. - smoothstep(0., 22., farY)));
   #ifdef USE_FOG
-  {
+  if (farGlass * farWindows.z > .01) {
     // Glass mirrors the hazy sky it faces; coated curtain walls more.
-    vec3 farV = normalize((vec4(-vViewPosition, 0.) * viewMatrix).xyz);
-    vec3 farR = reflect(farV, normalize(farWN));
+    vec3 farTo = normalize(vViewPosition);
+    vec3 farR = (vec4(reflect(-farTo, farN), 0.) * viewMatrix).xyz;
     farR.y = abs(farR.y);
-    float farCos = clamp(dot(farN, normalize(vViewPosition)), 0., 1.);
+    float farM = 1. - clamp(dot(farN, farTo), 0., 1.), farM2 = farM * farM;
     float farF0 = farKind == 3. ? .12 + .16 * fract(farSeed * 4.3) : .05;
-    totalEmissiveRadiance += hazeSky(farR, fogColor) * farGlass * farWindows.z * (farF0 + (1. - farF0) * pow(1. - farCos, 5.));
+    totalEmissiveRadiance += hazeSky(farR, fogColor) * farGlass * farWindows.z * (farF0 + (1. - farF0) * farM2 * farM2 * farM);
   }
   #endif`,
       );
