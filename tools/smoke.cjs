@@ -218,11 +218,15 @@ async function fullRoute(page, problems) {
 }
 
 // Phone-sized touch pass: tap the minimap, travel to the second stop, move with
-// the on-screen stick and cycle the light.
+// the on-screen stick and cycle the light. The display's buttons are always on
+// screen, so taps skip Playwright's wait for the button to hold still over two
+// animation frames: a phone-sized software frame in CI can take a minute, and
+// a tap timed out after 120 s on ac73a57.
+const tapNow = (page, selector) => page.locator(selector).tap({ force: true });
 async function touchRoute(page, problems) {
   const names = await stopNames(page);
   const target = Math.min(1, names.length - 1);
-  await visit(page, problems, target, () => page.locator('#minimap').tap());
+  await visit(page, problems, target, () => tapNow(page, '#minimap'));
   const before = await view(page);
   const pad = await page.locator('#pad').boundingBox();
   if (!pad) problems.push('The touch stick is hidden');
@@ -237,13 +241,13 @@ async function touchRoute(page, problems) {
     await touch('touchEnd', []);
     if (!moved) problems.push('The touch stick did not move the player');
   }
-  if (!(await switchLight(page, () => page.locator('#lightBtn').tap(), 'Golden hour')))
+  if (!(await switchLight(page, () => tapNow(page, '#lightBtn'), 'Golden hour')))
     problems.push('Tapping the light button did not change the light');
   // A phone-sized photo is rendered and PNG-encoded at device scale 3, which
   // takes minutes in CI's software renderer.
   const [photo] = await Promise.all([
     page.waitForEvent('download', { timeout: 240000 }).catch(() => null),
-    page.locator('#photoBtn').tap(),
+    tapNow(page, '#photoBtn'),
   ]);
   if (!photo) problems.push('Tapping the camera button did not save a photo');
   return `touch: ${names[target]}, stick, light, photo`;

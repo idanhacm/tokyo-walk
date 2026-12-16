@@ -56,3 +56,10 @@ CI still failed that way on 0388559 (refreshing frame 17 ms, no fade frames):
 averaged, a few 17 ms frames between stalls of seconds still read as fast. A
 long frame now sets the pace at once and it eases back over about twenty quick
 frames, so a device that stalls every few frames stays on the fade.
+
+CI then failed the daylight fade on ac73a57 alone (golden hour and night
+faded): which path the game took still depended on the run's timing. The test
+now holds the game's animation frames at least 60 ms apart, as on a slow
+device, so the reflection always takes the 62 cm steps and the fade this test
+covers. Frame stamps and the release poll still run on every display frame.
+The benchmark rows therefore report intervals of 60 ms or more.

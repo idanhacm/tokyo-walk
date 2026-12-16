@@ -60,13 +60,20 @@ async function walkTo(page, goal) {
           const pos = () => (dispatchEvent(new Event('pagehide')), JSON.parse(localStorage.getItem(key)));
           const d = (p) => Math.hypot(p.x - goal[0], p.z - goal[1]);
           const send = (type) => dispatchEvent(new KeyboardEvent(type, { code: 'KeyW', key: 'w' }));
+          // Stuck: nine frames in a row that leave the player within 2 cm of
+          // where it last moved on from. A frame-by-frame threshold took a
+          // slow slide along a post for being stuck when CI drew frames 17 ms
+          // apart (a few millimetres a frame), and the walk gave up there.
           let last = pos(),
-            still = 0;
+            anchor = last,
+            still = 0,
+            frames = 0;
           send('keydown');
           const step = () => {
             const p = pos();
-            still = Math.hypot(p.x - last.x, p.z - last.z) < 0.003 ? still + 1 : 0;
-            const done = d(p) < 0.15 || (d(p) > d(last) && d(p) < 1) || still > 8;
+            if (Math.hypot(p.x - anchor.x, p.z - anchor.z) < 0.02) still++;
+            else (anchor = p), (still = 0);
+            const done = d(p) < 0.15 || (d(p) > d(last) && d(p) < 1) || still > 8 || ++frames > 2400;
             last = p;
             if (!done) return requestAnimationFrame(step);
             send('keyup');

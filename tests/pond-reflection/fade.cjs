@@ -19,6 +19,9 @@ const FADE_MS = 220; // the reflection cross-fade in wards/taito/layers/reflecti
 // a render target (the reflection or shadow map), and framebuffers created.
 function recorder() {
   const b = (window.__frames = { t: [], main: [], off: [], made: 0 });
+  // Stamps and the test's own polling use every display frame, before
+  // slowFrames() holds back the game's.
+  const raf = (window.__raf = window.requestAnimationFrame.bind(window));
   let main = false,
     off = false,
     target = null;
@@ -46,9 +49,22 @@ function recorder() {
   const step = (now) => {
     b.t.push(now), b.main.push(main), b.off.push(off);
     main = off = false;
-    requestAnimationFrame(step);
+    raf(step);
   };
-  requestAnimationFrame(step);
+  raf(step);
+}
+// Hold the game's animation frames at least 60 ms apart, as on a slow
+// device, so the reflection always takes the 62 cm steps and the cross-fade
+// this test covers. CI's software WebGL draws some frames 17 ms apart and
+// stalls for seconds on others, and whether the game then judged it fast
+// (capturing every frame, with no fade) depended on the run.
+function slowFrames() {
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (callback) => {
+    const due = performance.now() + 60;
+    const wait = (t) => (performance.now() < due ? raf(wait) : callback(t));
+    return raf(wait);
+  };
 }
 const now = (page) => page.evaluate(() => performance.now());
 const frames = (page, from, to = Infinity) =>
@@ -79,14 +95,14 @@ const turnUntilRefresh = (page, code = 'ArrowRight') =>
         dispatchEvent(new KeyboardEvent('keydown', { code, key: code }));
         const wait = () => {
           const i = b.off.indexOf(true, start);
-          if (i < 0 && b.t.length - start < 600) return requestAnimationFrame(wait);
+          if (i < 0 && b.t.length - start < 600) return window.__raf(wait);
           dispatchEvent(new KeyboardEvent('keyup', { code, key: code }));
           // How long the refreshing frame took: a frame longer than the fade
           // can finish it before another frame is drawn.
           const index = b.t.length - 1;
           resolve({ released: b.t[index], index, frameMs: i > 0 ? b.t[i] - b.t[i - 1] : 0 });
         };
-        requestAnimationFrame(wait);
+        window.__raf(wait);
       }),
     code,
   );
@@ -140,6 +156,7 @@ async function travel(page, name) {
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
   await ctx.addInitScript(recorder);
+  await ctx.addInitScript(slowFrames);
   // With rich effects on, every frame draws the view into a target before the
   // screen, so a draw into a target no longer marks a reflection refresh. The
   // reflection works the same either way; test it with the direct render.

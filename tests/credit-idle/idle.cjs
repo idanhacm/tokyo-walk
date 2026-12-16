@@ -40,7 +40,7 @@ function writeFixture(dir, n) {
 // Count screen draws, texture uploads, textures made and Hall of Fame page
 // paints (with the names and page footer each paint wrote).
 function recorder() {
-  const b = (window.__idle = { draws: [], uploads: [], board: 0, made: 0, paints: [] });
+  const b = (window.__idle = { draws: [], uploads: [], board: 0, boardAt: [], made: 0, paints: [] });
   for (const C of [window.WebGL2RenderingContext, window.WebGLRenderingContext]) {
     if (!C) continue;
     const p = C.prototype;
@@ -55,7 +55,7 @@ function recorder() {
       const f = p[name];
       p[name] = function (...a) {
         b.uploads.push(performance.now());
-        if (a.some((x) => x instanceof HTMLCanvasElement && x.width === 1536)) b.board++;
+        if (a.some((x) => x instanceof HTMLCanvasElement && x.width === 1536)) b.board++, b.boardAt.push(performance.now());
         return f.apply(this, a);
       };
     }
@@ -83,6 +83,7 @@ const since = (page, t) =>
       draws: b.draws.filter((x) => x > t).length,
       uploads: b.uploads.filter((x) => x > t).length,
       paints: b.paints.filter((p) => p.t > t),
+      boardAt: b.boardAt.filter((x) => x > t),
       made: b.made,
       board: b.board,
     };
@@ -181,7 +182,8 @@ const rows = [];
           await travel(page, POND);
           const left = await since(page, 0);
           await page.waitForTimeout(READ_MS * 2 + 1000); // pages would have turned twice
-          const away = await since(page, 0);
+          const away = await since(page, 0),
+            awayT = await now(page);
           await faceBoard(page);
           const back = await now(page);
           const label = await page.evaluate(() => window.__idle.paints.at(-1)?.footer);
@@ -194,22 +196,28 @@ const rows = [];
             .catch(() => {});
           await page.waitForTimeout(1500);
           const s = await since(page, back);
+          // Judge the turns before a second full read could end: CI can hold
+          // the page for many seconds while this script waits, and a second
+          // page turn a full read after the first is correct.
+          const first = s.paints[0]?.t ?? Infinity,
+            turns = s.paints.filter((p) => p.t < first + READ_MS - 200),
+            uploads = (await since(page, awayT)).boardAt.filter((x) => x < first + READ_MS - 200).length;
           rows.push({
             check: `trip ${trip} back to the board`,
-            pagePaints: s.paints.length,
+            pagePaints: turns.length,
             firstView: label,
             turnAfterS: s.paints.map((p) => ((p.t - back) / 1000).toFixed(1)).join(' '),
             boardUploadsAway: away.board - left.board,
-            boardUploadsBack: s.board - away.board,
+            boardUploadsBack: uploads,
             texturesMade: s.made,
           });
           if (!label) problems.push(`trip ${trip}: no page was ready on return`);
           if (early) problems.push(`trip ${trip}: a page turned within ${(READ_MS - 1500) / 1000} s of coming back`);
-          if (s.paints.length !== 1) problems.push(`trip ${trip}: expected one page turn after a full read, saw ${s.paints.length}`);
+          if (turns.length !== 1) problems.push(`trip ${trip}: expected one page turn after a full read, saw ${turns.length}`);
           if (away.board !== left.board) problems.push(`trip ${trip}: the board uploaded ${away.board - left.board} textures while away`);
           // A page that turned just before leaving may only upload when the
           // board is next drawn, on return, if CI's slow frames never drew it.
-          if (s.board - away.board > 2) problems.push(`trip ${trip}: ${s.board - away.board} board uploads for one page turn`);
+          if (uploads > 2) problems.push(`trip ${trip}: ${uploads} board uploads for one page turn`);
         }
       }
       await context.close();
