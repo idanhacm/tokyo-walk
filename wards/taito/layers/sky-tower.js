@@ -26,8 +26,17 @@ function wardDistricts() {
     [-5200, -3800, 900, 6, 60, 120],
   ];
 }
-// Keep the generated blocks off the tower's foot.
-const wardSkylineClear = (x, z) => Math.hypot(x - skytreeSite[0], z - skytreeSite[1]) < 75;
+// Keep the generated blocks off the tower's foot, and generated towers out of
+// the view of it from the Asakusa bank of the Sumida.
+function wardSkylineClear(x, z, h = 0) {
+  const [X, Z] = skytreeSite;
+  if (Math.hypot(x - X, z - Z) < 75) return true;
+  if (h < 45) return false;
+  const ax = 150,
+    az = -40,
+    t = clamp(((x - ax) * (X - ax) + (z - az) * (Z - az)) / ((X - ax) ** 2 + (Z - az) ** 2), 0, 1);
+  return Math.hypot(ax + t * (X - ax) - x, az + t * (Z - az) - z) < 110;
+}
 function wardSkyline(beacons) {
   const [X, Z] = skytreeSite,
     p = [],
@@ -107,7 +116,7 @@ function wardSkyline(beacons) {
         .replace(
           '#include <emissivemap_fragment>',
           `#include <emissivemap_fragment>
-  float night = farWindows.w / 3.2;
+  float night = farWindows.w;
   float rise = .55 + .45 * smoothstep(0., 600., vTower.y);
   totalEmissiveRadiance += night * (part < .5 ? vec3(.2, .48, 1.) * (.06 + 1.1 * steel * steel) * rise
     : part < 1.5 ? vec3(2.2, 1.95, 1.6) * 2.2 : part < 2.5 ? vec3(.45, .65, 1.) * .7 : vec3(.75, .9, 1.) * 1.1 * rise);`,
@@ -118,5 +127,5 @@ function wardSkyline(beacons) {
   tower.matrixAutoUpdate = false;
   scene.add(tower);
   for (const [y, r] of [[160, 24], [260, 18], [357, 21], [452, 13.5], [497, 6.5], [560, 3.4], [625, 2.4], [634.5, 0]])
-    for (let k = 0; k < (r ? 3 : 1); k++) beacons.push(X + Math.cos((k * 2 * PI) / 3) * r, y, Z + Math.sin((k * 2 * PI) / 3) * r);
+    for (let k = 0; k < (r ? 3 : 1); k++) beacons.push(X + Math.cos((k * 2 * PI) / 3) * r, y, Z + Math.sin((k * 2 * PI) / 3) * r, typeof farGroup === 'function' ? farGroup(X, Z, 'tower') : -1);
 }
