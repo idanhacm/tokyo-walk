@@ -562,9 +562,11 @@ function foliageTexture(cut) {
   texture.needsUpdate = true;
   return texture;
 }
-// Lambert foliage with three changes: normals keep the outward crown direction
-// on both faces of a card, light wraps a little round the crown, and leaves
-// glow faintly when the sun is behind them.
+// Lambert foliage with four changes: normals keep the outward crown direction
+// on both faces of a card; light wraps a little round the crown; sun through
+// the leaves glows yellow-green where the crown stands against it (only where
+// the shadow map lets the sun reach the leaf); and waxy leaves (camphor most,
+// cherry and azalea less) catch a soft sheen on their lighter leaves.
 function foliageMaterial() {
   if (materials.foliage) return;
   const m = new T.MeshLambertMaterial({
@@ -586,12 +588,27 @@ function foliageMaterial() {
         T.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''),
       )
       .replace(
+        '#include <lights_lambert_fragment>',
+        `#include <lights_lambert_fragment>
+    {
+    // Sheen by species, from the cell the texel lies in, on the brighter leaves.
+    vec2 cell = floor(vMapUv * vec2(4., 2.));
+    float gloss = cell.y < .5 ? (cell.x > 2.5 ? 1. : cell.x > 1.5 ? .55 : .25) : (cell.x > .5 && cell.x < 1.5 ? .6 : .15);
+    float bright = dot(diffuseColor.rgb, vec3(.3, .6, .1)) / max(.02, dot(vColor, vec3(.3, .6, .1)));
+    material.specularStrength = gloss * smoothstep(.05, .2, bright);
+    }`,
+      )
+      .replace(
         '#include <lights_lambert_pars_fragment>',
         T.ShaderChunk.lights_lambert_pars_fragment.replace(
           'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
-          `float dotNL = saturate( ( dot( geometryNormal, directLight.direction ) + .42 ) / 1.42 );
-	float behind = pow( saturate( dot( - geometryViewDir, directLight.direction ) ), 4. );
-	dotNL += .55 * behind;`,
+          `float facing = dot( geometryNormal, directLight.direction );
+	float dotNL = saturate( ( facing + .3 ) / 1.3 );
+	// Through the leaves: strongest looking into the sun, on the far side of the crown.
+	float behind = pow( saturate( dot( - geometryViewDir, directLight.direction ) ), 3. ) * ( .35 + .65 * saturate( - facing ) );
+	reflectedLight.directDiffuse += directLight.color * behind * .2 * BRDF_Lambert( material.diffuseColor * vec3( 1.1, 1.45, .45 ) );
+	float sheen = pow( saturate( dot( geometryNormal, normalize( directLight.direction + geometryViewDir ) ) ), 14. );
+	reflectedLight.directDiffuse += directLight.color * sheen * material.specularStrength * .035;`,
         ),
       );
   };

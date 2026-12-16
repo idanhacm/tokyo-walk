@@ -1,15 +1,34 @@
-// Trees grow from a seeded trunk and limbs into leaf cards cut from the
-// foliage sheet. Normals point out of the crown so each canopy shades as one
-// volume, and vertex colours darken its interior. Near sectors get full trees
-// and distant ones a trunk with a few large crown cards; both use the same two
-// material keys, so a sector still costs two draws for all its trees.
-// Shapes are fractions of the height: crown centre, horizontal and vertical radius.
+// Trees grow from a seeded skeleton: a flared trunk, scaffold limbs and the
+// branches off them, with a clump of leaves at each branch end. A clump is a
+// few spray cards cut from the foliage sheet and turned every way about its
+// twig, so a crown reads as many small masses of leaves with sky between
+// them. Normals blend the crown's outward direction with the clump's, so each
+// mass shades as a small volume inside the larger one, and vertex colours
+// darken the crown deep inside and underneath. Near sectors get full trees,
+// distant ones the trunk and one card per limb, tinted to the same leaves;
+// both use the same two material keys, so a sector still costs two draws for
+// all its trees.
+// Crown: centre height, horizontal and vertical radius, as fractions of the
+// height. aim: elevation of the limb ends in the crown (radians); reach: how
+// far out they end; clump: clump radius as a share of the height.
 const treeKinds = {
-  zelkova: { cell: 0, scale: 1.08, fork: 0.3, limbs: 7, rise: 0.95, crown: [0.64, 0.44, 0.32], card: 0.3, cards: 60, bark: 0xa39686, tint: 0xf6f8ea },
-  ginkgo: { cell: 1, scale: 1.25, fork: 0.2, limbs: 10, rise: 0.35, crown: [0.57, 0.22, 0.42], card: 0.2, cards: 56, leader: true, bark: 0x9d9182, tint: 0xf8fae6 },
-  cherry: { cell: 2, scale: 0.95, fork: 0.22, limbs: 5, rise: 0.45, crown: [0.6, 0.6, 0.28], card: 0.3, cards: 62, bark: 0x6c5753, tint: 0xeef2ea },
-  camphor: { cell: 3, scale: 1.35, fork: 0.27, limbs: 6, rise: 0.75, crown: [0.6, 0.5, 0.37], card: 0.26, cards: 72, bark: 0x8a7f70, tint: 0xf2f6e2 },
-  pine: { cell: 4, scale: 0.8, card: 0.2, bark: 0x75685e, tint: 0xf0f4f0 },
+  zelkova: {
+    cell: 0, scale: 1.08, fork: 0.26, limbs: 7, aim: [0.35, 0.95], reach: [0.45, 0.62], crown: [0.66, 0.47, 0.31],
+    clump: 0.095, clumps: 46, cards: 3, cone: 0.8, bark: 0xb8ab9a, tint: 0xf2f4e4,
+  },
+  ginkgo: {
+    cell: 1, scale: 1.25, fork: 0.14, limbs: 13, aim: [0.45, 0.85], reach: [0.7, 1], crown: [0.56, 0.21, 0.42],
+    clump: 0.07, clumps: 44, cards: 3, cone: 0.7, leader: true, bark: 0xaea293, tint: 0xf2f4e2,
+  },
+  cherry: {
+    cell: 2, scale: 0.95, fork: 0.2, limbs: 5, aim: [-0.1, 0.45], reach: [0.55, 0.72], crown: [0.6, 0.64, 0.28],
+    clump: 0.1, clumps: 46, cards: 3, cone: 0.85, droop: true, bark: 0x6e5c5a, tint: 0xecefe8,
+  },
+  camphor: {
+    cell: 3, scale: 1.35, fork: 0.27, limbs: 6, aim: [0.1, 0.9], reach: [0.4, 0.6], crown: [0.6, 0.5, 0.38],
+    clump: 0.085, clumps: 58, cards: 3, cone: 1.05, dense: true, bark: 0x9d917f, tint: 0xf0f2e0,
+  },
+  pine: { cell: 4, scale: 0.8, bark: 0x81746a, tint: 0xeef2ee },
 };
 // Planting mix per park ellipse in scene.js, then the avenues by location.
 const parkMixes = [
@@ -35,31 +54,28 @@ function treeSpecies(X, Z, roll, planted) {
   for (const [kind, upTo] of parkMixes[park] || []) if (roll < upTo) return kind;
   return 'zelkova';
 }
-// detail 1 builds the full tree, 0 the distant one. Planted trees come from
-// landmarks through tree(); park trees from the sector loader.
-function growTree(x, z, h, detail = 1, planted = true) {
-  foliageMaterial();
-  const [X, Z] = world(x, z),
-    R = random(Math.abs(Math.floor(X * 321 + Z * 123)) + 7),
-    kind = treeKinds[treeSpecies(X, Z, R(), planted)],
+const treeMath = {
+  norm(a) {
+    const l = Math.hypot(a[0], a[1], a[2]) || 1;
+    return [a[0] / l, a[1] / l, a[2] / l];
+  },
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  mix: (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t],
+};
+// Tools shared by every tree of a batch: tubes of bark and leaf cards.
+function treeKit(R, barkColor, tintColor) {
+  const { norm, cross } = treeMath,
     leaves = buf('foliage'),
     bark = buf('bark_willow_02'),
-    H = Math.max(kind === treeKinds.pine ? 4.2 : 5, h * kind.scale * (0.88 + 0.24 * R())),
-    // Keep the trunk inside the obstacle tree() registered for this height.
-    girth = Math.min(H * 0.032, 0.03 * h + 0.09),
-    phase = R() * 2 * PI;
+    barkTint = color(barkColor),
+    tint = color(tintColor);
   if (!leaves.n) leaves.n = [];
-  const norm = (a) => {
-      const l = Math.hypot(a[0], a[1], a[2]) || 1;
-      return [a[0] / l, a[1] / l, a[2] / l];
-    },
-    cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
-    mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-  const barkTint = color(kind.bark);
-  // A tube along [x, y, z, radius] points with rings square to the path.
-  function tube(path, sides) {
+  // A tube along [x, y, z, radius] points with rings square to the path. The
+  // first ring of a trunk swells into buttresses (flare).
+  function tube(path, sides, flare = 0) {
     const ref = Math.abs(path[path.length - 1][1] - path[0][1]) > 0.9 * Math.hypot(...[0, 1, 2].map((k) => path[path.length - 1][k] - path[0][k])) ? [1, 0, 0] : [0, 1, 0];
     let along = 0;
+    const turn = R() * 2 * PI;
     for (let j = 0; j < path.length; j++) {
       const a = path[Math.max(0, j - 1)],
         b = path[Math.min(path.length - 1, j + 1)],
@@ -67,31 +83,36 @@ function growTree(x, z, h, detail = 1, planted = true) {
         n1 = norm(cross(t, ref)),
         n2 = cross(t, n1),
         [px, py, pz, r] = path[j],
-        base = bark.p.length / 3;
+        base = bark.p.length / 3,
+        swell = flare && j < 2 ? flare * (j ? 0.35 : 1) : 0;
       if (j) along += Math.hypot(px - path[j - 1][0], py - path[j - 1][1], pz - path[j - 1][2]);
       for (let i = 0; i <= sides; i++) {
-        const c = Math.cos((i / sides) * 2 * PI),
-          s = Math.sin((i / sides) * 2 * PI);
-        bark.p.push(px + r * (c * n1[0] + s * n2[0]), py + r * (c * n1[1] + s * n2[1]), pz + r * (c * n1[2] + s * n2[2]));
-        bark.c.push(barkTint.r, barkTint.g, barkTint.b);
+        const q = (i / sides) * 2 * PI,
+          c = Math.cos(q),
+          s = Math.sin(q),
+          rr = r * (1 + swell * Math.max(0, Math.cos(5 * q + turn)) ** 2);
+        bark.p.push(px + rr * (c * n1[0] + s * n2[0]), py + rr * (c * n1[1] + s * n2[1]), pz + rr * (c * n1[2] + s * n2[2]));
+        // Bark darkens towards the ground and in the buttress folds.
+        const dim = (0.84 + 0.16 * Math.min(1, py / 1.5)) * (1 - 0.2 * swell * (1 - Math.max(0, Math.cos(5 * q + turn)) ** 2));
+        bark.c.push(barkTint.r * dim, barkTint.g * dim, barkTint.b * dim);
         bark.u.push(i / sides, along * 0.42);
         if (j && i < sides) {
-          const q = base - sides - 1 + i;
-          bark.i.push(q, q + 1, base + i + 1, q, base + i + 1, base + i);
+          const k = base - sides - 1 + i;
+          bark.i.push(k, k + 1, base + i + 1, k, base + i + 1, base + i);
         }
       }
     }
   }
-  // A leaf card folded along its twig. The crown is an ellipsoid around C
-  // with radii A (across) and B (up); normals follow its surface.
-  const tint = color(kind.tint);
-  function card(base, dir, across, size, width, cell, C, A, B, shade = 1) {
+  // A leaf card folded along its twig, from base along dir. shade(q) gives
+  // the normal and brightness at each corner. Cards are mirrored at random.
+  function card(base, dir, across, size, width, cell, shade) {
     const fold = 0.42,
       m = cross(dir, across),
       cx = cell % 4,
       cy = cell >> 2,
-      u0 = cx / 4 + 0.003,
-      u1 = (cx + 1) / 4 - 0.003,
+      flip = R() < 0.5,
+      u0 = cx / 4 + (flip ? 0.247 : 0.003),
+      u1 = cx / 4 + (flip ? 0.003 : 0.247),
       vb = (cy + 1) / 2 - 0.003,
       vt = cy / 2 + 0.003,
       hw = width / 2,
@@ -100,27 +121,22 @@ function growTree(x, z, h, detail = 1, planted = true) {
         base[1] + (s * across[1] * Math.cos(fold) + m[1] * Math.sin(fold)) * hw,
         base[2] + (s * across[2] * Math.cos(fold) + m[2] * Math.sin(fold)) * hw,
       ],
-      jitter = shade * (0.86 + 0.22 * R()),
       n0 = leaves.p.length / 3;
-    const rows = [
+    for (const [p, u] of [
       [edge(-1), u0],
       [base, (u0 + u1) / 2],
       [edge(1), u1],
-    ];
-    for (const [p, u] of rows)
+    ])
       for (const [k, v] of [
         [0, vb],
         [size, vt],
       ]) {
         const q = [p[0] + dir[0] * k, p[1] + dir[1] * k, p[2] + dir[2] * k],
-          d = [(q[0] - C[0]) / A, (q[1] - C[1]) / B, (q[2] - C[2]) / A],
-          depth = Math.min(1.15, Math.hypot(d[0], d[1], d[2])),
-          n = norm([d[0] / A, d[1] / B + 0.3 / Math.max(A, B), d[2] / A]),
-          ao = Math.min(1.08, 0.3 + 0.55 * depth + 0.22 * Math.min(1, Math.max(0, (d[1] + 1) / 2)));
+          [n, lit, hue] = shade(q);
         leaves.p.push(...q);
         leaves.n.push(...n);
         leaves.u.push(u, v);
-        leaves.c.push(tint.r * ao * jitter, tint.g * ao * jitter, tint.b * ao * jitter);
+        leaves.c.push(tint.r * lit * hue[0], tint.g * lit * hue[1], tint.b * lit * hue[2]);
       }
     for (const [a, b] of [
       [0, 2],
@@ -128,111 +144,211 @@ function growTree(x, z, h, detail = 1, planted = true) {
     ])
       leaves.i.push(n0 + a, n0 + b, n0 + b + 1, n0 + a, n0 + b + 1, n0 + a + 1);
   }
-  // Turn the twig axis about itself so most cards face up and out.
-  const across = (dir, roll) => {
-    const side = norm(cross(dir, Math.abs(dir[1]) > 0.97 ? [1, 0, 0] : [0, 1, 0])),
-      up = cross(side, dir);
-    return norm(side.map((v, k) => v * Math.cos(roll) + up[k] * Math.sin(roll)));
+  return { tube, card, leaves, bark };
+}
+// The crown's shading at a point: an ellipsoid around C with radii A (across)
+// and B (up), a clump around P of radius s. Deep and low points are darker.
+function crownShade(C, A, B, P, s, tone, hue) {
+  const { norm } = treeMath;
+  return (q) => {
+    const d = [(q[0] - C[0]) / A, (q[1] - C[1]) / B, (q[2] - C[2]) / A],
+      depth = Math.hypot(d[0], d[1], d[2]),
+      g = norm([d[0] / A, d[1] / B, d[2] / A]),
+      e = [q[0] - P[0], q[1] - P[1], q[2] - P[2]],
+      el = Math.hypot(e[0], e[1], e[2]) || 1,
+      n = norm([g[0] * 0.68 + (e[0] / el) * 0.32, g[1] * 0.68 + (e[1] / el) * 0.32 + 0.16, g[2] * 0.68 + (e[2] / el) * 0.32]),
+      inner = 0.45 + 0.55 * Math.min(1, Math.max(0, (depth - 0.2) / 0.8)) ** 1.2,
+      low = 0.84 + 0.16 * Math.min(1, Math.max(0, (d[1] + 1) / 2)),
+      under = 0.86 + 0.14 * Math.min(1, Math.max(0, e[1] / s + 0.5));
+    return [n, inner * low * under * tone, hue];
   };
-  // A spray lying on the crown surface at P, facing out, its twig pointing
-  // up the surface and turned by a random amount about the outward normal.
-  function shell(P, C, A, B, size, cell, twist, shade) {
-    const n = norm([(P[0] - C[0]) / (A * A), (P[1] - C[1]) / (B * B), (P[2] - C[2]) / (A * A)]),
-      flat = Math.abs(n[1]) > 0.94,
-      outward = norm([P[0] - C[0], 0, P[2] - C[2]]),
-      upward = flat ? outward : norm([-n[0] * n[1], 1 - n[1] * n[1], -n[2] * n[1]]),
-      side = cross(n, upward),
-      dir = norm(upward.map((v, k) => v * Math.cos(twist) + side[k] * Math.sin(twist))),
-      base = [P[0] - dir[0] * size * 0.5, P[1] - dir[1] * size * 0.5, P[2] - dir[2] * size * 0.5];
-    card(base, dir, cross(n, dir), size, size * (0.9 + 0.25 * R()), cell, C, A, B, shade);
-  }
-  if (kind === treeKinds.pine) return pineTree(X, Z, H, girth, R, detail, { tube, card, norm, across, phase, shell });
-
+}
+// detail 1 builds the full tree, 0 the distant one. Planted trees come from
+// landmarks through tree(); park trees from the sector loader.
+function growTree(x, z, h, detail = 1, planted = true) {
+  foliageMaterial();
+  const { norm, cross, mix } = treeMath,
+    [X, Z] = world(x, z),
+    R = random(Math.abs(Math.floor(X * 321 + Z * 123)) + 7),
+    kind = treeKinds[treeSpecies(X, Z, R(), planted)],
+    H = Math.max(kind === treeKinds.pine ? 4.2 : 5, h * kind.scale * (0.88 + 0.24 * R())),
+    // Keep the trunk inside the obstacle tree() registered for this height.
+    girth = Math.min(H * 0.032, 0.03 * h + 0.09),
+    phase = R() * 2 * PI,
+    // Each tree is a little yellower or bluer, lighter or darker.
+    warm = (R() - 0.5) * 0.12,
+    treeHue = [1 + warm, 1, 1 - 1.6 * warm],
+    treeTone = 0.9 + 0.2 * R(),
+    kit = treeKit(R, kind.bark, kind.tint),
+    { tube, card } = kit;
+  if (kind === treeKinds.pine) return pineTree(X, Z, H, girth, R, detail, phase, kit, treeHue, treeTone);
   const [cyF, axF, ayF] = kind.crown,
     A = H * axF * (0.85 + 0.3 * R()),
-    B = H * ayF,
+    B = H * ayF * (0.9 + 0.2 * R()),
     // Lift the crown so no leaf hangs into a walker's eye line.
     lift = Math.max(0, 2.75 - (H * cyF - B * 0.92)),
     C = [X + (R() - 0.5) * 0.06 * H, H * cyF + lift, Z + (R() - 0.5) * 0.06 * H],
-    fork = [C[0], H * kind.fork + lift * 0.6, C[2]];
-  if (!detail) {
-    // A tapered trunk into the crown and three crossed crown cards.
-    tube([[X, -0.08, Z, girth * 1.2], [C[0], C[1], C[2], girth * 0.35]], 4);
-    for (let i = 0; i < 3; i++) {
-      const a = phase + (i * PI) / 3,
-        across0 = [Math.cos(a), 0, Math.sin(a)];
-      card([C[0] - across0[0] * 0, C[1] - B * 1.05, C[2]], [0, 1, 0], across0, B * 2.1, A * 2.15, leafCells.crown, C, A, B, 0.92);
-    }
-    for (let i = 0; i < 3; i++) {
-      const a = phase + 1 + (i * 2 * PI) / 3,
-        out = [Math.cos(a), 0, Math.sin(a)];
-      card([C[0] + out[0] * A * 0.45, C[1] - B * 0.7, C[2] + out[2] * A * 0.45], norm([out[0] * 0.3, 1, out[2] * 0.3]), [-out[2], 0, out[0]], B * 1.5, A * 1.3, leafCells.crown, C, A, B);
-    }
-    return;
-  }
-  const top = kind.leader ? [C[0], H * 0.97 + lift, C[2]] : fork;
+    fork = [X + (C[0] - X) * 0.6, H * kind.fork + lift * 0.6, Z + (C[2] - Z) * 0.6],
+    top = kind.leader ? [C[0], C[1] + B * 0.92, C[2]] : [fork[0], fork[1] + girth * 2.5, fork[2]],
+    // Where a ray from p along unit v leaves the crown ellipsoid scaled by k.
+    exit = (p, v, k = 1) => {
+      const o = [(p[0] - C[0]) / A, (p[1] - C[1]) / B, (p[2] - C[2]) / A],
+        w = [v[0] / A, v[1] / B, v[2] / A],
+        a = w[0] * w[0] + w[1] * w[1] + w[2] * w[2],
+        b = 2 * (o[0] * w[0] + o[1] * w[1] + o[2] * w[2]),
+        c = o[0] * o[0] + o[1] * o[1] + o[2] * o[2] - k * k;
+      return Math.max(0.2, (-b + Math.sqrt(Math.max(0, b * b - 4 * a * c))) / (2 * a));
+    };
+  // The trunk, flared at the foot and bending a little on its way up.
+  const sides = detail ? 8 : 4,
+    bow = [(R() - 0.5) * 0.1 * H, 0, (R() - 0.5) * 0.1 * H];
   tube(
-    [
-      [X, -0.08, Z, girth * 1.4],
-      [X, 0.45, Z, girth],
-      [(X + fork[0]) / 2, fork[1] * 0.55, (Z + fork[2]) / 2, girth * 0.9],
-      [...fork, girth * 0.78],
-      // Close the trunk just above the fork, where the limbs hide its tip.
-      kind.leader ? [...top, girth * 0.2] : [fork[0], fork[1] + girth * 2.5, fork[2], girth * 0.15],
-    ],
-    7,
+    detail
+      ? [
+          [X, -0.08, Z, girth * 1.32],
+          [X, 0.3, Z, girth * 1.04],
+          [X + bow[0] * 0.5, fork[1] * 0.5, Z + bow[2] * 0.5, girth * 0.93],
+          [...fork, girth * 0.8],
+          kind.leader ? [...mix(fork, top, 0.5), girth * 0.5] : [...mix(fork, top, 0.5), girth * 0.45],
+          [...top, girth * (kind.leader ? 0.12 : 0.2)],
+        ]
+      : [
+          [X, -0.08, Z, girth * 1.2],
+          [...fork, girth * 0.8],
+          [...top, girth * 0.3],
+        ],
+    sides,
+    detail ? 0.28 : 0,
   );
-  const tips = [];
+  // Scaffold limbs end inside the crown; the clumps of each limb fill the
+  // crown's outer shell around its end, and twigs reach out to some of them.
+  const want = Math.round(kind.clumps * Math.min(1.5, Math.max(0.45, (H / 8) ** 1.2))),
+    perLimb = Math.max(2, Math.round(want / kind.limbs)),
+    cone = kind.cone * Math.sqrt(7 / kind.limbs),
+    clumps = [],
+    groups = [];
   for (let i = 0; i < kind.limbs; i++) {
     const t = i / Math.max(1, kind.limbs - 1),
       az = phase + i * 2.4 + (R() - 0.5) * 0.5,
-      el = kind.rise * (0.35 + 0.6 * R()) - (kind.leader ? 0.25 : 0),
-      reach = kind.leader ? 0.95 - 0.55 * t : 0.72 + 0.2 * R(),
-      start = kind.leader ? mix(fork, top, 0.12 + 0.8 * t) : [fork[0], fork[1] + R() * 0.4, fork[2]],
-      end = [
-        C[0] + Math.cos(az) * Math.cos(el) * A * reach,
-        kind.leader ? start[1] + 0.35 + A * 0.4 * reach : C[1] + Math.sin(el) * B * 0.85,
-        C[2] + Math.sin(az) * Math.cos(el) * A * reach,
-      ],
-      mid = mix(start, end, 0.5);
-    mid[1] += 0.12 * Math.hypot(end[0] - start[0], end[2] - start[2]);
-    const r0 = girth * (kind.leader ? 0.32 - 0.2 * t : 0.6);
-    tube([[...start, r0], [...mid, r0 * 0.6], [...end, r0 * 0.28]], 5);
-    tips.push([end, az, el, r0 * 0.28]);
+      out = [Math.cos(az), 0, Math.sin(az)];
+    let start, end;
+    if (kind.leader) {
+      // Short limbs up a central leader, longest low down, angled upwards.
+      start = mix(fork, top, 0.08 + 0.84 * t);
+      const el = kind.aim[0] + (kind.aim[1] - kind.aim[0]) * R(),
+        v = norm([out[0] * Math.cos(el), Math.sin(el), out[2] * Math.cos(el)]);
+      end = mix(start, [start[0] + v[0], start[1] + v[1], start[2] + v[2]], exit(start, v, 0.9) * (0.7 + 0.2 * R()));
+    } else {
+      start = [fork[0] + out[0] * girth * 0.5, fork[1] + R() * 0.35, fork[2] + out[2] * girth * 0.5];
+      const el = kind.aim[0] + (kind.aim[1] - kind.aim[0]) * R(),
+        k = kind.reach[0] + (kind.reach[1] - kind.reach[0]) * R();
+      end = [C[0] + out[0] * Math.cos(el) * A * k, C[1] + Math.sin(el) * B * k, C[2] + out[2] * Math.cos(el) * A * k];
+    }
+    const span = Math.hypot(end[0] - start[0], end[2] - start[2]),
+      mid = mix(start, end, 0.45);
+    // Limbs bow upwards; cherry limbs arch out and dip at their ends.
+    mid[1] += span * (kind.droop ? 0.2 : 0.1);
+    if (kind.droop) end[1] -= span * 0.06;
+    const r0 = girth * (kind.leader ? 0.36 - 0.2 * t : Math.min(0.7, 1.9 / Math.sqrt(kind.limbs))),
+      limb = [[...start, r0], [...mid, r0 * 0.62], [...end, r0 * 0.3]];
+    if (detail) tube(limb, kind.leader ? 4 : 5);
+    // The axis of this limb's share of the crown, in the crown's unit sphere.
+    const w = norm([(end[0] - C[0]) / A, (end[1] - C[1]) / B, (end[2] - C[2]) / A]),
+      b1 = norm(cross(w, Math.abs(w[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0])),
+      b2 = cross(w, b1),
+      group = [];
+    for (let k = 0; k < perLimb; k++) {
+      const th = cone * Math.sqrt(R()),
+        ph = R() * 2 * PI,
+        u = [0, 1, 2].map((j) => w[j] * Math.cos(th) + (b1[j] * Math.cos(ph) + b2[j] * Math.sin(ph)) * Math.sin(th)),
+        f = 0.64 + 0.3 * Math.sqrt(R()),
+        size = H * kind.clump * (0.75 + 0.5 * R()),
+        P = [C[0] + u[0] * A * f, Math.max(2.4 + size * 0.6, C[1] + u[1] * B * f), C[2] + u[2] * A * f];
+      group.push([P, size]);
+      clumps.push([P, size, 0.92 + 0.16 * R()]);
+      // A twig from the limb's outer half towards some of the clumps.
+      if (detail && R() < 0.45) {
+        const g = 0.5 + 0.5 * R(),
+          from = g < 0.45 ? mix(start, mid, g / 0.45) : mix(mid, end, (g - 0.45) / 0.55),
+          rb = r0 * 0.3 * (1.2 - 0.5 * g);
+        tube([[...from, rb], [...mix(from, P, 0.82), rb * 0.35]], 3);
+      }
+    }
+    groups.push(group);
   }
-  // A dark core of crossed crown cards keeps the sky from showing through.
-  for (let i = 0; i < 3; i++) {
-    const a = phase + (i * PI) / 3,
-      w = [Math.cos(a), 0, Math.sin(a)];
-    card([C[0], C[1] - B * 0.6, C[2]], [0, 1, 0], w, B * 1.2, A * 1.15, leafCells.crown, C, A, B, 1.15);
+  if (!detail) {
+    // One card per limb across its clumps, and a crossed pair through the
+    // middle, tinted from the shared clump to this species' leaves.
+    const mean = leafMeans[kind.cell],
+      base = leafMeans[leafCells.crown],
+      hue = mean && base ? [0, 1, 2].map((k) => (treeHue[k] * mean[k]) / Math.max(1e-4, base[k])) : treeHue,
+      shadeAt = (P, s) => crownShade(C, A, B, P, s, treeTone, hue);
+    for (const group of groups) {
+      if (!group.length) continue;
+      const P = [0, 0, 0];
+      for (const [q] of group) for (let k = 0; k < 3; k++) P[k] += q[k] / group.length;
+      let extent = 0;
+      for (const [q, s] of group) extent = Math.max(extent, Math.hypot(q[0] - P[0], q[1] - P[1], q[2] - P[2]) + s);
+      const o = norm([P[0] - C[0], 0, P[2] - C[2]]),
+        across = [-o[2], 0, o[0]],
+        size = Math.min(extent * 2, Math.max(A, B) * 1.6);
+      card([P[0], P[1] - size * 0.5, P[2]], [0, 1, 0], across, size, size, leafCells.crown, shadeAt(P, size * 0.5));
+    }
+    for (let i = 0; i < 2; i++) {
+      const a = phase + (i * PI) / 2,
+        across = [Math.cos(a), 0, Math.sin(a)];
+      card([C[0], C[1] - B * 0.95, C[2]], [0, 1, 0], across, B * 1.9, A * 1.8, leafCells.crown, shadeAt(C, Math.max(A, B)));
+    }
+    return;
   }
-  // Each limb spreads into twigs, and sprays cover the crown around its tip.
-  const perLimb = Math.ceil(kind.cards / kind.limbs);
-  for (const [end, az, el, r] of tips) {
-    for (let j = 0; j < perLimb; j++) {
-      const a = az + (R() - 0.5) * ((2.4 * PI) / kind.limbs),
-        e = Math.max(-1.1, Math.min(1.45, el * 0.6 + (R() - 0.4) * 1.9)),
-        f = 0.7 + 0.3 * Math.sqrt(R()),
-        P = [C[0] + Math.cos(a) * Math.cos(e) * A * f, C[1] + Math.sin(e) * B * f, C[2] + Math.sin(a) * Math.cos(e) * A * f],
-        size = H * kind.card * (0.85 + 0.35 * R());
-      if (j % 3 === 0) tube([[...end, r], [...mix(end, P, 0.8), r * 0.4]], 3);
-      shell(P, C, A, B, size, kind.cell, (R() - 0.5) * 1.6, 1);
+  // A few dense clumps fill the core, so the sky shows only near the rim.
+  const fill = kind.dense ? 6 : 3;
+  for (let i = 0; i < fill; i++) {
+    const a = phase + i * 2.1,
+      e = (R() - 0.3) * 0.9,
+      k = 0.3 + 0.3 * R(),
+      P = [C[0] + Math.cos(a) * Math.cos(e) * A * k, C[1] + Math.sin(e) * B * k, C[2] + Math.sin(a) * Math.cos(e) * A * k],
+      size = H * kind.clump * 1.9,
+      shade = crownShade(C, A, B, P, size, treeTone * 0.85, treeHue);
+    for (let j = 0; j < 2; j++) {
+      const b = a + j * 1.57 + R() * 0.5,
+        across = [Math.cos(b), 0, Math.sin(b)];
+      card([P[0], P[1] - size * 0.6, P[2]], norm([(R() - 0.5) * 0.4, 1, (R() - 0.5) * 0.4]), across, size * 1.2, size * 1.4, leafCells.crown, shade);
+    }
+  }
+  // Each clump: spray cards turned every way about the clump's outward
+  // direction, their twigs entering from the crown side.
+  for (const [P, size, tone] of clumps) {
+    const out = norm([(P[0] - C[0]) / (A * A), (P[1] - C[1]) / (B * B) + 0.4 / (B * B), (P[2] - C[2]) / (A * A)]),
+      hue = [treeHue[0] * (1 + (R() - 0.5) * 0.08), treeHue[1], treeHue[2] * (1 + (R() - 0.5) * 0.1)],
+      shade = crownShade(C, A, B, P, size, treeTone * tone, hue);
+    for (let j = 0; j < kind.cards; j++) {
+      const v = norm([R() - 0.5, R() - 0.5, R() - 0.5]),
+        dir = norm([out[0] * 0.75 + v[0], out[1] * 0.75 + v[1] + 0.2, out[2] * 0.75 + v[2]]),
+        len = size * (1.7 + 0.5 * R()),
+        face = norm(cross(dir, out)),
+        roll = (R() - 0.5) * 1.4,
+        up = cross(face, dir),
+        across = norm(face.map((f, k) => f * Math.cos(roll) + up[k] * Math.sin(roll)));
+      card([P[0] - dir[0] * len * 0.42, P[1] - dir[1] * len * 0.42, P[2] - dir[2] * len * 0.42], dir, across, len, len * (0.85 + 0.25 * R()), kind.cell, shade);
     }
   }
   groundTufts(X, Z, girth, R);
 }
-// Clipped black pine: an S-bent trunk with branches ending in cloud pads.
-function pineTree(X, Z, H, girth, R, detail, { tube, card, norm, across, phase, shell }) {
-  const lean = [Math.cos(phase), 0, Math.sin(phase)],
+// Clipped black pine: an S-bent trunk with branches ending in cloud pads, each
+// pad a ring of needle cards round a flattened dome, dark beneath.
+function pineTree(X, Z, H, girth, R, detail, phase, { tube, card }, treeHue, treeTone) {
+  const { norm } = treeMath,
+    lean = [Math.cos(phase), 0, Math.sin(phase)],
     bend = (y) => {
       const t = y / H;
       return [X + lean[0] * H * (0.28 * Math.sin(t * PI * 0.9) - 0.1 * t), y, Z + lean[2] * H * (0.28 * Math.sin(t * PI * 0.9) - 0.1 * t)];
     },
-    trunk = [0, 0.35, 0.62, 0.9].map((t, k) => [...bend(t * H), girth * [1.3, 1, 0.7, 0.35][k]]);
+    trunk = [0, 0.12, 0.35, 0.62, 0.9].map((t, k) => [...bend(t * H), girth * [1.3, 1.08, 0.95, 0.68, 0.32][k]]);
   trunk[0][1] = -0.08;
   trunk[0][0] = X;
   trunk[0][2] = Z;
-  tube(trunk, detail ? 7 : 4);
+  tube(detail ? trunk : [trunk[0], trunk[2], trunk[4]], detail ? 7 : 4, detail ? 0.22 : 0);
   const count = 6 + Math.floor(R() * 3),
     low = Math.max(2.6, H * 0.42);
   for (let k = 0; k <= count; k++) {
@@ -242,10 +358,11 @@ function pineTree(X, Z, H, girth, R, detail, { tube, card, norm, across, phase, 
       az = phase + PI * 0.7 + k * 2.3 + (R() - 0.5) * 0.6,
       reach = k === count ? 0 : H * (0.36 - 0.2 * t) * (0.8 + 0.4 * R()),
       end = [from[0] + Math.cos(az) * reach, y + (R() - 0.3) * 0.25, from[2] + Math.sin(az) * reach],
-      size = H * 0.3 * (1.25 - 0.45 * t) * (0.85 + 0.3 * R()),
+      size = H * 0.26 * (1.25 - 0.45 * t) * (0.85 + 0.3 * R()),
       C = [end[0], end[1] + size * 0.12, end[2]],
-      A = size * 0.8,
-      B = size * 0.42;
+      A = size * 0.85,
+      B = size * 0.36,
+      shade = (tone) => crownShade(C, A, B, C, size, treeTone * tone, treeHue);
     if (reach)
       tube(
         [
@@ -255,15 +372,17 @@ function pineTree(X, Z, H, girth, R, detail, { tube, card, norm, across, phase, 
         ],
         detail ? 4 : 3,
       );
-    // A cloud pad: needle sprays over a flattened dome, a dark one beneath.
-    const cards = detail ? 6 : 3;
+    // A ring of needle cards leaning out over the pad, and a dark one beneath.
+    const cards = detail ? 5 : 2;
     for (let i = 0; i < cards; i++) {
-      const a = az + (i * 2 * PI) / cards + R() * 0.6,
-        e = i === cards - 1 ? 1.4 : 0.25 + R() * 0.6,
-        P = [C[0] + Math.cos(a) * Math.cos(e) * A * 0.8, C[1] + Math.sin(e) * B * 0.8, C[2] + Math.sin(a) * Math.cos(e) * A * 0.8];
-      shell(P, C, A, B, size * 0.85, leafCells.pine, (R() - 0.5) * 1.2, 1);
+      const a = az + (i * 2 * PI) / cards + R() * 0.5,
+        out = [Math.cos(a), 0, Math.sin(a)],
+        dir = norm([out[0] * 0.45, 1, out[2] * 0.45]),
+        len = size * (detail ? 0.95 : 1.15);
+      card([C[0] - out[0] * A * 0.25, C[1] - B * 1.1, C[2] - out[2] * A * 0.25], dir, [-out[2], 0, out[0]], len, A * 2 * (0.9 + 0.2 * R()), leafCells.pine, shade(1));
     }
-    if (detail) card([C[0] - size * 0.55, C[1] - B * 0.5, C[2]], [1, 0, 0], [0, 0, 1], size * 1.1, size * 1.1, leafCells.pine, C, A, B, 0.6);
+    if (detail)
+      card([C[0] - size * 0.6, C[1] - B * 0.2, C[2]], [1, 0, 0], [0, 0, 1], size * 1.2, size * 1.15, leafCells.pine, shade(0.55));
   }
   if (detail) groundTufts(X, Z, girth, R);
 }
