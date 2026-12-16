@@ -216,7 +216,8 @@ function asphaltShader(shader, head) {
     // Main roads are newer and darker; lanes greyer, older and patched.
     mainRoad = step(2.5, rank);
     float lane = 1. - step(1.5, rank);
-    float seed = vColor.b;
+    // Whole numbers: the hashes below would turn interpolation error into noise.
+    float seed = floor(vColor.b + .5);
     // Metres behind the stop line, for traffic heading to the nearer end.
     float queue = across < 0. ? vColor.r : vColor.g;
     float waiting = smoothstep(.2, 1.5, queue) * (1. - smoothstep(9., 22., queue));
