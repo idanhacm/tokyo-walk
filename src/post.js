@@ -45,7 +45,7 @@ const postLooks = [
     sharpen: 0.3, soften: 0.18, fringe: 0.0011,
     balance: [1, 1, 1], contrast: 1, pivot: 0.18, saturation: 1.12, vibrance: 0.06, polarizer: 0.04,
     lift: [0.006, 0.006, 0.007], gamma: [1, 1, 1], gain: [1, 1, 1],
-    shadows: [-0.004, 0, 0.006], highlights: [0.006, 0.003, -0.004], vignette: 0.16, grain: 0.0045,
+    shadows: [-0.004, 0, 0.006], highlights: [0.006, 0.003, -0.004], vignette: 0.16, grain: 0.007,
     ao: 0.9, aoRadius: 1, shafts: 0.2,
   },
   {
@@ -53,15 +53,15 @@ const postLooks = [
     sharpen: 0.25, soften: 0.18, fringe: 0.0011,
     balance: [1.03, 1, 0.95], contrast: 1, pivot: 0.14, saturation: 1.1, vibrance: 0.05, polarizer: 0.02,
     lift: [0.007, 0.006, 0.006], gamma: [1, 1, 1], gain: [1, 1, 1],
-    shadows: [-0.006, -0.002, 0.01], highlights: [0.012, 0.004, -0.008], vignette: 0.18, grain: 0.006,
+    shadows: [-0.006, -0.002, 0.01], highlights: [0.012, 0.004, -0.008], vignette: 0.18, grain: 0.009,
     ao: 0.9, aoRadius: 1, shafts: 0.6,
   },
   {
-    exposure: 1, threshold: 0, knee: 0.5, bloom: 0.07, scatter: 0.76, glow: [1.08, 1, 0.88],
+    exposure: 1, threshold: 0, knee: 0.5, bloom: 0.09, scatter: 0.72, glow: [1.08, 1, 0.88],
     sharpen: 0.15, soften: 0.2, fringe: 0.0011,
     balance: [1, 1, 1], contrast: 1.04, pivot: 0.05, saturation: 1.08, vibrance: 0.04, polarizer: 0,
     lift: [0.004, 0.004, 0.005], gamma: [1, 1, 1], gain: [1, 1, 1],
-    shadows: [-0.004, 0, 0.006], highlights: [0.008, 0.003, -0.006], vignette: 0.18, grain: 0.011,
+    shadows: [-0.004, 0, 0.006], highlights: [0.008, 0.003, -0.006], vignette: 0.18, grain: 0.016,
     ao: 0.85, aoRadius: 0.9, shafts: 0,
   },
 ];
