@@ -44,7 +44,7 @@ On touchscreens, move with the left stick and swipe the scene to turn. With a ga
 
 Taitō has 16 stops, a mapped ward boundary, 40,468 simplified building footprints and 10,422 street line features. The 2024 PLATEAU survey supplied heights for 36,456 footprints through spatial matching. The remaining 4,012 use estimates. See the [Taitō build notes](wards/taito/README.md) for data sources and uncertainty.
 
-Try **Nakamise at night** for lanterns and walk-in market stalls, and step through the open door of a convenience store, bookshop, ramen shop or izakaya around **Iriya**. Visit **Shinobazu Pond at golden hour** to see the reflections, or explore **Kuramae** for apartment balconies and storefronts. Press N to change the light. After dark the streets are wet with rain and mirror the shop signs, and Tokyo Skytree stands above the eastern skyline across the Sumida.
+Try **Nakamise at night** for lanterns and walk-in market stalls, and step through the open door of a convenience store, bookshop, ramen shop or izakaya around **Iriya**. Visit **Shinobazu Pond at golden hour** to see the reflections, or explore **Kuramae** for apartment balconies and storefronts. Around **Ameyoko** the railway runs overhead on a concrete viaduct. Press N to change the light, and look for long shadows and light shafts at golden hour. After dark the streets are wet with rain and mirror the shop signs, and Tokyo Skytree stands above the eastern skyline across the Sumida.
 
 ![Night walk between the Nakamise market stalls](docs/nakamise.jpg)
 

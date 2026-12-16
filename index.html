@@ -252,6 +252,9 @@ const $ = (id) => document.getElementById(id),
 const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(58, 1, 0.063, 9000);
 const sun = new T.DirectionalLight(0xffebca, 2.2),
+  // The far shadow cascade: a light that adds nothing itself, whose coarse map
+  // shades the sun's light beyond the reach of the sun's own map.
+  sunFar = new T.DirectionalLight(0xffffff, 0),
   ambient = new T.HemisphereLight(0xe4f1ff, 0xffdfc6, 1.7);
 const player = { x: 0, z: 0, yaw: 0, pitch: 0 },
   reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -259,7 +262,9 @@ let renderer,
   mode = 0,
   dirty = true,
   shadowX = Infinity,
-  shadowZ = 0;
+  shadowZ = 0,
+  shadowFarX = Infinity,
+  shadowFarZ = 0;
 const textures = {},
   materials = {},
   colors = new Map();
@@ -405,6 +410,7 @@ async function setup() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
+  shadowCascadeChunks();
   // Count every pass of a drawn frame (shadow map, reflection and main view)
   // together: shadow() resets the totals once at the start of each drawn tick.
   renderer.info.autoReset = false;
@@ -427,7 +433,21 @@ async function setup() {
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.00018;
   sun.shadow.normalBias = 0.035;
-  scene.add(sun, sun.target, ambient);
+  // The far cascade covers ±SHADOW_FAR m at a quarter of the near map's
+  // density, redrawn only after a longer walk (shadow()).
+  sunFar.castShadow = true;
+  sunFar.shadow.mapSize.set(2048, 2048);
+  Object.assign(sunFar.shadow.camera, {
+    left: -SHADOW_FAR, right: SHADOW_FAR, bottom: -SHADOW_FAR, top: SHADOW_FAR, near: 1, far: 1000,
+  });
+  sunFar.shadow.camera.updateProjectionMatrix();
+  sunFar.shadow.bias = -0.00025;
+  sunFar.shadow.normalBias = 0.16;
+  sunFar.shadow.autoUpdate = false;
+  // Lit wherever the sun is (the reflection camera sees layer 1), so every
+  // material compiles with the same lights in every pass.
+  sunFar.layers.enable(1);
+  scene.add(sun, sun.target, sunFar, sunFar.target, ambient);
   material('plain');
   material('glow', null, { emissive: 0xffb44c, emissiveIntensity: 0.3 });
   if (typeof wardTree !== 'function') {
@@ -475,16 +495,106 @@ function setLight(n) {
   shadowX = Infinity;
   dirty = true;
 }
+// Half the width of the far cascade, in metres.
+const SHADOW_FAR = 150;
+// Redraws the sun's shadow map after every 12 m walked, and the far cascade
+// after every 48 m or a change of light. Each map's camera is moved in whole
+// texels across the light's view, so a redrawn map lines up with the last
+// one and shadow edges stay put.
 function shadow() {
   renderer.info.reset();
   const { x, z } = player;
   if (Math.hypot(x - shadowX, z - shadowZ) < 12) return;
   if (typeof lightNeighborhood === 'function') lightNeighborhood(x, z);
+  const reset = !Number.isFinite(shadowX),
+    offset = mode === 1 ? [82, 25, 46] : [-60, 62, 85];
   shadowX = x;
   shadowZ = z;
-  sun.position.set(x + (mode === 1 ? 82 : -60), mode === 1 ? 25 : 62, z + (mode === 1 ? 46 : 85));
-  sun.target.position.set(x, 0, z);
+  shadowPlace(sun, x, z, offset, 1, (2 * sun.shadow.camera.right) / sun.shadow.mapSize.x);
+  if (reset || Math.hypot(x - shadowFarX, z - shadowFarZ) >= 48) {
+    shadowFarX = x;
+    shadowFarZ = z;
+    shadowPlace(sunFar, x, z, offset, 480 / Math.hypot(...offset), (2 * SHADOW_FAR) / sunFar.shadow.mapSize.x);
+    sunFar.shadow.needsUpdate = true;
+  }
   renderer.shadowMap.needsUpdate = true;
+}
+// Aims a light at (x, 0, z) from offset × reach, with the aim snapped to the
+// texel grid of its shadow camera (which looks along -offset with y up).
+function shadowPlace(light, x, z, offset, reach, texel) {
+  const [a, b, c] = offset,
+    n = Math.hypot(a, b, c),
+    k = Math.hypot(a, c),
+    // Right and up across the light's view.
+    right = [c / k, 0, -a / k],
+    up = [(-b * a) / (n * k), k / n, (-b * c) / (n * k)],
+    u = x * right[0] + z * right[2],
+    v = x * up[0] + z * up[2],
+    du = Math.round(u / texel) * texel - u,
+    dv = Math.round(v / texel) * texel - v,
+    px = x + du * right[0] + dv * up[0],
+    py = dv * up[1],
+    pz = z + du * right[2] + dv * up[2];
+  light.target.position.set(px, py, pz);
+  light.position.set(px + a * reach, py + b * reach, pz + c * reach);
+}
+// The sun's own shadow map fades into the far cascade towards its edges, and
+// the far cascade's light adds nothing, so its loop pass is skipped. With one
+// shadow-casting light (no far cascade) the chunks behave as three.js's own.
+function shadowCascadeChunks() {
+  const C = T.ShaderChunk,
+    start = C.lights_fragment_begin.indexOf('#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'),
+    end = C.lights_fragment_begin.indexOf('#pragma unroll_loop_end', start);
+  if (start < 0 || end < 0 || C.shadowmap_pars_fragment.includes('shadowCascade')) return;
+  const call =
+    'getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] )';
+  C.lights_fragment_begin =
+    C.lights_fragment_begin.slice(0, start) +
+    `#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )
+	DirectionalLight directionalLight;
+	#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+	DirectionalLightShadow directionalLightShadow;
+	#endif
+	#pragma unroll_loop_start
+	for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+		#if !defined( USE_SHADOWMAP ) || NUM_DIR_LIGHT_SHADOWS < 2 || UNROLLED_LOOP_INDEX != 1
+		directionalLight = directionalLights[ i ];
+		getDirectionalLightInfo( directionalLight, directLight );
+		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
+		directionalLightShadow = directionalLightShadows[ i ];
+		#if UNROLLED_LOOP_INDEX == 0 && NUM_DIR_LIGHT_SHADOWS > 1
+		directLight.color *= ( directLight.visible && receiveShadow ) ? shadowCascade( ${call}, vDirectionalShadowCoord[ i ] ) : 1.0;
+		#else
+		directLight.color *= ( directLight.visible && receiveShadow ) ? ${call} : 1.0;
+		#endif
+		#endif
+		RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+		#endif
+	}
+	` +
+    C.lights_fragment_begin.slice(end);
+  C.shadowmap_pars_fragment += `
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1
+float shadowCascade( float near, vec4 nearCoord ) {
+	vec2 edge = abs( nearCoord.xy / nearCoord.w - .5 ) * 2.;
+	float blend = smoothstep( .8, .95, max( edge.x, edge.y ) );
+	if ( blend <= 0. ) return near;
+	vec4 c = vDirectionalShadowCoord[ 1 ];
+	c.xyz /= c.w;
+	c.z += directionalLightShadows[ 1 ].shadowBias;
+	vec2 rim = abs( c.xy - .5 ) * 2.;
+	if ( max( rim.x, rim.y ) >= 1. || c.z >= 1. ) return mix( near, 1., blend );
+	vec2 size = directionalLightShadows[ 1 ].shadowMapSize, t = c.xy * size - .5, f = fract( t );
+	vec2 uv = ( floor( t ) + .5 ) / size, dx = vec2( 1. / size.x, 0. ), dy = vec2( 0., 1. / size.y );
+	float far = mix(
+		mix( texture2DCompare( directionalShadowMap[ 1 ], uv, c.z ), texture2DCompare( directionalShadowMap[ 1 ], uv + dx, c.z ), f.x ),
+		mix( texture2DCompare( directionalShadowMap[ 1 ], uv + dy, c.z ), texture2DCompare( directionalShadowMap[ 1 ], uv + dx + dy, c.z ), f.x ),
+		f.y );
+	far = mix( 1., far, directionalLightShadows[ 0 ].shadowIntensity * ( 1. - smoothstep( .85, 1., max( rim.x, rim.y ) ) ) );
+	return mix( near, far, blend );
+}
+#endif
+`;
 }
 
 // Static geometry is combined by material inside each walkable sector.
@@ -716,13 +826,17 @@ function clear(x, z, r = 0.21) {
 }
 
 // The camera. With "Rich effects" ticked in Help (the default) the view renders
-// into a multisampled half-float target. Light brighter than a soft threshold
-// blooms through a mip chain at half resolution and below, then one last pass
-// sets the exposure, applies the filmic curve, grades for the light mode,
-// darkens the corners a touch and dithers away banding. Every pass draws
-// through renderer.render, so the frame time readout counts it. Unticked, or
-// where the browser cannot render to float targets, the view draws straight to
-// the canvas with the renderer's own tone mapping, as before.
+// into a multisampled half-float target whose depth is resolved into a
+// texture. Ambient occlusion is estimated from that depth at half resolution
+// and smoothed with a depth-aware blur; light shafts stream from a visible sun
+// through gaps in the skyline at quarter resolution. Light brighter than a
+// soft threshold blooms through a mip chain at half resolution and below, then
+// one last pass darkens creases by the occlusion, adds the shafts, sets the
+// exposure, applies the filmic curve, grades for the light mode, darkens the
+// corners a touch and dithers away banding. Every pass draws through
+// renderer.render, so the frame time readout counts it. Unticked, or where the
+// browser cannot render to float targets, the view draws straight to the
+// canvas with the renderer's own tone mapping, as before.
 
 // One look per light mode: daylight, golden hour, night.
 //   exposure     multiplies the ward's renderer.toneMappingExposure
@@ -735,24 +849,29 @@ function clear(x, z, r = 0.21) {
 //   lift, gamma, gain    per channel on the display image
 //   shadows, highlights  split toning added to dark and bright display tones
 //   vignette     darkening towards the corners
+//   ao           strength of the ambient occlusion; aoRadius its reach in metres
+//   shafts       strength of the light shafts from a sun in or near the view
 const postLooks = [
   {
-    exposure: 1.02, threshold: 2.2, knee: 0.5, bloom: 0.04, scatter: 0.6, sharpen: 0.3,
-    balance: [1, 1, 1.01], contrast: 1.06, pivot: 0.18, saturation: 1.05, vibrance: 0.16, polarizer: 0.35,
-    lift: [-0.016, -0.014, -0.01], gamma: [1, 1, 1], gain: [1.01, 1.01, 1.01],
-    shadows: [-0.004, 0, 0.006], highlights: [0.006, 0.003, -0.003], vignette: 0.16,
+    exposure: 1.02, threshold: 2.2, knee: 0.5, bloom: 0.04, scatter: 0.6, sharpen: 0.35,
+    balance: [1.01, 1, 0.995], contrast: 1.11, pivot: 0.18, saturation: 1.08, vibrance: 0.18, polarizer: 0.35,
+    lift: [-0.02, -0.018, -0.012], gamma: [1, 1, 1], gain: [1.015, 1.01, 1.005],
+    shadows: [-0.006, 0, 0.008], highlights: [0.012, 0.006, -0.004], vignette: 0.17,
+    ao: 1.2, aoRadius: 1.5, shafts: 0.22,
   },
   {
     exposure: 1, threshold: 1.5, knee: 0.5, bloom: 0.16, scatter: 0.72, sharpen: 0.25,
     balance: [1.05, 1, 0.92], contrast: 1.1, pivot: 0.14, saturation: 1.06, vibrance: 0.1, polarizer: 0.12,
     lift: [0.002, -0.004, -0.012], gamma: [1.02, 1, 0.97], gain: [1.03, 1, 0.96],
     shadows: [-0.008, 0, 0.012], highlights: [0.028, 0.01, -0.018], vignette: 0.2,
+    ao: 1.15, aoRadius: 1.5, shafts: 0.7,
   },
   {
     exposure: 1.04, threshold: 0.75, knee: 0.5, bloom: 0.62, scatter: 0.8, sharpen: 0.15,
     balance: [0.95, 1.01, 0.98], contrast: 1.06, pivot: 0.02, saturation: 1.02, vibrance: 0.08, polarizer: 0,
     lift: [-0.004, -0.002, 0.004], gamma: [0.98, 1, 1.02], gain: [1.02, 1, 0.98],
     shadows: [-0.014, 0.01, 0.022], highlights: [0.03, 0.012, -0.016], vignette: 0.2,
+    ao: 1, aoRadius: 1.2, shafts: 0,
   },
 ];
 // Practical lights burn brighter at golden hour and night with the effects
@@ -774,7 +893,11 @@ const postFx = {
   down: [],
   up: [],
   passes: [],
+  // Occlusion (two half-resolution targets) and shafts (two at a quarter),
+  // each pair drawn back and forth; freed with the view by postRelease().
+  extra: [],
   failed: false,
+  sun: new T.Vector3(),
   // The first view, drawn ahead by the loader up to its last pass.
   held: null,
   shared: {
@@ -820,11 +943,85 @@ void main(){
   vec3 s=(tap(-1.,1.)+tap(1.,1.)+tap(-1.,-1.)+tap(1.,-1.)+2.*(tap(0.,1.)+tap(-1.,0.)+tap(1.,0.)+tap(0.,-1.))+4.*tap(0.,0.))/16.;
   gl_FragColor=vec4(mix(texture2D(base,vUv).rgb,s,scatter),1.);
 }`;
+// Ambient occlusion from the resolved depth, at half resolution. Each pixel
+// rebuilds its position and, from the nearer neighbour on each axis, its
+// normal; then a spiral of taps within a disc of aoRadius metres counts how
+// much of the hemisphere nearby surfaces cover. A 4 × 4 pattern turns the
+// spiral from pixel to pixel and the blur below averages it out. The result
+// fades with distance and keeps the pixel's depth for the blur and upsample.
+const postAoShader = `
+uniform sampler2D depth;uniform vec2 depthTexel,proj,clip;uniform vec4 ao;
+varying vec2 vUv;
+float postViewZ(float d){return clip.x*clip.y/((clip.y-clip.x)*d-clip.y);}
+vec3 postViewPos(vec2 uv,float d){float z=postViewZ(d);return vec3((uv*2.-1.)*-z/proj,z);}
+vec3 postTap(vec2 uv){return postViewPos(uv,texture2D(depth,uv).r);}
+void main(){
+  float d=texture2D(depth,vUv).r;
+  if(d>=1.){gl_FragColor=vec4(1.,0.,0.,1.);return;}
+  vec3 P=postViewPos(vUv,d);
+  float rz=-P.z;
+  if(rz>ao.w){gl_FragColor=vec4(1.,rz,0.,1.);return;}
+  vec3 r=postTap(vUv+vec2(depthTexel.x,0.))-P,l=P-postTap(vUv-vec2(depthTexel.x,0.));
+  vec3 u=postTap(vUv+vec2(0.,depthTexel.y))-P,b=P-postTap(vUv-vec2(0.,depthTexel.y));
+  vec3 N=normalize(cross(abs(r.z)<abs(l.z)?r:l,abs(u.z)<abs(b.z)?u:b));
+  vec2 disk=ao.x*.5*proj/rz;
+  disk*=min(1.,.11/disk.y);
+  ivec2 q=ivec2(gl_FragCoord.xy)&3;
+  int x=q.x^q.y;
+  float spin=6.2831853*(float(8*(x&1)+4*(q.y&1)+2*((x>>1)&1)+((q.y>>1)&1))+.5)/16.;
+  float sum=0.,r2=ao.x*ao.x;
+  for(int i=0;i<AO_TAPS;i++){
+    float a=(float(i)+.6)/float(AO_TAPS),t=a*AO_TURNS+spin;
+    vec3 v=postTap(vUv+vec2(cos(t),sin(t))*a*disk)-P;
+    float vv=dot(v,v);
+    sum+=max(dot(v,N)*inversesqrt(vv+1e-4)-.1,0.)*max(1.-vv/r2,0.);
+  }
+  float occ=clamp(1.-ao.y*sum/float(AO_TAPS),0.,1.);
+  gl_FragColor=vec4(mix(occ,1.,smoothstep(ao.z,ao.w,rz)),rz,0.,1.);
+}`;
+// Five taps in one direction, weighted .5 1 1 1 .5 so a pattern that repeats
+// every 4 pixels averages out exactly, and only across similar depths, so
+// occlusion does not bleed over silhouettes.
+const postAoBlurShader = `
+uniform sampler2D source;uniform vec2 texel;
+varying vec2 vUv;
+void main(){
+  vec2 c=texture2D(source,vUv).rg;
+  if(c.g<=0.){gl_FragColor=vec4(1.,0.,0.,1.);return;}
+  float sum=c.r,w=1.,k=1./(c.g*.025+.03);
+  for(int i=-2;i<=2;i++){
+    if(i==0)continue;
+    vec2 s=texture2D(source,vUv+texel*float(i)).rg;
+    float q=(i==2||i==-2?.5:1.)*max(1.-abs(s.g-c.g)*k,0.);
+    sum+=s.r*q;w+=q;
+  }
+  gl_FragColor=vec4(sum/w,c.g,0.,1.);
+}`;
+// Light shafts: the open sky around the sun, everything else black...
+const postShaftMaskShader = `
+uniform sampler2D view,depth;uniform vec2 sun;uniform float aspect;
+varying vec2 vUv;
+void main(){
+  float sky=step(1.,texture2D(depth,vUv).r);
+  vec2 o=(vUv-sun)*vec2(aspect,1.);
+  gl_FragColor=vec4(min(texture2D(view,vUv).rgb,vec3(6.))*sky*exp(-dot(o,o)*5.),1.);
+}`;
+// ...smeared towards the sun with decaying weights: a long pass, then a short
+// one that fills the gaps between its taps.
+const postShaftShader = `
+uniform sampler2D source;uniform vec2 sun;uniform float span;
+varying vec2 vUv;
+void main(){
+  vec2 stride=(sun-vUv)*span/float(SHAFT_TAPS),uv=vUv;
+  vec3 sum=vec3(0.);float w=1.,total=0.;
+  for(int i=0;i<SHAFT_TAPS;i++){sum+=texture2D(source,uv).rgb*w;total+=w;w*=.93;uv+=stride;}
+  gl_FragColor=vec4(sum/total,1.);
+}`;
 const postFinalShader = `
 #include <tonemapping_pars_fragment>
-uniform sampler2D view,bloom;uniform vec2 viewTexel,bloomTexel;
-uniform float strength,trim,sharpen,contrast,pivot,saturation,vibrance,polarizer,vignette,aspect;
-uniform vec3 balance,lift,gamma,gain,shadows,highlights;
+uniform sampler2D view,bloom,depth,occlusion,shafts;uniform vec2 viewTexel,bloomTexel,occlusionTexel,clip;
+uniform float strength,trim,sharpen,contrast,pivot,saturation,vibrance,polarizer,vignette,aspect,exposure,occlude;
+uniform vec3 balance,lift,gamma,gain,shadows,highlights,shaftTint;
 varying vec2 vUv;
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 void main(){
@@ -832,10 +1029,22 @@ void main(){
   vec3 up=texture2D(view,vUv+vec2(0.,viewTexel.y)).rgb,dn=texture2D(view,vUv-vec2(0.,viewTexel.y)).rgb;
   vec3 rt=texture2D(view,vUv+vec2(viewTexel.x,0.)).rgb,lf=texture2D(view,vUv-vec2(viewTexel.x,0.)).rgb;
   c=clamp(c+(c-(up+dn+rt+lf)*.25)*sharpen,min(c,min(min(up,dn),min(rt,lf))),max(c,max(max(up,dn),max(rt,lf))));
-  vec2 o=bloomTexel*.5;
-  vec3 b=texture2D(bloom,vUv+vec2(-o.x,-o.y)).rgb+texture2D(bloom,vUv+vec2(o.x,-o.y)).rgb
-    +texture2D(bloom,vUv+vec2(-o.x,o.y)).rgb+texture2D(bloom,vUv+o).rgb;
-  c+=b*.25*strength;
+  // Occlusion, upsampled from the four nearest half-resolution pixels by how
+  // close their depth is to this one's. Practical lights and the brightest
+  // sunlit surfaces keep their light; the sky has none to lose.
+  float zd=texture2D(depth,vUv).r;
+  if(zd<1.&&occlude>0.){
+    float rz=clip.x*clip.y/(clip.y-(clip.y-clip.x)*zd);
+    vec2 t=vUv/occlusionTexel-.5,f=fract(t),o=(floor(t)+.5)*occlusionTexel;
+    vec2 a=texture2D(occlusion,o).rg,e=texture2D(occlusion,o+vec2(occlusionTexel.x,0.)).rg;
+    vec2 g=texture2D(occlusion,o+vec2(0.,occlusionTexel.y)).rg,h=texture2D(occlusion,o+occlusionTexel).rg;
+    vec4 w=vec4((1.-f.x)*(1.-f.y),f.x*(1.-f.y),(1.-f.x)*f.y,f.x*f.y)/(abs(vec4(a.y,e.y,g.y,h.y)-rz)/rz*60.+.02);
+    float ao=dot(w,vec4(a.x,e.x,g.x,h.x))/max(dot(w,vec4(1.)),1e-6);
+    c*=mix(1.,ao,occlude*(1.-.75*smoothstep(.55,2.6,luma(c)*exposure)));
+  }
+  c+=texture2D(shafts,vUv).rgb*shaftTint;
+  // The bloom is smooth enough at half resolution for one filtered tap.
+  c+=texture2D(bloom,vUv).rgb*strength;
   // A lens loses a little light towards the corners.
   vec2 d=(vUv-.5)*vec2(aspect,1.)/length(vec2(aspect,1.)*.5);
   c*=1.-vignette*smoothstep(.15,1.,dot(d,d));
@@ -893,7 +1102,9 @@ function postSetup() {
   } catch {}
   renderer.getDrawingBufferSize(postFx.size);
   const { x: w, y: h } = postFx.size;
-  postFx.view = postTarget(w, h, { depthBuffer: true, samples });
+  // The depth resolves with the colour into a texture for the occlusion and
+  // shaft passes.
+  postFx.view = postTarget(w, h, { depthBuffer: true, samples, depthTexture: new T.DepthTexture(w, h) });
   renderer.setRenderTarget(postFx.view);
   const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
   renderer.setRenderTarget(null);
@@ -907,9 +1118,28 @@ function postSetup() {
     postFx.down.push(postTarget(1, 1));
     if (i < 5) postFx.up.push(postTarget(1, 1));
   }
+  for (let i = 0; i < 4; i++) postFx.extra.push(postTarget(1, 1));
   postFx.width = 0; // postResize() sizes the targets and points the passes at them
   if (postFx.passes.length) return true; // rebuilt after postRelease(): the passes remain
   const s = postFx.shared;
+  // Occlusion, its two blur directions, the shaft mask and two shaft passes.
+  const depthUniforms = () => ({ depth: { value: null }, clip: { value: new T.Vector2() } });
+  postFx.ao = postPass(
+    postAoShader,
+    { ...depthUniforms(), depthTexel: { value: new T.Vector2() }, proj: { value: new T.Vector2() }, ao: { value: new T.Vector4() } },
+    { AO_TAPS: 10, AO_TURNS: '19.5' },
+  );
+  postFx.blur = [0, 1].map(() => postPass(postAoBlurShader, { source: { value: null }, texel: { value: new T.Vector2() } }));
+  postFx.sunUv = { value: new T.Vector2() };
+  postFx.mask = postPass(postShaftMaskShader, {
+    ...depthUniforms(),
+    view: { value: null },
+    sun: postFx.sunUv,
+    aspect: { value: 1 },
+  });
+  postFx.shaft = [1, 1 / 12].map((span) =>
+    postPass(postShaftShader, { source: { value: null }, sun: postFx.sunUv, span: { value: span } }, { SHAFT_TAPS: 12 }),
+  );
   // Each pass keeps its own material, so its textures and texel size are set
   // only when the view changes size. Passes with the same shader share a program.
   postFx.passes.push(
@@ -924,12 +1154,18 @@ function postSetup() {
   const uniforms = {
     view: { value: null },
     bloom: { value: null },
+    depth: { value: null },
+    occlusion: { value: null },
+    shafts: { value: null },
     viewTexel: { value: new T.Vector2() },
     bloomTexel: { value: new T.Vector2() },
+    occlusionTexel: { value: new T.Vector2() },
+    clip: { value: new T.Vector2() },
+    exposure: s.exposure,
   };
-  for (const k of ['strength', 'trim', 'sharpen', 'contrast', 'pivot', 'saturation', 'vibrance', 'polarizer', 'vignette', 'aspect'])
+  for (const k of ['strength', 'trim', 'sharpen', 'contrast', 'pivot', 'saturation', 'vibrance', 'polarizer', 'vignette', 'aspect', 'occlude'])
     uniforms[k] = { value: 1 };
-  for (const k of ['balance', 'lift', 'gamma', 'gain', 'shadows', 'highlights']) uniforms[k] = { value: new T.Vector3() };
+  for (const k of ['balance', 'lift', 'gamma', 'gain', 'shadows', 'highlights', 'shaftTint']) uniforms[k] = { value: new T.Vector3() };
   postFx.final = postPass(postFinalShader, uniforms, { CURVE: postCurve + 'ToneMapping' });
   postFx.passes.push(postFx.final);
   const triangle = new T.BufferGeometry();
@@ -946,13 +1182,16 @@ function postSetup() {
 // again only rebuilds the targets. Returns whether anything was released.
 function postRelease() {
   if (!postFx.view) return false;
-  for (const t of [postFx.view, ...postFx.down, ...postFx.up]) t.dispose();
+  // Disposing the view also frees its depth texture.
+  for (const t of [postFx.view, ...postFx.down, ...postFx.up, ...postFx.extra]) t.dispose();
   postFx.view = null;
   postFx.down.length = 0;
   postFx.up.length = 0;
+  postFx.extra.length = 0;
   // Drop references to the freed textures until postResize() sets new ones.
-  for (const pass of postFx.passes)
-    for (const k of ['source', 'base', 'view', 'bloom']) if (pass.uniforms[k]) pass.uniforms[k].value = null;
+  for (const pass of postEffectPasses())
+    for (const k of ['source', 'base', 'view', 'bloom', 'depth', 'occlusion', 'shafts'])
+      if (pass.uniforms[k]) pass.uniforms[k].value = null;
   postFx.width = postFx.height = 0;
   postFx.held = null;
   return true;
@@ -990,6 +1229,73 @@ function postResize() {
   f.bloom.value = source.texture;
   f.bloomTexel.value.set(1 / source.width, 1 / source.height);
   f.aspect.value = w / h;
+  // Occlusion at half resolution: estimate into the first target, blur
+  // across into the second and back down into the first. Shafts at a quarter.
+  const [occA, occB, shaftA, shaftB] = postFx.extra,
+    depth = postFx.view.depthTexture,
+    hw = Math.max(1, Math.round(w / 2)),
+    hh = Math.max(1, Math.round(h / 2));
+  occA.setSize(hw, hh);
+  occB.setSize(hw, hh);
+  shaftA.setSize(Math.max(1, Math.round(w / 4)), Math.max(1, Math.round(h / 4)));
+  shaftB.setSize(shaftA.width, shaftA.height);
+  // Allocate now: the shaft targets are drawn only while the sun is in view,
+  // and the effects should hold the same buffers whichever way you face.
+  for (const t of postFx.extra) renderer.initRenderTarget(t);
+  const a = postFx.ao.uniforms;
+  a.depth.value = depth;
+  a.depthTexel.value.set(1 / w, 1 / h);
+  postFx.blur[0].uniforms.source.value = occA.texture;
+  postFx.blur[0].uniforms.texel.value.set(1 / hw, 0);
+  postFx.blur[1].uniforms.source.value = occB.texture;
+  postFx.blur[1].uniforms.texel.value.set(0, 1 / hh);
+  const m = postFx.mask.uniforms;
+  m.depth.value = depth;
+  m.view.value = postFx.view.texture;
+  m.aspect.value = w / h;
+  postFx.shaft[0].uniforms.source.value = shaftA.texture;
+  postFx.shaft[1].uniforms.source.value = shaftB.texture;
+  f.depth.value = depth;
+  f.occlusion.value = occA.texture;
+  f.occlusionTexel.value.set(1 / hw, 1 / hh);
+  f.shafts.value = shaftA.texture;
+}
+// Every pass material, for compiling and for dropping freed textures.
+function postEffectPasses() {
+  return postFx.ao ? [postFx.ao, ...postFx.blur, postFx.mask, ...postFx.shaft, ...postFx.passes] : postFx.passes;
+}
+// The passes of one frame in order, each with the target it draws into (null
+// for the canvas). Shafts are drawn only while the sun is in or near the view.
+function postSteps(all = false) {
+  const [occA, occB, shaftA, shaftB] = postFx.extra,
+    steps = [
+      [postFx.ao, occA],
+      [postFx.blur[0], occB],
+      [postFx.blur[1], occA],
+    ];
+  if (all || postFx.final.uniforms.shaftTint.value.lengthSq() > 0)
+    steps.push([postFx.mask, shaftA], [postFx.shaft[0], shaftB], [postFx.shaft[1], shaftA]);
+  const targets = [...postFx.down, ...postFx.up.slice().reverse()];
+  postFx.passes.forEach((pass, i) => steps.push([pass, targets[i] || null]));
+  return steps;
+}
+// The sun's place on screen for the shafts, and how strongly they show: they
+// fade out as the sun leaves the view and are off behind the camera.
+function postSun(look) {
+  const f = postFx.final.uniforms,
+    tint = f.shaftTint.value.set(0, 0, 0);
+  if (!look.shafts || typeof skyHaze !== 'object') return;
+  const v = postFx.sun.set(skyHaze.sun.x, skyHaze.sun.y, skyHaze.sun.z).transformDirection(camera.matrixWorldInverse),
+    e = camera.projectionMatrix.elements,
+    w = -v.z;
+  if (w < 0.05) return;
+  const x = ((e[0] * v.x + e[4] * v.y + e[8] * v.z) / w) * 0.5 + 0.5,
+    y = ((e[1] * v.x + e[5] * v.y + e[9] * v.z) / w) * 0.5 + 0.5,
+    off = Math.max(Math.abs(x - 0.5), Math.abs(y - 0.5)),
+    seen = look.shafts * clamp(1.6 - 1.4 * off, 0, 1) * clamp((w - 0.05) * 4, 0, 1);
+  if (seen < 0.01) return;
+  postFx.sunUv.value.set(x, y);
+  tint.set(sun.color.r, sun.color.g, sun.color.b).multiplyScalar(seen);
 }
 function postGrade(look) {
   const s = postFx.shared,
@@ -1000,6 +1306,14 @@ function postGrade(look) {
   s.scatter.value = look.scatter;
   f.strength.value = look.bloom;
   f.trim.value = look.exposure;
+  f.occlude.value = look.ao;
+  const near = camera.near,
+    far = camera.far,
+    e = camera.projectionMatrix.elements;
+  for (const pass of [postFx.ao, postFx.mask, postFx.final]) pass.uniforms.clip.value.set(near, far);
+  postFx.ao.uniforms.proj.value.set(e[0], e[5]);
+  // Radius, strength, and the distances over which the occlusion fades out.
+  postFx.ao.uniforms.ao.value.set(look.aoRadius, look.ao > 0 ? 3.6 : 0, 70, 150);
   for (const k of ['sharpen', 'contrast', 'pivot', 'saturation', 'vibrance', 'polarizer', 'vignette']) f[k].value = look[k];
   for (const k of ['balance', 'lift', 'gamma', 'gain', 'shadows', 'highlights']) f[k].value.fromArray(look[k]);
 }
@@ -1066,13 +1380,14 @@ function renderView(ahead = false) {
     renderer.render(scene, camera);
     if (fog) fog.copy(haze);
   }
-  const targets = [...postFx.down, ...postFx.up.slice().reverse()];
-  postFx.passes.forEach((pass, i) => {
-    if ((held && targets[i]) || (ahead && !targets[i])) return;
+  // After the view is drawn, so the camera's matrices are current.
+  postSun(postLooks[mode]);
+  for (const [pass, target] of postSteps()) {
+    if ((held && target) || (ahead && !target)) continue;
     postFx.screen.material = pass;
-    renderer.setRenderTarget(targets[i] || null);
+    renderer.setRenderTarget(target);
     renderer.render(postFx.scene, postFx.camera);
-  });
+  }
   if (!ahead) return;
   renderer.setRenderTarget(null);
   postFx.held = { sign, calls: count.calls, triangles: count.triangles, points: count.points, lines: count.lines };
@@ -1086,14 +1401,12 @@ function compileView() {
   if (rich) postResize();
   renderer.setRenderTarget(rich ? postFx.view : null);
   const ready = renderer.compileAsync ? renderer.compileAsync(scene, camera) : renderer.compile(scene, camera);
-  if (rich) {
-    const targets = [...postFx.down, ...postFx.up.slice().reverse()];
-    postFx.passes.forEach((pass, i) => {
+  if (rich)
+    for (const [pass, target] of postSteps(true)) {
       postFx.screen.material = pass;
-      renderer.setRenderTarget(targets[i] || null);
+      renderer.setRenderTarget(target);
       renderer.compile(postFx.scene, postFx.camera);
-    });
-  }
+    }
   renderer.setRenderTarget(null);
   return ready;
 }
@@ -1607,12 +1920,15 @@ function* cityWork(force) {
       s.roads.forEach((r) => road(...r));
       if (typeof sectorTrees !== 'function') s.trees.forEach((t) => tree(...t));
       else if (registering) for (const [x, z, h] of s.trees) obstacle(x, z, 0.06 * h, 0.06 * h);
+      // A ward may build its own viaduct for each rail segment.
       for (const [a, b, c, d] of s.rail)
-        segment(a, b, c, d, (len) => {
-          box(0, 5.2, 0, len + 0.25, 1.24, 3.24, 0x8a8881);
-          for (let j = -len / 2; j < len / 2; j += 20) box(j, 0, 0, 1, 5.2, 1.1, 0x898782);
-          for (let side of [-1, 1]) box(0, 6.4, side * 1.45, len, 0.62, 0.12, 0x46444a);
-        });
+        if (typeof railViaduct === 'function') railViaduct(a, b, c, d);
+        else
+          segment(a, b, c, d, (len) => {
+            box(0, 5.2, 0, len + 0.25, 1.24, 3.24, 0x8a8881);
+            for (let j = -len / 2; j < len / 2; j += 20) box(j, 0, 0, 1, 5.2, 1.1, 0x898782);
+            for (let side of [-1, 1]) box(0, 6.4, side * 1.45, len, 0.62, 0.12, 0x46444a);
+          });
     });
     s.registered = true;
     registering = false;
@@ -3473,7 +3789,45 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
     storey = floors > 1 ? (h - first) / (floors - 1) : h,
     balconies = ([1, 3, 5].includes(f) || cell === facadeCell.beige) && w > 5,
     homes = cell < 0 ? f !== 2 : ![facadeCell.curtain, facadeCell.brown].includes(cell),
-    bays = Math.max(1, Math.round(w / 3.6));
+    bays = Math.max(1, Math.round(w / 3.6)),
+    bw = w / bays,
+    // The house layer's plan for this wall (street front or side) and the
+    // relief layer's extras: a fire escape, a second downpipe.
+    plan = !shop && typeof homePlan === 'function' ? homePlan(w, h, first, floors, f, seed) : null,
+    front = shop || !!(plan && plan.front),
+    esc = plan && plan.escape,
+    extra = random(seed ^ Math.round(w * 2477) ^ 0x5f3759df),
+    relief = typeof reliefWindows === 'function',
+    own = relief ? reliefBuilding(seed)?.p : null,
+    // Nothing may reach into a taller neighbour standing against the wall.
+    open = (x0, x1, y, z = 0.16) => {
+      if (!relief) return true;
+      for (let x = x0; ; x += 1.5) {
+        const xx = Math.min(x, x1);
+        if (reliefTaller(...world(xx, z), y, own)) return false;
+        if (xx >= x1) return true;
+      }
+    },
+    pipe = !shop && w > 8 && floors >= 3 && !(plan && plan.fence) && extra() < 0.55 && open(w / 2 - 0.3, w / 2 - 0.1, 0);
+  let columns = false;
+  if (relief) {
+    // Signs and the fire escape keep the relief off their part of the wall.
+    const b = reliefBuilding(seed),
+      look = b && b.look,
+      signs = shop && look && look.signs && w > 4.2,
+      band = Math.min(w * 0.6, 4.6);
+    const clear = (x0, x1, y0, y1) => {
+      if (shop && x1 > -w * 0.42 - 0.3 && x0 < -w * 0.42 + 0.3 && y1 > 3.3 && y0 < 6.3) return false;
+      if (signs && (x1 > w / 2 - 0.7 || (y0 < first + 1.05 && x1 > -band / 2 - 0.15 && x0 < band / 2 + 0.15))) return false;
+      if (esc && x1 > esc.x0 - 0.3 && x0 < esc.x0 + esc.len + 0.3) return false;
+      if (pipe && x1 > w / 2 - 0.3) return false;
+      return open(x0, x1, y0);
+    };
+    columns = reliefWindows(w, h, first, floors, f, front, clear, look ? look.wall : 0xd0ccc3);
+    if (pipe) reliefPipe(w, h, -0.04, seed % 2 ? 0x918b82 : 0xbab9b1);
+    reliefRoofOnce(seed);
+  }
+  const green = random(seed ^ Math.round(w * 733) ^ 0x2545f491);
   if (cell === facadeCell.beige && w > 5)
     for (let i = 1; i < floors; i++) {
       const y = first + (i - 1) * storey,
@@ -3485,14 +3839,23 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
         box(0, y + 0.88, 0.47, w, 0.055, 0.055, dark);
       }
     }
+  // A place inside one balcony bay for something of width span: the bay
+  // and a fraction t across the room left in it.
+  const inBay = (t, span) => {
+    const k = Math.min(bays - 1, Math.floor(t * bays)),
+      f2 = t * bays - k;
+    return [k, -w / 2 + k * bw + 0.25 + f2 * Math.max(0, bw - 0.5 - span)];
+  };
   let units = 0;
   for (let i = 1; i < floors && i < 14; i++) {
     const y = first + (i - 1) * storey;
     if (balconies) {
+      const busy = new Set();
       if (r() < 0.32) {
-        // Laundry pole across part of the balcony, with clothes on hangers.
-        const span = Math.min(w - 1, 1.8 + r() * 1.4),
-          x0 = -w / 2 + 0.5 + r() * (w - 1 - span);
+        // Laundry pole across part of one balcony, with clothes on hangers.
+        const span = Math.min(bw - 0.6, 1.8 + r() * 1.4),
+          [k, x0] = inBay(r(), span);
+        busy.add(k);
         strut([x0, y + 1.78, 0.28], [x0 + span, y + 1.78, 0.28], 0.035, 0x9fa3a6);
         for (let x = x0 + 0.15; x < x0 + span - 0.3; x += 0.32 + r() * 0.22) {
           const cw = 0.26 + r() * 0.26,
@@ -3501,39 +3864,60 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
         }
       } else if (r() < 0.16) {
         // A futon airing over the balcony rail.
-        const fw = 1 + r() * 0.5,
-          x = -w / 2 + 0.6 + fw / 2 + r() * (w - 1.2 - fw),
+        const fw = Math.min(bw - 0.7, 1 + r() * 0.5),
+          [k, x0] = inBay(r(), fw),
+          x = x0 + fw / 2,
           tint = [0xf1eee6, 0xe7c9c4, 0xc9d6e6, 0xe9dfc2][Math.floor(r() * 4)];
+        busy.add(k);
         wall(x, y + 0.32, 0.52, fw, 0.62, tint);
         quad(pos(x - fw / 2, y + 0.94, 0.52), pos(x + fw / 2, y + 0.94, 0.52), pos(x + fw / 2, y + 0.94, 0.4), pos(x - fw / 2, y + 0.94, 0.4), tint);
         wall(x, y + 0.5, 0.4, fw, 0.44, tint);
       }
       if (r() < 0.45 && units < 8) {
         units++;
-        const x = -w / 2 + 0.8 + r() * (w - 1.6);
+        const [k, x0] = inBay(r(), 0.78),
+          x = x0 + 0.39;
+        busy.add(k);
         box(x, y + 0.02, 0.2, 0.78, 0.56, 0.28, 0xdedbd2);
         wall(x - 0.1, y + 0.05, 0.345, 0.5, 0.48, white, 'compressor');
       }
+      if (front && bw > 1.6) reliefBalcony(w, y, storey, bays, busy, green);
     } else if (homes)
       for (let j = 0; j < bays && units < 8; j++)
         if (r() < 0.2) {
-          // Outdoor unit on a wall bracket beside a window.
-          units++;
-          const x = clamp(((j + 0.5) * w) / bays - w / 2 + (r() < 0.5 ? -1 : 1) * 1.08, -w / 2 + 0.5, w / 2 - 0.5),
+          // Outdoor unit on a wall bracket beside a window, its pipe cover
+          // running up past the window into the wall.
+          const centre = ((j + 0.5) * w) / bays - w / 2,
+            out = r() < 0.5 ? -1 : 1,
+            x = clamp(centre + out * 1.08, -w / 2 + 0.5, w / 2 - (pipe ? 0.8 : 0.5)),
             yy = y + 0.12;
+          if (esc && x + 0.5 > esc.x0 - 0.2 && x - 0.5 < esc.x0 + esc.len + 0.2) continue;
+          if (i === 1 && plan && plan.balcony && x + 0.95 > plan.balcony[0] && x - 0.95 < plan.balcony[1]) continue;
+          if (!open(x - 0.4, x + 0.4, yy, 0.3)) continue;
+          units++;
           box(x, yy, 0.21, 0.78, 0.55, 0.28, 0xe2dfd7);
           wall(x - 0.1, yy + 0.04, 0.355, 0.5, 0.47, white, 'compressor');
           strut([x - 0.3, yy - 0.02, 0.06], [x - 0.3, yy - 0.02, 0.36], 0.04, 0x8d9093);
           strut([x + 0.3, yy - 0.02, 0.06], [x + 0.3, yy - 0.02, 0.36], 0.04, 0x8d9093);
+          const rect = typeof reliefRect === 'function' ? reliefRect(f, j) : null,
+            side = x >= centre ? 1 : -1,
+            dx = x + side * 0.46;
+          if (rect && front && Math.abs(dx) < w / 2 - 0.3) {
+            const x0 = -w / 2 + (j + rect[0]) * bw - 0.25,
+              x1 = -w / 2 + (j + rect[2]) * bw + 0.25;
+            // Clear of the window and of a column on the bay line.
+            const line = Math.abs(((dx + w / 2) / bw) - Math.round((dx + w / 2) / bw)) * bw;
+            if ((dx < x0 || dx > x1) && (!columns || line > 0.3)) reliefDuct(dx, yy + 0.22, Math.min(storey * 0.62, (rect[3] - 0.04) * storey));
+          }
         }
   }
   if (shop) return;
   // Street walls get their entrance, meters and letterboxes from houseFront
   // (homes.js); on other walls it keeps clear of what is placed here.
   const home = typeof homePlan === 'function';
-  if (home && homePlan(w, h, first, floors, f, seed).front) return;
+  if (home && plan.front) return;
   const right = w / 2 - 0.5;
-  if (w > 4.2 && r() < 0.3) {
+  if (w > 4.2 && r() < 0.3 && !esc) {
     // Roller shutter over a garage or store room.
     const sw = Math.min(w - 1.6, 2.4 + r() * 0.8),
       x = -w / 2 + 0.8 + sw / 2 + r() * (w - 1.6 - sw),
@@ -3944,7 +4328,9 @@ function buildingSurfaces() {
       c.restore();
     }),
   );
-  surface('facadeMix', sheet, 0.8, { metalness: 0.02 });
+  // Relief, per-cell wall colours and glass (surfaces-facades.js).
+  const relief = typeof facadeRelief === 'function' ? facadeRelief(sheet.image) : null;
+  surface('facadeMix', sheet, 0.8, relief ? { metalness: 0.02, normalMap: relief, normalScale: new T.Vector2(1, 1) } : { metalness: 0.02 });
   signboardSurface();
 }
 // Façade quads for one wall, in the wall frame of house().
@@ -3988,13 +4374,16 @@ function facadeLook(b, f) {
   else kind = pick(['mortar', 'alc', 'mortar', 0, 3, 'stained', 'alc']);
   const photo = typeof kind === 'number',
     cell = photo ? -1 : facadeCell[kind];
-  const tint = photo
+  let tint = photo
     ? [0xece4db, 0xfff6eb, 0xe6d9ca, 0xf4e8d1, 0xe5eaf0][b.seed % 5]
     : kind === 'mortar'
       ? pick([0xfff3e2, 0xeef3e8, 0xfbe8e0, 0xe8eef6, 0xf7f0d8, 0xffffff])
       : pick([0xffffff, 0xf6f3ee, 0xeeeae4, 0xfffaf2]);
+  // A wall colour per building (surfaces-facades.js), from its own stream.
+  const colour = typeof facadeColour === 'function' && materials.facadeMix?.normalMap ? facadeColour(b, kind, photo) : null;
+  if (colour) tint = colour.tint;
   // Parapet colours pick up the wall finish.
-  const wall = photo
+  const wall = colour?.wall ?? (photo
     ? [0xd5cec2, 0x8e5c48, 0xb4b6b8, 0xcfcac0][kind]
     : {
         mosaic: 0xd9d2c4,
@@ -4005,7 +4394,7 @@ function facadeLook(b, f) {
         stained: 0x9e9b93,
         brown: 0x6e4b3f,
         mortar: 0xe2ddd3,
-      }[kind];
+      }[kind]);
   const pitched = b.k === 0 && n <= 3 && b.p.length === 8 && area < 260 && r() < 0.75;
   return (b.look = {
     key: photo ? 'facade' + kind : 'facadeMix',
@@ -4032,14 +4421,17 @@ const glslFloat = (n) => n.toFixed(3);
 function facadeShader(shader, key) {
   shader.uniforms.facadeOffice = { value: key === 'facade2' ? 1 : 0 };
   let head = 'uniform float facadeOffice;\n';
+  const surfaced = typeof facadeSurfaceShader === 'function' && materials.facadeMix?.normalMap;
   if (key === 'facadeMix') {
     head +=
       'const vec4 facadeRects[9]=vec4[9](' +
       facadeCells.map(([, r]) => 'vec4(' + r.map(glslFloat).join(',') + ')').join(',') +
       ');\nconst float facadeOffices[9]=float[9](' +
       facadeCells.map(([, , o]) => glslFloat(o)).join(',') +
-      ');\n';
-    shader.fragmentShader = shader.fragmentShader.replace(
+      ');\n' +
+      (surfaced ? facadeMixHead() : '');
+    if (surfaced) shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', facadeMixGlsl());
+    else shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
       `float facadeCellId=floor(vMapUv.x/64.);
     vec2 facadeLocal=vec2(vMapUv.x-facadeCellId*64.,vMapUv.y);
@@ -4048,6 +4440,7 @@ function facadeShader(shader, key) {
     diffuseColor*=textureGrad(map,(facadeOrigin+facadeTexel)/3.,dFdx(facadeLocal)/3.,dFdy(facadeLocal)/3.);`,
     );
   }
+  if (surfaced) facadeSurfaceShader(shader, key);
   shader.fragmentShader = head + shader.fragmentShader;
 }
 function windowLight(key) {
@@ -4068,6 +4461,542 @@ function windowLight(key) {
     outgoingLight+=lampPower*pane.x*pane.y*room;
     ${typeof roomWindow === 'function' ? roomWindow(key) : ''}
   }`;
+}
+
+// Near-field relief on façades and roofs, streamed with the detail layer
+// (within 121 m) from wallClutter (buildings-clutter.js). Window sills,
+// heads, jambs, shutter boxes and rain hoods sit exactly on the painted
+// windows of the façade atlas (facadeCells in buildings-facades.js), office
+// walls get mullion fins and spandrel ledges, and a few mid-rise side walls
+// get a steel fire escape. Roof furniture that only matters up close (roof
+// railings, dishes, cooling towers, spare tanks, TV antennas, solar water
+// heaters, ridge ends and eave tiles on tiled houses) is drawn once per
+// building with its first wall. Everything is plain vertex-coloured geometry
+// or cells of the house atlas (homeAtlas), so no new draw calls.
+const reliefSteel = 0x474b50,
+  reliefPale = 0xd9d5cb;
+// Window openings in bay space ([x0, y0, x1, y1] from the bay's lower left)
+// for façade index f, as painted: atlas cells from 6, photo wall 0 (tiled
+// block with plain windows; its two bays differ a little).
+function reliefRect(f, bay) {
+  if (f >= 6) return facadeCells[f - 6][1];
+  if (f === 0) return bay % 2 ? [0.11, 0.21, 0.86, 0.72] : [0.18, 0.21, 0.92, 0.72];
+  return null;
+}
+// The building of a wall, found by its seed (house() passes it on).
+let reliefSeeds = null;
+function reliefBuilding(seed) {
+  if (!reliefSeeds) {
+    reliefSeeds = new Map();
+    for (const s of sectors.values()) for (const b of s.buildings) reliefSeeds.set(b.seed, b);
+  }
+  return reliefSeeds.get(seed);
+}
+// True when another building taller than y, or a landmark, covers the
+// world point (u, v): relief must not poke into a neighbour's wall.
+let reliefOwners = null;
+function reliefTaller(u, v, y, own) {
+  if (!reliefOwners) {
+    reliefOwners = new Map();
+    for (const s of sectors.values()) for (const b of s.buildings) reliefOwners.set(b.p, b);
+  }
+  for (const path of solids.get(hash(u, v)) || []) {
+    if (path === own || !fixedSolids.has(path)) continue;
+    const b = reliefOwners.get(path);
+    if ((!b || b.height > y) && inside(u, v, path)) return true;
+  }
+  return false;
+}
+// A ledge or trim between two corners, without its back face. Faces whose
+// sides are listed in skip ('top', 'bottom', 'ends') are left out as well.
+function reliefLedge(x0, x1, y0, y1, z0, z1, tint, skip = '') {
+  const a = pos(x0, y0, z1),
+    b = pos(x1, y0, z1),
+    c = pos(x1, y1, z1),
+    d = pos(x0, y1, z1),
+    A = pos(x0, y0, z0),
+    B = pos(x1, y0, z0),
+    C = pos(x1, y1, z0),
+    D = pos(x0, y1, z0);
+  quad(a, b, c, d, tint);
+  if (!skip.includes('top')) quad(d, c, C, D, tint);
+  if (!skip.includes('bottom')) quad(A, B, b, a, tint);
+  if (!skip.includes('ends')) {
+    quad(A, a, d, D, tint);
+    quad(b, B, C, c, tint);
+  }
+}
+// Relief on the upper storeys of one wall, in the wall frame of house().
+// clear(x0, x1, y0, y1) says whether a span of wall is free of signs.
+// Returns true when the wall got columns at its bay lines (reliefColumns).
+function reliefWindows(w, h, first, floors, f, front, clear, tint) {
+  if (floors < 2) return false;
+  const columns = reliefColumns(w, h, first, floors, f, front, clear, tint);
+  const cell = f >= 6 ? f - 6 : -1,
+    bays = Math.max(1, Math.round(w / 3.6)),
+    bw = w / bays,
+    storey = (h - first) / (floors - 1),
+    lo = -w / 2 + 0.32,
+    hi = w / 2 - 0.12,
+    // Side walls only show above the neighbours, and only with sills.
+    from = front ? 0 : 2,
+    top = Math.min(floors - 1, front ? 12 : 9);
+  if (!front && floors < 5) return columns;
+  if (cell === facadeCell.curtain) {
+    if (!front) return columns;
+    // Aluminium mullion fins at every painted mullion, and a ledge at each glass foot.
+    const rect = facadeCells[cell][1];
+    for (let j = 0; j < top; j++) {
+      const y = first + (j + rect[1]) * storey;
+      if (clear(lo, hi, y - 0.1, y)) reliefLedge(lo, hi, y - 0.09, y, 0, 0.11, 0x9aa1a6, 'ends');
+    }
+    for (let x = -w / 2 + bw / 4; x < w / 2 - 0.2; x += bw / 4)
+      if (x > lo && clear(x - 0.05, x + 0.05, first, h)) reliefLedge(x - 0.035, x + 0.035, first + 0.05, h - 0.1, 0, 0.16, 0xb9bfc2, 'bottom');
+    return columns;
+  }
+  if (cell === facadeCell.brown) {
+    // Ribbon windows: one sill and one head band per storey.
+    const rect = facadeCells[cell][1];
+    for (let j = from; j < top; j++) {
+      const y0 = first + (j + rect[1]) * storey,
+        y1 = first + (j + rect[3]) * storey;
+      if (clear(lo, hi, y0 - 0.12, y0)) reliefLedge(lo, hi, y0 - 0.11, y0 - 0.03, 0, 0.12, 0xc4c0b8, front ? '' : 'top');
+      if (front && clear(lo, hi, y1, y1 + 0.1)) reliefLedge(lo, hi, y1 + 0.02, y1 + 0.08, 0, 0.07, 0x6e5a4e, 'top');
+    }
+    return columns;
+  }
+  if (cell === facadeCell.beige || cell === facadeCell.utility) return columns;
+  if (cell < 0 && f !== 0) return columns;
+  // Trim colours follow the painted frames of each cell.
+  const frame = cell < 0 ? 0x4a3d33 : [0xa3a6a5, 0x5d544b, 0, 0xa9abab, 0, 0x45423d, 0, 0xb7b9b8][cell],
+    sill = cell === facadeCell.stained ? 0xb8b5ad : 0xd6d3cb;
+  for (let j = from; j < top; j++)
+    for (let i = 0; i < bays; i++) {
+      const rect = reliefRect(f, i),
+        x0 = -w / 2 + (i + rect[0]) * bw,
+        x1 = -w / 2 + (i + rect[2]) * bw,
+        y0 = first + (j + rect[1]) * storey,
+        y1 = first + (j + rect[3]) * storey,
+        e = Math.min(0.14, bw * 0.04),
+        s0 = Math.max(lo, x0 - e),
+        s1 = Math.min(hi, x1 + e);
+      if (s1 - s0 < 0.5 || !clear(s0 - 0.05, s1 + 0.05, y0 - 0.15, y1 + 0.35)) continue;
+      // The sill: a projecting stone with a drip under it.
+      reliefLedge(s0, s1, y0 - 0.11, y0 - 0.03, 0, 0.1, sill, front ? '' : 'top');
+      if (!front) continue;
+      if (cell === facadeCell.grey) {
+        // Roller shutter box over the window.
+        const b0 = y1 + (9 / 256) * storey,
+          b1 = y1 + (26 / 256) * storey;
+        reliefLedge(Math.max(lo, x0 - 0.1), Math.min(hi, x1 + 0.1), b0, b1, 0, 0.13, 0x8f9192, 'top');
+        reliefLedge(Math.max(lo, x0 - 0.1), Math.min(hi, x1 + 0.1), b1 - 0.01, b1 + 0.01, 0, 0.14, 0xb6b8b8, 'bottom');
+      } else if (cell === facadeCell.mortar) {
+        // A small sloping rain hood.
+        const hy = y1 + (12 / 256) * storey,
+          h0 = Math.max(lo, x0 - 0.16),
+          h1 = Math.min(hi, x1 + 0.16);
+        quad(pos(h0, hy, 0.2), pos(h1, hy, 0.2), pos(h1, hy + 0.1, 0), pos(h0, hy + 0.1, 0), 0x8e9192);
+        quad(pos(h0, hy - 0.03, 0.2), pos(h1, hy - 0.03, 0.2), pos(h1, hy, 0.2), pos(h0, hy, 0.2), 0x7d8081);
+      } else {
+        // Head trim and jambs that stand proud of the glass, so the window reads as set in.
+        const d = cell === facadeCell.alc ? 0.035 : 0.06;
+        reliefLedge(x0 - 0.04, x1 + 0.04, y1, y1 + 0.06, 0, d + 0.01, frame);
+        if (cell !== facadeCell.alc)
+          for (const x of [x0 - 0.04, x1])
+            if (x > lo - 0.05 && x + 0.04 < hi + 0.05) reliefLedge(x, x + 0.04, y0 - 0.03, y1, 0, d, frame, 'top bottom');
+      }
+    }
+  return columns;
+}
+// The structural frame of taller blocks shown on their street walls: a
+// column at every bay line, from the first floor up to the parapet.
+function reliefColumns(w, h, first, floors, f, front, clear, tint) {
+  const cell = f >= 6 ? f - 6 : -1,
+    bays = Math.max(1, Math.round(w / 3.6)),
+    bw = w / bays;
+  if (!front || floors < 4 || bays < 2 || bw < 3.5) return false;
+  if (!(f === 0 || [facadeCell.mosaic, facadeCell.stained, facadeCell.grey, facadeCell.alc].includes(cell))) return false;
+  for (let i = 1; i < bays; i++) {
+    const x = -w / 2 + i * bw;
+    if (clear(x - 0.25, x + 0.25, first, h)) reliefLedge(x - 0.17, x + 0.17, first, h - 0.02, 0, 0.15, tint, 'bottom');
+  }
+  return true;
+}
+// A second downpipe at the right end of longer walls, with its brackets.
+function reliefPipe(w, h, foot, tint) {
+  const x = w / 2 - 0.2;
+  pole(x, foot, 0.09, 0.055, h - 0.2 - foot, tint, 6);
+  for (let y = foot + 1.1; y < h - 0.3; y += 2.9) box(x, y, 0.06, 0.15, 0.045, 0.16, 0x3a3b3e);
+  box(x, h - 0.32, 0.12, 0.2, 0.22, 0.2, tint);
+}
+// A refrigerant pipe cover from a wall-hung condenser at (x, y) up into the
+// wall beside the window: a vertical duct and an elbow back into the wall.
+function reliefDuct(x, y, rise) {
+  const tint = 0xe4e0d4;
+  reliefLedge(x - 0.05, x + 0.05, y, y + rise, 0.03, 0.13, tint, 'bottom');
+  reliefLedge(x - 0.07, x + 0.07, y + rise - 0.02, y + rise + 0.12, 0, 0.15, tint);
+}
+// Balcony fittings for one storey of a balconied wall: dividing panels
+// between units, end panels, and plants on balconies left free (busy holds
+// the bays with laundry, a futon or a condenser).
+function reliefBalcony(w, y, storey, bays, busy, r) {
+  const bw = w / bays,
+    top = y + Math.min(storey - 0.25, 2.2);
+  for (let i = 0; i <= bays; i++) {
+    const x = clamp(-w / 2 + i * bw, -w / 2 + 0.03, w / 2 - 0.03);
+    // Pale fibre panels between units with a steel edge post.
+    quad(pos(x, y + 0.08, 0.02), pos(x, y + 0.08, 0.44), pos(x, top, 0.44), pos(x, top, 0.02), i % bays ? 0xc9c7bf : 0xb3afa5);
+    box(x, y + 0.08, 0.44, 0.05, top - y - 0.08, 0.05, 0x8d9093);
+  }
+  for (let i = 0; i < bays; i++)
+    if (r() < 0.3 && !busy.has(i)) {
+      // A row of pots along the rail.
+      const cx = -w / 2 + (i + 0.5) * bw,
+        n = 2 + Math.floor(r() * 3);
+      for (let k = 0; k < n && cx - bw * 0.3 + k * 0.42 < cx + bw * 0.4; k++)
+        reliefPot(cx - bw * 0.3 + k * 0.42, y + 0.08, 0.32, 0.6 + r() * 0.4, Math.floor(r() * 4));
+    }
+}
+// A potted plant standing at height y (homePot stands on the ground).
+function reliefPot(x, y, z, s, kind) {
+  const ph = 0.22 * s,
+    pw = 0.26 * s,
+    size = 0.62 * s;
+  box(x, y, z, pw, ph, pw, [0x9a5a3a, 0x7d4a33, 0x3d4a5a, 0xb9b3a7][kind]);
+  homeFace(x - size / 2, y + ph * 0.55, x + size / 2, y + ph * 0.55 + size, z, 'plant' + kind);
+  at(x, z, PI / 2, () => homeFace(-size / 2, y + ph * 0.55, size / 2, y + ph * 0.55 + size, 0, 'plant' + kind));
+}
+// Creeper climbing a stretch of wall from the ground.
+function reliefIvy(x0, x1, height, k) {
+  homeFace(x0, -0.02, x1, height, 0.025, 'ivy' + (k % 2));
+}
+// A steel fire escape along the wall from x0, in the plan of homePlan():
+// landings at every floor at alternate ends, joined by straight flights.
+function reliefEscape(esc, h, first, floors) {
+  const { x0, len, depth } = esc,
+    storey = (h - first) / (floors - 1),
+    land = 0.85,
+    steel = 0x3e4348,
+    levels = [];
+  for (let k = 0; k < floors - 1; k++) levels.push(first + k * storey);
+  const end = (k) => (k % 2 ? x0 + len - land / 2 : x0 + land / 2);
+  const flight = (xa, ya, xb, yb) => {
+    // Stringers, treads and an outer handrail from (xa, ya) up to (xb, yb).
+    const n = Math.max(4, Math.round((yb - ya) / 0.21));
+    for (const z of [0.06, depth - 0.04])
+      quad(pos(xa, ya - 0.18, z), pos(xb, yb - 0.18, z), pos(xb, yb + 0.04, z), pos(xa, ya + 0.04, z), steel);
+    for (let i = 1; i < n; i++) {
+      const t = i / n,
+        x = xa + (xb - xa) * t,
+        y = ya + (yb - ya) * t;
+      quad(pos(x - 0.12, y, 0.07), pos(x + 0.12, y, 0.07), pos(x + 0.12, y, depth - 0.05), pos(x - 0.12, y, depth - 0.05), 0x5b6066);
+    }
+    strut([xa, ya + 0.95, depth - 0.03], [xb, yb + 0.95, depth - 0.03], 0.045, steel);
+    strut([(xa + xb) / 2, (ya + yb) / 2, depth - 0.03], [(xa + xb) / 2, (ya + yb) / 2 + 0.95, depth - 0.03], 0.035, steel);
+  };
+  // From the ground at the far end up to the first landing.
+  flight(x0 + len - 0.2, 0, x0 + land, levels[0]);
+  for (let k = 0; k < levels.length; k++) {
+    const y = levels[k],
+      cx = end(k),
+      xa = cx - land / 2,
+      xb = cx + land / 2;
+    reliefLedge(xa, xb, y - 0.1, y, 0, depth, 0x5b6066);
+    // Rails round the open sides of the landing, and its door into the building.
+    wall(cx, y, depth, land, 1.0, 0x9a9ea2, 'rails', 1.3, 1);
+    const side = k % 2 ? xb : xa;
+    at(side, depth / 2, PI / 2, () => wall(0, y, 0, depth, 1.0, 0x9a9ea2, 'rails', 1.4, 1));
+    box(cx, y + 1.0, depth, land, 0.045, 0.045, steel);
+    box(cx, y, 0.03, 0.82, 2.02, 0.05, 0x8d8a84);
+    homeFace(cx - 0.37, y + 0.02, cx + 0.37, y + 1.98, 0.058, 'doorSteel', 0xc9d2d6);
+    if (k + 1 < levels.length) flight(k % 2 ? xa : xb, y, k % 2 ? x0 + land : x0 + len - land, levels[k + 1]);
+    // Posts down to the ground at the outer corners of the lowest landing.
+    if (k === 0) for (const x of [xa + 0.04, xb - 0.04]) box(x, 0, depth - 0.04, 0.07, y - 0.1, 0.07, steel);
+  }
+}
+// The detail layer builds a sector in one combine() pass; this remembers the
+// pass each building's roof was drawn in, so each roof is drawn once. Passes
+// are numbered through a WeakMap, so no finished batch is kept alive.
+const reliefRoofs = new Map(),
+  reliefPasses = new WeakMap();
+let reliefPassCount = 0;
+function reliefRoofOnce(seed) {
+  const b = reliefBuilding(seed);
+  if (!reliefPasses.has(batch)) reliefPasses.set(batch, ++reliefPassCount);
+  const pass = reliefPasses.get(batch);
+  if (!b || !b.look || reliefRoofs.get(seed) === pass) return;
+  reliefRoofs.set(seed, pass);
+  const keep = frame;
+  frame = [0, 0, 1, 0];
+  try {
+    if (b.look.pitched && b.look.roofShape) reliefTiledRoof(b, b.look);
+    else reliefFlatRoof(b, b.look);
+  } finally {
+    frame = keep;
+  }
+}
+// A point of the footprint pulled towards its centre by t, if it is inside.
+function reliefInside(b, u, v, half) {
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([i, j]) => inside(u + i * half, v + j * half, b.p));
+}
+// Where the city layer's roof furniture stands (buildingTop and billboard in
+// buildings-roofs.js and buildings-signs.js): a test for a square of half
+// size half at (u, v).
+function reliefKeepOut(b, look) {
+  const { x, z, p, floors } = b,
+    tests = [];
+  if (floors >= 4 && look.area >= 70) {
+    let angle = 0,
+      longest = 0;
+    edges(p, (a, c, d, e) => {
+      const len = Math.hypot(d - a, e - c);
+      if (len > longest) (longest = len), (angle = Math.atan2(e - c, d - a));
+    }, true);
+    const side = Math.sqrt(look.area),
+      pw = clamp(side * 0.32, 2.4, 5.5),
+      pd = clamp(side * 0.24, 2.2, 4),
+      c = Math.cos(angle),
+      s = Math.sin(angle);
+    tests.push((u, v, half) => {
+      const lx = (u - x) * c + (v - z) * s,
+        lz = -(u - x) * s + (v - z) * c;
+      return (Math.abs(lx) < pw / 2 + 0.5 + half && Math.abs(lz) < pd / 2 + 0.5 + half) || (lx > 0 && lx < pw / 2 + 5.4 + half && Math.abs(lz) < 0.6 + half);
+    });
+  }
+  if (look.billboard && look.road) {
+    const [a, c, d, e] = look.road,
+      angle = Math.atan2(e - c, d - a),
+      bw = clamp(Math.sqrt(look.area) * 0.7, 5, 11),
+      co = Math.cos(angle),
+      si = Math.sin(angle);
+    tests.push((u, v, half) => {
+      const lx = (u - x) * co + (v - z) * si,
+        lz = -(u - x) * si + (v - z) * co;
+      return Math.abs(lx) < bw / 2 + 0.4 + half && Math.abs(lz) < 1.1 + half;
+    });
+  }
+  return (u, v, half) => tests.some((t) => t(u, v, half));
+}
+function reliefFlatRoof(b, look) {
+  const { x, z, p, height: h, floors, seed } = b,
+    r = random(seed ^ 0x1f83d9ab),
+    roofTop = h + look.parapet,
+    taken = reliefKeepOut(b, look),
+    corners = [];
+  for (let i = 0; i < p.length; i += 2) corners.push([p[i], p[i + 1]]);
+  // Steel safety railing along the parapets of taller blocks.
+  if (floors >= 4 && r() < 0.5) {
+    const tint = [0x9a9ea2, 0x6f7377, 0xb7b4ac][Math.floor(r() * 3)];
+    edges(
+      p,
+      (a, c, d, e) =>
+        segment(d, e, a, c, (w) => {
+          if (w < 1.2) return;
+          wall(0, roofTop, -0.12, w - 0.2, 1.05, tint, 'rails', Math.max(1, Math.round(w / 1.1)), 1);
+          box(0, roofTop + 1.05, -0.12, w - 0.2, 0.045, 0.05, tint);
+        }),
+      true,
+    );
+  }
+  if (floors <= 3) return reliefLowRoof(b, look);
+  if (look.area < 45) return;
+  // Spots near the corners, a third of the way in, that are inside the roof.
+  const spots = corners
+    .map(([u, v]) => [x + (u - x) * 0.62, z + (v - z) * 0.62])
+    .filter(([u, v]) => reliefInside(b, u, v, 0.9) && !taken(u, v, 0.7));
+  const take = () => (spots.length ? spots.splice(Math.floor(r() * spots.length), 1)[0] : null);
+  if (r() < 0.45) {
+    const s = take();
+    if (s) reliefDish(s[0], s[1], h, 0.32 + r() * 0.2);
+  }
+  if (look.area > 260 && floors >= 6 && r() < 0.55) {
+    const s = take();
+    if (s && reliefInside(b, s[0], s[1], 1.6) && !taken(s[0], s[1], 1.5)) reliefTower(s[0], s[1], h, r);
+  } else if (floors <= 5 && r() < 0.4) {
+    const s = take();
+    if (s && reliefInside(b, s[0], s[1], 1.1) && !taken(s[0], s[1], 1.1)) reliefTank(s[0], s[1], h, r);
+  }
+  if (r() < 0.35) {
+    const s = take();
+    if (s) reliefMast(s[0], s[1], h, 2 + r() * 2.5, r);
+  }
+}
+// Low flat roofs: a laundry deck on posts (monohoshi-dai) on some houses,
+// a TV mast on others.
+function reliefLowRoof(b, look) {
+  const { x, z, height: h, seed } = b,
+    r = random(seed ^ 0x0badf00d);
+  if (look.area < 28 || look.area > 300) return;
+  if (r() < 0.32 && reliefInside(b, x, z, 1.5)) {
+    const yaw = r() * PI,
+      top = h + 0.7,
+      wood = [0x8d8a84, 0x9a7b5c, 0xb7b9b8][Math.floor(r() * 3)];
+    at(x, z, yaw, () => {
+      for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) box(i * 1.1, h, j * 0.8, 0.07, 0.7 + 0.95, 0.07, wood);
+      box(0, top - 0.06, 0, 2.3, 0.06, 1.7, wood);
+      for (let k = -1; k <= 1; k += 2) {
+        wall(0, top, k * 0.85, 2.2, 0.9, wood, 'rails', 3, 1);
+        at(k * 1.15, 0, PI / 2, () => wall(0, top, 0, 1.6, 0.9, wood, 'rails', 2, 1));
+      }
+      box(0, top + 0.9, 0.85, 2.3, 0.04, 0.05, wood);
+      box(0, top + 0.9, -0.85, 2.3, 0.04, 0.05, wood);
+      // Two poles on T-posts with the day's washing.
+      for (const s of [-1, 1]) strut([s * 1.0, top, 0], [s * 1.0, top + 1.75, 0], 0.05, 0x9fa3a6);
+      for (const zz of [-0.35, 0.35]) {
+        strut([-1.0, top + 1.7, zz], [1.0, top + 1.7, zz], 0.035, 0x9fa3a6);
+        for (let u = -0.85; u < 0.75; u += 0.3 + r() * 0.2)
+          if (r() < 0.75) {
+            const cw = 0.24 + r() * 0.3,
+              ch = 0.35 + r() * 0.55;
+            wall(u + cw / 2, top + 1.66 - ch, zz, cw, ch, laundryColors[Math.floor(r() * 8)]);
+          }
+      }
+      for (const s of [-1, 1]) strut([s * 1.0, top + 1.7, -0.4], [s * 1.0, top + 1.7, 0.4], 0.04, 0x9fa3a6);
+    });
+  } else if (r() < 0.45) {
+    const p = b.p,
+      k = 2 * Math.floor(r() * (p.length / 2)),
+      u = x + (p[k] - x) * 0.7,
+      v = z + (p[k + 1] - z) * 0.7;
+    if (reliefInside(b, u, v, 0.4)) reliefMast(u, v, h, 2 + r() * 1.8, r);
+  }
+}
+// A satellite dish on a short stand, turned to the south-west and up.
+function reliefDish(x, z, y, rad) {
+  const az = (225 * PI) / 180,
+    el = (38 * PI) / 180,
+    n = [Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)],
+    side = [Math.cos(az), 0, Math.sin(az)],
+    up = [n[1] * side[2] - n[2] * side[1], n[2] * side[0] - n[0] * side[2], n[0] * side[1] - n[1] * side[0]],
+    c = [x, y + 0.75 + rad, z],
+    apex = c.map((v, i) => v - n[i] * rad * 0.35),
+    rim = (k) => {
+      const a = (k * 2 * PI) / 12;
+      return c.map((v, i) => v + (side[i] * Math.cos(a) + up[i] * Math.sin(a)) * rad);
+    };
+  for (let k = 0; k < 12; k++) quad(rim(k), rim(k + 1), apex, apex, 0xe8e6e0);
+  box(x, y, z, 0.3, 0.06, 0.3, 0x55595d);
+  strut([x, y + 0.06, z], [apex[0], apex[1], apex[2]], 0.05, 0x77797c);
+  const low = rim(9),
+    focus = c.map((v, i) => v + n[i] * rad * 0.9);
+  strut(low, focus, 0.025, 0x8a8c8e);
+  box(focus[0], focus[1] - 0.04, focus[2], 0.07, 0.08, 0.07, 0x3a3b3e);
+}
+// A cooling tower: louvred casing and a fan shroud on top.
+function reliefTower(x, z, y, r) {
+  const s = 1.7 + r() * 0.6;
+  at(x, z, r() * PI, () => {
+    box(0, y, 0, s + 0.2, 0.25, s + 0.2, 0x55595d);
+    box(0, y + 0.25, 0, s, 1.5, s, 0xb9bcbc);
+    for (let k = 0; k < 5; k++) box(0, y + 0.45 + k * 0.24, 0, s + 0.03, 0.05, s + 0.03, 0x8a8e90);
+    pole(0, y + 1.75, 0, s * 0.42, 0.55, 0x9da2a5, 12, s * 0.4);
+    pole(0, y + 2.28, 0, s * 0.38, 0.03, 0x2e3134, 12, s * 0.38);
+  });
+}
+// A round water tank on four legs.
+function reliefTank(x, z, y, r) {
+  const rad = 0.65 + r() * 0.3,
+    legs = 0.8 + r() * 0.6,
+    tint = [0xd8d3c4, 0x9fb5bd, 0xe6e2d8][Math.floor(r() * 3)];
+  for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]])
+    strut([x + i * rad * 0.62, y, z + j * rad * 0.62], [x + i * rad * 0.62, y + legs, z + j * rad * 0.62], 0.08, reliefSteel);
+  box(x, y + legs - 0.06, z, rad * 1.6, 0.06, rad * 1.6, reliefSteel);
+  pole(x, y + legs, z, rad, 1.3, tint, 12);
+  pole(x, y + legs + 1.3, z, rad, 0.22, tint, 12, 0.14);
+}
+// A TV mast with a Yagi antenna, and two guy wires on a flat roof.
+function reliefMast(x, z, y, mh, r, wires = true) {
+  const yaw = r() * PI;
+  strut([x, y, z], [x, y + mh, z], 0.05, 0x7a7e82);
+  at(x, z, yaw, () => {
+    const t = y + mh - 0.2;
+    strut([-0.8, t, 0], [0.8, t, 0], 0.03, 0x8e9295);
+    for (let k = 0; k < 7; k++) {
+      const u = -0.7 + k * 0.23,
+        half = 0.32 - k * 0.025;
+      strut([u, t, -half], [u, t, half], 0.018, 0x9a9ea1);
+    }
+  });
+  if (wires) for (const s of [-1, 1]) strut([x, y + mh * 0.75, z], [x + s * 1.1, y, z + s * 0.6], 0.012, 0x55585b);
+}
+// Up close a tiled house roof gets its ridge-end tiles, a capping course,
+// round tile ends and a gutter along the eaves, sometimes a solar water
+// heater and a TV antenna. roofShape comes from pitchedRoof().
+function reliefTiledRoof(b, look) {
+  const { A, B, eave, rise, h, hip } = look.roofShape,
+    r = random(b.seed ^ 0x51f15e7a),
+    ridgeY = h + rise - 0.06,
+    dark = 0x3b3d41;
+  segment(A[0], A[1], B[0], B[1], (l) => {
+    // Capping course and the ridge-end tiles (onigawara).
+    box(0, ridgeY + 0.16, 0, l + 0.06, 0.09, 0.16, dark);
+    for (const s of [-1, 1]) {
+      box(s * (l / 2 + 0.02), ridgeY - 0.04, 0, 0.16, 0.42, 0.36, dark);
+      box(s * (l / 2 + 0.04), ridgeY + 0.3, 0, 0.12, 0.1, 0.22, 0x2e3033);
+    }
+  });
+  // The long eaves: a fascia of round tile ends and a half-round gutter.
+  for (const [i, j] of [[0, 1], [2, 3]]) {
+    const [ax, ay, az] = eave[i],
+      [bx, , bz] = eave[j];
+    segment(ax, az, bx, bz, (l) => {
+      homeFace(-l / 2, ay - 0.14, l / 2, ay + 0.02, 0, 'kawara', 0xd0d0d0);
+      reliefLedge(-l / 2 + 0.05, l / 2 - 0.05, ay - 0.26, ay - 0.13, 0.06, -0.06, 0xa9aba9);
+    });
+  }
+  if (hip)
+    for (const [i, top] of [[1, B], [2, B], [3, A], [0, A]])
+      strut([eave[i][0], eave[i][1] + 0.05, eave[i][2]], [top[0], ridgeY + 0.1, top[1]], 0.14, dark);
+  // The heater goes on the long slope that looks south (its eave lies further south).
+  if (r() < 0.24) {
+    const [i, j, P, Q] = eave[0][2] + eave[1][2] > eave[2][2] + eave[3][2] ? [0, 1, A, B] : [2, 3, B, A];
+    reliefHeater(eave[i], eave[j], [Q[0], ridgeY, Q[1]], [P[0], ridgeY, P[1]], r);
+  }
+  if (r() < 0.42) {
+    const t = 0.25 + r() * 0.5,
+      mx = A[0] + (B[0] - A[0]) * t,
+      mz = A[1] + (B[1] - A[1]) * t;
+    reliefMast(mx, mz, ridgeY + 0.1, 1.6 + r() * 1.2, r, false);
+  }
+}
+// A solar water heater lying on a slope given by its eave (e0, e1) and the
+// ridge points above them (t1 over e1, t0 over e0): collector and tank.
+function reliefHeater(e0, e1, t1, t0, r) {
+  const at2 = (s, t) => [0, 1, 2].map((k) => (e0[k] + (e1[k] - e0[k]) * s) * (1 - t) + (t0[k] + (t1[k] - t0[k]) * s) * t),
+    a = at2(0.5, 0),
+    b = at2(0.6, 0),
+    c = at2(0.5, 1),
+    u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+    v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  const ln = Math.hypot(...n) || 1;
+  n = n.map((k) => k / ln);
+  if (n[1] < 0) n = n.map((k) => -k);
+  const along = Math.hypot(e1[0] - e0[0], e1[2] - e0[2]);
+  if (along < 3.2) return;
+  const half = Math.min(1.1, along * 0.2) / along,
+    s0 = 0.5 - half + (r() - 0.5) * 0.2,
+    s1 = s0 + 2 * half,
+    lift = (p, k) => p.map((q, i) => q + n[i] * k);
+  const p00 = lift(at2(s0, 0.3), 0.14),
+    p10 = lift(at2(s1, 0.3), 0.14),
+    p11 = lift(at2(s1, 0.72), 0.3),
+    p01 = lift(at2(s0, 0.72), 0.3);
+  homeQuad(p00, p10, p11, p01, 'solar');
+  quad(p01, p11, p10, p00, 0x55595d);
+  // The tank along the top edge, and legs down to the tiles.
+  const q0 = lift(at2(s0, 0.78), 0.42),
+    q1 = lift(at2(s1, 0.78), 0.42);
+  strut(q0, q1, 0.34, 0xe9e6de);
+  for (const p of [p00, p10]) strut(p, lift(p, -0.16), 0.04, 0x8d9093);
+  for (const s of [s0, s1]) strut(lift(at2(s, 0.78), 0.28), lift(at2(s, 0.78), 0), 0.05, 0x8d9093);
+}
+// A quad with a whole atlas cell on four world points.
+function homeQuad(a, b, c, d, cell) {
+  const [cx, cy, cw, ch] = homeCells[cell],
+    u0 = cx / homeSize,
+    v0 = 1 - (cy + ch) / homeSize;
+  quad(pos(...a), pos(...b), pos(...c), pos(...d), white, 'homeAtlas', cw / homeSize, ch / homeSize, u0, v0);
 }
 
 // Roof lines in the streamed city layer: parapets with coping, low hipped and
@@ -4223,6 +5152,8 @@ function pitchedRoof(b, look) {
     });
   const tint = [0x5d6064, 0x4e5a69, 0x6a4b3e, 0x56604f, 0x8e9192, 0x6e6966][seed % 6],
     top = (q) => [q[0], h + rise, q[1]];
+  // Kept for the close-up roof detail (reliefTiledRoof, buildings-relief.js).
+  look.roofShape = { A, B, eave, rise, h, hip };
   quad(eave[0], eave[1], top(B), top(A), tint);
   quad(eave[2], eave[3], top(A), top(B), tint);
   if (hip) {
@@ -6123,6 +7054,10 @@ const homeCells = {
   officeDoor: [516, 580, 248, 248],
   tiles: [772, 580, 248, 248],
   styro: [388, 644, 120, 56],
+  ivy0: [4, 836, 120, 184],
+  ivy1: [132, 836, 120, 184],
+  kawara: [260, 836, 248, 40],
+  solar: [260, 884, 248, 136],
 };
 // Painted windows of the ground storey, as the façade shader draws them:
 // each wall repeats its cell max(1, round(w / 5)) times, two bays per cell.
@@ -6236,6 +7171,7 @@ function homePlan(w, h, first, floors, f, seed) {
     flat = (cell === facadeCell.alc || cell === facadeCell.mortar) && floors >= 2 && floors <= 3 && rb() < 0.4;
   if (!front) {
     plan.kind = 'side';
+    homeEscapePlan(plan, w, floors, f, seed);
     return plan;
   }
   const roads = [];
@@ -6337,7 +7273,73 @@ function homePlan(w, h, first, floors, f, seed) {
       }
     }
   }
+  homeShelfPlan(plan);
+  homeBalconyPlan(plan, w, floors, f);
   return plan;
+}
+// A small steel balcony on the first floor of some two- and three-storey
+// houses, in front of one painted window away from the wall ends.
+function homeBalconyPlan(plan, w, floors, f) {
+  const r = random((plan.seed ^ 0x6c8e9cf5) >>> 0),
+    cell = f >= 6 ? f - 6 : -1;
+  if (!(plan.kind === 'house' || plan.kind === 'old') || floors < 2 || floors > 3 || w < 4.5 || r() > 0.42) return;
+  if (cell < 0 || [facadeCell.curtain, facadeCell.brown, facadeCell.beige, facadeCell.utility].includes(cell)) return;
+  const rect = facadeCells[cell][1],
+    bays = Math.max(1, Math.round(w / 3.6)),
+    bw = w / bays,
+    k = Math.floor(r() * bays),
+    x0 = Math.max(-w / 2 + 0.4, -w / 2 + (k + rect[0]) * bw - 0.35),
+    x1 = Math.min(w / 2 - 0.45, -w / 2 + (k + rect[2]) * bw + 0.35);
+  if (x1 - x0 < 1.6) return;
+  for (let x = x0; x <= x1 + 0.01; x += (x1 - x0) / 4)
+    for (const z of [0.25, 0.6, 1.0]) if (homeBuilding(...world(x, z))) return;
+  plan.balcony = [x0, x1];
+}
+// A steel fire escape on a side wall of some mid-rise blocks, at the left
+// end, where nothing stands within 2.4 m of the wall and no road is close.
+function homeEscapePlan(plan, w, floors, f, seed) {
+  const cell = f >= 6 ? f - 6 : -1,
+    r = random((plan.seed ^ 0x7e5ca9e1) >>> 0);
+  if (floors < 4 || floors > 9 || w < 9.5 || r() > 0.42) return;
+  if ([1, 3, 5].includes(f) || cell === facadeCell.beige || cell === facadeCell.curtain) return;
+  const x0 = -w / 2 + (w > 4.5 && seed % 3 === 1 ? 1.45 : 0.45),
+    len = 4.3,
+    depth = 0.9,
+    own = typeof reliefBuilding === 'function' ? reliefBuilding(seed)?.p : null;
+  for (let x = x0 - 0.3; x <= x0 + len + 0.3; x += 0.4)
+    for (let z = 0.3; z <= 2.4; z += 0.3) {
+      const [u, v] = world(x, z);
+      if (homeBuilding(u, v) || (z <= 1.5 && nearRoad(u, v)) || !inside(u, v, data.border)) return;
+      for (const path of solids.get(hash(u, v)) || []) if (path !== own && fixedSolids.has(path) && inside(u, v, path)) return;
+    }
+  plan.escape = { x0, len, depth };
+  plan.solids.push([x0 + len / 2, depth / 2 + 0.03, len, depth + 0.06]);
+  plan.left = Math.max(plan.left, x0 + len + 0.3);
+}
+// A two-tier shelf of bonsai and small pots beside the door of old houses
+// (and a few others), on the side with more room.
+function homeShelfPlan(plan) {
+  const r = random((plan.seed ^ 0x3b9ac9ff) >>> 0),
+    old = plan.kind === 'old';
+  if (!(old || (plan.kind === 'house' && r() < 0.22)) || plan.fence || plan.garage || plan.depth < 0.5 || r() > 0.7) return;
+  // Keep clear of the letterbox beside the door, and of an old house's
+  // umbrella stand on the other side (homeGenkan).
+  const dw = old ? 1.7 : 0.88,
+    side = plan.door + dw / 2 + 0.3 < plan.right ? 1 : -1,
+    gap = old ? 1.45 : 1.0;
+  let spans = [
+    [plan.left + 0.1, plan.door - gap],
+    [plan.door + gap, plan.right - 0.1],
+  ];
+  if (old) spans = [side > 0 ? spans[1] : spans[0]];
+  spans = spans.filter(([a, b]) => !(plan.bike && a < plan.bike.x + 1.05 && b > plan.bike.x - 1.05));
+  if (!spans.length) return;
+  const [a, b] = spans.sort((p, q) => q[1] - q[0] - (p[1] - p[0]))[0],
+    len = Math.min(1.9, b - a);
+  if (len < 0.9) return;
+  const x0 = plan.door < (a + b) / 2 ? a : b - len;
+  plan.shelf = [x0, x0 + len];
+  plan.solids.push([x0 + len / 2, 0.22, len, 0.44]);
 }
 // Obstacles for the plan, registered by the city layer (src/city.js house()).
 function homeBlocks(w, h, first, floors, f, seed) {
@@ -6378,10 +7380,116 @@ function houseFront(w, h, first, floors, f, seed) {
   }
   if (plan.kind !== 'old' && !plan.fence) homePots(plan, r, w, 0.6);
   // Meters and the gas riser that wallClutter leaves to this layer on fronts.
+  let meters = null;
   if (plan.kind !== 'office') {
-    const x = homeSpot(plan, 0.5);
-    if (x !== null) homeMeters(x, first);
+    meters = homeSpot(plan, 0.5);
+    if (meters !== null) homeMeters(meters, first);
   }
+  if (plan.kind === 'house' || plan.kind === 'old') homeExtras(w, h, first, floors, f, plan, meters);
+}
+// Iron grilles over the ground-floor windows, the bonsai shelf and a creeper
+// up the wall end away from the door. Seeded apart from the older choices.
+function homeExtras(w, h, first, floors, f, plan, meters) {
+  const r = random((plan.seed ^ 0x1d2c3b4a) >>> 0),
+    cell = f >= 6 ? f - 6 : -1,
+    painted = cell >= 0 && ![facadeCell.curtain, facadeCell.brown, facadeCell.beige, facadeCell.utility].includes(cell);
+  if (painted && r() < (plan.kind === 'old' ? 0.75 : 0.55)) {
+    const tint = [0x9a9d9c, 0x6f6a62, 0xb9b8b0][Math.floor(r() * 3)];
+    for (const o of plan.wins) {
+      if (o === plan.win || Math.abs(o.x - plan.door) < o.half + 1.0 || o.top - o.bottom < 0.4) continue;
+      if (o.x - o.half < plan.left - 0.1 || o.x + o.half > plan.right + 0.1) continue;
+      if (plan.garage && o.x + o.half > plan.garage[0] - 0.1 && o.x - o.half < plan.garage[1] + 0.1) continue;
+      homeGrille(o, tint);
+    }
+  }
+  if (plan.shelf) homeShelf(plan, r);
+  if (plan.balcony) homeBalcony(plan, first, random((plan.seed ^ 0x2b7e1516) >>> 0));
+  if (r() < (plan.kind === 'old' ? 0.6 : 0.3)) {
+    // The end of the wall away from the door, out to the first window edge.
+    const right = plan.door < 0,
+      bays = Math.max(1, Math.round(w / 3.6)),
+      rect = f >= 6 ? facadeCells[f - 6][1] : [0.2, 0.2, 0.8, 0.8],
+      upper = floors > 1 ? (right ? 1 - rect[2] : rect[0]) * (w / bays) : 9,
+      ground = right ? w / 2 - (plan.wins.at(-1).x + plan.wins.at(-1).half) : plan.wins[0].x - plan.wins[0].half + w / 2,
+      span = Math.min(upper, ground, 1.4) - (right ? 0.08 : 0.3);
+    const end = right ? w / 2 - 0.06 : -w / 2 + 0.3,
+      x0 = right ? end - span : end,
+      x1 = right ? end : end + span;
+    const used =
+      (meters !== null && meters > x0 - 0.4 && meters < x1 + 0.4) ||
+      (plan.shelf && plan.shelf[1] > x0 && plan.shelf[0] < x1) ||
+      (plan.garage && plan.garage[1] > x0 - 0.2 && plan.garage[0] < x1 + 0.2);
+    if (span > 0.42 && !used) reliefIvy(x0, x1, Math.min(h - 0.1, 2.2 + r() * 4), Math.floor(r() * 2));
+  }
+}
+// The first-floor balcony of plan.balcony: slab, rails, and laundry on a
+// pole between two wall brackets, or a futon over the rail.
+function homeBalcony(plan, first, r) {
+  const [x0, x1] = plan.balcony,
+    cx = (x0 + x1) / 2,
+    len = x1 - x0,
+    d = 0.82,
+    metal = [0xb7b9b8, 0x8d8a84, 0x5b5148, 0xd8d6cf][Math.floor(r() * 4)];
+  box(cx, first - 0.12, d / 2, len, 0.12, d, 0xb9b3a7);
+  wall(cx, first, d, len, 1.0, metal, 'rails', Math.max(1, Math.round(len / 0.7)), 1);
+  for (const x of [x0 + 0.02, x1 - 0.02]) at(x, d / 2, PI / 2, () => wall(0, first, 0, d, 1.0, metal, 'rails', 1.2, 1));
+  box(cx, first + 1.0, d, len + 0.04, 0.05, 0.06, metal);
+  for (const x of [x0 + 0.02, x1 - 0.02]) box(x, first + 1.0, d / 2, 0.05, 0.05, d, metal);
+  if (r() < 0.78) {
+    const y = first + 1.78;
+    for (const x of [x0 + 0.12, x1 - 0.12]) strut([x, y + 0.12, 0.02], [x, y, 0.56], 0.04, 0x9fa3a6);
+    strut([x0 + 0.1, y, 0.56], [x1 - 0.1, y, 0.56], 0.035, 0x9fa3a6);
+    for (let x = x0 + 0.25; x < x1 - 0.42; x += 0.3 + r() * 0.24)
+      if (r() < 0.82) {
+        const cw = 0.24 + r() * 0.28,
+          ch = 0.35 + r() * 0.5;
+        wall(x + cw / 2, y - 0.04 - ch, 0.56, cw, ch, laundryColors[Math.floor(r() * 8)]);
+      }
+  } else {
+    const fw = Math.min(len - 0.3, 1 + r() * 0.5),
+      tint = [0xf1eee6, 0xe7c9c4, 0xc9d6e6, 0xe9dfc2][Math.floor(r() * 4)];
+    wall(cx, first + 0.36, d + 0.05, fw, 0.66, tint);
+    quad(pos(cx - fw / 2, first + 1.02, d + 0.05), pos(cx + fw / 2, first + 1.02, d + 0.05), pos(cx + fw / 2, first + 1.02, d - 0.08), pos(cx - fw / 2, first + 1.02, d - 0.08), tint);
+    wall(cx, first + 0.55, d - 0.08, fw, 0.47, tint);
+  }
+  if (r() < 0.5) for (let x = x0 + 0.3; x < x0 + Math.min(1.4, len - 0.5); x += 0.36) reliefPot(x, first, d - 0.22, 0.6 + r() * 0.35, Math.floor(r() * 4));
+}
+// A window grille: a frame top and bottom and a run of iron bars.
+function homeGrille(o, tint) {
+  const x0 = o.x - o.half - 0.05,
+    x1 = o.x + o.half + 0.05,
+    y0 = o.bottom - 0.05,
+    y1 = o.top + 0.05;
+  wall(o.x, y0, 0.075, x1 - x0, y1 - y0, tint, 'rails', Math.max(1, Math.round((x1 - x0) / 0.8)), 1);
+  reliefLedge(x0, x1, y1 - 0.02, y1 + 0.03, 0, 0.1, tint);
+  reliefLedge(x0, x1, y0 - 0.03, y0 + 0.02, 0, 0.1, tint);
+  for (const x of [x0, x1 - 0.03]) reliefLedge(x, x + 0.03, y0, y1, 0, 0.1, tint, 'top bottom');
+}
+// The bonsai shelf of plan.shelf: two stepped boards on posts with pots.
+function homeShelf(plan, r) {
+  const [x0, x1] = plan.shelf,
+    cx = (x0 + x1) / 2,
+    len = x1 - x0,
+    wood = 0x7b5b40,
+    post = 0x5a4232;
+  box(cx, 0.36, 0.25, len, 0.035, 0.34, wood);
+  box(cx, 0.7, 0.12, len, 0.035, 0.2, wood);
+  for (const x of [x0 + 0.04, x1 - 0.04]) {
+    box(x, 0, 0.38, 0.05, 0.36, 0.05, post);
+    box(x, 0, 0.12, 0.05, 0.7, 0.05, post);
+  }
+  for (const [y, z] of [[0.395, 0.27], [0.735, 0.12]])
+    for (let x = x0 + 0.16; x < x1 - 0.12; x += 0.26 + r() * 0.14)
+      if (r() < 0.85) homeBonsai(x, y, z, 0.75 + r() * 0.5, r);
+}
+// A bonsai or small plant in a shallow glazed pot standing at height y.
+function homeBonsai(x, y, z, s, r) {
+  const pot = [0x6a3f2c, 0x34495e, 0x8d6e4f, 0x2f3a33, 0xa8a49a][Math.floor(r() * 5)],
+    size = 0.34 * s,
+    kind = r() < 0.6 ? 3 : Math.floor(r() * 3);
+  box(x, y, z, 0.2 * s, 0.07 * s, 0.14 * s, pot);
+  homeFace(x - size / 2, y + 0.04 * s, x + size / 2, y + 0.04 * s + size, z, 'plant' + kind);
+  at(x, z, PI / 2, () => homeFace(-size * 0.35, y + 0.04 * s, size * 0.35, y + 0.04 * s + size, 0, 'plant' + kind));
 }
 // A free place on the wall for something width wide: a wall end or a pier
 // between painted windows, as far from the door as possible.
@@ -6397,6 +7505,7 @@ function homeSpot(plan, width) {
     if (plan.garage && x > plan.garage[0] - 0.4 && x < plan.garage[1] + 0.4) continue;
     if (plan.rack && x > plan.rack[0] - 0.4) continue;
     if (plan.planters && plan.planters.some((p) => Math.abs(p - x) < 0.9)) continue;
+    if (plan.shelf && x > plan.shelf[0] - 0.4 && x < plan.shelf[1] + 0.4) continue;
     best = x;
     far = gap;
   }
@@ -6428,6 +7537,7 @@ function homePots(plan, r, w, chance) {
       if (plan.bike && Math.abs(x - plan.bike.x) < 1.05) break;
       if (plan.garage && x > plan.garage[0] - 0.3 && x < plan.garage[1] + 0.3) break;
       if (plan.planters && plan.planters.some((p) => Math.abs(x - p) < 0.85)) break;
+      if (plan.shelf && x > plan.shelf[0] - 0.25 && x < plan.shelf[1] + 0.25) break;
       homePot(x, 0.24 + 0.1 * sc, sc, Math.floor(r() * 4), pots[Math.floor(r() * 5)]);
       x += s * (0.3 * sc + 0.04);
     }
@@ -6672,7 +7782,19 @@ function homeFlat(w, h, first, floors, plan, r) {
 // Side and back walls: a wall-hung water heater, a frosted bathroom window
 // behind a grille, a vent hood and gas pipes, kept clear of wallClutter's.
 function homeSide(w, h, first, floors, f, seed, plan, r, spans) {
+  if (plan.escape) reliefEscape(plan.escape, h, first, floors);
   if (w < 4) return;
+  const green = random((plan.seed ^ 0x44f1a3c5) >>> 0);
+  if (floors <= 4 && green() < 0.22) {
+    // A creeper patch spreading from one end of the wall.
+    const iw = Math.min(2.4, (plan.right - plan.left) * 0.4),
+      atRight = green() < 0.5 || plan.escape,
+      x0 = atRight ? plan.right + 0.15 - iw : plan.left - 0.1;
+    if (iw > 0.8 && !spans.some(([a, b]) => x0 + iw > a && x0 < b)) {
+      reliefIvy(x0, x0 + iw, Math.min(h - 0.2, 2.6 + green() * 3.5), Math.floor(green() * 2));
+      spans.push([x0, x0 + iw]);
+    }
+  }
   const wins = homeWindows(w, first, f),
     piers = wins.slice(0, -1).filter((o) => o.pier > 0.75 && o.edge > plan.left + 0.4 && o.edge < plan.right - 0.4);
   if (floors <= 3 && piers.length && r() < 0.6) {
@@ -6757,6 +7879,74 @@ function homeLeaves(c, x, y, rx, ry, n, seed, greens) {
   }
 }
 const homePainters = {
+  ivy(c, w, h, k) {
+    // Stems climbing from the foot, leaf masses thick low down, a ragged top.
+    const r = random(71 + k * 13),
+      greens = ['#2c4f24', '#3b6b2e', '#4f8a3a', '#24401d', '#5e8f41', '#33582a'];
+    c.strokeStyle = '#4a3b2a';
+    c.lineWidth = 2;
+    for (let i = 0; i < 7; i++) {
+      let x = w * (0.1 + 0.8 * r()),
+        y = h + 4;
+      c.beginPath();
+      c.moveTo(x, y);
+      for (let j = 0; j < 9; j++) {
+        x += (r() - 0.5) * 16;
+        y -= h * (0.05 + r() * 0.08);
+        c.lineTo(x, y);
+      }
+      c.stroke();
+    }
+    for (let i = 0; i < 34; i++) {
+      const t = Math.pow(r(), 0.8),
+        y = h * (1.02 - t * 0.9),
+        spread = w * (0.5 - 0.22 * t);
+      homeLeaves(c, w / 2 + (r() - 0.5) * spread * 1.7, y, 12 + r() * 16, 9 + r() * 12, 34, 900 + k * 50 + i, greens);
+    }
+  },
+  kawara(c, w, h) {
+    // Round tile ends under the eave line, each with a raised rim.
+    c.fillStyle = '#3f4247';
+    c.fillRect(-4, -4, w + 8, h + 8);
+    c.fillStyle = '#2b2d31';
+    c.fillRect(-4, h - 9, w + 8, 13);
+    for (let x = 0; x < w + 12; x += 21) {
+      c.fillStyle = '#26282c';
+      c.beginPath();
+      c.arc(x + 1, h / 2 + 2, 10, 0, 2 * PI);
+      c.fill();
+      c.fillStyle = '#585c62';
+      c.beginPath();
+      c.arc(x, h / 2, 9.5, 0, 2 * PI);
+      c.fill();
+      c.fillStyle = '#6c7177';
+      c.beginPath();
+      c.arc(x - 2, h / 2 - 2, 5, 0, 2 * PI);
+      c.fill();
+    }
+  },
+  solar(c, w, h) {
+    // A flat-plate collector: aluminium frame, dark glass over the tubes.
+    c.fillStyle = '#c9ccce';
+    c.fillRect(-4, -4, w + 8, h + 8);
+    const g = c.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#1d2a3a');
+    g.addColorStop(0.5, '#2f4258');
+    g.addColorStop(1, '#16202c');
+    c.fillStyle = g;
+    c.fillRect(7, 7, w - 14, h - 14);
+    c.fillStyle = '#5a6d80';
+    for (let x = 14; x < w - 10; x += 9) c.fillRect(x, 9, 2, h - 18);
+    c.fillStyle = '#ffffff1f';
+    c.beginPath();
+    c.moveTo(w * 0.2, 7);
+    c.lineTo(w * 0.45, 7);
+    c.lineTo(w * 0.25, h - 7);
+    c.lineTo(0, h - 7);
+    c.fill();
+    c.fillStyle = '#a9adb0';
+    c.fillRect(w / 2 - 2, 7, 4, h - 14);
+  },
   doorWood(c, w, h) {
     c.fillStyle = '#5b3f2c';
     c.fillRect(-4, -4, w + 8, h + 8);
@@ -8898,6 +10088,8 @@ async function configureWard() {
   for (const normal of [rough, street]) normal.colorSpace = T.NoColorSpace;
   const grain = { normalMap: rough, normalScale: new T.Vector2(0.48, 0.48) };
   surface('paving', sheet('temple', 2, 2, 3, 1), 0.74, grain);
+  // Road paint catches lamplight and the wet at night (surfaces-ground.js).
+  surface('lane', null, 0.58);
   surface('worn_asphalt', textures.worn_asphalt, 0.73, {
     normalMap: street,
     normalScale: new T.Vector2(0.8, 0.8),
@@ -11317,6 +12509,7 @@ function detailMaterials() {
     typeof storeMaterials === 'function' && storeMaterials,
     typeof retailMaterials === 'function' && retailMaterials,
     typeof diningMaterials === 'function' && diningMaterials,
+    typeof viaductMaterials === 'function' && viaductMaterials,
   ])
     if (make) make();
 }
@@ -14759,6 +15952,258 @@ function storeShell(room, path) {
   storeBlocks(room);
 }
 
+// Street edges: bevelled kerb stones along pavements, concrete L-shaped
+// gutters along lanes without one, steel grates, tree pits, and the small
+// fixtures planned lazily per road segment (bollards at crossings, pad-mounted
+// transformers, fire-hydrant markers and park benches). The extras only test
+// the fixed ward plan (kerbOpen), never each other across segments, so they
+// land in the same place whatever order the sectors load in.
+const edgeKerbTint = 0xbeb8ac,
+  edgeApronTint = 0xc9c1b4,
+  edgeJointTint = 0x6a655e;
+// How far a kerb or gutter stops short of the end of a segment at (u, v): to
+// the corner at a junction, on to the vertex at a bend, just short at an end.
+function edgeTrim(u, v, lane) {
+  if (!kerb.ready) return lane ? 0.3 : 5;
+  const here = kerb.vertices.get(kerbKey(u, v));
+  if (!here) return 0.3;
+  if (here.length === 1) {
+    const [row, , i] = here[0];
+    return i === 0 || i === data.roads[row].length - 3 ? 0.3 : 0;
+  }
+  let m = 0;
+  for (const [, r] of here) m = Math.max(m, widths[r] / 2);
+  return lane ? m + 0.25 : clamp(m + 1.9, 2.5, 9);
+}
+// The run of the kerb or gutter along the current segment frame.
+function edgeRun(len, k) {
+  const lane = k < 2,
+    x0 = -len / 2 + edgeTrim(...world(-len / 2, 0), lane),
+    x1 = len / 2 - edgeTrim(...world(len / 2, 0), lane);
+  return x1 - x0 > 1 ? [x0, x1] : null;
+}
+// A profile swept along x from x0 to x1 on side s: [across, height] points.
+function edgeSweep(x0, x1, s, P, tints) {
+  for (let i = 0; i + 1 < P.length; i++) {
+    const [za, ya] = P[i],
+      [zb, yb] = P[i + 1];
+    quad(pos(x0, ya, s * za), pos(x1, ya, s * za), pos(x1, yb, s * zb), pos(x0, yb, s * zb), tints[i]);
+  }
+}
+function edgeKerbProfile(w, y) {
+  const h = w / 2;
+  return [
+    [h + 0.005, y - 0.012],
+    [h + 0.005, 0.1],
+    [h + 0.035, 0.13],
+    [h + 0.2, 0.13],
+    [h + 0.24, -0.03],
+  ];
+}
+function edgeGutterProfile(w, y) {
+  const h = w / 2;
+  return [
+    [h - 0.42, y + 0.012],
+    [h - 0.07, y + 0.016],
+    [h - 0.07, 0.075],
+    [h - 0.045, 0.1],
+    [h + 0.1, 0.1],
+    [h + 0.13, -0.03],
+  ];
+}
+// City layer, from streetDetail: kerbs and the gutter band on roads with
+// pavements, L-gutters on lanes.
+function edgeStreet(len, w, k, y) {
+  const run = edgeRun(len, k);
+  if (!run) return;
+  const [x0, x1] = run,
+    T = edgeKerbTint;
+  for (const s of [-1, 1]) {
+    if (k >= 2) {
+      const P = edgeKerbProfile(w, y);
+      edgeSweep(x0, x1, s, P, [T, T, T, T]);
+      for (const x of [x0, x1]) quad(pos(x, P[0][1], s * P[0][0]), pos(x, P[1][1], s * P[1][0]), pos(x, P[3][1], s * P[3][0]), pos(x, P[4][1], s * P[4][0]), T);
+      edgeSweep(x0, x1, s, [[w / 2 - 0.26, y + 0.02], [w / 2 + 0.006, y + 0.02]], [edgeApronTint]);
+    } else {
+      const P = edgeGutterProfile(w, y);
+      edgeSweep(x0, x1, s, P, [edgeApronTint, T, T, T, T]);
+      for (const x of [x0, x1]) quad(pos(x, P[1][1], s * P[1][0]), pos(x, P[2][1], s * P[2][0]), pos(x, P[4][1], s * P[4][0]), pos(x, P[5][1], s * P[5][0]), T);
+    }
+  }
+}
+// Detail layer: joints between kerb stones and drain grates in the gutters.
+function edgeDetail(s) {
+  for (let [a, b, c, d, k] of s.roads) {
+    if (pavedPath(a, b) || pedestrianStreet(a, b)) continue;
+    if (typeof landRoad === 'function') [a, b, c, d] = landRoad(a, b, c, d, k) ?? [a, b, c, d];
+    const w = widths[k],
+      y = -0.017 + k * 0.003;
+    segment(a, b, c, d, (len) => {
+      if (len < 6) return;
+      const run = edgeRun(len, k);
+      if (!run) return;
+      const [x0, x1] = run,
+        h = w / 2,
+        r = random(Math.abs(Math.floor(a * 71 + b * 13)) + 1);
+      for (const s of [-1, 1]) {
+        if (k >= 2) {
+          for (let x = x0 + 1.2; x < x1 - 0.3; x += 1.2)
+            quad(pos(x - 0.007, y, s * h), pos(x + 0.007, y, s * h), pos(x + 0.007, 0.1, s * h), pos(x - 0.007, 0.1, s * h), edgeJointTint);
+          for (let x = x0 + 3 + r() * 4; x < x1 - 1; x += 12) {
+            const z = s * (h - 0.13);
+            kerbQuad(pos(x - 0.32, y + 0.026, z - 0.11), pos(x + 0.32, y + 0.026, z - 0.11), pos(x + 0.32, y + 0.026, z + 0.11), pos(x - 0.32, y + 0.026, z + 0.11), 'grate');
+          }
+        } else {
+          for (let x = x0 + 2 + r() * 5; x < x1 - 1; x += 9 + r() * 3) {
+            const z = s * (h - 0.25);
+            kerbQuad(pos(x - 0.28, y + 0.022, z - 0.15), pos(x + 0.28, y + 0.022, z - 0.15), pos(x + 0.28, y + 0.022, z + 0.15), pos(x - 0.28, y + 0.022, z + 0.15), 'grate');
+          }
+        }
+      }
+    });
+  }
+  edgeExtras(s, true);
+}
+// A square tree pit with a cast-iron grate and a kerb frame, for trees
+// planted in paving (wardTree).
+function edgeTreePit(x, z) {
+  kerbAtlas();
+  at(x, z, 0, () => {
+    kerbQuad(pos(-0.62, 0.012, 0.62), pos(0.62, 0.012, 0.62), pos(0.62, 0.012, -0.62), pos(-0.62, 0.012, -0.62), 'treeGrate');
+    for (let i = 0; i < 4; i++)
+      at(0, 0, (i * PI) / 2, () => box(0, -0.03, 0.68, 1.48, 0.075, 0.12, 0xbdb4a5));
+  });
+}
+// Lazily planned extras per road segment, cached by its end points.
+const edgePlans = new Map();
+function edgePlan(a, b, c, d, k) {
+  const key = a + ',' + b + ',' + c + ',' + d;
+  if (edgePlans.has(key)) return edgePlans.get(key);
+  const items = [];
+  edgePlans.set(key, items);
+  const len = Math.hypot(c - a, d - b);
+  if (len < 8 || pavedPath(a, b) || pedestrianStreet(a, b)) return items;
+  kerbPlan();
+  const dx = (c - a) / len,
+    dz = (d - b) / len,
+    w = widths[k],
+    h = w / 2,
+    angle = Math.atan2(dz, dx),
+    seg = [(a + c) / 2, (b + d) / 2, dx, dz],
+    r = random(Math.abs(Math.floor(a * 131 + b * 37)) + 11),
+    mine = [],
+    free = (u, v, rad) => kerbOpen(u, v, rad) && !mine.some(([x, z, R]) => Math.hypot(x - u, z - v) < rad + R),
+    add = (x, z, type, rad, extra = {}) => {
+      const [u, v] = furnitureAt(seg, x, z);
+      mine.push([u, v, rad]);
+      items.push({ u, v, angle: angle + (z > 0 ? PI : 0), type, ...extra });
+    };
+  const [cu, cv] = furnitureAt(seg, 0, 0);
+  if (kerbBanned(cu, cv)) return items;
+  // Bollards either side of the zebra crossing that road() paints.
+  if (k >= 3 && len > 24)
+    for (const s of [-1, 1])
+      for (const x of [-len / 2 + 4.15, -len / 2 + 7.85]) {
+        const [u, v] = furnitureAt(seg, x, s * (h + 0.32));
+        if (free(u, v, 0.14)) add(x, s * (h + 0.32), 'bollard', 0.14);
+      }
+  // A pad-mounted transformer at the kerb where the pavement is wide enough
+  // to leave 1.3 m clear behind it.
+  if (k >= 3 && len > 30)
+    for (const s of [-1, 1]) {
+      if (r() > 0.32) continue;
+      const x = -len / 2 + 10 + r() * (len - 20),
+        z = h + 0.62,
+        spots = [[x - 0.6, z - 0.3], [x + 0.6, z - 0.3], [x - 0.6, z + 0.3], [x + 0.6, z + 0.3], [x, z]];
+      if (!spots.every(([p, q]) => free(...furnitureAt(seg, p, s * q), 0.1))) continue;
+      let clear = true;
+      for (let q = z + 0.35; q < z + 1.75 && clear; q += 0.2) clear = !kerbBuilt(...furnitureAt(seg, x, s * q), 0.6);
+      if (clear) add(x, s * z, 'transformer', 0.75, { green: r() < 0.5, solid: [1.1, 0.55] });
+    }
+  // A fire-hydrant marker on some blocks.
+  if (k >= 1 && len > 20 && r() < 0.3) {
+    const s = r() < 0.5 ? -1 : 1,
+      x = -len / 2 + 6 + r() * (len - 12),
+      z = k >= 2 ? h + 0.22 : h + 0.18,
+      [u, v] = furnitureAt(seg, x, s * z);
+    if (free(u, v, 0.15) && (k >= 2 || !kerbBuilt(u, v, 0.35))) add(x, s * z, 'hydrant', 0.15, { solid: [0.1, 0.1] });
+  }
+  // Benches on the verge of a road running past a park.
+  if (k >= 2) {
+    const park = parks.find(([x, z, A, B]) => {
+      const e = ((cu - x) / A) ** 2 + ((cv - z) / B) ** 2;
+      return e > 1 && e < 1.3;
+    });
+    if (park) {
+      const [px, pz] = park,
+        s = (px - cu) * -dz + (pz - cv) * dx > 0 ? 1 : -1,
+        z = h + 2.2;
+      for (const x of [-len * 0.2, len * 0.2]) {
+        if (len < 20) continue;
+        const ok = [[-0.9, -0.3], [0.9, -0.3], [-0.9, 0.35], [0.9, 0.35]].every(([p, q]) => {
+          const [u, v] = furnitureAt(seg, x + p, s * (z + q));
+          return !kerbBuilt(u, v) && !kerbOnRoad(u, v, -1, 1.5) && !kerbWet(u, v) && inside(u, v, data.border) && !stops.some(([, , X, Z]) => Math.hypot(u - X, v - Z) < 9);
+        });
+        if (ok) add(x, s * z, 'bench', 1, { solid: [1.7, 0.55] });
+      }
+    }
+  }
+  return items;
+}
+// Registers footprints in the city layer and draws the extras in the detail
+// layer, in materials every detail group already has.
+function edgeExtras(s, detail) {
+  for (const [a, b, c, d, k] of s.roads)
+    for (const item of edgePlan(a, b, c, d, k))
+      at(item.u, item.v, item.angle, () => {
+        if (!detail && registering && item.solid) obstacle(0, 0, ...item.solid);
+        if (!detail && registering && item.type === 'bollard') obstacle(0, 0, 0.16, 0.16);
+        edgeDraw(item, detail);
+      });
+}
+function edgeDraw(item, detail) {
+  switch (item.type) {
+    case 'bollard':
+      if (!detail) return;
+      pole(0, 0, 0, 0.075, 0.82, 0x9ea3a7, 8, 0.07);
+      pole(0, 0.82, 0, 0.07, 0.05, 0x6f7377, 8, 0.03);
+      pole(0, 0.6, 0, 0.078, 0.08, 0xf2f1ea, 8);
+      pole(0, -0.02, 0, 0.12, 0.04, 0x6f7377, 8, 0.09);
+      return;
+    case 'transformer': {
+      if (!detail) return;
+      const body = item.green ? 0x7f8b80 : 0xa9aca8;
+      box(0, -0.02, 0, 1.18, 0.12, 0.62, 0xbdb4a5);
+      box(0, 0.1, 0, 1.06, 1.16, 0.5, body);
+      box(0, 1.26, 0, 1.12, 0.05, 0.56, item.green ? 0x6d786e : 0x959894);
+      // The louvred doors face the pavement, away from the road (local -z).
+      for (const x of [-0.26, 0.26])
+        kerbQuad(pos(x + 0.25, 0.2, -0.252), pos(x - 0.25, 0.2, -0.252), pos(x - 0.25, 1.18, -0.252), pos(x + 0.25, 1.18, -0.252), 'vent', 'streetKit', item.green ? white : 0xd4d6d2);
+      return;
+    }
+    case 'hydrant':
+      if (!detail) return;
+      pole(0, 0, 0, 0.032, 2.45, 0xc8c9c6, 6);
+      for (let i = 0; i < 3; i++) pole(0, 0.25 + i * 0.36, 0, 0.034, 0.18, 0xc8211f, 6);
+      at(0, 0, PI / 2, () => {
+        kerbPanel(0, 1.95, 0.04, 0.42, 0.42, 'hydrant');
+        kerbPanel(0, 1.95, -0.04, 0.42, 0.42, 'hydrant');
+      });
+      box(0, 1.94, 0, 0.44, 0.44, 0.07, 0x9a9da0);
+      return;
+    case 'bench':
+      if (!detail) return;
+      // Seat and back slats on two cast legs, facing the road (local +z).
+      for (const x of [-0.7, 0.7]) {
+        box(x, 0, 0, 0.07, 0.42, 0.48, 0x4a4c4f);
+        box(x, 0.42, -0.2, 0.07, 0.45, 0.06, 0x4a4c4f);
+      }
+      for (let i = 0; i < 3; i++) box(0, 0.42, -0.16 + i * 0.15, 1.7, 0.035, 0.11, 0x8a6a4a);
+      for (let i = 0; i < 2; i++) box(0, 0.58 + i * 0.14, -0.23, 1.7, 0.1, 0.03, 0x8a6a4a);
+      return;
+  }
+}
+
 // Street furniture planned once for the whole ward: stop markings and curve
 // mirrors at lane junctions, guardrails, crossing signs and bus stops on main
 // roads, and bicycles, planters, banners and boards along the kerbs.
@@ -15005,9 +16450,17 @@ function furnitureDraw(item) {
       if (registering) obstacle(0, -0.4, 2.2, 0.4);
       return;
     }
-    case 'bikes':
+    case 'bikes': {
       for (let i = 0; i < item.n; i++) furnitureBike((i - (item.n - 1) / 2) * 0.62, r);
+      // Every third row stands in a steel rack: a front-wheel rail on posts.
+      if (item.seed % 3 === 0) {
+        const L = item.n * 0.62;
+        box(0, 0.3, 0.36, L, 0.035, 0.035, steel);
+        box(0, 0.02, 0.36, L, 0.03, 0.05, steel);
+        for (const x of [-L / 2, L / 2]) box(x, 0, 0.36, 0.05, 0.34, 0.05, steel);
+      }
       return;
+    }
     case 'planters':
       for (let i = 0; i < 3; i++) {
         const x = (i - 1) * 0.58,
@@ -15033,15 +16486,26 @@ function furnitureDraw(item) {
       for (const s of [-1, 1])
         quad(pos(-0.27, 0, s * 0.2), pos(0.27, 0, s * 0.2), pos(0.27, 0.92, s * 0.02), pos(-0.27, 0.92, s * 0.02), white, 'streetKit', ...furnitureCell('board'));
       return;
-    case 'cones':
+    case 'cones': {
+      const xs = [];
       for (let i = 0; i < 3; i++) {
         const x = (i - 1) * 0.75 + (r() - 0.5) * 0.2;
+        xs.push(x);
         box(x, 0, 0, 0.36, 0.04, 0.36, 0x2b2b2d);
         pole(x, 0.04, 0, 0.14, 0.3, 0xe2462a, 6, 0.09);
         pole(x, 0.34, 0, 0.09, 0.2, 0xf2f0ea, 6, 0.06);
         pole(x, 0.54, 0, 0.06, 0.18, 0xe2462a, 6, 0.012);
       }
+      // Striped cone bars hooked over the tops.
+      if (item.seed % 2 === 0)
+        for (let i = 0; i < 2; i++) {
+          const a = xs[i],
+            b = xs[i + 1];
+          for (const z of [-0.022, 0.022]) kerbQuad(pos(a, 0.6, z), pos(b, 0.6, z), pos(b, 0.65, z), pos(a, 0.65, z), 'guard');
+          quad(pos(a, 0.65, -0.022), pos(b, 0.65, -0.022), pos(b, 0.65, 0.022), pos(a, 0.65, 0.022), 0xf2c22e);
+        }
       return;
+    }
     case 'scooter': {
       const paint = [0xe9e6de, 0x2d3440, 0xb33a2e, 0x7d9bb0][item.seed % 4];
       for (const x of [-0.6, 0.6]) kerbPanel(x, 0.02, 0, 0.5, 0.5, 'wheel');
@@ -15130,6 +16594,13 @@ const kerbCells = {
   foliage: [768, 384, 128, 128],
   stopText: [0, 512, 128, 384],
   speedText: [128, 512, 128, 256],
+  shutter: [256, 512, 128, 256],
+  fence: [384, 512, 128, 128],
+  grate: [512, 512, 128, 128],
+  treeGrate: [640, 512, 128, 128],
+  hydrant: [768, 512, 128, 128],
+  vent: [896, 512, 128, 128],
+  kerbJoint: [384, 640, 128, 128],
 };
 const kerb = {
   ready: false,
@@ -15437,6 +16908,133 @@ function kerbAtlas() {
         c.restore();
       });
     });
+    // Roller shutter: pressed steel slats with a bottom rail and grime.
+    cell('shutter', (w, h) => {
+      c.fillStyle = '#c3c7c9';
+      c.fillRect(0, 0, w, h);
+      for (let y = 0; y < h - 10; y += 7) {
+        c.fillStyle = '#8b9093';
+        c.fillRect(0, y + 5, w, 2);
+        c.fillStyle = '#e4e7e8';
+        c.fillRect(0, y, w, 1);
+      }
+      const g = c.createLinearGradient(0, h * 0.55, 0, h);
+      g.addColorStop(0, '#00000000');
+      g.addColorStop(1, '#3a332a55');
+      c.fillStyle = g;
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = '#5d6164';
+      c.fillRect(0, h - 10, w, 10);
+      c.fillRect(w / 2 - 9, h - 22, 18, 6);
+      for (let i = 0; i < 500; i++) {
+        c.fillStyle = rnd() < 0.5 ? '#00000012' : '#ffffff14';
+        c.fillRect(rnd() * w, rnd() * h, 2, 1);
+      }
+    });
+    // Chain-link mesh; the gaps are cut out by the alpha test.
+    cell('fence', (w, h) => {
+      c.strokeStyle = '#a3a9ad';
+      c.lineWidth = 2.2;
+      for (let i = -h; i < w + h; i += 16) {
+        c.beginPath();
+        c.moveTo(i, 0);
+        c.lineTo(i + h, h);
+        c.moveTo(i + h, 0);
+        c.lineTo(i, h);
+        c.stroke();
+      }
+    });
+    // A steel drain grate: bearing bars in a frame.
+    cell('grate', (w, h) => {
+      c.fillStyle = '#4a4744';
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = '#121112';
+      for (let x = 12; x < w - 10; x += 9) c.fillRect(x, 10, 5, h - 20);
+      c.fillStyle = '#4a4744';
+      for (let y = 10; y < h - 10; y += 36) c.fillRect(10, y, w - 20, 3);
+      c.strokeStyle = '#6c6965';
+      c.lineWidth = 3;
+      c.strokeRect(5, 5, w - 10, h - 10);
+    });
+    // A cast-iron tree grate with the trunk hole cut out.
+    cell('treeGrate', (w, h) => {
+      c.fillStyle = '#34302d';
+      c.fillRect(0, 0, w, h);
+      c.strokeStyle = '#141212';
+      c.lineWidth = 4;
+      for (let r = 22; r < 64; r += 9) {
+        for (let i = 0; i < 24; i++) {
+          const a0 = (i / 24) * 2 * PI + (r % 2) * 0.1;
+          c.beginPath();
+          c.arc(64, 64, r, a0, a0 + 0.17);
+          c.stroke();
+        }
+      }
+      c.strokeStyle = '#57514b';
+      c.lineWidth = 3;
+      c.strokeRect(3, 3, w - 6, h - 6);
+      c.globalCompositeOperation = 'destination-out';
+      disc(17, '#000');
+      c.globalCompositeOperation = 'source-over';
+    });
+    // The red fire-hydrant marker plate.
+    cell('hydrant', () => {
+      c.fillStyle = '#ffffff';
+      c.fillRect(0, 0, 128, 128);
+      c.fillStyle = '#c8211f';
+      c.fillRect(6, 6, 116, 116);
+      c.save();
+      c.translate(64, 64);
+      c.scale(0.8, 1);
+      text('消火栓', 0, 0, 40, '#ffffff');
+      c.restore();
+    });
+    // Louvred door of a pad-mounted transformer, with a warning sticker.
+    cell('vent', (w, h) => {
+      c.fillStyle = '#7f8b80';
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = '#5d675e';
+      for (let y = 14; y < 70; y += 8) c.fillRect(14, y, w - 28, 4);
+      c.fillStyle = '#9aa69b';
+      for (let y = 18; y < 70; y += 8) c.fillRect(14, y, w - 28, 1);
+      c.fillStyle = '#f2c22e';
+      c.beginPath();
+      c.moveTo(64, 80);
+      c.lineTo(82, 112);
+      c.lineTo(46, 112);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#1c1b1d';
+      c.beginPath();
+      c.moveTo(66, 88);
+      c.lineTo(58, 101);
+      c.lineTo(64, 101);
+      c.lineTo(61, 109);
+      c.lineTo(70, 96);
+      c.lineTo(64, 96);
+      c.closePath();
+      c.fill();
+      c.strokeStyle = '#4c554d';
+      c.lineWidth = 3;
+      c.strokeRect(4, 4, w - 8, h - 8);
+    });
+    // Kerb stone face: pale concrete with dark joints at the cell edges.
+    cell('kerbJoint', (w, h) => {
+      c.fillStyle = '#d4cfc6';
+      c.fillRect(0, 0, w, h);
+      for (let i = 0; i < 700; i++) {
+        c.fillStyle = rnd() < 0.5 ? '#00000014' : '#ffffff18';
+        c.fillRect(rnd() * w, rnd() * h, 2, 2);
+      }
+      c.fillStyle = '#6f6a63';
+      c.fillRect(0, 0, 3, h);
+      c.fillRect(w - 2, 0, 2, h);
+      const g = c.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#00000000');
+      g.addColorStop(1, '#2a241c40');
+      c.fillStyle = g;
+      c.fillRect(0, 0, w, h);
+    });
     cell('speedText', (w, h) => {
       c.save();
       c.translate(w / 2, h / 2);
@@ -15654,11 +17252,14 @@ function streetSector(s) {
   const id = hash(s.x, s.z, size);
   if (typeof utilityPoles === 'function') utilityPoles(id);
   if (typeof furnitureSector === 'function') furnitureSector(id, false);
+  if (typeof edgeExtras === 'function') edgeExtras(s, false);
 }
 function streetSectorDetail(s) {
   const id = hash(s.x, s.z, size);
   if (typeof utilityWires === 'function') utilityWires(id);
   if (typeof furnitureSector === 'function') furnitureSector(id, true);
+  if (typeof viaductDetail === 'function') viaductDetail(s);
+  if (typeof edgeDetail === 'function') edgeDetail(s);
 }
 
 // Concrete distribution poles (電柱) and the sagging lines between them.
@@ -15906,11 +17507,345 @@ function wardLamp(x, z, traditional) {
   return true;
 }
 
+// The elevated railway: a reinforced-concrete rigid-frame viaduct under every
+// mapped track, in place of the plain boxes updateCity used to draw. Tracks
+// that run within 7.6 m of a parallel track share one deck: the slab reaches
+// the midline between them, and only outer edges carry the edge girder,
+// cornice, parapet and catenary masts. Bents stand every 12 m of distance
+// projected on each track's direction, so parallel tracks line their columns
+// and masts up in rows across the deck. Columns keep off roads, pavements,
+// buildings, water and shorelines, the Ameyoko market and the map stops;
+// where one is left out the deck spans on.
+// City layer (railViaduct): deck, girders, parapets, bents, masts, bay infill.
+// Detail layer (viaductDetail): wires, ballast, rails, scuppers, drain pipes
+// and parapet joints. Plans depend only on map data and the fixed footprint
+// snapshot, so they come out the same whatever order sectors load in.
+const viaduct = { cells: null, plans: new Map() };
+// Tints of their own, so the viaduct's concrete gets the cast finish below
+// rather than the shared blotchy 'stone'.
+const viaductBay = 12,
+  viaductEdge = 2.0,
+  viaductConcrete = 0x8a8882,
+  viaductPier = 0x898783,
+  viaductLight = 0xc9c1b5,
+  viaductBlock = 0xc2bbb2,
+  viaductSteel = 0x8e9499,
+  viaductWire = 0x29282b;
+// Cast concrete for the viaduct: smooth faces with faint mottling, the joints
+// of 1.8 m × 0.9 m form panels, tie holes and soft rain streaks, painted once
+// as one 3.6 m repeat. Called from detailMaterials with the other hooks.
+function viaductMaterials() {
+  const r = random(0x51ab7e),
+    S = 512;
+  const map = paint(S, S, (c) => {
+    c.fillStyle = '#bdbab3';
+    c.fillRect(0, 0, S, S);
+    // Broad, low-contrast clouds of the pour, wrapped so the repeat tiles.
+    for (let i = 0; i < 70; i++) {
+      const x = r() * S,
+        y = r() * S,
+        rad = 30 + r() * 110,
+        dark = r() < 0.55,
+        a = 0.025 + r() * 0.045;
+      for (const dx of [-S, 0, S])
+        for (const dy of [-S, 0, S]) {
+          const g = c.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, rad);
+          g.addColorStop(0, dark ? `rgba(70,66,60,${a})` : `rgba(255,252,244,${a})`);
+          g.addColorStop(1, 'rgba(128,128,128,0)');
+          c.fillStyle = g;
+          c.fillRect(x + dx - rad, y + dy - rad, 2 * rad, 2 * rad);
+        }
+    }
+    // Fine pores and grit.
+    for (let i = 0; i < 9000; i++) {
+      c.fillStyle = r() < 0.6 ? `rgba(60,58,54,${0.06 + r() * 0.1})` : `rgba(255,255,250,${0.05 + r() * 0.08})`;
+      c.fillRect(r() * S, r() * S, 1 + r(), 1 + r());
+    }
+    // Rain streaks running down from the panel joints.
+    for (let i = 0; i < 26; i++) {
+      const x = Math.floor(r() * 4) * 128 + (r() - 0.5) * 30,
+        top = Math.floor(r() * 4) * 128,
+        len = 40 + r() * 150,
+        w = 2 + r() * 7,
+        g = c.createLinearGradient(0, top, 0, top + len);
+      g.addColorStop(0, `rgba(72,70,64,${0.05 + r() * 0.06})`);
+      g.addColorStop(1, 'rgba(72,70,64,0)');
+      c.fillStyle = g;
+      c.fillRect(((x % S) + S) % S, top, w, len);
+    }
+    // Form panel joints (texture v runs up the face) and tie holes.
+    c.fillStyle = 'rgba(70,68,62,.34)';
+    for (let x = 0; x < S; x += 256) c.fillRect(x, 0, 2, S);
+    for (let y = 0; y < S; y += 128) c.fillRect(0, y, S, 2);
+    c.fillStyle = 'rgba(255,255,250,.18)';
+    for (let x = 0; x < S; x += 256) c.fillRect(x + 2, 0, 1, S);
+    for (let y = 0; y < S; y += 128) c.fillRect(0, y + 2, S, 1);
+    for (let x = 64; x < S; x += 128)
+      for (let y = 64; y < S; y += 128) {
+        c.fillStyle = 'rgba(58,56,52,.5)';
+        c.beginPath();
+        c.arc(x, y, 3.2, 0, 2 * PI);
+        c.fill();
+        c.fillStyle = 'rgba(255,255,250,.2)';
+        c.fillRect(x - 3, y + 3, 6, 1);
+      }
+  });
+  surface('formwork', map, 0.84, {
+    normalMap: textures.concrete_floor_worn_02_nor_gl_1k,
+    normalScale: new T.Vector2(0.3, 0.3),
+  });
+  finishes.set(viaductConcrete, ['formwork', 0xd7d4cd, 3.6]);
+  finishes.set(viaductPier, ['formwork', 0xcdcac2, 3.6]);
+  finishes.set(viaductLight, ['formwork', 0xe4e1da, 3.6]);
+  finishes.set(viaductBlock, ['formwork', 0xd9d1c3, 3.6]);
+}
+function viaductIndex() {
+  if (viaduct.cells) return viaduct.cells;
+  const cells = (viaduct.cells = new Map());
+  for (const p of data.rail)
+    edges(p, (a, b, c, d) => {
+      for (let x = Math.floor((Math.min(a, c) - 8) / 16); x <= Math.floor((Math.max(a, c) + 8) / 16); x++)
+        for (let z = Math.floor((Math.min(b, d) - 8) / 16); z <= Math.floor((Math.max(b, d) + 8) / 16); z++) {
+          const id = x * 10000 + z;
+          if (!cells.has(id)) cells.set(id, []);
+          cells.get(id).push([a, b, c, d]);
+        }
+    });
+  return cells;
+}
+// The nearest parallel track on each side of a segment (local -z, +z), or 0.
+function viaductSides(a, b, c, d, len) {
+  const dx = (c - a) / len,
+    dz = (d - b) / len,
+    gaps = [0, 0],
+    cells = viaductIndex();
+  for (const t of [0.15, 0.5, 0.85]) {
+    const mx = a + (c - a) * t,
+      mz = b + (d - b) * t;
+    for (const [A, B, C, D] of cells.get(hash(mx, mz)) || []) {
+      if (A === a && B === b && C === c && D === d) continue;
+      const l = Math.hypot(C - A, D - B);
+      if (l < 0.3) continue;
+      const ex = (C - A) / l,
+        ez = (D - B) / l;
+      if (Math.abs(ex * dx + ez * dz) < 0.93) continue;
+      const f = clamp((mx - A) * ex + (mz - B) * ez, 0, l),
+        px = A + ex * f - mx,
+        pz = B + ez * f - mz,
+        across = pz * dx - px * dz,
+        g = Math.abs(across);
+      if (Math.abs(px * dx + pz * dz) > 2 || g < 1.3 || g > 7.6) continue;
+      const k = across > 0 ? 1 : 0;
+      if (!gaps[k] || g < gaps[k]) gaps[k] = g;
+    }
+  }
+  return gaps;
+}
+// Roads with their pavements, plus a margin.
+function viaductOnRoad(u, v, margin) {
+  for (let i = -1; i <= 1; i++)
+    for (let j = -1; j <= 1; j++)
+      for (const [a, b, c, d, k] of kerb.roads.get(hash(u + i * 16, v + j * 16)) || []) {
+        const t = clamp(((u - a) * (c - a) + (v - b) * (d - b)) / ((c - a) ** 2 + (d - b) ** 2 || 1), 0, 1);
+        if (Math.hypot(a + t * (c - a) - u, b + t * (d - b) - v) < widths[k] / 2 + (k >= 2 ? 1.68 : 0) + margin) return true;
+      }
+  return false;
+}
+// Ground a column or a bay wall may stand on.
+function viaductGround(u, v, road = 0.8, stop = 10) {
+  return (
+    inside(u, v, data.border) &&
+    !stops.some(([, , x, z]) => Math.hypot(u - x, v - z) < stop) &&
+    !kerbWet(u, v) &&
+    !kerbNearShore(u, v) &&
+    !kerbBuilt(u, v, 0.7) &&
+    !(typeof marketStreet === 'function' && marketStreet(u, v, marketStreets.ameyoko, 12)) &&
+    !viaductOnRoad(u, v, road)
+  );
+}
+function viaductPlan(a, b, c, d) {
+  const key = a + ',' + b + ',' + c + ',' + d;
+  if (viaduct.plans.has(key)) return viaduct.plans.get(key);
+  kerbPlan();
+  const len = Math.hypot(c - a, d - b),
+    plan = { len, L: viaductEdge, R: viaductEdge, outer: [], bents: [], infill: [], seed: Math.abs(Math.floor(a * 13 + b * 7)) % 1000 };
+  viaduct.plans.set(key, plan);
+  if (len < 0.3) return plan;
+  const dx = (c - a) / len,
+    dz = (d - b) / len,
+    [gl, gr] = viaductSides(a, b, c, d, len);
+  if (gl) plan.L = gl / 2;
+  else plan.outer.push(-1);
+  if (gr) plan.R = gr / 2;
+  else plan.outer.push(1);
+  const sA = a * dx + b * dz,
+    spot = (x, z) => [a + dx * (x + len / 2) - dz * z, b + dz * (x + len / 2) + dx * z];
+  for (let s = Math.ceil((sA + 1.5) / viaductBay) * viaductBay; s < sA + len - 0.5; s += viaductBay) {
+    const x = s - sA - len / 2,
+      n = Math.round(s / viaductBay);
+    plan.bents.push({ x, n, column: viaductGround(...spot(x, 0)), mast: n % 2 === 0 });
+  }
+  // Bays between two columns on an outer side may be walled in: a fence, a
+  // store behind roller shutters or a small shop, set in the column line.
+  const rnd = random(plan.seed * 31 + 7);
+  for (const s of plan.outer)
+    for (let i = 1; i < plan.bents.length; i++) {
+      const A = plan.bents[i - 1],
+        B = plan.bents[i],
+        roll = rnd();
+      if (!A.column || !B.column || roll < 0.38) continue;
+      const free = [0.2, 0.5, 0.8].every((f) => {
+        const [u, v] = spot(A.x + (B.x - A.x) * f, 0),
+          [U, V] = spot(A.x + (B.x - A.x) * f, s * 2.6);
+        return viaductGround(u, v, 1.6, 16) && viaductGround(U, V, 0.6, 16);
+      });
+      if (!free) continue;
+      plan.infill.push({ s, x0: A.x, x1: B.x, type: roll < 0.62 ? 'fence' : roll < 0.84 ? 'store' : 'shop', seed: Math.floor(rnd() * 1e6) });
+    }
+  return plan;
+}
+// City layer: one call per rail segment of a sector (see updateCity).
+function railViaduct(a, b, c, d) {
+  const plan = viaductPlan(a, b, c, d);
+  if (plan.len < 0.3) return;
+  segment(a, b, c, d, (len) => {
+    const { L, R, outer, bents } = plan,
+      y0 = 5.52 + (plan.seed % 3) * 0.012,
+      left = outer.includes(-1),
+      right = outer.includes(1),
+      zl = left ? -(L - 0.5) : -L,
+      zr = right ? R - 0.5 : R;
+    // The slab between the edge girders, and the girders with a cornice,
+    // parapet and coping along the outer edges.
+    box(0, y0, (zl + zr) / 2, len + 0.06, 6.02 - y0, zr - zl, viaductConcrete);
+    for (const s of outer) {
+      const e = s < 0 ? L : R;
+      box(0, 4.85, s * (e - 0.25), len + 0.06, 1.17, 0.5, viaductConcrete);
+      box(0, 5.86, s * (e + 0.05), len + 0.1, 0.22, 0.1, viaductLight);
+      box(0, 6.02, s * (e - 0.09), len + 0.06, 1.1, 0.18, viaductConcrete);
+      box(0, 7.12, s * (e - 0.09), len + 0.1, 0.07, 0.27, viaductLight);
+    }
+    for (const bent of bents) {
+      const x = bent.x;
+      // Cap beam under the slab, then the column with a haunch and plinth.
+      box(x, 4.95, (zl + zr) / 2, 0.8, y0 - 4.95, zr - zl - 0.02, viaductPier);
+      if (bent.column) {
+        if (registering) obstacle(x, 0, 0.9, 0.9);
+        box(x, -0.05, 0, 1.05, 0.13, 1.05, 0x777876);
+        box(x, 0, 0, 0.85, 4.95, 0.85, viaductPier);
+        box(x, 4.45, 0, 1.08, 0.5, 1.08, viaductPier);
+      }
+      if (!bent.mast) continue;
+      // A steel beam across the deck on masts at the outer edges, with a
+      // hanger over the track for the catenary.
+      const ml = left ? -(L - 0.42) : -L,
+        mr = right ? R - 0.42 : R;
+      box(x, 12.36, (ml + mr) / 2, 0.24, 0.28, mr - ml, viaductSteel, 'iron');
+      box(x, 11.42, 0, 0.08, 0.95, 0.08, viaductSteel, 'iron');
+      box(x, 11.36, 0.32, 0.05, 0.05, 0.7, viaductSteel, 'iron');
+      for (const s of outer) {
+        const z = s * ((s < 0 ? L : R) - 0.42);
+        box(x, 6.02, z, 0.3, 6.62, 0.24, viaductSteel, 'iron');
+        box(x, 6.02, z, 0.55, 0.12, 0.48, 0x6c7074, 'iron');
+        box(x, 11.2, z - s * 0.35, 0.08, 0.08, 0.7, viaductSteel, 'iron');
+      }
+    }
+    for (const bay of plan.infill) viaductInfill(bay, y0);
+  });
+}
+// A walled bay under the outer half of the deck, facing out from the column line.
+function viaductInfill({ s, x0, x1, type, seed }, y0) {
+  const w = x1 - x0 - 0.85,
+    r = random(seed);
+  at((x0 + x1) / 2, 0, s > 0 ? 0 : PI, () => {
+    if (registering) obstacle(0, 0, w, 0.3);
+    if (type === 'fence') {
+      const n = Math.max(1, Math.round(w / 2.4)),
+        p = w / n;
+      for (let i = 0; i <= n; i++) box(-w / 2 + i * p, 0, 0.1, 0.06, 1.86, 0.06, 0x8a9094, 'iron');
+      box(0, 1.8, 0.1, w, 0.05, 0.05, 0x8a9094, 'iron');
+      box(0, 0.06, 0.1, w, 0.04, 0.04, 0x8a9094, 'iron');
+      for (let i = 0; i < n; i++) {
+        const xa = -w / 2 + i * p + 0.03,
+          xb = xa + p - 0.06;
+        kerbQuad(pos(xa, 0.08, 0.1), pos(xb, 0.08, 0.1), pos(xb, 1.8, 0.1), pos(xa, 1.8, 0.1), 'fence');
+      }
+      // Stored crates and a covered stack behind the mesh.
+      for (let i = 0; i < 3; i++)
+        if (r() < 0.6) box(-w / 2 + 1 + r() * (w - 2), 0, -0.8 - r() * 0.8, 0.9, 0.45 + r() * 0.5, 0.7, [0x5d7f9a, 0x9a6b3e, 0x7b8a5c][i]);
+      return;
+    }
+    // Block infill up to the soffit, with a lit opening.
+    box(0, 0, -0.11, w, y0, 0.22, viaductBlock);
+    const lamp = () => {
+      box(0, 3.06, 0.08, 0.5, 0.06, 0.16, 0xd9dadb);
+      box(0, 3.05, 0.08, 0.42, 0.015, 0.12, cream, 'glow');
+      luminaire(0, 0.8, 0.45, 3.0);
+    };
+    if (type === 'store') {
+      const doors = w > 8 ? [-w / 4, w / 4] : [0];
+      for (const x of doors) {
+        kerbQuad(pos(x - 1.55, 0.01, 0.012), pos(x + 1.55, 0.01, 0.012), pos(x + 1.55, 2.6, 0.012), pos(x - 1.55, 2.6, 0.012), 'shutter');
+        box(x, 2.6, 0.1, 3.3, 0.36, 0.2, 0xb7babc, 'iron');
+        for (const e of [-1, 1]) box(x + e * 1.6, 0, 0.03, 0.08, 2.62, 0.06, 0x9a9ea2, 'iron');
+      }
+      at(doors[0], 0, 0, lamp);
+      return;
+    }
+    // A small shop: painted front, fascia and an awning.
+    const fw = Math.min(w - 1.2, 7.2),
+      k = seed % 9;
+    wall(0, -0.02, 0.012, fw, 3.0, white, 'shop' + k);
+    box(0, 2.98, 0.05, fw + 0.3, 0.5, 0.12, [dark, 0x3d4a52, 0x5a3a2a][seed % 3]);
+    box(0, 2.72, 0.55, fw + 0.2, 0.06, 1.0, [0xc8301e, 0x2f5d8c, 0x3f7a4a, 0xd9792b][seed % 4]);
+    at(0, 0, 0, lamp);
+  });
+}
+// Detail layer: overhead wires, ballast and rails, scuppers, drain pipes and
+// the joints between parapet panels.
+function viaductDetail(s) {
+  for (const [a, b, c, d] of s.rail) {
+    const plan = viaductPlan(a, b, c, d);
+    if (plan.len < 0.3) continue;
+    segment(a, b, c, d, (len) => {
+      const { L, R, outer, bents } = plan;
+      box(0, 6.02, 0, len + 0.04, 0.18, 2.9, 0x5e5953);
+      for (const z of [-0.535, 0.535]) box(0, 6.2, z, len + 0.04, 0.15, 0.07, 0x6b6763, 'iron');
+      box(0, 11.3, 0, len + 0.04, 0.02, 0.02, viaductWire);
+      box(0, 12.12, 0, len + 0.04, 0.026, 0.026, viaductWire);
+      for (let x = -len / 2 + 2.4; x < len / 2; x += 4.8) box(x, 11.31, 0, 0.012, 0.81, 0.012, viaductWire);
+      for (const side of outer) {
+        const e = side < 0 ? L : R;
+        box(0, 12.56, side * (e - 0.42), len + 0.04, 0.035, 0.035, viaductWire);
+        // Panel joints every 3 m on the parapet and girder faces.
+        for (let x = -len / 2 + 1.5; x < len / 2; x += 3)
+          quad(pos(x - 0.008, 6.1, side * (e + 0.004)), pos(x + 0.008, 6.1, side * (e + 0.004)), pos(x + 0.008, 7.11, side * (e + 0.004)), pos(x - 0.008, 7.11, side * (e + 0.004)), 0x4f4d4a);
+        for (const bent of bents) {
+          const x = bent.x;
+          // A scupper and spout mid-bay, and the downpipe on the column.
+          const m = x + viaductBay / 2;
+          if (m < len / 2 - 0.5) {
+            quad(pos(m - 0.09, 5.38, side * (e + 0.004)), pos(m + 0.09, 5.38, side * (e + 0.004)), pos(m + 0.09, 5.56, side * (e + 0.004)), pos(m - 0.09, 5.56, side * (e + 0.004)), 0x1e1d1d);
+            box(m, 5.36, side * (e + 0.09), 0.12, 0.1, 0.18, 0x5c5f62);
+          }
+          if (!bent.column || bent.n % 2) continue;
+          pole(x + 0.5, 0.06, side * 0.3, 0.06, 5.3, 0x8d9195, 6);
+          box(x + 0.5, 5.3, side * (e / 2 + 0.02), 0.12, 0.12, e - 0.6, 0x8d9195);
+          box(x + 0.5, 0, side * 0.3, 0.2, 0.06, 0.2, 0x6f7376);
+        }
+      }
+    });
+  }
+}
+
 // Detailed fixtures are streamed in a shorter radius than the city skyline.
 function wardTree(x, z, h) {
   // Only the two pairs in the Kaminarimon landmark frame.
   if ((Math.abs(x) === 10.36 && z === 7.85) || (Math.abs(x) === 10.1 && z === -5.4))
     return gateTree(x, z, h);
+  // Trees planted in paving stand in a pit under a grate.
+  const [u, v] = world(x, z);
+  if (typeof edgeTreePit === 'function' && (pavedPath(u, v) || (u > 150 && u < 420 && v < 10 && v > -320))) edgeTreePit(x, z);
   if (typeof growTree === 'function') return growTree(x, z, h);
 
   const rnd = random(Math.abs(x * 321 + z * 123) | 0),
@@ -15957,16 +17892,20 @@ function streetDetail(len, w, k, y) {
   if (len < 6) return;
   const x = Math.min(len * 0.18, 7);
   floor(-x, y + 0.003, 0.19 * w, 0.74, 0.74, white, 'cover', 0.74);
+  // Kerbs, gutter bands and lane gutters (streets-edge.js); grates and kerb
+  // joints follow in the detail layer.
+  if (typeof edgeStreet === 'function') edgeStreet(len, w, k, y);
   for (let s of [-1, 1]) {
     const curb = s * (w / 2 + 0.14);
     if (k >= 2 && len > 14) {
-      box(0, -0.031, curb, len - 10, 0.108, 0.23, 0xbeb8ac);
+      if (typeof edgeStreet !== 'function') box(0, -0.031, curb, len - 10, 0.108, 0.23, 0xbeb8ac);
       floor(0, -0.018, curb + s * 0.75, len - 10, 0.304, white, 'tactile', 0.304);
       if (k > 2 && len > 24)
         floor(-len / 2 + 8.46, y + 0.009, s * w * 0.244, 0.32, w * 0.46, 0xd7d6cc, 'lane');
     }
-    for (let j = 4 - len / 2; j < len / 2 - 1; j += 16)
-      floor(j, y + 0.004, s * (w * 0.5 - 0.22), 0.76, 0.36, white, 'drain', 0.76);
+    if (typeof edgeStreet !== 'function')
+      for (let j = 4 - len / 2; j < len / 2 - 1; j += 16)
+        floor(j, y + 0.004, s * (w * 0.5 - 0.22), 0.76, 0.36, white, 'drain', 0.76);
   }
 }
 function streetSurfaces() {
@@ -16126,6 +18065,308 @@ function vehicle(paint, cab, k) {
   const [a, b, r, y] = sections[6];
   floor((a + b) * 0.5, y, 0, b - a, 2 * r, paint, 'automotive');
   if (cab) box(0, y, 0, 0.5, 0.13, 0.31, cream, 'glow');
+}
+
+// Façade surfaces: relief, glass and ageing for the painted atlas
+// (buildings-facades.js) and the photo walls. Nothing here moves a window:
+// the pane rectangles of facadeCells stay where the frames, sills and units
+// of the building layers expect them.
+//
+// - Relief: a normal map made once from the painted atlas. Glass sits in a
+//   recessed reveal, grout and panel joints are sunk, sills and hoods stand
+//   proud, so low sun and street lamps rake across the walls.
+// - Colour: each building picks a wall colour (beige, brown, grey, cream,
+//   dark...) for its cell. The shader recolours only the wall around the
+//   windows, so frames and glass keep their own colours.
+// - Glass: glossy panes reflect the sky; per window some rooms are dark and
+//   mirror-like, some have curtains drawn, so a tower no longer repeats one
+//   two-storey picture. Office curtain walls get a coated, mirror-like pane.
+// - Ageing: grime splashed up from the pavement, long rain streaks, faint
+//   moss on concrete in the shade, varied per building.
+
+// Wall colours per painted cell (sRGB). A building picks one with its seed.
+const facadeTones = {
+  mosaic: [0xe6e0d2, 0xd6d4cf, 0xe3cfbf, 0xd9c7aa, 0xc9d0d3, 0xece8df, 0xcdbfa9, 0xb9b4ab],
+  alc: [0xd9d5cc, 0xd7cfbf, 0xc8cdc9, 0xd5c7b6, 0xbfc3c4, 0xdedacd, 0xcfc4ad],
+  beige: [0xbfa27f, 0x8f6a52, 0xa3a19b, 0xd5c8ae, 0x6a605a, 0xa86d52, 0xb3915f, 0xc9b79c, 0x7d7470],
+  grey: [0x9a9c9d, 0xaeaca5, 0x82858a, 0xbab4a8, 0x6f7276, 0x9b968c],
+  brown: [0x6e4b3f, 0x59423a, 0x7f5c46, 0x4b4542, 0x8a6b55, 0x6b5a4e, 0x93765c],
+  stained: [0xa7a49b, 0x9a9a95, 0xb1aa9d, 0x8e9294, 0xa39b8e],
+  mortar: [0xebe8e1, 0xf0e5d0, 0xdfe5dc, 0xecdcd2, 0xdce1e6, 0xe9e0c5, 0xe2d9cc, 0xd9d3c6],
+};
+// Photo walls (facade0 to facade3) are multiplied, so their tints stay mild.
+const facadePhotoTints = [
+  [0xece4db, 0xfff6eb, 0xe6d9ca, 0xf4e8d1, 0xd9d4cc, 0xe8dccb, 0xcfc9c0],
+  [0xfff6eb, 0xf0ddd2, 0xe2cfc4, 0xffe9dc, 0xd6c3b8],
+  [0xe5eaf0, 0xf4f2ee, 0xdfe4e8, 0xeceae4],
+  [0xece9e4, 0xdedcd8, 0xe8e2d6, 0xd4d6d8, 0xf2efe8, 0xcfccc4],
+];
+// Per cell: roughness of the wall, whether the wall takes the building's
+// colour, and how much concrete (moss) it shows.
+const facadeFinish = {
+  mosaic: [0.5, 1, 0],
+  alc: [0.86, 1, 0.4],
+  beige: [0.58, 1, 0],
+  grey: [0.6, 1, 0],
+  curtain: [0.34, 0, 0],
+  stained: [0.92, 1, 1],
+  brown: [0.56, 1, 0],
+  mortar: [0.88, 1, 0.6],
+  utility: [0.62, 0, 0.3],
+};
+// The colour of a building: a wall tone for the painted cells, a mild tint
+// for photo walls, and a matching parapet. A separate stream keeps the
+// building's other picks (parapet height, signs) as they were.
+function facadeColour(b, kind, photo) {
+  const r = random((b.seed ^ 0x2c1b3c6d) >>> 0),
+    pick = (list) => list[Math.floor(r() * list.length)];
+  if (photo) return { tint: pick(facadePhotoTints[kind]), wall: null };
+  const tones = facadeTones[kind];
+  if (!tones) return { tint: pick([0xffffff, 0xf6f3ee, 0xeeeae4, 0xfffaf2]), wall: null };
+  const tone = pick(tones),
+    shade = (v) => Math.round(((tone >> v) & 255) * 0.86) << v;
+  return { tint: tone, wall: shade(16) | shade(8) | shade(0) };
+}
+// Mean wall colour (linear) of each cell, measured outside the window
+// surrounds, and a normal map from the painted luminance.
+const facadeMeans = [];
+function facadeRelief(canvas) {
+  const S = canvas.width,
+    H = S >> 1,
+    cell = H / 3,
+    px = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, S, S).data,
+    lin = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    const c = i / 255;
+    lin[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }
+  // Cell column and bay position of every texel column, and of every row
+  // (rows bottom-up, like the texture's v).
+  const colCell = new Uint8Array(H),
+    colBay = new Float32Array(H),
+    rowCell = new Uint8Array(H),
+    rowBay = new Float32Array(H);
+  for (let x = 0; x < H; x++) {
+    colCell[x] = Math.floor(x / cell);
+    colBay[x] = (((x % cell) / cell) * 2) % 1;
+    rowCell[x] = Math.floor(x / cell);
+    rowBay[x] = (((x % cell) / cell) * 2) % 1;
+  }
+  // Half-resolution luminance (gamma), and the linear wall mean per cell
+  // from every second texel outside the window surrounds.
+  const lum = new Float32Array(H * H),
+    sums = new Float64Array(9 * 4);
+  for (let y = 0; y < H; y++) {
+    const row = H - 1 - y,
+      cy = rowCell[row],
+      bv = rowBay[row],
+      r0 = 2 * y * S * 4,
+      r1 = r0 + S * 4,
+      sample = (y & 1) === 0;
+    for (let x = 0; x < H; x++) {
+      const i0 = r0 + 8 * x,
+        i1 = r1 + 8 * x;
+      lum[row * H + x] =
+        (0.2126 * (px[i0] + px[i0 + 4] + px[i1] + px[i1 + 4]) +
+          0.7152 * (px[i0 + 1] + px[i0 + 5] + px[i1 + 1] + px[i1 + 5]) +
+          0.0722 * (px[i0 + 2] + px[i0 + 6] + px[i1 + 2] + px[i1 + 6])) /
+        1020;
+      if (!sample || x & 1) continue;
+      const id = colCell[x] + 3 * cy,
+        rect = facadeCells[id][1],
+        bu = colBay[x];
+      if (bu < rect[0] - 0.06 || bu > rect[2] + 0.06 || bv < rect[1] - 0.09 || bv > rect[3] + 0.07) {
+        const k = id * 4;
+        sums[k] += lin[px[i0]];
+        sums[k + 1] += lin[px[i0 + 1]];
+        sums[k + 2] += lin[px[i0 + 2]];
+        sums[k + 3]++;
+      }
+    }
+  }
+  facadeMeans.length = 0;
+  for (let id = 0; id < 9; id++) {
+    const k = id * 4,
+      n = sums[k + 3];
+    facadeMeans.push(n ? [sums[k] / n, sums[k + 1] / n, sums[k + 2] / n] : [1, 1, 1]);
+  }
+  // Height: grout, joints and reveal shadows sink; light sills and hoods
+  // stand proud; the faces of tiles and panels stay flat (no per-tile
+  // bumps). Glass sits low in its reveal.
+  const height = new Float32Array(H * H);
+  for (let row = 0; row < H; row++) {
+    const cy = rowCell[row],
+      bv = rowBay[row];
+    for (let x = 0; x < H; x++) {
+      const id = colCell[x] + 3 * cy,
+        [name, rect] = facadeCells[id],
+        bu = colBay[x],
+        m = facadeMeans[id],
+        l = lum[row * H + x],
+        d = l - Math.sqrt(0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]);
+      let h;
+      if (rect[2] > rect[0] && bu > rect[0] && bu < rect[2] && bv > rect[1] && bv < rect[3]) h = -0.55 + l * 0.15;
+      else if (name === 'curtain') h = 0.5 * facadeSmooth(0.05, 0.16, d);
+      else {
+        h = facadeSmooth(-0.13, -0.05, d) + 0.35 * facadeSmooth(0.1, 0.22, d);
+        if (name === 'alc' || name === 'stained' || name === 'mortar') h += d * 0.6;
+      }
+      height[row * H + x] = h;
+    }
+  }
+  // Soften by one texel ([1 2 1] each way) so edges read as bevels.
+  const tmp = new Float32Array(H * H);
+  for (let row = 0; row < H; row++)
+    for (let x = 0; x < H; x++) {
+      const i = row * H + x;
+      tmp[i] = (height[x ? i - 1 : i] + 2 * height[i] + height[x < H - 1 ? i + 1 : i]) * 0.25;
+    }
+  for (let row = 0; row < H; row++)
+    for (let x = 0; x < H; x++) {
+      const i = row * H + x;
+      height[i] = (tmp[row ? i - H : i] + 2 * tmp[i] + tmp[row < H - 1 ? i + H : i]) * 0.25;
+    }
+  const bytes = new Uint8Array(H * H * 4),
+    k = 5;
+  for (let row = 0; row < H; row++)
+    for (let x = 0; x < H; x++) {
+      const i = row * H + x,
+        nx = -(height[x < H - 1 ? i + 1 : i] - height[x ? i - 1 : i]) * k,
+        ny = -(height[row < H - 1 ? i + H : i] - height[row ? i - H : i]) * k,
+        l = 127.5 / Math.sqrt(nx * nx + ny * ny + 1),
+        o = i * 4;
+      bytes[o] = 127.5 + nx * l;
+      bytes[o + 1] = 127.5 + ny * l;
+      bytes[o + 2] = 127.5 + l;
+      bytes[o + 3] = 255;
+    }
+  const tex = dataTexture(bytes, H);
+  tex.colorSpace = T.NoColorSpace;
+  // Two taps are plenty for relief that fades with distance anyway.
+  tex.anisotropy = 2;
+  return tex;
+}
+const facadeSmooth = (a, b, v) => {
+  const t = clamp((v - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const facadeVec3 = (v) => 'vec3(' + v.map((n) => n.toFixed(4)).join(',') + ')';
+// GLSL: the atlas read with per-building colour and per-window glass,
+// replacing the plain lookup of facadeShader.
+function facadeMixGlsl() {
+  return `float facadeCellId=floor(vMapUv.x/64.);
+    vec2 facadeLocal=vec2(vMapUv.x-facadeCellId*64.,vMapUv.y);
+    vec2 facadeOrigin=vec2(mod(facadeCellId,3.),floor(facadeCellId/3.));
+    vec2 facadeTexel=fract(facadeLocal)*(1.-8./512.)+4./512.;
+    vec2 facadeAtlas=(facadeOrigin+facadeTexel)/3.;
+    vec2 facadeGx=dFdx(facadeLocal)/3.,facadeGy=dFdy(facadeLocal)/3.;
+    vec4 facadeTex=textureGrad(map,facadeAtlas,facadeGx,facadeGy);
+    int facadeI=int(facadeCellId);
+    vec4 facadeR=facadeRects[facadeI];
+    vec2 facadeBay=fract(facadeLocal*2.);
+    vec2 facadeIn=step(facadeR.xy+.014,facadeBay)*step(facadeBay,facadeR.zw-.014);
+    float facadeGlass=facadeIn.x*facadeIn.y*step(.01,facadeR.z-facadeR.x);
+    vec2 facadeOut=step(facadeR.xy-vec2(.05,.08),facadeBay)*step(facadeBay,facadeR.zw+vec2(.05,.065));
+    float facadeWall=1.-facadeOut.x*facadeOut.y;
+    // One random per window across the whole building, one per storey.
+    vec2 facadeId=floor(vMapUv*2.);
+    float facadeH=fract(sin(dot(facadeId,vec2(41.37,289.13)))*15731.7);
+    float facadeStorey=fract(sin(facadeId.y*12.9898+floor(vMapUv.x*.125)*4.1)*43758.5);
+    vec3 facadeC=facadeTex.rgb;
+    {
+      // Dark rooms read as mirror-like glass; drawn curtains or blinds hide
+      // the painted ones. Folds fade before they can shimmer.
+      float dark=step(facadeH,.26),drawn=step(.8,facadeH);
+      float fine=1.-smoothstep(.25,.6,fwidth(facadeBay.x)*30.);
+      float fold=mix(.9+.1*sin(facadeBay.x*188.),.88+.12*step(.5,fract(facadeBay.y*44.)),facadeOffices[facadeI]);
+      vec3 cloth=mix(vec3(.5,.45,.37),vec3(.42,.44,.42),fract(facadeH*7.31))*mix(1.,fold,fine);
+      facadeC=mix(facadeC,facadeC*.3,dark*facadeGlass);
+      facadeC=mix(facadeC,cloth,drawn*facadeGlass*.85);
+    }
+    // The building's colour on its wall only; storeys repainted at different
+    // times differ a little.
+    vec3 facadeTint=facadeRecolor[facadeI]>.5
+      ?mix(vec3(1.),vColor.rgb/facadeMeanColour[facadeI]*(1.+.05*(facadeStorey-.5)),facadeWall)
+      :vColor.rgb;
+    diffuseColor.rgb*=facadeC*facadeTint;
+    float facadeConcrete=facadeConcretes[facadeI]*facadeWall;`;
+}
+// Declarations for the atlas shader.
+function facadeMixHead() {
+  const f = facadeCells.map(([n]) => facadeFinish[n] || [0.8, 0, 0]);
+  return (
+    'const vec3 facadeMeanColour[9]=vec3[9](' + facadeMeans.map(facadeVec3).join(',') + ');\n' +
+    'const float facadeRecolor[9]=float[9](' + f.map((v) => v[1].toFixed(1)).join(',') + ');\n' +
+    'const float facadeRough[9]=float[9](' + f.map((v) => v[0].toFixed(3)).join(',') + ');\n' +
+    'const float facadeConcretes[9]=float[9](' + f.map((v) => v[2].toFixed(2)).join(',') + ');\n'
+  );
+}
+// Ageing for every façade material, after its colour: grime from the
+// pavement, long rain streaks and, on concrete, faint moss in the damp.
+function facadeAgeGlsl(concrete) {
+  return `
+    vec3 ageN=normalize(roomNormal);
+    vec2 ageUV=vec2(dot(site.xz,normalize(vec2(-ageN.z,ageN.x)+1e-7))*.06,site.y*.011)+.29;
+    // Beyond 110 m the ageing is below a pixel's worth: skip its lookup. The
+    // streaks are broad, so a mip level chosen by distance stands in for the
+    // derivatives and anisotropic taps of a filtered lookup, at a fraction of
+    // the cost in a fill-bound frame.
+    float ageDist=length(vViewPosition);
+    if(ageDist<110.){
+      vec4 ageQ=textureLod(groundDetail,ageUV,max(log2(ageDist*.094)+2.,2.));
+      float age=.45+.9*fract(dot(vColor.rgb,vec3(91.7,53.3,27.1)));
+      float streak=smoothstep(.58,.93,ageQ.r)*.1+(1.-ageQ.g)*.2;
+      float splash=(1.-smoothstep(0.,1.25,site.y))*(.55+.45*ageQ.a);
+      diffuseColor.rgb*=mix(vec3(1.),vec3(.7,.66,.6),splash*.5*age)*(1.-streak*age);
+      diffuseColor.rgb*=mix(vec3(1.),vec3(.84,.92,.72),${concrete}*(1.-smoothstep(0.,2.2,site.y))*smoothstep(.5,.8,ageQ.a)*.7*age);
+    }`;
+}
+// Hooks for facadeShader (buildings-facades.js).
+function facadeSurfaceShader(shader, key) {
+  shader.uniforms.groundDetail = { value: surfaceTextures.detail };
+  let frag = shader.fragmentShader;
+  if (key === 'facadeMix') {
+    frag = frag
+      .replace('#include <color_fragment>', facadeAgeGlsl('facadeConcrete'))
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `float roughnessFactor=mix(facadeRough[facadeI],.06,facadeGlass);`,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        // Coated office glass and dark rooms reflect more.
+        `float metalnessFactor=metalness+facadeGlass*max(facadeOffices[facadeI]*.5,step(facadeH,.26)*.22);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `
+    // Relief within 130 m; beyond, a pixel spans whole tiles anyway.
+    if(length(vViewPosition)<130.){
+      vec3 facadeN=textureGrad(normalMap,facadeAtlas,facadeGx,facadeGy).xyz*2.-1.;
+      facadeN.xy*=normalScale;
+      normal=normalize(tbn*facadeN);
+    }
+    // Widen the highlight where the relief turns faster than a pixel.
+    vec3 facadeNx=dFdx(normal),facadeNy=dFdy(normal);
+    roughnessFactor=sqrt(roughnessFactor*roughnessFactor+min(2.*(dot(facadeNx,facadeNx)+dot(facadeNy,facadeNy)),.3));`,
+      );
+  } else {
+    // Photo walls share one program (customProgramCacheKey 'apartment'), so
+    // their differences are uniforms: facadeOffice and facadeMoss.
+    shader.uniforms.facadeMoss = { value: key === 'facade3' || key === 'facade5' ? 1 : 0 };
+    frag = 'uniform float facadeMoss;\n' + frag
+      .replace('#include <color_fragment>', '#include <color_fragment>' + facadeAgeGlsl('facadeMoss'))
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+    {
+      vec2 pb=fract(vMapUv*2.);
+      vec2 pg=step(mix(vec2(.14,.26),vec2(.06,.24),facadeOffice),pb)*step(pb,mix(vec2(.86,.72),vec2(.94,.74),facadeOffice));
+      roughnessFactor=mix(roughnessFactor,mix(.12,.08,facadeOffice),pg.x*pg.y);
+    }`,
+      );
+  }
+  shader.fragmentShader = 'uniform sampler2D groundDetail;\n' + frag;
 }
 
 // Ground detail painted at load: world-space tone, cracks, repairs, stains and a
@@ -16317,7 +18558,7 @@ function asphaltShader(shader, head) {
     .replace(
       '#include <color_fragment>',
       `#include <color_fragment>
-    ${head}float trackMask = 0.;
+    ${head}float trackMask = 0., coverMask = 0., sealMask = 0., freshFlat = 0.;
     {
     ${groundSamples}
     // road() stores the width rank in whole multiples of 16 across the road.
@@ -16331,7 +18572,23 @@ function asphaltShader(shader, head) {
     float kerb = smoothstep(halfW - 1.2, halfW - .1, abs(across));
     float crack = 1. - gFine.g;
     float repair = 1. - gFine.b;
+    // Each 38 m stretch of a road was resurfaced at its own time: fresh
+    // stretches are blacker and smoother with few cracks, old ones grey and
+    // crazed. A sealed transverse joint marks where two stretches meet.
+    float alongM = vMapUv.x * 6.;
+    float stretch = floor(alongM / 38.);
+    float ageR = fract(sin(stretch * 91.17 + rank * 7.31) * 43758.5453);
+    float fresh = 1. - smoothstep(.22, .34, ageR), aged = smoothstep(.66, .8, ageR);
+    float jointD = abs(alongM - stretch * 38.);
+    float joint = (1. - smoothstep(.03, .08, jointD)) * step(1., stretch);
+    crack *= mix(1., .25, fresh) * mix(1., 1.35, aged);
+    repair *= 1. - .7 * fresh;
+    freshFlat = fresh * .45;
+    sealMask = max(smoothstep(.25, .6, crack), joint);
     vec3 c = diffuseColor.rgb * (1. + .2 * macroTone + .16 * (gFine.r - .5));
+    c *= mix(1., .7, fresh) * mix(1., 1.1, aged);
+    c = mix(c, vec3(dot(c, vec3(.3333))), .35 * aged);
+    c *= 1. - .55 * joint;
     c *= 1. - .13 * trackMask * (.6 + .8 * gWide.a);
     c = mix(c, c * vec3(.5, .52, .56), smoothstep(.04, .14, repair) * (1. - smoothstep(.4, .48, repair)));
     c = mix(c, c * 1.3 + .008, smoothstep(.46, .56, repair));
@@ -16341,20 +18598,40 @@ function asphaltShader(shader, head) {
     float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerb + .1 * trackMask - .08 * crack;
     float level = mix(1.5, .73, wetAmount);
     puddleMask = smoothstep(level, level + .035, field);
+    // Generic manhole covers in the lane centres: a frame, a gap, a plain rim
+    // and a field of diamond studs (no emblem).
+    float coverCell = floor(alongM / 23.);
+    float coverH = fract(sin(coverCell * 12.9898 + rank * 78.233) * 43758.5453);
+    float coverAcross = rank < 1.5 ? (coverH - .5) * .6 : sign(coverH - .5) * min(halfW * .5, laneW * .5);
+    vec2 coverD = vec2(alongM - (coverCell + .25 + .5 * fract(coverH * 7.7)) * 23., across - coverAcross);
+    float coverR = length(coverD);
+    coverMask = step(coverH, .55) * (1. - smoothstep(.335, .345, coverR));
+    if (coverMask > 0.) {
+      vec2 g = mat2(.7071, .7071, -.7071, .7071) * coverD * 18.;
+      vec2 gf = abs(fract(g) - .5);
+      float fineC = 1. - smoothstep(.2, .45, max(fwidth(g.x), fwidth(g.y)));
+      float stud = mix(.3, step(max(gf.x, gf.y), .3), fineC) * step(coverR, .24);
+      float rim = smoothstep(.252, .258, coverR) * (1. - smoothstep(.282, .288, coverR));
+      float gap = smoothstep(.288, .294, coverR) * (1. - smoothstep(.302, .308, coverR));
+      vec3 iron = vec3(.055, .052, .05) * (1. + 1.1 * stud + .7 * rim) * (1. - .75 * gap) * (.85 + .3 * gFine.r);
+      c = mix(c, iron, coverMask);
+      puddleMask = 0.;
+    }
     c = mix(c, c * .5, wetAmount * .9);
-    diffuseColor.rgb = mix(c, c * .35, puddleMask);
+    diffuseColor.rgb = mix(c, c * .35, puddleMask * (1. - coverMask));
     }`,
     )
     .replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
-    roughnessFactor *= (1. - .07 * trackMask) * mix(1., .5, wetAmount);
-    roughnessFactor = mix(roughnessFactor, .04, puddleMask);`,
+    roughnessFactor *= (1. - .07 * trackMask) * mix(1., .5, wetAmount) * (1. - .4 * sealMask);
+    roughnessFactor = mix(roughnessFactor, .04, puddleMask);
+    roughnessFactor = mix(roughnessFactor, mix(.42, .16, wetAmount), coverMask);`,
     )
     .replace(
       '#include <normal_fragment_maps>',
       `#include <normal_fragment_maps>
-    normal = normalize(mix(normal, nonPerturbedNormal, puddleMask * .9));
+    normal = normalize(mix(normal, nonPerturbedNormal, max(max(puddleMask * .9, coverMask), freshFlat)));
     // Specular anti-aliasing for wet grain, as on open water.
     vec3 grainDx = dFdx(normal), grainDy = dFdy(normal);
     roughnessFactor = sqrt(roughnessFactor * roughnessFactor + min(2. * (dot(grainDx, grainDx) + dot(grainDy, grainDy)), .3));`,
@@ -16374,6 +18651,11 @@ function laneShader(shader) {
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.06, .062, .07), thin * .75) * (.86 + .14 * gFine.g);
     diffuseColor.rgb *= 1. - .35 * wetness;
     }`,
+  ).replace(
+    '#include <roughnessmap_fragment>',
+    `#include <roughnessmap_fragment>
+    // Glass beads in the paint: a sheen in lamplight, glossier when wet.
+    roughnessFactor = mix(roughnessFactor, .2, wetness * .8);`,
   );
 }
 // Lawns: dry and lush patches, faint mowing stripes and trodden earth.
