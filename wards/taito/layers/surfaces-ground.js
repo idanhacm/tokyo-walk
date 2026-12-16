@@ -436,7 +436,7 @@ function asphaltShader(shader, head) {
       `#include <roughnessmap_fragment>
     // Old open-textured surfaces are rough, fresh binder less so; tyres
     // polish the wheel paths, and the tar fills are glossy.
-    roughnessFactor = mix(.76, .93, ageC) * (1. - (.3 + .12 * mainRoad + .1 * waitTrack) * trackMask) * mix(1., .5, wetAmount) * (1. - .35 * drip) * (1. - .1 * patchFresh);
+    roughnessFactor = mix(.76, .93, ageC) * (1. - (.17 + .07 * mainRoad + .08 * waitTrack) * trackMask) * mix(1., .5, wetAmount) * (1. - .35 * drip) * (1. - .1 * patchFresh);
     roughnessFactor = mix(roughnessFactor, mix(.34, .12, wetAmount), tar);
     roughnessFactor = mix(roughnessFactor, .04, puddleMask);
     roughnessFactor = mix(roughnessFactor, mix(.42, .16, wetAmount), coverMask);`,

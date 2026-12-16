@@ -544,6 +544,19 @@ uniform mat4 cloudInverse, cloudPrevious;
 uniform vec4 cloudBlend, cloudGrid;
 uniform float cloudStride;
 varying vec2 vUv;
+// The history at uv through a Catmull-Rom filter in five bilinear taps: the
+// image is turned with the view every frame, and plain bilinear lookups would
+// soften it a little more with every turn.
+vec4 cloudHistory(vec2 uv) {
+  vec2 size = 1. / cloudGrid.zw, pos = uv * size, c = floor(pos - .5) + .5, f = pos - c, f2 = f * f, f3 = f2 * f;
+  vec2 w0 = f2 - .5 * (f3 + f), w1 = 1.5 * f3 - 2.5 * f2 + 1., w3 = .5 * (f3 - f2), w2 = 1. - w0 - w1 - w3;
+  vec2 w12 = w1 + w2, t0 = (c - 1.) * cloudGrid.zw, t3 = (c + 2.) * cloudGrid.zw, t12 = (c + w2 / w12) * cloudGrid.zw;
+  float a = w12.x * w0.y, b = w0.x * w12.y, m = w12.x * w12.y, e = w3.x * w12.y, g = w12.x * w3.y;
+  vec4 r = (texture2D(history, vec2(t12.x, t0.y)) * a + texture2D(history, vec2(t0.x, t12.y)) * b + texture2D(history, t12) * m +
+    texture2D(history, vec2(t3.x, t12.y)) * e + texture2D(history, vec2(t12.x, t3.y)) * g) / (a + b + m + e + g);
+  // The filter's negative lobes can overshoot at a sharp edge.
+  return vec4(max(r.rgb, 0.), clamp(r.a, 0., 1.));
+}
 void main() {
   // Below the horizon there are no clouds to keep.
   vec4 far = cloudInverse * vec4(vUv * 2. - 1., 1., 1.);
@@ -554,16 +567,19 @@ void main() {
   }
   // This pixel's place among the new samples, in march pixels: whole where
   // it was marched itself, halfway between two or four samples elsewhere.
-  vec2 m = (floor(gl_FragCoord.xy) - cloudGrid.xy) / cloudStride, texel = cloudBlend.xy, at = (m + .5) * texel;
+  vec2 p = floor(gl_FragCoord.xy) - cloudGrid.xy, m = p / cloudStride, texel = cloudBlend.xy, at = (m + .5) * texel;
   // Where this direction stood on the screen in the last frame.
   vec4 was = cloudPrevious * vec4(dir, 0.);
   vec2 uv = was.xy / max(was.w, 1e-6) * .5 + .5;
   if (cloudBlend.w > 0. && was.w > 0. && all(greaterThan(uv, vec2(0.))) && all(lessThan(uv, vec2(1.)))) {
-    // The turned history takes in the new samples, interpolated here: each
-    // frame adds a smooth image, and four frames together the samples of
-    // every pixel. The clouds are as good as at infinity, so the turned
-    // history is not held to its new neighbours.
-    gl_FragColor = mix(texture2D(history, uv), texture2D(current, at), cloudBlend.z);
+    // Only the pixels marched this frame take in a new sample, each into its
+    // own running average; the others keep the turned history. Mixing in
+    // samples interpolated from the neighbours would lay a coarse, striped
+    // image over the settled one until many frames had averaged it away.
+    // The clouds are as good as at infinity, so the turned history is not
+    // held to its new neighbours.
+    vec4 old = cloudHistory(uv);
+    gl_FragColor = all(equal(mod(p, cloudStride), vec2(0.))) ? mix(old, texture2D(current, at), cloudBlend.z) : old;
   } else {
     // No history: the new samples, smoothed with a tent over their
     // neighbours (four bilinear taps), which also hides the banding of a
@@ -705,6 +721,9 @@ function cloudPass(view) {
   m.cloudInverse.value.copy(s.inverse);
   m.cloudJitter.value.set(2 * jx * s.grid.z, 2 * jy * s.grid.w, (round * 0.618034) % 1, 0);
   m.cloudEye.value.set(view.position.x, view.position.y, view.position.z, n);
+  // The first frame after a jump is all there is until the next frames
+  // refine it, so it takes half again as many steps.
+  m.cloudPass.value.x = full ? 48 : 32;
   m.cloudPass.value.z = s.scale;
   s.screen.material = s.marchPass;
   renderer.setRenderTarget(march);
@@ -715,8 +734,9 @@ function cloudPass(view) {
   r.history.value = s.history[s.front].texture;
   r.cloudBlend.value.x = 1 / march.width;
   r.cloudBlend.value.y = 1 / march.height;
-  // A running average over the first frames, then a steady blend.
-  r.cloudBlend.value.z = Math.max(1 / (n + 1), 0.1);
+  // Each marched pixel keeps a running average of its own samples (one from
+  // the first frame, then one every four frames), then a steady blend.
+  r.cloudBlend.value.z = n > 0 ? Math.max(1 / (2 + Math.floor((n - 1) / 4)), 0.125) : 1;
   r.cloudBlend.value.w = n > 0 ? 1 : 0;
   s.screen.material = s.resolvePass;
   renderer.setRenderTarget(into);

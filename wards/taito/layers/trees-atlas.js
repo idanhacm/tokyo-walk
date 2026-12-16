@@ -584,6 +584,18 @@ function foliageMaterial() {
     street?.(shader);
     shader.fragmentShader = shader.fragmentShader
       .replace(
+        '#include <alphatest_fragment>',
+        `{
+    // A card seen edge on smears its leaves into streaks: it thins out as it
+    // turns away, and the clump's other cards, set at other angles, fill in.
+    vec3 across = cross(dFdx(vViewPosition), dFdy(vViewPosition));
+    float span = length(across);
+    float edgeOn = span > 0. ? abs(dot(across / span, normalize(vViewPosition))) : 1.;
+    diffuseColor.a *= smoothstep(.16, .5, edgeOn);
+    }
+    #include <alphatest_fragment>`,
+      )
+      .replace(
         '#include <normal_fragment_begin>',
         T.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''),
       )

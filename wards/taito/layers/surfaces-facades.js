@@ -374,8 +374,9 @@ function facadePaneGlsl() {
       vec2 pid=vec2(floor(vMapUv.x*2.)*8.+floor(facadeWin.x*pn),facadeId.y);
       float pa=fract(sin(dot(pid,vec2(27.17,63.41)))*35123.7),pb=fract(pa*41.3),pc=fract(pa*97.1);
       vec2 pl=vec2(fract(facadeWin.x*pn),facadeWin.y)-.5;
-      vec2 slope=(vec2(pa,pb)-.5)*.01+pl*(pc-.5)*.01;
-      slope+=vec2(sin(facadeLocal.y*41.+pa*30.),sin(facadeLocal.x*33.+pb*30.))*.0018*facadeFine;
+      vec2 slope=(vec2(pa,pb)-.5)*.01+pl*(pc-.5)*.006;
+      // Roller waves from tempering: about 30 cm apart and a milliradian deep.
+      slope+=vec2(sin(facadeLocal.y*21.+pa*30.),sin(facadeLocal.x*17.+pb*30.))*.0008*facadeFine;
       normal=normalize(normal+(tbn[0]*slope.x+tbn[1]*slope.y)*facadeGlass*(1.-smoothstep(110.,160.,facadeDist)));
     }`;
 }
@@ -423,6 +424,10 @@ function facadeSurfaceShader(shader, key) {
       vec3 facadeN=textureGrad(normalMap,facadeAtlas,facadeGx,facadeGy).xyz*2.-1.;
       facadeN.x*=1.-2.*facadeMirror;
       facadeN.xy*=normalScale;
+      // Glass is flat: the painted relief belongs to the frames and the wall.
+      // On a pane it would bend the mirrored street, 10 m and more away, into
+      // melting shapes.
+      facadeN.xy*=1.-facadeGlass;
       // Corrugations in place of the painted render.
       facadeN=mix(facadeN,vec3(-sin(facadeRibPhase)*.45,0.,1.),facadeRibFine);
       normal=normalize(tbn*facadeN);
