@@ -250,12 +250,17 @@ function reliefEscape(esc, h, first, floors) {
   }
 }
 // The detail layer builds a sector in one combine() pass; this remembers the
-// pass each building's roof was drawn in, so each roof is drawn once.
-const reliefRoofs = new Map();
+// pass each building's roof was drawn in, so each roof is drawn once. Passes
+// are numbered through a WeakMap, so no finished batch is kept alive.
+const reliefRoofs = new Map(),
+  reliefPasses = new WeakMap();
+let reliefPassCount = 0;
 function reliefRoofOnce(seed) {
   const b = reliefBuilding(seed);
-  if (!b || !b.look || reliefRoofs.get(seed) === batch) return;
-  reliefRoofs.set(seed, batch);
+  if (!reliefPasses.has(batch)) reliefPasses.set(batch, ++reliefPassCount);
+  const pass = reliefPasses.get(batch);
+  if (!b || !b.look || reliefRoofs.get(seed) === pass) return;
+  reliefRoofs.set(seed, pass);
   const keep = frame;
   frame = [0, 0, 1, 0];
   try {
