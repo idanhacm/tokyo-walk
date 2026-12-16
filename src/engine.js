@@ -248,7 +248,7 @@ function setLight(n) {
   dirty = true;
 }
 // Half the width of the far cascade, in metres.
-const SHADOW_FAR = 190;
+const SHADOW_FAR = 150;
 // Redraws the sun's shadow map after every 12 m walked, and the far cascade
 // after every 48 m or a change of light. Each map's camera is moved in whole
 // texels across the light's view, so a redrawn map lines up with the last
