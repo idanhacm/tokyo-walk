@@ -535,14 +535,30 @@ function grassShader(shader) {
     }`,
   );
 }
-// Bare ground between lots: break the 7 m repeat with broad tone and grime.
+// Bare ground between lots and in yards: mostly crushed stone laid over
+// earth, grey and loose, with packed earth, old slab (the photographed
+// concrete) and damp stains where it shows, and a green cast of weeds.
 function bareGroundShader(shader) {
-  shader.fragmentShader = shader.fragmentShader.replace(
+  shader.uniforms.bareGrain = { value: surfaceTextures.grain };
+  shader.fragmentShader = 'uniform sampler2D bareGrain;\n' + shader.fragmentShader.replace(
     '#include <color_fragment>',
     `#include <color_fragment>
     {
     ${groundSamples}
-    diffuseColor.rgb *= (1. + .26 * macroTone + .14 * (gFine.r - .5)) * (1. - .3 * (1. - gFine.g)) * (1. - .3 * wetness);
+    // Stone of 30 to 50 mm: the aggregate sheet at four times its scale.
+    vec4 grain = texture2D(bareGrain, site.xz * .16);
+    vec3 gravel = vec3(.12, .116, .108) * (1. - grain.g) + .5 * (vec3(grain.r) + vec3(.03, .01, -.03) * (grain.b - .5 * grain.g));
+    vec3 slab = diffuseColor.rgb * vec3(.8, .8, .82);
+    vec3 earth = vec3(.16, .13, .1) * (.8 + .4 * gFine.r);
+    float packed = smoothstep(.7, .9, gWide.a * .7 + gFine.a * .5 + .15 * macroTone);
+    float old = smoothstep(.74, .86, gWide.r * .8 + gFine.r * .35);
+    vec3 c = mix(mix(gravel, earth, packed * .8), slab, old);
+    c *= (1. + .18 * macroTone + .12 * (gFine.r - .5)) * (1. - .3 * (1. - gFine.g));
+    // Weeds take hold in the damper hollows.
+    float weeds = smoothstep(.6, .85, gFine.a * .5 + (1. - gWide.r) * .6) * (1. - old);
+    c = mix(c, c * vec3(.78, 1.02, .66), weeds * .6);
+    diffuseColor.rgb = c * (1. - .4 * wetness);
     }`,
   );
 }
+

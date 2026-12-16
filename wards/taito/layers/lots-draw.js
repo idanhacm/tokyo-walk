@@ -227,6 +227,10 @@ function lotsMaterials() {
   surface('lotGround', ground, 0.93);
   ground.anisotropy = 4;
   materials.lotGround.userData.noShadow = true;
+  // The lots lie 4 cm over the ward's base ground. Pulled forward in depth
+  // they win over it cleanly far off, where the two would otherwise fight
+  // and show both; bay paint ('lane') is pulled further still.
+  Object.assign(materials.lotGround, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   // The kit: cut-out parts, and a night map lighting the sign and screen.
   const lit = [];
   const kit = paint(1024, 1024, (c) => {
@@ -564,7 +568,7 @@ function lotsFace(x0, y0, x1, y1, z, name, tint = white) {
   quad(pos(x0, y0, z), pos(x1, y0, z), pos(x1, y1, z), pos(x0, y1, z), tint, 'lotKit', u1 - u0, v1 - v0, u0, v0);
 }
 // A flat cut-out lying on the ground along a line, w wide, on its left.
-function lotsDecal(x0, z0, x1, z1, w, name, y = lotsY + 0.008) {
+function lotsDecal(x0, z0, x1, z1, w, name, y = lotsY + 0.014) {
   const len = Math.hypot(x1 - x0, z1 - z0);
   if (len < 0.2) return;
   const nx = -(z1 - z0) / len,
