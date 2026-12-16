@@ -514,7 +514,7 @@ function crowdSpawn(rnd, far) {
       d = Math.hypot(x - player.x, z - player.z);
     if (d > PEOPLE_RANGE - 3 || d < (far ? 40 : 3)) continue;
     if (far && d < 95 && crowdSeen(x, z)) continue;
-    if (!clear(x, z, 0.36 + spread)) continue;
+    if (!clear(x, z, 0.36 + spread) || crowdSolid(x, z)) continue;
     const free = crowd.members.filter((m) => !m.on).length;
     if (free < size) return false;
     Object.assign(agent, {
@@ -532,7 +532,7 @@ function crowdSpawn(rnd, far) {
       slowest = Math.min(slowest, speed);
       Object.assign(m, {
         on: true, agent, i, kind, phase: rnd(), speed: 0, x, z, h: agent.h, pose: 0, param: 0,
-        lat: size === 1 ? 0 : size === 2 ? (i ? 0.3 : -0.3) : (i - 1) * 0.55, fore: size === 3 && i === 1 ? -0.25 : (rnd() - 0.5) * 0.2,
+        lat: size === 1 ? 0 : size === 2 ? (i ? 0.3 : -0.3) : (i - 1) * 0.55, fore: size === 3 && i === 1 ? -0.25 : (rnd() - 0.5) * 0.2 * (size > 1),
         kimono: !!(m.data[4] & (1 << PEOPLE_ZONES.obi)),
       });
       agent.members.push(m);
@@ -577,6 +577,13 @@ function crowdStand(a, rnd, time) {
   const e = crowd.edges[a.edge],
     browse = (a.place === CROWD_STREET || a.place === CROWD_TEMPLE || a.place === CROWD_MARKET) && rnd() < 0.6;
   a.stand = browse ? 1 : a.members.length > 1 ? 2 : rnd() < 0.55 ? 3 : 0;
+  // A group stands round in a ring to chat only where the ring is clear.
+  if (a.stand === 2)
+    for (let i = 0, n = a.members.length; i < n; i++) {
+      const ang = (i / n) * 2 * PI + a.seed,
+        r = n === 2 ? 0.42 : 0.5;
+      if (!clear(a.x + Math.sin(ang) * r, a.z - Math.cos(ang) * r, 0.25)) a.stand = 0;
+    }
   if (browse) {
     // Toward the outer edge, facing the shops on that side.
     const side = Math.sign(a.o) || 1;
@@ -604,8 +611,13 @@ function crowdPlace(a, dt) {
     lz = fx;
   for (let i = 0; i < n; i++) {
     const m = a.members[i];
-    let x = a.x + lx * m.lat + fx * m.fore,
-      z = a.z + lz * m.lat + fz * m.fore,
+    m.sq = m.sq ?? 1;
+    m.sq += clamp((m.room ?? 1) - m.sq, -dt * 3, dt * 3);
+    if (!dt) m.sq = m.room ?? 1;
+    const lat = m.lat * m.sq,
+      fore = m.fore - (1 - m.sq) * 0.75 * i;
+    let x = a.x + lx * lat + fx * fore,
+      z = a.z + lz * lat + fz * fore,
       mh = h + (a.state ? 0 : Math.sin(m.phase * 0.3 + i) * 0.02);
     if (a.blend > 0 && n > 1) {
       const ang = (i / n) * 2 * PI + a.seed,
@@ -616,6 +628,12 @@ function crowdPlace(a, dt) {
       z += (cz - z) * a.blend;
       const toward = Math.atan2(a.x - cx, -(a.z - cz));
       mh = mh + crowdAngle(toward - mh) * a.blend;
+    }
+    // Never into anything: a member whose place is blocked waits a moment
+    // and falls in behind.
+    if (n > 1 && m.x !== undefined && crowdSolid(x, z)) {
+      m.room = 0;
+      if (!crowdSolid(m.x, m.z)) continue;
     }
     m.x = x;
     m.z = z;
@@ -683,6 +701,18 @@ function crowdPlan(a) {
   else a.no = side * Math.min(Math.max(f.hi - a.spread, 0.1), e.lo > 0 ? f.hi * (0.4 + 0.5 * frac) : Math.abs(a.ot));
 }
 
+// Buildings, stalls, walls and street furniture at a spot, as clear()
+// tests them, without the border and the water (which only the look ahead
+// needs, the walk graph being inside the one and off the other): cheap
+// enough to test every step.
+function crowdSolid(x, z, r = 0.21) {
+  for (const path of solids.get(hash(x, z)) || [])
+    if (solidAt(x, z, path) || solidAt(x - r, z, path) || solidAt(x + r, z, path) || solidAt(x, z + r, path) || solidAt(x, z - r, path)) return true;
+  return false;
+}
+// Room for a person to stand: clear at a body's width and at the walker's
+// own test points (a thin post can slip between the one set of points).
+const crowdOpen = (x, z, r = 0.3) => clear(x, z, r) && !crowdSolid(x, z);
 // One step of the crowd.
 function crowdUpdate(dt) {
   const E = crowd.edges,
@@ -697,15 +727,24 @@ function crowdUpdate(dt) {
     if (!c) cells.set(key, (c = []));
     c.push(a);
   }
+  const tick = (crowd.tick = (crowd.tick || 0) + 1);
   for (const a of crowd.agents) {
     if (!a.on) continue;
-    if (Math.hypot(a.x - wx, a.z - wz) > PEOPLE_RANGE + 8) {
+    const d = Math.hypot(a.x - wx, a.z - wz);
+    if (d > PEOPLE_RANGE + 8) {
       crowdDrop(a);
       continue;
     }
-    if (a.state === 1) crowdStill(a, dt);
-    else crowdWalk(a, dt, E, cells);
-    crowdPlace(a, dt);
+    // Far groups steer less often (in larger steps); legs move every frame.
+    const k = dt === 0 || d < 45 ? 1 : d < 90 ? 2 : 4;
+    a.acc = (a.acc || 0) + dt;
+    if ((tick + (a.seed & 3)) % k === 0) {
+      const t = a.acc;
+      a.acc = 0;
+      if (a.state === 1) crowdStill(a, t);
+      else crowdWalk(a, t, E, cells);
+      crowdPlace(a, t);
+    }
     // Phases: each member's stride by their own height.
     for (const m of a.members) {
       if (a.bike) {
@@ -736,7 +775,7 @@ function crowdStill(a, dt) {
   if (Math.abs(d) > 0.01) {
     const step = clamp(d, -0.5 * dt, 0.5 * dt),
       [x, z] = crowdPoint(e, a.dir, a.s, a.o + step);
-    if (clear(x, z, 0.3)) {
+    if (crowdOpen(x, z)) {
       a.o += step;
       a.x = x;
       a.z = z;
@@ -749,7 +788,7 @@ function crowdStill(a, dt) {
   if (wd < 0.95 && wd > 0.01) {
     const nx = a.x + (wx / wd) * 0.5 * dt,
       nz = a.z + (wz / wd) * 0.5 * dt;
-    if (clear(nx, nz, 0.3)) {
+    if (crowdOpen(nx, nz)) {
       a.x = nx;
       a.z = nz;
     }
@@ -911,15 +950,31 @@ function crowdWalk(a, dt, E, cells) {
     turn = clamp(crowdAngle(want - a.h), -rate * dt, rate * dt);
   a.h += turn;
   a.turn = dt > 0 ? turn / dt : 0;
-  const nx = a.x + Math.sin(a.h) * a.v * dt,
-    nz = a.z - Math.cos(a.h) * a.v * dt;
-  // Never into anything: hold still rather than step into an obstacle.
-  if (a.v * dt > 0 && !clear(nx, nz, 0.22)) {
-    a.v = 0;
-    a.check = 0;
-  } else {
-    a.x = nx;
-    a.z = nz;
+  const step = a.v * dt,
+    nx = a.x + Math.sin(a.h) * step,
+    nz = a.z - Math.cos(a.h) * step;
+  // Never into anything: every 0.3 m, make sure of the next 0.3 m and hold
+  // still rather than step into an obstacle.
+  if (step > 0) {
+    a.gone = (a.gone || 0) + step;
+    const ax = nx + Math.sin(a.h) * 0.35,
+      az = nz - Math.cos(a.h) * 0.35;
+    if (crowdSolid(nx, nz) || crowdSolid(nx, nz, 0.27) || (a.gone >= 0.3 && !clear(ax, az, 0.3))) {
+      a.v = 0;
+      a.check = 0;
+    } else {
+      if (a.gone >= 0.3) {
+        a.gone = 0;
+        // Side by side where there is room, in single file where not.
+        if (a.members.length > 1) {
+          const lx = Math.cos(a.h),
+            lz = Math.sin(a.h);
+          for (const m of a.members) m.room = clear(ax + lx * m.lat, az + lz * m.lat, 0.26) ? 1 : 0;
+        }
+      }
+      a.x = nx;
+      a.z = nz;
+    }
   }
   if (a.bike) a.lean += (clamp(a.turn * a.v * 0.08, -0.3, 0.3) - a.lean) * Math.min(1, dt * 4);
 }
@@ -1043,6 +1098,7 @@ function peopleStream(force) {
   dirty = true;
 }
 lifeMovers.push({
+  people: true,
   move(dt) {
     if (!crowd.ready || !crowd.local) return false;
     if (crowd.mode !== mode) {
