@@ -533,6 +533,7 @@ function* cityWork(force) {
     }
   }
   if (typeof vehicleStream === 'function') vehicleStream();
+  if (typeof peopleStream === 'function') peopleStream(force);
   if (force) shadowX = Infinity;
 }
 

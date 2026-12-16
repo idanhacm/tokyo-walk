@@ -1,0 +1,1056 @@
+// People, part two: the crowd. People walk on a graph made from the map's
+// roads: on the pavements of streets with them (never on the kerb stones),
+// anywhere across a lane, Nakamise and the temple paths, the market street
+// and Ueno Park's paths. They keep to their side, turn at junctions without
+// crossing main roads, keep apart and pass each other, step aside and slow
+// for the walker, and stop now and then to browse, read a phone or chat.
+// Some ride city bicycles. How many walk where depends on the place and the
+// light. Everyone within PEOPLE_RANGE of the walker is simulated on the CPU
+// (cheap: positions, headings, phases) and drawn by people-body.js on the
+// GPU, near, mid and far versions chosen per person by distance. The crowd
+// at a place is made from seeds, so arriving there twice gives the same
+// first view. Nobody blocks the walker: people are not obstacles.
+const PEOPLE_RANGE = 165,
+  PEOPLE_NEAR = 16,
+  PEOPLE_MID = 52,
+  PEOPLE_MARGIN = 8,
+  PEOPLE_AGENTS = 250,
+  PEOPLE_CAP = 420,
+  PEOPLE_BIKES = 48;
+const crowd = {
+  ready: false,
+  failed: false,
+  nodes: null,
+  edges: null,
+  grid: null,
+  agents: [],
+  members: [],
+  lods: [],
+  bikeLods: [],
+  shadow: null,
+  local: null,
+  mode: -1,
+  at: [NaN, NaN],
+  listAt: [NaN, NaN],
+  cells: new Map(),
+  frustum: null,
+  matrix: null,
+  pending: false,
+  spawned: 0,
+};
+// Places with more people than their streets alone suggest: station fronts,
+// the temple gate and the shopping streets. [x, z, radius, factor]
+const crowdBusy = [
+  [-25.6, -34.9, 95, 2.2],
+  [-1086, 1482, 120, 2],
+  [-1945, -40, 150, 1.6],
+  [-1965, 420, 110, 1.4],
+  [-756, -9, 160, 1.5],
+  [-269, 738, 110, 1.3],
+  [-1095, -1102, 110, 1.3],
+  [-503, -2070, 110, 1.3],
+  [196, -34, 120, 1.2],
+];
+const CROWD_STREET = 0,
+  CROWD_LANE = 1,
+  CROWD_TEMPLE = 2,
+  CROWD_PARK = 3,
+  CROWD_MARKET = 4;
+const crowdMarket = (x, z) => Math.abs(x + 1980) < 30 && z > 0 && z < 420;
+// What kind of walk a road segment is, and the band of offsets from its
+// middle where people walk (both sides of a street: lo..hi on each).
+function crowdKind(e) {
+  const w = widths[e.k],
+    x = e.mx,
+    z = e.mz;
+  if (!inside(x, z, data.border) || (typeof kerbWet === 'function' ? kerbWet(x, z) : false)) return (e.kind = -1);
+  if (templeWay(x, z)) {
+    e.kind = CROWD_TEMPLE;
+    e.lo = 0;
+    e.hi = z > -300 ? 2.5 : 6.5;
+  } else if (pavedPath(x, z)) {
+    e.kind = CROWD_PARK;
+    e.lo = 0;
+    e.hi = Math.max(0.8, w * 0.8 - 0.45);
+  } else if (crowdMarket(x, z) && e.k <= 2) {
+    e.kind = CROWD_MARKET;
+    e.lo = Math.max(0.4, w / 2 - 1.7);
+    e.hi = w / 2 + 1.2;
+  } else if (e.k >= 2) {
+    e.kind = CROWD_STREET;
+    e.lo = w / 2 + 0.52;
+    e.hi = w / 2 + 1.3;
+  } else {
+    e.kind = CROWD_LANE;
+    e.lo = 0;
+    e.hi = Math.max(0.5, w / 2 - 0.4);
+  }
+  return e.kind;
+}
+// People per metre of the segment, by day.
+function crowdDensity(e) {
+  const x = e.mx,
+    z = e.mz;
+  let d = [e.k >= 3 ? 0.12 : 0.07, 0.02, z > -300 ? 1.6 : 0.7, 0.3, 1][e.kind];
+  if ((e.kind === CROWD_STREET || e.kind === CROWD_LANE) && shoppingArea(x, z)) d *= 2;
+  for (const [bx, bz, r, f] of crowdBusy) if (Math.hypot(x - bx, z - bz) < r) d *= f;
+  return d;
+}
+// The light: fewer people at golden hour, far fewer at night but for the
+// market and the izakaya streets; the temple grounds empty late at night.
+function crowdLight(e, n) {
+  if (n === 0) return 1;
+  const shops = e.kind !== CROWD_TEMPLE && shoppingArea(e.mx, e.mz);
+  if (n === 1) return e.kind === CROWD_MARKET ? 1 : e.kind === CROWD_TEMPLE ? 0.8 : 0.78;
+  return e.kind === CROWD_MARKET ? 0.75 : e.kind === CROWD_TEMPLE ? (e.mz > -300 ? 0.14 : 0.05) : e.kind === CROWD_PARK ? 0.07 : shops ? 0.5 : e.kind === CROWD_LANE ? 0.3 : 0.27;
+}
+function crowdGraph() {
+  const nodes = [],
+    keyed = new Map(),
+    edges = [],
+    grid = new Map();
+  const node = (x, z) => {
+    const key = Math.round(x * 10) + ',' + Math.round(z * 10);
+    let i = keyed.get(key);
+    if (i === undefined) {
+      i = nodes.length;
+      keyed.set(key, i);
+      nodes.push({ x, z, e: [] });
+    }
+    return i;
+  };
+  for (const [k, ...p] of data.roads)
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const a = node(p[i], p[i + 1]),
+        b = node(p[i + 2], p[i + 3]),
+        A = nodes[a],
+        B = nodes[b],
+        len = Math.hypot(B.x - A.x, B.z - A.z);
+      if (a === b || len < 0.6) continue;
+      const e = { a, b, k, len, ux: (B.x - A.x) / len, uz: (B.z - A.z) / len, mx: (A.x + B.x) / 2, mz: (A.z + B.z) / 2, kind: 0, lo: 0, hi: 0, day: 0 };
+      if (crowdKind(e) < 0) continue;
+      e.day = crowdDensity(e);
+      const id = edges.length;
+      edges.push(e);
+      A.e.push(id);
+      B.e.push(id);
+      const steps = Math.ceil(len / 16);
+      const seen = new Set();
+      for (let j = 0; j <= steps; j++) {
+        const c = hash(A.x + ((B.x - A.x) * j) / steps, A.z + ((B.z - A.z) * j) / steps, 32);
+        if (seen.has(c)) continue;
+        seen.add(c);
+        if (!grid.has(c)) grid.set(c, []);
+        grid.get(c).push(id);
+      }
+    }
+  Object.assign(crowd, { nodes, edges, grid });
+}
+// Where the walk band is free at s along edge e (in the direction of
+// travel dir) at offset o: the point and whether a person fits there.
+function crowdPoint(e, dir, s, o) {
+  const S = crowd.nodes[dir > 0 ? e.a : e.b],
+    ux = e.ux * dir,
+    uz = e.uz * dir;
+  return [S.x + ux * s + uz * o, S.z + uz * s - ux * o];
+}
+function crowdFloor(x, z) {
+  return templeWay(x, z) ? 0.024 : -0.016;
+}
+
+// Looks. Colours seen in a Tokyo crowd: mostly black, navy, grey, white and
+// beige, muted colours and the odd bright one. [hex, weight]
+const crowdColours = {
+  skin: [['#dcb497', 6], ['#d4aa8a', 7], ['#c99f7f', 6], ['#be9373', 4], ['#b08462', 2], ['#e6c3aa', 1], ['#96644a', 0.5], ['#6e4630', 0.4]],
+  hair: [['#15110f', 40], ['#1f1611', 24], ['#2f2119', 14], ['#45301f', 9], ['#64462e', 4], ['#7d5a3a', 1.5]],
+  grey: [['#8d8a85', 3], ['#a8a59f', 3], ['#c8c5bf', 2], ['#5d5955', 2]],
+  top: [['#f1f0eb', 14], ['#e3dfd5', 6], ['#1c1c1e', 15], ['#38393c', 8], ['#88898b', 6], ['#bcbcb8', 5], ['#1f2a42', 9], ['#2c3b56', 3], ['#ccb999', 5], ['#ad8859', 3], ['#5d5f40', 3], ['#8e8365', 3], ['#4a6380', 4], ['#a8bdd4', 3], ['#5a4130', 3], ['#682a31', 2], ['#2e4939', 2], ['#d6a8a2', 2], ['#c3993b', 1], ['#b02b2a', 1], ['#2e5cae', 1], ['#d4732e', 1], ['#e6d8b6', 3]],
+  bottom: [['#1a1a1c', 20], ['#21283a', 12], ['#38393d', 8], ['#77787a', 5], ['#c2b291', 7], ['#3b5170', 9], ['#2a3950', 6], ['#6c85a3', 3], ['#594535', 3], ['#e6e2d8', 2], ['#4a4b3a', 3]],
+  skirt: [['#1a1a1c', 10], ['#23283a', 6], ['#c8b794', 6], ['#6e6961', 4], ['#58603f', 3], ['#6a4939', 3], ['#d5b5b0', 2], ['#b6ccbf', 1], ['#e8e3d7', 3]],
+  coat: [['#1c1c1e', 10], ['#23283a', 8], ['#b6926a', 5], ['#5e5f62', 6], ['#c8b28e', 6], ['#4c4e3a', 3], ['#594233', 3], ['#8a8e92', 3]],
+  suit: [['#2c2e32', 10], ['#212739', 10], ['#18191b', 6], ['#54575c', 4]],
+  shoes: [['#151515', 30], ['#2d2118', 12], ['#ebeae5', 18], ['#898987', 5], ['#c6b598', 4], ['#3a4357', 3]],
+  bag: [['#151517', 20], ['#4a3325', 10], ['#c7b593', 8], ['#23283a', 5], ['#b38a5d', 6], ['#e8e6df', 5], ['#6c6e71', 4], ['#792d2d', 2]],
+  kimono: [['#2a3a6a', 6], ['#1f2740', 4], ['#c97f94', 5], ['#a7322f', 4], ['#8d7bb0', 3], ['#e8e2d4', 4], ['#4e7a5a', 3], ['#d9b44f', 2], ['#3f6c8c', 3]],
+  obi: [['#c53b2e', 5], ['#e0b84a', 5], ['#f0ece0', 3], ['#2a2a40', 3], ['#d77a9a', 3]],
+  bright: [['#d4442f', 2], ['#2f6fd0', 2], ['#e8c43a', 1], ['#3fa36a', 1], ['#e2e2e2', 1], ['#ff7a3c', 1]],
+  parasol: [['#151517', 4], ['#f0eee8', 3], ['#c8b896', 2], ['#3b4a6a', 1]],
+  frame: [['#e9e8e3', 6], ['#c9cbcd', 5], ['#18191b', 5], ['#2a3a5c', 3], ['#7a2a2a', 2], ['#b9d4c8', 2], ['#e8d9a8', 1], ['#d9b8bd', 1], ['#5d6b4a', 1]],
+};
+const crowdHex = (h) => parseInt(h.slice(1), 16);
+function crowdPick(rnd, list) {
+  let total = 0;
+  for (const c of list) total += c[1];
+  let r = rnd() * total;
+  for (const c of list) if ((r -= c[1]) <= 0) return crowdHex(c[0]);
+  return crowdHex(list[0][0]);
+}
+const crowdGauss = (rnd) => (rnd() + rnd() + rnd() - 1.5) * 1.41;
+const Z_BIT = (z) => 1 << z;
+// One person's looks: 20 floats (body, style, look, colours A and B) and
+// the speed they like to walk. kind: 'adult', 'child', 'elder', 'student',
+// 'worker', 'commuter', 'tourist', 'jogger', 'rider'.
+function crowdLook(rnd, kind, place, n, out, at) {
+  const Z = PEOPLE_ZONES;
+  const fem = kind === 'worker' ? rnd() < 0.15 : kind === 'jogger' ? rnd() < 0.4 : rnd() < 0.52;
+  let H = fem ? 1.585 + 0.055 * crowdGauss(rnd) : 1.71 + 0.06 * crowdGauss(rnd),
+    build = 1 + 0.07 * crowdGauss(rnd),
+    stoop = rnd() * 0.025,
+    head = 1,
+    speed = 1.15 + rnd() * 0.32;
+  if (kind === 'elder') {
+    H -= 0.045;
+    build += 0.04;
+    stoop = 0.06 + rnd() * 0.12;
+    speed = 0.75 + rnd() * 0.3;
+  }
+  if (kind === 'child') {
+    H = 1.05 + rnd() * 0.38;
+    build = 0.95 + rnd() * 0.06;
+    head = 1 + (1.62 - H) * 0.42;
+    speed = 1.2 + rnd() * 0.3;
+  }
+  if (kind === 'student') {
+    H -= 0.01;
+    speed = 1.2 + rnd() * 0.3;
+  }
+  if (kind === 'commuter' || kind === 'worker') speed = 1.32 + rnd() * 0.28;
+  if (kind === 'tourist') speed = 0.95 + rnd() * 0.3;
+  if (kind === 'jogger') speed = 2.5 + rnd() * 0.6;
+  H = clamp(H, kind === 'child' ? 1 : 1.48, 1.88);
+  let flags = 0,
+    skirtHem = 0.47,
+    legHem = 0.07,
+    sleeve = rnd() < (n === 2 ? 0.75 : 0.58) ? 0.84 : rnd() < 0.8 ? 1.22 : 0.98,
+    topHem = rnd() < 0.5 ? 0.9 : 0.98,
+    flare = 0.3;
+  const C = crowdColours;
+  let skin = crowdPick(rnd, C.skin),
+    hair = kind === 'elder' ? crowdPick(rnd, rnd() < 0.75 ? C.grey : C.hair) : crowdPick(rnd, C.hair),
+    top = crowdPick(rnd, C.top),
+    bottom = crowdPick(rnd, C.bottom),
+    shoes = crowdPick(rnd, C.shoes),
+    bag = crowdPick(rnd, C.bag),
+    accent = crowdPick(rnd, C.bag),
+    legwear = skin;
+  // A skirt takes the accent colour; the legs under it are bare (maybe
+  // with socks) or in tights.
+  const skirt = (hem, f, colour) => {
+    flags |= Z_BIT(Z.skirt);
+    skirtHem = hem;
+    flare = f;
+    accent = colour ?? crowdPick(rnd, C.skirt);
+    if (rnd() < 0.35) {
+      bottom = legwear = crowdHex(rnd() < 0.6 ? '#1b1b1d' : '#b89c84');
+      legHem = 0.95;
+    } else {
+      bottom = skin;
+      legHem = 0.1;
+      legwear = rnd() < 0.5 ? skin : crowdHex(rnd() < 0.6 ? '#e9e7e2' : '#1b1b1d');
+    }
+  };
+  // Hair.
+  if (fem && kind !== 'jogger') {
+    const r = rnd();
+    flags |= r < 0.35 ? Z_BIT(Z.bob) : r < 0.63 ? Z_BIT(Z.long) : r < 0.78 ? Z_BIT(Z.bun) : r < 0.9 ? Z_BIT(Z.tail) : 0;
+    if (rnd() < 0.7) flags |= 4;
+  } else if (fem) flags |= Z_BIT(Z.tail);
+  else if (rnd() < 0.12) flags |= 4;
+  // Clothes by kind.
+  if (kind === 'commuter') {
+    top = bottom = crowdPick(rnd, C.suit);
+    topHem = 0.84;
+    sleeve = 0.84;
+    shoes = crowdHex(rnd() < 0.8 ? '#141414' : '#2d2118');
+    if (fem && rnd() < 0.45) skirt(0.45, 0.12, top);
+    if (rnd() < 0.45) flags |= Z_BIT(Z.handBag), (bag = crowdHex(rnd() < 0.7 ? '#141416' : '#3b2a20'));
+    else if (rnd() < 0.6) flags |= Z_BIT(Z.shoulderBag) | (1 << 22), (bag = crowdHex('#151517'));
+  } else if (kind === 'student') {
+    top = crowdHex(rnd() < 0.7 ? '#1e2233' : '#22201f');
+    bottom = crowdHex(rnd() < 0.6 ? '#3f4249' : '#24283a');
+    topHem = 0.86;
+    sleeve = 0.84;
+    shoes = crowdHex(rnd() < 0.7 ? '#1b1512' : '#3a2a1e');
+    if (fem) {
+      skirt(0.55, 0.42, crowdHex(rnd() < 0.6 ? '#3f4249' : '#24283a'));
+      bottom = skin;
+      legwear = crowdHex(rnd() < 0.5 ? '#1f2333' : '#e9e7e2');
+      legHem = 0.42;
+    }
+    if (rnd() < 0.6) flags |= Z_BIT(Z.shoulderBag) | (1 << 22), (bag = crowdHex('#1c1f2b'));
+    else flags |= Z_BIT(Z.backpack) | (1 << 23), (bag = crowdHex('#1a1a1c'));
+  } else if (kind === 'worker') {
+    const uniform = crowdHex(['#4b5a4a', '#273047', '#5d6670', '#3b3f45'][Math.floor(rnd() * 4)]);
+    top = bottom = uniform;
+    topHem = 0.9;
+    accent = uniform;
+    flags |= Z_BIT(Z.cap);
+    shoes = crowdHex('#1c1c1c');
+  } else if (kind === 'jogger') {
+    top = crowdPick(rnd, rnd() < 0.5 ? C.bright : C.top);
+    bottom = crowdHex('#151517');
+    legHem = rnd() < 0.5 ? 0.07 : 0.55;
+    legwear = rnd() < 0.5 ? crowdHex('#151517') : skin;
+    sleeve = rnd() < 0.6 ? 1.22 : 0.84;
+    shoes = crowdPick(rnd, [['#ebeae5', 4], ['#2a2a2c', 2], ['#3b6fd0', 1], ['#d84a32', 1]]);
+    topHem = 0.92;
+  } else if (kind === 'child') {
+    top = crowdPick(rnd, rnd() < 0.4 ? C.bright : C.top);
+    bottom = crowdPick(rnd, C.bottom);
+    if (fem && rnd() < 0.5) skirt(0.58, 0.45, crowdPick(rnd, C.skirt));
+    else if (rnd() < 0.35) legHem = 0.5;
+    shoes = crowdPick(rnd, [['#ebeae5', 3], ['#e05a4a', 1], ['#2d5fb0', 1], ['#1c1c1c', 1]]);
+    if (n === 0 && rnd() < 0.3 && !(flags & Z_BIT(Z.skirt))) flags |= Z_BIT(Z.cap), (accent = crowdHex('#efc11c'));
+    if (rnd() < 0.45) flags |= Z_BIT(Z.backpack) | (1 << 23), (bag = crowdPick(rnd, [['#1a1a1c', 3], ['#9b2423', 3], ['#5a3a2a', 2], ['#c99aa6', 1], ['#2b4a7a', 1]]));
+  } else {
+    // Adults, elders and visitors: everyday clothes.
+    const r = rnd();
+    if (fem && r < 0.3) skirt([0.62, 0.47, 0.32, 0.17][Math.floor(rnd() * 4)], 0.18 + rnd() * 0.3, crowdPick(rnd, C.skirt));
+    else if (fem && r < 0.4) {
+      // A dress: the skirt takes the top's colour.
+      skirt([0.5, 0.36, 0.2][Math.floor(rnd() * 3)], 0.2 + rnd() * 0.25);
+      skirtHem = -skirtHem;
+      topHem = 0.6;
+    } else if (rnd() < (kind === 'elder' ? 0.3 : 0.16)) {
+      // A light coat over trousers or a skirt.
+      top = crowdPick(rnd, C.coat);
+      flags |= Z_BIT(Z.skirt);
+      skirtHem = -(0.5 + rnd() * 0.1);
+      flare = 0.22;
+      sleeve = 0.84;
+      topHem = 0.8;
+    } else if (rnd() < 0.12) legHem = rnd() < 0.5 ? 0.16 : 0.55;
+    if (kind === 'elder') {
+      top = crowdPick(rnd, [['#8a8178', 3], ['#b9aa94', 3], ['#5c5a58', 3], ['#c9b8b0', 2], ['#3f4652', 2], ['#6b5646', 2], ['#d8d2c4', 2]]);
+      if (rnd() < 0.3) flags |= Z_BIT(Z.cap), (accent = crowdPick(rnd, [['#c8b896', 2], ['#5a5752', 2], ['#2b2d33', 1], ['#e8e4da', 1]]));
+    }
+    if (place === CROWD_TEMPLE && kind === 'tourist' && n === 0 && rnd() < 0.1) {
+      // Rented kimono or yukata at the temple.
+      top = crowdPick(rnd, C.kimono);
+      accent = crowdPick(rnd, C.obi);
+      flags |= Z_BIT(Z.skirt) | Z_BIT(Z.sleeve) | Z_BIT(Z.obi) | (1 << 21);
+      flags &= ~(Z_BIT(Z.bob) | Z_BIT(Z.long) | Z_BIT(Z.tail));
+      if (fem) flags |= Z_BIT(Z.bun);
+      skirtHem = -0.07;
+      flare = 0.04;
+      sleeve = 0.84;
+      topHem = 0.6;
+      legHem = 0.95;
+      shoes = crowdHex(rnd() < 0.5 ? '#b08a5a' : '#ece9e2');
+      speed *= 0.85;
+    }
+    const bagRoll = rnd();
+    if (!(flags & Z_BIT(Z.obi))) {
+      if (bagRoll < (kind === 'tourist' ? 0.3 : 0.14)) flags |= Z_BIT(Z.backpack) | (1 << 23);
+      else if (bagRoll < 0.45) flags |= Z_BIT(Z.shoulderBag) | (1 << 22) | (rnd() < 0.5 ? 1 << 20 : 0);
+      else if (bagRoll < 0.62) flags |= Z_BIT(Z.handBag);
+    }
+    if (n === 0 && fem && kind !== 'elder' && rnd() < 0.03 && !(flags & Z_BIT(Z.handBag))) {
+      flags |= Z_BIT(Z.umbrella);
+      accent = crowdPick(rnd, C.parasol);
+    }
+  }
+  if (kind === 'rider' && rnd() < 0.5) flags &= ~(Z_BIT(Z.handBag) | Z_BIT(Z.umbrella));
+  if (kind === 'rider') flags &= ~(Z_BIT(Z.handBag) | Z_BIT(Z.umbrella));
+  // Masks.
+  if (kind !== 'jogger' && rnd() < (kind === 'elder' ? 0.3 : kind === 'commuter' ? 0.24 : kind === 'tourist' ? 0.07 : 0.16)) flags |= rnd() < 0.72 ? 1 : rnd() < 0.6 ? 3 : 2;
+  out.set([H, build, fem ? 1 : kind === 'child' ? 0.15 : 0, head, flags, skirtHem, legHem, sleeve, topHem, flare, stoop, rnd(), skin, hair, top, bottom, shoes, bag, accent, legwear], at);
+  return speed;
+}
+// Who walks here, by place and light.
+function crowdKindOf(rnd, place, n, x, z) {
+  const r = rnd();
+  if (place === CROWD_TEMPLE) return r < 0.62 ? 'tourist' : r < 0.82 ? 'adult' : r < 0.94 ? 'elder' : 'student';
+  if (place === CROWD_PARK) return n === 0 && r < 0.08 ? 'jogger' : r < 0.55 ? 'adult' : r < 0.72 ? 'tourist' : r < 0.9 ? 'elder' : 'student';
+  if (place === CROWD_MARKET) return r < 0.55 ? 'adult' : r < 0.75 ? 'tourist' : r < 0.88 ? 'elder' : r < 0.95 ? 'commuter' : 'worker';
+  if (place === CROWD_LANE) return r < 0.4 ? 'adult' : r < 0.66 ? 'elder' : r < 0.8 && n === 0 ? 'student' : r < 0.88 ? 'worker' : 'adult';
+  const station = crowdBusy.slice(1, 4).some(([bx, bz, rr]) => Math.hypot(x - bx, z - bz) < rr);
+  if (n === 2) return r < 0.5 ? 'adult' : r < 0.82 ? 'commuter' : r < 0.92 ? 'worker' : 'elder';
+  return r < 0.42 ? 'adult' : r < (station ? 0.72 : 0.6) ? 'commuter' : r < 0.74 ? 'elder' : r < 0.86 ? 'student' : r < 0.92 ? 'worker' : 'tourist';
+}
+// The stride (both steps) for a person of height H at speed v, in metres,
+// as the figure's shader takes it.
+const crowdStride = (H, v, kimono) => H * (0.5 + 0.26 * v) * (kimono ? 0.66 : 1);
+
+// Meshes: three levels of the figure, two of the bicycle, and the shade
+// under everyone, each instanced from its own list.
+function crowdReady() {
+  if (crowd.ready) return true;
+  if (crowd.failed || typeof T === 'undefined' || !renderer || !data.roads) return false;
+  try {
+    crowdGraph();
+  } catch (e) {
+    crowd.failed = true;
+    console.warn('people: no walk graph', e);
+    return false;
+  }
+  const bands = [[0, PEOPLE_NEAR], [PEOPLE_NEAR, PEOPLE_MID], [PEOPLE_MID, PEOPLE_RANGE]];
+  crowd.lods = bands.map(([a, b], lod) => crowdMesh(peopleBody(lod), peopleMaterial(), a, b, PEOPLE_CAP, 28, [
+    ['pMove', 0], ['pGait', 4], ['pBody', 8], ['pStyle', 12], ['pLook', 16], ['pColA', 20], ['pColB', 24],
+  ]));
+  crowd.bikeLods = [[0, 42], [42, PEOPLE_RANGE]].map(([a, b], lod) =>
+    crowdMesh(peopleBikeBody(lod), peopleBikeMaterial(), a, b, PEOPLE_BIKES, 8, [['bMove', 0], ['bGait', 4]]),
+  );
+  const quad = new T.BufferGeometry();
+  quad.setAttribute('position', new T.Float32BufferAttribute([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1], 3));
+  quad.setAttribute('normal', new T.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+  quad.setIndex([0, 2, 1, 0, 3, 2]);
+  crowd.shadow = crowdMesh(quad, peopleShadowMaterial(), 0, PEOPLE_RANGE, PEOPLE_CAP + PEOPLE_BIKES, 8, [['sMove', 0], ['sSize', 4]]);
+  crowd.shadow.renderOrder = 2;
+  // Sun shadows from the same list (people-body.js).
+  {
+    const g = new T.InstancedBufferGeometry();
+    for (const [k, v] of Object.entries(crowd.shadow.geometry.attributes)) g.setAttribute(k, v);
+    g.setIndex(crowd.shadow.geometry.index);
+    g.instanceCount = 0;
+    const sunMesh = new T.Mesh(g, peopleSunMaterial());
+    Object.assign(sunMesh, { frustumCulled: false, visible: false, receiveShadow: true, castShadow: false, renderOrder: 2 });
+    scene.add(sunMesh);
+    crowd.sun = sunMesh;
+  }
+  // Before each render of the main view, ahead of three's culling: a light
+  // change makes a new crowd for the new light, and once the eye has moved
+  // the lists follow it (with life asleep nothing else would).
+  const before = scene.onBeforeRender;
+  scene.onBeforeRender = function (r, s, view, target) {
+    before.call(this, r, s, view, target);
+    if (view !== camera || !crowd.local) return;
+    if (typeof shadowAim === 'function') crowd.sun.material.userData.sun.value.set(...shadowAim()).normalize();
+    if (crowd.mode !== mode) peopleStream(true);
+    else if (Math.hypot(view.position.x - crowd.listAt[0], view.position.z - crowd.listAt[1]) > 2) crowdLists();
+  };
+  for (let i = 0; i < PEOPLE_AGENTS; i++) crowd.agents.push({ on: false, members: [] });
+  for (let i = 0; i < PEOPLE_CAP; i++) crowd.members.push({ on: false, data: new Float32Array(20), agent: null });
+  crowd.frustum = new T.Frustum();
+  crowd.matrix = new T.Matrix4();
+  crowd.ready = true;
+  return true;
+}
+function crowdMesh(geo, material, near, far, cap, stride, fields) {
+  const g = new T.InstancedBufferGeometry();
+  for (const [k, v] of Object.entries(geo.attributes)) g.setAttribute(k, v);
+  g.setIndex(geo.index);
+  const buffer = new T.InstancedInterleavedBuffer(new Float32Array(cap * stride), stride, 1);
+  buffer.setUsage(T.DynamicDrawUsage);
+  for (const [name, offset] of fields) g.setAttribute(name, new T.InterleavedBufferAttribute(buffer, 4, offset));
+  g.instanceCount = 0;
+  const mesh = new T.Mesh(g, material);
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  mesh.receiveShadow = !material.isShaderMaterial;
+  mesh.castShadow = false;
+  // Drawn first among the opaque: the background behind a person is then
+  // left undrawn.
+  mesh.renderOrder = -1;
+  const lod = material.userData.lod || material.uniforms?.peopleLod;
+  if (lod) lod.value.set(near * near, far * far, 0, 0);
+  mesh.userData = { buffer, stride, cap, count: 0 };
+  scene.add(mesh);
+  return mesh;
+}
+
+// The walk band of the local streets, weighted by how many people walk
+// there now, for spawning.
+function crowdLocal(x, z) {
+  const list = [],
+    cum = [];
+  let total = 0;
+  const r = Math.ceil(PEOPLE_RANGE / 32) + 1,
+    seen = new Set();
+  for (let i = -r; i <= r; i++)
+    for (let j = -r; j <= r; j++)
+      for (const id of crowd.grid.get(hash(x + i * 32, z + j * 32, 32)) || []) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const e = crowd.edges[id];
+        const d = Math.hypot(e.mx - x, e.mz - z);
+        if (d > PEOPLE_RANGE - 5) continue;
+        // Fewer far away, where people are small and mostly hidden: the
+        // budget goes to the streets about the walker.
+        const w = e.len * e.day * crowdLight(e, mode) * (1 - 0.55 * Math.min(1, Math.max(0, (d - 50) / 110)));
+        if (w <= 0) continue;
+        total += w;
+        list.push(id);
+        cum.push(total);
+      }
+  crowd.local = { list, cum, total, x, z };
+}
+function crowdSample(rnd) {
+  const L = crowd.local,
+    t = rnd() * L.total;
+  let lo = 0,
+    hi = L.cum.length - 1;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (L.cum[m] < t) lo = m + 1;
+    else hi = m;
+  }
+  return L.list[lo];
+}
+// An offset in the band of edge e, on side `side` (+1 the walker's left).
+function crowdOffset(e, rnd, side, spread = 0) {
+  if (e.lo > 0) return side * (e.lo + spread + rnd() * Math.max(0.01, e.hi - e.lo - 2 * spread));
+  const hi = Math.max(0.2, e.hi - spread);
+  if (e.kind === CROWD_LANE) return side * hi * (0.55 + 0.45 * rnd());
+  return side * hi * rnd() ** 0.8;
+}
+// Makes a new walker group, or a standing one, at a sampled spot. far:
+// keep out of the near view (a refill while the walker is about).
+function crowdSpawn(rnd, far) {
+  const agent = crowd.agents.find((a) => !a.on);
+  if (!agent || !crowd.local.total) return false;
+  for (let tries = 0; tries < (far ? 14 : 6); tries++) {
+    const id = crowdSample(rnd),
+      e = crowd.edges[id],
+      dir = rnd() < 0.5 ? 1 : -1,
+      s = rnd() * e.len,
+      place = e.kind,
+      bike = (place === CROWD_STREET || place === CROWD_LANE || place === CROWD_PARK) && rnd() < (place === CROWD_LANE ? 0.14 : 0.08) && mode !== 2,
+      size = bike ? 1 : crowdGroupSize(rnd, place),
+      spread = size === 1 ? 0 : size === 2 ? 0.3 : 0.55,
+      side = rnd() < (place === CROWD_STREET ? 0.5 : 0.62) ? 1 : -1,
+      o = crowdOffset(e, rnd, side, spread),
+      [x, z] = crowdPoint(e, dir, s, o),
+      d = Math.hypot(x - player.x, z - player.z);
+    if (d > PEOPLE_RANGE - 3 || d < (far ? 40 : 3)) continue;
+    if (far && d < 95 && crowdSeen(x, z)) continue;
+    if (!clear(x, z, 0.36 + spread)) continue;
+    const free = crowd.members.filter((m) => !m.on).length;
+    if (free < size) return false;
+    Object.assign(agent, {
+      on: true, edge: id, dir, s, o, ot: o, x, z, h: Math.atan2(e.ux * dir, -e.uz * dir), v: 0, vt: 0,
+      next: -1, ndir: 1, no: 0, state: 0, timer: 4 + rnd() * 30, check: rnd() * 0.35, place, bike,
+      spread, side, turn: 0, stand: 0, pose: 0, seed: Math.floor(rnd() * 1e9), blend: 0, lean: 0,
+    });
+    agent.members.length = 0;
+    const familyChild = size >= 2 && rnd() < (place === CROWD_TEMPLE || place === CROWD_PARK ? 0.22 : 0.1) && mode !== 2;
+    let slowest = Infinity;
+    for (let i = 0; i < size; i++) {
+      const m = crowd.members.find((q) => !q.on),
+        kind = bike ? 'rider' : i === size - 1 && familyChild ? 'child' : crowdKindOf(rnd, place, mode, x, z),
+        speed = crowdLook(rnd, kind, place, mode, m.data, 0);
+      slowest = Math.min(slowest, speed);
+      Object.assign(m, {
+        on: true, agent, i, kind, phase: rnd(), speed: 0, x, z, h: agent.h, pose: 0, param: 0,
+        lat: size === 1 ? 0 : size === 2 ? (i ? 0.3 : -0.3) : (i - 1) * 0.55, fore: size === 3 && i === 1 ? -0.25 : (rnd() - 0.5) * 0.2,
+        kimono: !!(m.data[4] & (1 << PEOPLE_ZONES.obi)),
+      });
+      agent.members.push(m);
+    }
+    agent.v0 = bike ? (place === CROWD_STREET ? 2.2 + rnd() * 0.7 : 2.6 + rnd() * 1.1) : slowest * (size > 1 ? 0.92 : 1) * (place === CROWD_TEMPLE ? 0.88 : 1);
+    if (bike) agent.members[0].phase = rnd();
+    // Some stand: browsing, reading a phone, chatting, looking about.
+    if (!bike && agent.members[0].kind !== 'jogger' && rnd() < (place === CROWD_TEMPLE || place === CROWD_MARKET ? 0.3 : 0.2)) crowdStand(agent, rnd, rnd() * 25);
+    else {
+      agent.v = agent.vt = agent.v0;
+      if (!bike && size === 1 && rnd() < 0.13) agent.pose = 1;
+    }
+    crowdPlace(agent, 0);
+    crowd.spawned++;
+    return true;
+  }
+  return false;
+}
+function crowdGroupSize(rnd, place) {
+  const r = rnd();
+  if (place === CROWD_TEMPLE) return r < 0.45 ? 1 : r < 0.83 ? 2 : 3;
+  if (place === CROWD_PARK || place === CROWD_MARKET) return r < 0.55 ? 1 : r < 0.9 ? 2 : 3;
+  if (place === CROWD_LANE) return r < 0.88 ? 1 : 2;
+  return r < 0.74 ? 1 : r < 0.95 ? 2 : 3;
+}
+// Whether a point is in the camera's view (with a margin).
+function crowdSeen(x, z) {
+  const c = camera.position,
+    dx = x - c.x,
+    dz = z - c.z,
+    fx = Math.sin(player.yaw),
+    fz = -Math.cos(player.yaw),
+    d = Math.hypot(dx, dz) || 1;
+  return (dx * fx + dz * fz) / d > Math.cos(((camera.fov * camera.aspect) / 2 + 12) * (PI / 180));
+}
+// A group stops: to browse a shop front or stall, read a phone, wait or
+// chat, facing the right way.
+function crowdStand(a, rnd, time) {
+  a.state = 1;
+  a.v = a.vt = 0;
+  a.timer = time ?? 6 + rnd() * 26;
+  const e = crowd.edges[a.edge],
+    browse = (a.place === CROWD_STREET || a.place === CROWD_TEMPLE || a.place === CROWD_MARKET) && rnd() < 0.6;
+  a.stand = browse ? 1 : a.members.length > 1 ? 2 : rnd() < 0.55 ? 3 : 0;
+  if (browse) {
+    // Toward the outer edge, facing the shops on that side.
+    const side = Math.sign(a.o) || 1;
+    if (e.lo > 0) a.ot = side * (e.hi - 0.05 - a.spread);
+    else a.ot = side * Math.max(Math.abs(a.o), e.hi - 0.35 - a.spread);
+    a.face = a.h + (side > 0 ? -PI / 2 : PI / 2);
+  } else a.face = a.h + (rnd() - 0.5) * 1.2;
+  for (const m of a.members) {
+    m.pose = a.stand === 3 ? 1 : 0;
+    m.param = a.stand === 1 ? (rnd() < 0.3 ? 2 : 1) : 0;
+  }
+}
+// Puts the members of a group around its point: side by side when walking,
+// in a ring facing in when chatting, in a row facing the shops when
+// browsing. blend eases between the two.
+function crowdPlace(a, dt) {
+  const k = a.state === 1 && a.stand === 2 ? 1 : 0;
+  a.blend += clamp(k - a.blend, -dt * 1.2, dt * 1.2);
+  if (!dt) a.blend = k;
+  const n = a.members.length,
+    h = a.state === 1 ? a.face : a.h,
+    fx = Math.sin(h),
+    fz = -Math.cos(h),
+    lx = -fz,
+    lz = fx;
+  for (let i = 0; i < n; i++) {
+    const m = a.members[i];
+    let x = a.x + lx * m.lat + fx * m.fore,
+      z = a.z + lz * m.lat + fz * m.fore,
+      mh = h + (a.state ? 0 : Math.sin(m.phase * 0.3 + i) * 0.02);
+    if (a.blend > 0 && n > 1) {
+      const ang = (i / n) * 2 * PI + a.seed,
+        r = n === 2 ? 0.42 : 0.5,
+        cx = a.x + Math.sin(ang) * r,
+        cz = a.z - Math.cos(ang) * r;
+      x += (cx - x) * a.blend;
+      z += (cz - z) * a.blend;
+      const toward = Math.atan2(a.x - cx, -(a.z - cz));
+      mh = mh + crowdAngle(toward - mh) * a.blend;
+    }
+    m.x = x;
+    m.z = z;
+    m.h = mh;
+  }
+}
+const crowdAngle = (d) => Math.atan2(Math.sin(d), Math.cos(d));
+
+// The next edge at the end of this one: on to a busy street ahead, round
+// the corner on the walker's own side, never across a main road (except
+// across a lane); a dead end turns round.
+function crowdPlan(a) {
+  const E = crowd.edges,
+    e = E[a.edge],
+    end = a.dir > 0 ? e.b : e.a,
+    N = crowd.nodes[end],
+    ux = e.ux * a.dir,
+    uz = e.uz * a.dir,
+    side = Math.sign(a.ot || a.o) || 1,
+    rnd = random(a.seed + end * 7);
+  a.seed = (a.seed * 1103515245 + 12345) >>> 0;
+  let pick = -1,
+    pickDir = 1,
+    best = -1;
+  const arms = N.e.map((id) => {
+    const f = E[id],
+      dir = f.a === end ? 1 : -1;
+    return { id, f, dir, vx: f.ux * dir, vz: f.uz * dir };
+  });
+  for (const arm of arms) {
+    if (arm.id === a.edge) continue;
+    const { f, vx, vz } = arm,
+      dot = ux * vx + uz * vz,
+      cross = ux * vz - uz * vx;
+    if (a.bike && f.kind === CROWD_TEMPLE) continue;
+    const lanes = e.k <= 1 && f.k <= 1;
+    let ok = true;
+    if (dot > 0.6) {
+      // Straight on crosses the arms on this side.
+      for (const g of arms)
+        if (g.id !== arm.id && g.id !== a.edge && g.f.k >= 2 && (ux * g.vz - uz * g.vx) * side < 0 && !lanes && e.kind === CROWD_STREET) ok = false;
+    } else if (cross * side > 0 && e.k >= 2 && e.kind === CROWD_STREET) ok = false;
+    if (!ok) continue;
+    const w = (0.25 + f.day * 8) * (dot > 0.6 ? 1.6 : 1) * (0.5 + rnd());
+    if (w > best) {
+      best = w;
+      pick = arm.id;
+      pickDir = arm.dir;
+    }
+  }
+  if (pick < 0) {
+    // Turn round on the same side of the street.
+    a.next = a.edge;
+    a.ndir = -a.dir;
+    a.no = -a.o;
+    a.uturn = true;
+    return;
+  }
+  const f = E[pick];
+  a.next = pick;
+  a.ndir = pickDir;
+  a.uturn = false;
+  const frac = e.lo > 0 ? clamp((Math.abs(a.ot) - e.lo) / Math.max(0.01, e.hi - e.lo), 0, 1) : clamp(Math.abs(a.ot) / Math.max(0.2, e.hi), 0, 1);
+  if (f.lo > 0) a.no = side * (f.lo + a.spread + frac * Math.max(0, f.hi - f.lo - 2 * a.spread));
+  else a.no = side * Math.min(Math.max(f.hi - a.spread, 0.1), e.lo > 0 ? f.hi * (0.4 + 0.5 * frac) : Math.abs(a.ot));
+}
+
+// One step of the crowd.
+function crowdUpdate(dt) {
+  const E = crowd.edges,
+    wx = player.x,
+    wz = player.z,
+    cells = crowd.cells;
+  cells.clear();
+  for (const a of crowd.agents) {
+    if (!a.on) continue;
+    const key = Math.floor(a.x / 3) * 100003 + Math.floor(a.z / 3);
+    let c = cells.get(key);
+    if (!c) cells.set(key, (c = []));
+    c.push(a);
+  }
+  for (const a of crowd.agents) {
+    if (!a.on) continue;
+    if (Math.hypot(a.x - wx, a.z - wz) > PEOPLE_RANGE + 8) {
+      crowdDrop(a);
+      continue;
+    }
+    if (a.state === 1) crowdStill(a, dt);
+    else crowdWalk(a, dt, E, cells);
+    crowdPlace(a, dt);
+    // Phases: each member's stride by their own height.
+    for (const m of a.members) {
+      if (a.bike) {
+        m.phase = (m.phase + (a.v / (4 * PI * peopleBikeGeometry.wheel)) * dt) % 1;
+        m.speed = a.v;
+      } else {
+        const H = m.data[0];
+        m.speed = a.state === 1 ? Math.max(0, m.speed - dt * 2) : a.v;
+        const S = crowdStride(H, m.speed, m.kimono),
+          walkW = clamp((m.speed - 0.05) / 0.37, 0.3, 1);
+        m.phase = (m.phase + (m.speed / (S * walkW)) * dt) % 1;
+      }
+    }
+  }
+}
+function crowdDrop(a) {
+  a.on = false;
+  for (const m of a.members) m.on = false;
+  a.members.length = 0;
+}
+// A standing group: the timer runs; the walker brushing past makes them
+// shift a little; when it runs out they walk on.
+function crowdStill(a, dt) {
+  a.timer -= dt;
+  const e = crowd.edges[a.edge];
+  // Ease to the stand offset.
+  const d = a.ot - a.o;
+  if (Math.abs(d) > 0.01) {
+    const step = clamp(d, -0.5 * dt, 0.5 * dt),
+      [x, z] = crowdPoint(e, a.dir, a.s, a.o + step);
+    if (clear(x, z, 0.3)) {
+      a.o += step;
+      a.x = x;
+      a.z = z;
+    } else a.ot = a.o;
+  }
+  a.h += crowdAngle(a.face - a.h) * Math.min(1, dt * 2);
+  const wx = a.x - player.x,
+    wz = a.z - player.z,
+    wd = Math.hypot(wx, wz);
+  if (wd < 0.95 && wd > 0.01) {
+    const nx = a.x + (wx / wd) * 0.5 * dt,
+      nz = a.z + (wz / wd) * 0.5 * dt;
+    if (clear(nx, nz, 0.3)) {
+      a.x = nx;
+      a.z = nz;
+    }
+  }
+  if (a.timer <= 0) {
+    a.state = 0;
+    a.vt = a.v0;
+    a.timer = 15 + ((a.seed >>> 3) % 40);
+    for (const m of a.members) m.pose = a.members.length === 1 && (a.seed & 7) === 0 ? 1 : 0;
+    // Back onto the walk line, which may have moved on.
+    const ux = e.ux * a.dir,
+      uz = e.uz * a.dir,
+      S = crowd.nodes[a.dir > 0 ? e.a : e.b];
+    a.s = clamp((a.x - S.x) * ux + (a.z - S.z) * uz, 0, e.len);
+    a.o = (a.x - S.x) * uz - (a.z - S.z) * ux;
+    a.ot = clamp(Math.abs(a.o), e.lo + a.spread, Math.max(e.lo + a.spread, e.hi - a.spread)) * (Math.sign(a.o) || 1);
+    if (!(e.lo > 0)) a.ot = clamp(a.o, -e.hi, e.hi);
+  }
+}
+function crowdWalk(a, dt, E, cells) {
+  let e = E[a.edge];
+  const S = crowd.nodes[a.dir > 0 ? e.a : e.b],
+    ux = e.ux * a.dir,
+    uz = e.uz * a.dir;
+  // Progress along the edge, from the walker's own position.
+  a.s = (a.x - S.x) * ux + (a.z - S.z) * uz;
+  const look = a.bike ? 2.6 : 1.7;
+  if (a.s + look > e.len && a.next < 0) crowdPlan(a);
+  // Switch to the planned edge once past this one's end, or round the
+  // corner onto the next.
+  if (a.next >= 0) {
+    const f = E[a.next],
+      S2 = crowd.nodes[a.ndir > 0 ? f.a : f.b],
+      vx = f.ux * a.ndir,
+      vz = f.uz * a.ndir,
+      s2 = (a.x - S2.x) * vx + (a.z - S2.z) * vz;
+    if (a.s >= e.len - 0.05 || (!a.uturn && s2 >= -Math.abs(a.no) && a.s > e.len - 4)) {
+      a.edge = a.next;
+      a.dir = a.ndir;
+      a.next = -1;
+      a.s = s2;
+      a.o = (a.x - S2.x) * vz - (a.z - S2.z) * vx;
+      a.ot = a.no;
+      a.uturn = false;
+      return crowdWalk(a, 0, E, cells);
+    }
+  }
+  // The carrot: a point ahead on the walk line, on the next edge if needed.
+  a.o += clamp(a.ot - a.o, -0.7 * dt, 0.7 * dt);
+  let cx, cz;
+  if (a.s + look <= e.len || a.next < 0) [cx, cz] = crowdPoint(e, a.dir, Math.min(a.s + look, e.len), a.o);
+  else [cx, cz] = crowdPoint(E[a.next], a.ndir, a.s + look - e.len, a.no);
+  // Speed: the group's own, slowed by people ahead and by the walker.
+  let vt = a.v0;
+  const hx = Math.sin(a.h),
+    hz = -Math.cos(a.h),
+    width = 0.5 + 2 * a.spread;
+  let shift = 0;
+  const kx = Math.floor((a.x + hx * 1.5) / 3),
+    kz = Math.floor((a.z + hz * 1.5) / 3);
+  for (let i = -1; i <= 1; i++)
+    for (let j = -1; j <= 1; j++)
+      for (const b of cells.get((kx + i) * 100003 + kz + j) || []) {
+        if (b === a) continue;
+        const rx = b.x - a.x,
+          rz = b.z - a.z,
+          along = rx * hx + rz * hz,
+          lat = rz * hx - rx * hz,
+          room = (width + 0.5 + 2 * b.spread) / 2 + 0.15;
+        if (along <= 0 || along > (a.bike ? 5 : 2.6) || Math.abs(lat) > room) continue;
+        const same = Math.sin(b.h) * hx - Math.cos(b.h) * hz;
+        if (b.state === 0 && same > 0.5) {
+          if (b.v < vt) vt = Math.max(b.v, along < 1.1 ? b.v * 0.8 : b.v);
+          if (a.v0 > b.v + 0.15) shift += (lat > 0 ? 1 : -1) * 0.5;
+        } else shift += (b.state === 0 && same < -0.3 ? 1 : lat > 0 ? 1 : -1) * 0.6 * (1 - along / 3);
+      }
+  // The walker: give way, step aside and slow down.
+  {
+    const rx = player.x - a.x,
+      rz = player.z - a.z,
+      along = rx * hx + rz * hz,
+      lat = rz * hx - rx * hz,
+      room = width / 2 + 0.55;
+    if (along > -0.3 && along < 5 && Math.abs(lat) < room) {
+      shift += (lat > 0 ? 1 : -1) * 1.2;
+      if (along < 2.4) vt = Math.min(vt, a.v0 * (0.35 + 0.25 * along));
+    }
+  }
+  if (shift) {
+    // Within the band, or off the pavement's edge if it must.
+    const lo = e.lo > 0 ? e.lo + a.spread - 0.3 : 0,
+      hi = e.hi - a.spread,
+      sgn = Math.sign(a.ot) || 1;
+    let o = a.ot + clamp(shift, -1, 1) * 0.6 * (a.ot === 0 ? 1 : 1);
+    if (e.lo > 0) o = sgn * clamp(o * sgn, lo, hi);
+    else o = clamp(o, -hi, hi);
+    a.ot += clamp(o - a.ot, -1.2 * dt, 1.2 * dt);
+  } else if (e.lo > 0) {
+    const sgn = Math.sign(a.ot) || 1;
+    a.ot = sgn * clamp(Math.abs(a.ot), e.lo + a.spread, Math.max(e.lo + a.spread, e.hi - a.spread));
+  }
+  // Look ahead for walls, stalls and street furniture now and then.
+  a.check -= dt;
+  if (a.check <= 0) {
+    a.check = 0.3 + (a.seed % 7) * 0.02;
+    const reach = a.bike ? 2.2 : 1.25,
+      tx = a.x + (cx - a.x) / look * reach,
+      tz = a.z + (cz - a.z) / look * reach,
+      r = 0.3 + a.spread;
+    if (!clear(tx, tz, r)) {
+      let found = null;
+      const sgn = Math.sign(a.ot) || 1,
+        lo = e.lo > 0 ? Math.max(0.35, widths[e.k] / 2 - 0.9) : 0,
+        hi = e.hi + (e.lo > 0 ? 0 : 0.4);
+      for (const d of [0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8]) {
+        let o = a.ot + d;
+        if (e.lo > 0 && (o * sgn < lo || o * sgn > hi)) continue;
+        if (!(e.lo > 0) && Math.abs(o) > hi) continue;
+        const [qx, qz] = crowdPoint(e, a.dir, a.s + reach, o);
+        if (clear(qx, qz, r)) {
+          found = o;
+          break;
+        }
+      }
+      if (found !== null) a.ot = found;
+      else {
+        // Nowhere to pass: stop a moment, then go back.
+        a.next = a.edge;
+        a.ndir = -a.dir;
+        a.no = -a.o;
+        a.uturn = true;
+        a.edge = a.next;
+        a.dir = a.ndir;
+        a.next = -1;
+        a.o = a.no;
+        a.ot = a.no;
+        a.s = e.len - a.s;
+        crowdStand(a, random(a.seed), 2 + (a.seed % 5));
+        a.face = a.h + PI;
+        return;
+      }
+    }
+    // Now and then stop to browse, phone or wait.
+    a.timer -= 0.3;
+    if (a.timer <= 0 && !a.bike && a.members[0].kind !== 'jogger') {
+      const rnd = random(a.seed++);
+      if (rnd() < (a.place === CROWD_TEMPLE || a.place === CROWD_MARKET ? 0.45 : a.place === CROWD_STREET && shoppingArea(a.x, a.z) ? 0.35 : 0.12) && clear(a.x, a.z, 0.4 + a.spread)) {
+        crowdStand(a, rnd);
+        return;
+      }
+      a.timer = 10 + rnd() * 40;
+    }
+  }
+  a.vt = vt;
+  a.v += clamp(a.vt - a.v, -2.2 * dt, (a.bike ? 1.2 : 0.9) * dt);
+  // Steer toward the carrot, a turn at a time.
+  const want = Math.atan2(cx - a.x, -(cz - a.z)),
+    rate = a.bike ? 1.3 : 2.6,
+    turn = clamp(crowdAngle(want - a.h), -rate * dt, rate * dt);
+  a.h += turn;
+  a.turn = dt > 0 ? turn / dt : 0;
+  const nx = a.x + Math.sin(a.h) * a.v * dt,
+    nz = a.z - Math.cos(a.h) * a.v * dt;
+  // Never into anything: hold still rather than step into an obstacle.
+  if (a.v * dt > 0 && !clear(nx, nz, 0.22)) {
+    a.v = 0;
+    a.check = 0;
+  } else {
+    a.x = nx;
+    a.z = nz;
+  }
+  if (a.bike) a.lean += (clamp(a.turn * a.v * 0.08, -0.3, 0.3) - a.lean) * Math.min(1, dt * 4);
+}
+// Spawning. A travel or a load makes the place's crowd from its seed; a
+// walk tops it up where the walker is not looking and lets the far ones go.
+function crowdPopulate(full) {
+  const { x, z } = player;
+  crowdLocal(x, z);
+  const want = Math.min(PEOPLE_AGENTS, Math.round(crowd.local.total));
+  if (full) {
+    for (const a of crowd.agents) if (a.on) crowdDrop(a);
+    crowd.mode = mode;
+    const rnd = random(Math.abs(Math.floor(x / 9) * 7919 + Math.floor(z / 9) * 104729 + mode * 31337) + 1);
+    for (let i = 0; i < want * 1.3 && crowd.agents.filter((a) => a.on).length < want; i++) crowdSpawn(rnd, false);
+    // Let the first moments play out unseen so groups have spread and
+    // turned at corners, the same way every time.
+    for (let i = 0; i < 6; i++) crowdUpdate(0.25);
+    crowdUpdate(0);
+  } else {
+    let n = crowd.agents.filter((a) => a.on).length;
+    const rnd = random(crowd.spawned * 2654435761 + 7);
+    for (let i = 0; i < 40 && n < want; i++) if (crowdSpawn(rnd, true)) n++;
+  }
+}
+// Fills each level's list (with a margin so a list a few frames old still
+// covers everyone; the shaders pick each person's level by distance).
+function crowdLists() {
+  const c = camera.position,
+    lists = crowd.lods.map((m) => m.userData),
+    bikes = crowd.bikeLods.map((m) => m.userData),
+    sh = crowd.shadow.userData;
+  for (const L of [...lists, ...bikes, sh]) L.count = 0;
+  const write = (L, values) => {
+    if (L.count >= L.cap) return;
+    L.buffer.array.set(values, L.count * L.stride);
+    L.count++;
+  };
+  const row = new Float32Array(28),
+    bike = new Float32Array(8),
+    shade = new Float32Array(8);
+  for (const m of crowd.members) {
+    if (!m.on) continue;
+    const a = m.agent,
+      d = Math.hypot(m.x - c.x, m.z - c.z);
+    if (d > PEOPLE_RANGE + 2) continue;
+    const y = crowdFloor(m.x, m.z),
+      kind = a.bike ? 2 : m.pose;
+    row[0] = m.x;
+    row[1] = y;
+    row[2] = m.z;
+    row[3] = m.h;
+    row[4] = m.phase;
+    row[5] = a.bike ? a.v : m.speed;
+    row[6] = kind;
+    row[7] = a.bike ? a.lean : a.state === 1 ? m.param : 0;
+    row.set(m.data, 8);
+    if (d < PEOPLE_NEAR + PEOPLE_MARGIN) write(lists[0], row);
+    if (d > PEOPLE_NEAR - PEOPLE_MARGIN && d < PEOPLE_MID + PEOPLE_MARGIN) write(lists[1], row);
+    if (d > PEOPLE_MID - PEOPLE_MARGIN) write(lists[2], row);
+    shade[0] = m.x;
+    shade[1] = y;
+    shade[2] = m.z;
+    shade[3] = m.h;
+    const H = m.data[0];
+    shade[4] = a.bike ? 0.36 : 0.28 + 0.06 * H;
+    shade[5] = a.bike ? 1.0 : 0.3 + 0.18 * Math.min(1, m.speed);
+    shade[6] = [0.6, 0.5, 0.36][mode];
+    shade[7] = a.bike ? 1.75 : H;
+    write(sh, shade);
+    if (a.bike) {
+      bike[0] = m.x;
+      bike[1] = y;
+      bike[2] = m.z;
+      bike[3] = m.h;
+      bike[4] = m.phase;
+      bike[5] = a.v;
+      bike[6] = m.data[15];
+      bike[7] = a.lean;
+      // The frame colour rides in the rider's bottom colour slot's place.
+      bike[6] = a.frame ?? (a.frame = crowdPick(random(a.seed), crowdColours.frame));
+      if (d < 42 + PEOPLE_MARGIN) write(bikes[0], bike);
+      if (d > 42 - PEOPLE_MARGIN) write(bikes[1], bike);
+    }
+  }
+  for (const mesh of [...crowd.lods, ...crowd.bikeLods, crowd.shadow]) {
+    const L = mesh.userData;
+    mesh.geometry.instanceCount = L.count;
+    mesh.visible = L.count > 0;
+    L.buffer.clearUpdateRanges();
+    L.buffer.addUpdateRange(0, Math.max(1, L.count) * L.stride);
+    L.buffer.needsUpdate = true;
+  }
+  crowd.sun.geometry.instanceCount = sh.count;
+  crowd.sun.visible = sh.count > 0 && mode !== 2;
+  crowd.sun.material.userData.tint.value.set(...[[0.34, 0.38, 0.48, 1], [0.4, 0.4, 0.5, 0.95], [1, 1, 1, 0]][mode]);
+  crowd.listAt = [c.x, c.z];
+}
+// True when anyone near enough to matter is in the camera's view.
+function crowdInView() {
+  camera.updateMatrixWorld();
+  crowd.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  crowd.frustum.setFromProjectionMatrix(crowd.matrix);
+  const sphere = crowdInView.sphere || (crowdInView.sphere = new T.Sphere(new T.Vector3(), 1.4));
+  for (const m of crowd.members) {
+    if (!m.on) continue;
+    if (Math.hypot(m.x - player.x, m.z - player.z) > PEOPLE_RANGE) continue;
+    sphere.center.set(m.x, 0.9, m.z);
+    if (crowd.frustum.intersectsSphere(sphere)) return true;
+  }
+  return false;
+}
+// Called after the city updates (src/city.js): on travel and load a new
+// crowd for the place, on a walk a top-up and the lists.
+function peopleStream(force) {
+  if (!crowdReady()) return;
+  const moved = Math.hypot(player.x - crowd.at[0], player.z - crowd.at[1]);
+  if (force || crowd.mode !== mode || !(moved < 60)) crowdPopulate(true);
+  else crowdPopulate(false);
+  crowd.at = [player.x, player.z];
+  crowdLists();
+  dirty = true;
+}
+lifeMovers.push({
+  move(dt) {
+    if (!crowd.ready || !crowd.local) return false;
+    if (crowd.mode !== mode) {
+      peopleStream(true);
+      return true;
+    }
+    crowdUpdate(dt);
+    crowdLists();
+    return crowdInView();
+  },
+});
