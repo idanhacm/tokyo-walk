@@ -18,6 +18,13 @@ let renderer,
   shadowFarX = Infinity,
   shadowFarZ = 0,
   shadowFarDue = false;
+// Living things, such as people, traffic and trees in the wind, move on life
+// time: seconds that run only while life is awake (lifeStep in src/walk.js).
+// A shader reads lifeTime.value as a uniform. A layer that moves things on
+// the CPU adds a mover to lifeMovers: move(dt, time) advances it and returns
+// true when something in view moved, so that the frame is drawn.
+const lifeTime = { value: 0 },
+  lifeMovers = [];
 const textures = {},
   materials = {},
   colors = new Map();

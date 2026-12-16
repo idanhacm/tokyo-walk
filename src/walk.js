@@ -18,6 +18,37 @@ let mapImage,
 const overlay = $('overlay'),
   view = $('view'),
   locked = () => document.pointerLockElement === view;
+// Life (people, traffic and trees in the wind; see lifeTime in src/engine.js)
+// wakes when you walk, look around, travel or close a menu, and sleeps two
+// minutes after the last of these, while a menu is open and with "Moving
+// people and traffic" off, so a view left alone still ends up drawing
+// nothing. While the view itself rests, life draws at most 30 frames a
+// second, and only on a device that draws a frame within 50 ms: a slower one
+// moves life in the frames it draws anyway, rather than spend every frame it
+// can draw on people walking past a view that does not move.
+const LIFE_REST = 120000,
+  life = { stirred: -Infinity, last: 0, x: NaN, z: NaN, pace: 0 };
+// Advances life in a tick; true when a mover moved something in view. since
+// is the time from the last tick, which drew a frame when drew is true.
+function lifeStep(now, moved, since, drew) {
+  const l = life;
+  // The interval between frames drawn back to back: up at once, down slowly.
+  if (drew) l.pace = !l.pace || since > l.pace ? since : l.pace * 0.9 + since * 0.1;
+  if (moved || player.x !== l.x || player.z !== l.z) l.stirred = now;
+  l.x = player.x;
+  l.z = player.z;
+  if (!look.life || !overlay.hidden || now - l.stirred > LIFE_REST || !lifeMovers.length) {
+    l.last = now;
+    return false;
+  }
+  if (!moved && !dirty && (!l.pace || l.pace > 50 || now - l.last < 1000 / 30 - 4)) return false;
+  const dt = clamp((now - l.last) / 1000, 0, 0.25);
+  l.last = now;
+  lifeTime.value += dt;
+  let busy = false;
+  for (const m of lifeMovers) if (m.move(dt, lifeTime.value)) busy = true;
+  return busy;
+}
 const px = (x) => (x + mapFrame[0]) / mapFrame[2],
   pz = (z) => (z + mapFrame[1]) / mapFrame[2];
 function path(c, p) {
@@ -336,6 +367,7 @@ function menu(name) {
   if (!name) {
     view.focus();
     dirty = true;
+    life.stirred = performance.now();
     return;
   }
   if (locked()) document.exitPointerLock();
@@ -402,8 +434,9 @@ function* journey([name, area, x, z, yaw, pitch]) {
 // Look preferences apply to mouse, touch, arrow keys and gamepad alike.
 const lookKey = 'tokyo-walk:look';
 // Head bob starts off when the system asks for reduced motion. Rich effects
-// (bloom and grading, src/post.js) and the 60 fps limit start on.
-let look = { speed: 1, invert: false, bob: !reduced, clock: false, rich: true, cap: true };
+// (bloom and grading, src/post.js), the 60 fps limit and moving people and
+// traffic start on.
+let look = { speed: 1, invert: false, bob: !reduced, clock: false, rich: true, cap: true, life: true };
 try {
   const saved = JSON.parse(localStorage.getItem(lookKey));
   if (saved && Number.isFinite(saved.speed)) look = {
@@ -414,6 +447,7 @@ try {
       stats: !!saved.stats,
       rich: saved.rich !== false,
       cap: saved.cap !== false,
+      life: saved.life !== false,
     };
 } catch {}
 function bindLook() {
@@ -424,6 +458,7 @@ function bindLook() {
     statsBox = $('showStats'),
     richBox = $('richEffects'),
     capBox = $('frameCap'),
+    lifeBox = $('movingLife'),
     show = () => ($('lookSpeedOut').textContent = look.speed.toFixed(1) + '×');
   speed.value = look.speed;
   invert.checked = look.invert;
@@ -432,6 +467,7 @@ function bindLook() {
   statsBox.checked = look.stats;
   richBox.checked = look.rich;
   capBox.checked = look.cap;
+  lifeBox.checked = look.life;
   $('stats').hidden = !look.stats;
   show();
   const save = () => {
@@ -444,6 +480,7 @@ function bindLook() {
       stats: statsBox.checked,
       rich: richBox.checked,
       cap: capBox.checked,
+      life: lifeBox.checked,
     };
     $('stats').hidden = !look.stats;
     // The practical lights burn brighter with the effects on.
@@ -456,7 +493,7 @@ function bindLook() {
     } catch {}
   };
   speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = statsBox.onchange = richBox.onchange = capBox.onchange =
-    save;
+    lifeBox.onchange = save;
 }
 // Optional frame time readout for checking smoothness on a real device. The
 // game draws only when something changes, so it shows the median interval
@@ -890,6 +927,7 @@ function tick(now) {
   clock = now;
   // Only frames where the view itself moves may draw at a smaller scale.
   const moved = player.x !== x0 || player.z !== z0 || player.yaw !== yaw0 || player.pitch !== pitch0 || bob !== bob0;
+  if (lifeStep(now, moved, since, drewLastTick)) dirty = true;
   // A view drawn at a smaller scale draws again at full scale once it rests.
   const rest = !dirty && dynamicRes.drawn < 1;
   if (dirty || rest) {
