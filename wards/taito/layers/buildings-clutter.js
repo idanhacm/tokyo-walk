@@ -15,7 +15,45 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
     storey = floors > 1 ? (h - first) / (floors - 1) : h,
     balconies = ([1, 3, 5].includes(f) || cell === facadeCell.beige) && w > 5,
     homes = cell < 0 ? f !== 2 : ![facadeCell.curtain, facadeCell.brown].includes(cell),
-    bays = Math.max(1, Math.round(w / 3.6));
+    bays = Math.max(1, Math.round(w / 3.6)),
+    bw = w / bays,
+    // The house layer's plan for this wall (street front or side) and the
+    // relief layer's extras: a fire escape, a second downpipe.
+    plan = !shop && typeof homePlan === 'function' ? homePlan(w, h, first, floors, f, seed) : null,
+    front = shop || !!(plan && plan.front),
+    esc = plan && plan.escape,
+    extra = random(seed ^ Math.round(w * 2477) ^ 0x5f3759df),
+    relief = typeof reliefWindows === 'function',
+    own = relief ? reliefBuilding(seed)?.p : null,
+    // Nothing may reach into a taller neighbour standing against the wall.
+    open = (x0, x1, y, z = 0.16) => {
+      if (!relief) return true;
+      for (let x = x0; ; x += 1.5) {
+        const xx = Math.min(x, x1);
+        if (reliefTaller(...world(xx, z), y, own)) return false;
+        if (xx >= x1) return true;
+      }
+    },
+    pipe = !shop && w > 8 && floors >= 3 && !(plan && plan.fence) && extra() < 0.55 && open(w / 2 - 0.3, w / 2 - 0.1, 0);
+  let columns = false;
+  if (relief) {
+    // Signs and the fire escape keep the relief off their part of the wall.
+    const b = reliefBuilding(seed),
+      look = b && b.look,
+      signs = shop && look && look.signs && w > 4.2,
+      band = Math.min(w * 0.6, 4.6);
+    const clear = (x0, x1, y0, y1) => {
+      if (shop && x1 > -w * 0.42 - 0.3 && x0 < -w * 0.42 + 0.3 && y1 > 3.3 && y0 < 6.3) return false;
+      if (signs && (x1 > w / 2 - 0.7 || (y0 < first + 1.05 && x1 > -band / 2 - 0.15 && x0 < band / 2 + 0.15))) return false;
+      if (esc && x1 > esc.x0 - 0.3 && x0 < esc.x0 + esc.len + 0.3) return false;
+      if (pipe && x1 > w / 2 - 0.3) return false;
+      return open(x0, x1, y0);
+    };
+    columns = reliefWindows(w, h, first, floors, f, front, clear, look ? look.wall : 0xd0ccc3);
+    if (pipe) reliefPipe(w, h, -0.04, seed % 2 ? 0x918b82 : 0xbab9b1);
+    reliefRoofOnce(seed);
+  }
+  const green = random(seed ^ Math.round(w * 733) ^ 0x2545f491);
   if (cell === facadeCell.beige && w > 5)
     for (let i = 1; i < floors; i++) {
       const y = first + (i - 1) * storey,
@@ -27,14 +65,23 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
         box(0, y + 0.88, 0.47, w, 0.055, 0.055, dark);
       }
     }
+  // A place inside one balcony bay for something of width span: the bay
+  // and a fraction t across the room left in it.
+  const inBay = (t, span) => {
+    const k = Math.min(bays - 1, Math.floor(t * bays)),
+      f2 = t * bays - k;
+    return [k, -w / 2 + k * bw + 0.25 + f2 * Math.max(0, bw - 0.5 - span)];
+  };
   let units = 0;
   for (let i = 1; i < floors && i < 14; i++) {
     const y = first + (i - 1) * storey;
     if (balconies) {
+      const busy = new Set();
       if (r() < 0.32) {
-        // Laundry pole across part of the balcony, with clothes on hangers.
-        const span = Math.min(w - 1, 1.8 + r() * 1.4),
-          x0 = -w / 2 + 0.5 + r() * (w - 1 - span);
+        // Laundry pole across part of one balcony, with clothes on hangers.
+        const span = Math.min(bw - 0.6, 1.8 + r() * 1.4),
+          [k, x0] = inBay(r(), span);
+        busy.add(k);
         strut([x0, y + 1.78, 0.28], [x0 + span, y + 1.78, 0.28], 0.035, 0x9fa3a6);
         for (let x = x0 + 0.15; x < x0 + span - 0.3; x += 0.32 + r() * 0.22) {
           const cw = 0.26 + r() * 0.26,
@@ -43,39 +90,60 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
         }
       } else if (r() < 0.16) {
         // A futon airing over the balcony rail.
-        const fw = 1 + r() * 0.5,
-          x = -w / 2 + 0.6 + fw / 2 + r() * (w - 1.2 - fw),
+        const fw = Math.min(bw - 0.7, 1 + r() * 0.5),
+          [k, x0] = inBay(r(), fw),
+          x = x0 + fw / 2,
           tint = [0xf1eee6, 0xe7c9c4, 0xc9d6e6, 0xe9dfc2][Math.floor(r() * 4)];
+        busy.add(k);
         wall(x, y + 0.32, 0.52, fw, 0.62, tint);
         quad(pos(x - fw / 2, y + 0.94, 0.52), pos(x + fw / 2, y + 0.94, 0.52), pos(x + fw / 2, y + 0.94, 0.4), pos(x - fw / 2, y + 0.94, 0.4), tint);
         wall(x, y + 0.5, 0.4, fw, 0.44, tint);
       }
       if (r() < 0.45 && units < 8) {
         units++;
-        const x = -w / 2 + 0.8 + r() * (w - 1.6);
+        const [k, x0] = inBay(r(), 0.78),
+          x = x0 + 0.39;
+        busy.add(k);
         box(x, y + 0.02, 0.2, 0.78, 0.56, 0.28, 0xdedbd2);
         wall(x - 0.1, y + 0.05, 0.345, 0.5, 0.48, white, 'compressor');
       }
+      if (front && bw > 1.6) reliefBalcony(w, y, storey, bays, busy, green);
     } else if (homes)
       for (let j = 0; j < bays && units < 8; j++)
         if (r() < 0.2) {
-          // Outdoor unit on a wall bracket beside a window.
-          units++;
-          const x = clamp(((j + 0.5) * w) / bays - w / 2 + (r() < 0.5 ? -1 : 1) * 1.08, -w / 2 + 0.5, w / 2 - 0.5),
+          // Outdoor unit on a wall bracket beside a window, its pipe cover
+          // running up past the window into the wall.
+          const centre = ((j + 0.5) * w) / bays - w / 2,
+            out = r() < 0.5 ? -1 : 1,
+            x = clamp(centre + out * 1.08, -w / 2 + 0.5, w / 2 - (pipe ? 0.8 : 0.5)),
             yy = y + 0.12;
+          if (esc && x + 0.5 > esc.x0 - 0.2 && x - 0.5 < esc.x0 + esc.len + 0.2) continue;
+          if (i === 1 && plan && plan.balcony && x + 0.95 > plan.balcony[0] && x - 0.95 < plan.balcony[1]) continue;
+          if (!open(x - 0.4, x + 0.4, yy, 0.3)) continue;
+          units++;
           box(x, yy, 0.21, 0.78, 0.55, 0.28, 0xe2dfd7);
           wall(x - 0.1, yy + 0.04, 0.355, 0.5, 0.47, white, 'compressor');
           strut([x - 0.3, yy - 0.02, 0.06], [x - 0.3, yy - 0.02, 0.36], 0.04, 0x8d9093);
           strut([x + 0.3, yy - 0.02, 0.06], [x + 0.3, yy - 0.02, 0.36], 0.04, 0x8d9093);
+          const rect = typeof reliefRect === 'function' ? reliefRect(f, j) : null,
+            side = x >= centre ? 1 : -1,
+            dx = x + side * 0.46;
+          if (rect && front && Math.abs(dx) < w / 2 - 0.3) {
+            const x0 = -w / 2 + (j + rect[0]) * bw - 0.25,
+              x1 = -w / 2 + (j + rect[2]) * bw + 0.25;
+            // Clear of the window and of a column on the bay line.
+            const line = Math.abs(((dx + w / 2) / bw) - Math.round((dx + w / 2) / bw)) * bw;
+            if ((dx < x0 || dx > x1) && (!columns || line > 0.3)) reliefDuct(dx, yy + 0.22, Math.min(storey * 0.62, (rect[3] - 0.04) * storey));
+          }
         }
   }
   if (shop) return;
   // Street walls get their entrance, meters and letterboxes from houseFront
   // (homes.js); on other walls it keeps clear of what is placed here.
   const home = typeof homePlan === 'function';
-  if (home && homePlan(w, h, first, floors, f, seed).front) return;
+  if (home && plan.front) return;
   const right = w / 2 - 0.5;
-  if (w > 4.2 && r() < 0.3) {
+  if (w > 4.2 && r() < 0.3 && !esc) {
     // Roller shutter over a garage or store room.
     const sw = Math.min(w - 1.6, 2.4 + r() * 0.8),
       x = -w / 2 + 0.8 + sw / 2 + r() * (w - 1.6 - sw),
