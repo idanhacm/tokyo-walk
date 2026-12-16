@@ -57,6 +57,106 @@ function dataTexture(bytes, size, format = T.RGBAFormat) {
   tex.needsUpdate = true;
   return tex;
 }
+// Asphalt aggregate, painted at load and repeated every 1.5 m (1.5 mm a
+// texel): the crushed chips of a dense-graded wearing course, 7 to 13 mm,
+// with finer stone in the matrix of bitumen and sand they leave. R: the
+// brightness of exposed stone (nothing on the matrix), G: stone cover, B:
+// the warmth of the stone times its cover, A: sand. The asphalt shader mixes
+// these linearly, so far off the mipmaps settle on the true average tone
+// rather than showing the repeat. The normal map comes from the same heights,
+// so chips catch the light where they show.
+function asphaltGrain() {
+  const S = 1024,
+    N = S * S,
+    rnd = random(5501),
+    cover = new Float32Array(N),
+    light = new Float32Array(N),
+    warm = new Float32Array(N),
+    height = new Float32Array(N),
+    best = new Float32Array(N),
+    layer = new Float32Array(N * 4);
+  // Chips on jittered grids, larger first; each pixel shows the chip it lies
+  // deepest inside, so touching chips meet along a line, as packed stone does.
+  for (const [cell, r0, r1, lift] of [[8, 0.3, 0.56, 1], [4, 0.28, 0.5, 0.55]]) {
+    best.fill(1);
+    layer.fill(0);
+    const n = S / cell;
+    for (let j = 0; j < n; j++)
+      for (let i = 0; i < n; i++) {
+        const cx = (i + 0.15 + 0.7 * rnd()) * cell,
+          cy = (j + 0.15 + 0.7 * rnd()) * cell,
+          r = (r0 + (r1 - r0) * rnd()) * cell,
+          a = rnd() * PI,
+          ca = Math.cos(a) / r,
+          sa = Math.sin(a) / r,
+          squash = 1 / (0.6 + 0.4 * rnd()),
+          pick = rnd(),
+          // Mostly grey chips, some pale (granite, quartz), some dark
+          // (basalt, slag), a few warm sandstone.
+          b = pick < 0.2 ? 0.16 + 0.16 * rnd() : pick < 0.75 ? 0.4 + 0.2 * rnd() : 0.65 + 0.3 * rnd(),
+          w = rnd() < 0.15 ? 0.75 + 0.2 * rnd() : 0.35 + 0.3 * rnd(),
+          top = lift * (0.7 + 0.3 * rnd()),
+          R = Math.ceil(r * squash) + 1;
+        for (let y = Math.floor(cy - R); y <= Math.ceil(cy + R); y++) {
+          const row = ((y + S) % S) * S,
+            dy = y + 0.5 - cy;
+          for (let x = Math.floor(cx - R); x <= Math.ceil(cx + R); x++) {
+            const dx = x + 0.5 - cx,
+              // Rotated, flattened and squared off: crushed, not rounded.
+              u = Math.abs(dx * ca + dy * sa),
+              v = Math.abs(dy * ca - dx * sa) * squash,
+              d = 0.55 * Math.max(u, v) + 0.45 * Math.sqrt(u * u + v * v);
+            const k = row + ((x + S) % S);
+            if (d >= best[k]) continue;
+            best[k] = d;
+            layer[k * 4] = Math.min(1, (1 - d) / 0.18);
+            layer[k * 4 + 1] = b;
+            layer[k * 4 + 2] = w;
+            layer[k * 4 + 3] = top * Math.min(1, 1.6 * Math.sqrt(1 - d * d));
+          }
+        }
+      }
+    // Finer stone shows only in the matrix the chips above leave.
+    for (let k = 0; k < N; k++) {
+      const own = layer[k * 4],
+        c = own * (1 - cover[k]);
+      light[k] += c * layer[k * 4 + 1];
+      warm[k] += c * layer[k * 4 + 2];
+      cover[k] += c;
+      height[k] = Math.max(height[k], layer[k * 4 + 3] * own);
+    }
+  }
+  const sand = random(5502),
+    bytes = new Uint8Array(N * 4),
+    normal = new Uint8Array(N * 4);
+  for (let k = 0; k < N; k++) {
+    const s = sand();
+    height[k] = Math.max(height[k], 0.12 * s);
+    bytes[k * 4] = 255 * light[k];
+    bytes[k * 4 + 1] = 255 * cover[k];
+    bytes[k * 4 + 2] = 255 * warm[k];
+    bytes[k * 4 + 3] = 255 * s;
+  }
+  // Slopes from the heights, about 2 mm of relief over a chip.
+  for (let y = 0; y < S; y++)
+    for (let x = 0; x < S; x++) {
+      const k = y * S + x,
+        dx = (height[y * S + ((x + 1) % S)] - height[y * S + ((x + S - 1) % S)]) * 0.9,
+        dy = (height[((y + 1) % S) * S + x] - height[((y + S - 1) % S) * S + x]) * 0.9,
+        l = 127.5 / Math.sqrt(dx * dx + dy * dy + 1);
+      normal[k * 4] = 127.5 - dx * l;
+      normal[k * 4 + 1] = 127.5 - dy * l;
+      normal[k * 4 + 2] = 127.5 + l;
+      normal[k * 4 + 3] = 255;
+    }
+  const map = dataTexture(bytes, S),
+    bumps = dataTexture(normal, S);
+  map.anisotropy = bumps.anisotropy = 8;
+  // The road's texture coordinates run in 6 m; the shader samples the sheet
+  // at four times that, and the normal map follows by its own transform.
+  bumps.repeat.set(4, 4);
+  return { map, bumps };
+}
 // R: tone, G: cracks and seams (dark), B: oil drops (dark), A: puddles and stains.
 // One texel is 4.7 cm when the sheet spans 48 m.
 function groundDetailTexture() {
@@ -164,6 +264,14 @@ function groundDetailTexture() {
 }
 function prepareSurfaces() {
   surfaceTextures.detail = groundDetailTexture();
+  // The asphalt draws its own aggregate: the photographed sheet it was made
+  // with is brown and strewn with leaves.
+  const grain = asphaltGrain();
+  Object.assign(materials.worn_asphalt, { map: grain.map, normalMap: grain.bumps });
+  materials.worn_asphalt.normalScale.set(1, 1);
+  // Its relief stays, in 6 m repeats, as the coarser texture of the surface.
+  surfaceTextures.relief = textures.worn_asphalt_nor_gl_1k;
+  surfaceTextures.relief.wrapS = surfaceTextures.relief.wrapT = T.RepeatWrapping;
   if (typeof prepareWater === 'function') prepareWater();
   // Road paint lies a few millimetres above the asphalt; pull it forward in
   // depth too, so wide markings do not flicker with it far down the street.
@@ -196,14 +304,14 @@ function surfaceShader(shader, key) {
   else if (key === 'dirty_concrete') bareGroundShader(shader);
 }
 function asphaltShader(shader, head) {
-  // roadsAsphalt() puts data in the vertex colours, so the tint is constant.
-  const tint = color(0xe1edf7),
-    rgb = [tint.r, tint.g, tint.b].map((v) => v.toFixed(4)).join(', ');
-  shader.fragmentShader = shader.fragmentShader
+  shader.uniforms.asphaltRelief = { value: surfaceTextures.relief };
+  shader.fragmentShader = 'uniform sampler2D asphaltRelief;\n' + shader.fragmentShader
+    // The aggregate sheet (asphaltGrain) repeats every 1.5 m; the road's
+    // texture coordinates run in 6 m and carry its lanes (road(), below).
+    .replace('#include <map_fragment>', 'vec4 grain = texture2D(map, vMapUv * 4.);')
     .replace(
       '#include <color_fragment>',
-      `diffuseColor.rgb *= vec3(${rgb});
-    ${head}float trackMask = 0., coverMask = 0., sealMask = 0., freshFlat = 0., drip = 0., patchFresh = 0., mainRoad = 0.;
+      `${head}float trackMask = 0., coverMask = 0., tar = 0., freshFlat = 0., drip = 0., patchFresh = 0., mainRoad = 0., ageC = 0.;
     {
     ${groundSamples}
     // road() stores the width rank in whole multiples of 16 across the road.
@@ -225,16 +333,17 @@ function asphaltShader(shader, head) {
     float centre = exp(-lx * lx * 7.) * (1. - kerb);
     float crack = 1. - gFine.g;
     // Each 38 m stretch of a road was resurfaced at its own time: fresh
-    // stretches are blacker and smoother with few cracks, old ones grey and
-    // crazed. A sealed transverse joint marks where two stretches meet.
+    // stretches are black, their chips still coated; old ones grey, the
+    // binder worn back from pale stone, and crazed. A sealed transverse
+    // joint marks where two stretches meet.
     float alongM = vMapUv.x * 6.;
     float stretch = floor(alongM / 38.);
     float ageR = clamp(fract(sin(stretch * 91.17 + rank * 7.31 + seed * 1.93) * 43758.5453) + .3 * lane - .2 * mainRoad, 0., 1.);
-    float fresh = 1. - smoothstep(.22, .34, ageR), aged = smoothstep(.66, .8, ageR);
+    float fresh = 1. - smoothstep(.08, .16, ageR), aged = smoothstep(.66, .8, ageR);
     float jointD = abs(alongM - stretch * 38.);
     float joint = (1. - smoothstep(.03, .08, jointD)) * step(1., stretch);
     crack *= mix(1., .25, fresh) * mix(1., 1.35, aged) * (1. + .3 * lane - .45 * mainRoad);
-    freshFlat = fresh * .45;
+    freshFlat = fresh * .25;
     // Generic manhole covers in the lane centres: a frame, a gap, a plain rim
     // and a field of diamond studs (no emblem).
     float coverCell = floor(alongM / 23.);
@@ -261,25 +370,38 @@ function asphaltShader(shader, head) {
     if (hasCover > 0. && fract(coverH * 17.) < .65) pd = min(pd, coverSq + wavy * .6);
     float fw = max(fwidth(alongM), fwidth(across)) + 1e-4;
     float inPatch = 1. - smoothstep(-fw, fw, pd);
-    float seam = (1. - smoothstep(.035, .035 + fw, abs(pd))) * min(1., .07 / fw);
+    // The seam is sealed with a band of tar a few centimetres wide.
+    float seam = (1. - smoothstep(.045, .045 + fw, abs(pd))) * min(1., .09 / fw);
     float newer = step(.35, fract(ph.y * 3.7 + coverH * step(coverSq, 0.)));
     patchFresh = inPatch * newer;
     crack *= 1. - inPatch * mix(.45, .9, newer);
-    freshFlat = max(freshFlat, .55 * patchFresh);
-    sealMask = max(max(smoothstep(.25, .6, crack), joint), seam);
-    vec3 c = diffuseColor.rgb * (1. + .2 * macroTone + .16 * (gFine.r - .5));
-    c *= mix(1., .7, fresh) * mix(1., 1.05, aged) * (1. - .1 * mainRoad + .04 * lane);
-    // Old surfaces fade to a warm grey (the lighting adds a cool cast).
-    c = mix(c, vec3(dot(c, vec3(.3333))), .35 * aged + .2 * lane) * mix(vec3(1.), vec3(1.07, 1., .9), .5 * aged + .4 * lane);
-    // Patches: blacker and finer when new, bleached and greyer when old.
-    c = mix(c, mix(vec3(dot(c, vec3(.3333))) * 1.12, c * (.72 + .1 * gFine.a), newer) * (1. + .06 * (gWide.a - .5)), inPatch);
-    c *= (1. - .55 * joint) * (1. - .6 * seam);
-    // Tyres polish the wheel tracks darker, most on busy roads and where cars
-    // wait at the lights; they drip oil in the lane centres.
-    c *= 1. - (.1 + .1 * mainRoad + .1 * waiting) * trackMask * (.6 + .8 * gWide.a);
+    freshFlat = max(freshFlat, .3 * patchFresh);
+    // Most stretches had their cracks filled with hot tar, which leaves
+    // glossy black snakes; on the rest they stay open and dusty.
+    float sealed = step(.35, fract(stretch * .618 + seed * .137 + rank * .29));
+    tar = max(max(smoothstep(.22, .55, crack) * sealed, joint), seam);
+    // Albedo: dark bitumen and sand round the chips, which show more as the
+    // binder wears; a patch has the age of its own repair.
+    float age = mix(mix(.3 + .7 * ageR, .03, fresh), mix(min(1., ageR + .45), .04, newer), inPatch);
+    ageC = smoothstep(0., 1., age);
+    float expose = mix(.12, .8, ageC) * (1. - .4 * trackMask);
+    vec3 c = vec3(mix(.045, .125, ageC) * (1. - expose * grain.g) * (.86 + .28 * grain.a))
+      + .34 * expose * (vec3(grain.r) + vec3(.06, 0., -.07) * (grain.b - .5 * grain.g));
+    c *= vec3(1., .975, .94) * (1. + .2 * macroTone + .16 * (gFine.r - .5)) * (1. + .05 * lane - .04 * mainRoad);
+    c *= 1. + .08 * (gWide.a - .5) * inPatch;
+    // Tyres polish the wheel paths and leave rubber on them, most on busy
+    // roads and where cars wait at the lights; between them the surface is
+    // lighter, but cars drip oil down the middle of each lane.
+    c *= 1. - (.13 + .1 * mainRoad + .12 * waiting) * trackMask * (.6 + .8 * gWide.a);
+    c *= 1. + .07 * smoothstep(.2, .45, abs(lx)) * (1. - smoothstep(.5, .62, abs(lx))) * (1. - kerb);
     drip = (1. - smoothstep(.3, .8, gFine.b)) * centre * (.2 + .8 * waiting);
+    float oily = centre * (.3 + .7 * waiting) * smoothstep(.35, .8, gFine.a * .7 + gWide.a * .5);
     float stain = smoothstep(.58, .82, gFine.a * .55 + gFine.r * .7 - .12) * max(centre * (.35 + .65 * waiting), kerb * .7);
-    c *= (1. - .45 * stain) * (1. - .62 * crack) * (1. - .2 * kerb) * (1. - .6 * drip);
+    c *= (1. - .28 * oily) * (1. - .4 * stain) * (1. - .55 * drip);
+    // Grit and dust gather in the gutter by the kerb.
+    c = mix(c, c * vec3(1.12, 1.08, 1.) + vec3(.012, .011, .009), .6 * kerb * (1. - stain));
+    c *= 1. - .5 * crack * (1. - sealed);
+    c = mix(c, vec3(.022, .021, .02), tar * .9);
     wetAmount = wetness;
     float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerb + .1 * trackMask - .08 * crack + .05 * inPatch * (1. - newer);
     float level = mix(1.5, .73, wetAmount);
@@ -296,21 +418,30 @@ function asphaltShader(shader, head) {
       c = mix(c, iron, coverMask);
       puddleMask = 0.;
     }
-    c = mix(c, c * .5, wetAmount * .9);
+    // Rain soaks into the open texture and darkens it.
+    c = mix(c, c * .36, wetAmount * .95);
     diffuseColor.rgb = mix(c, c * .35, puddleMask * (1. - coverMask));
     }`,
     )
     .replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
-    roughnessFactor *= (1. - (.07 + .13 * mainRoad) * trackMask) * mix(1., .5, wetAmount) * (1. - .25 * sealMask) * (1. - .35 * drip) * (1. - .1 * patchFresh);
+    // Old open-textured surfaces are rough, fresh binder less so; tyres
+    // polish the wheel paths, and the tar fills are glossy.
+    roughnessFactor = mix(.76, .93, ageC) * (1. - (.15 + .12 * mainRoad) * trackMask) * mix(1., .5, wetAmount) * (1. - .35 * drip) * (1. - .1 * patchFresh);
+    roughnessFactor = mix(roughnessFactor, mix(.34, .12, wetAmount), tar);
     roughnessFactor = mix(roughnessFactor, .04, puddleMask);
     roughnessFactor = mix(roughnessFactor, mix(.42, .16, wetAmount), coverMask);`,
     )
     .replace(
       '#include <normal_fragment_maps>',
       `#include <normal_fragment_maps>
-    normal = normalize(mix(normal, nonPerturbedNormal, max(max(puddleMask * .9, coverMask), freshFlat)));
+    // The coarser relief of the photographed sheet: wet, it breaks the
+    // reflections into the glitter of a real rainy street.
+    vec3 relief = texture2D(asphaltRelief, vMapUv).xyz * 2. - 1.;
+    mapN = vec3(mapN.xy + relief.xy * mix(.3, .75, wetAmount), mapN.z);
+    normal = normalize(tbn * mapN);
+    normal = normalize(mix(normal, nonPerturbedNormal, max(max(puddleMask * .9, coverMask), max(freshFlat, tar * .7))));
     // Specular anti-aliasing for wet grain, as on open water.
     vec3 grainDx = dFdx(normal), grainDy = dFdy(normal);
     roughnessFactor = sqrt(roughnessFactor * roughnessFactor + min(2. * (dot(grainDx, grainDx) + dot(grainDy, grainDy)), .3));`,
