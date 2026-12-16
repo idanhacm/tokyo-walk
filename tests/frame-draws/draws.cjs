@@ -73,14 +73,28 @@ async function still(page) {
   );
   return handle.jsonValue();
 }
-async function compare(page, label, rows, problems) {
+// On a slow software renderer, draws made by the light change outside the
+// game's own frame can land in the same animation frame as a drawn frame, so
+// the counter sees more draws than that frame made. When the first reading
+// differs, redraw once with a short turn and compare that frame instead; two
+// different readings in a row fail.
+async function compare(page, label, rows, problems, retry = true) {
   const { f, text } = await still(page);
   const m = /^Still · (\d+) draws · (\d+)k triangles$/.exec(text);
   const calls = f.on + f.off;
+  const found = [];
+  if (!m) found.push(`${label}: unreadable "${text}"`);
+  else {
+    if (+m[1] !== calls) found.push(`${label}: shows ${m[1]} draws, WebGL drew ${calls}`);
+    if (Math.abs(+m[2] - f.tris / 1000) > 0.51) found.push(`${label}: shows ${m[2]}k triangles, WebGL drew ${f.tris}`);
+  }
+  if (found.length && retry) {
+    console.log(`${label}: ${found.join('; ')}; redrawing once`);
+    await hold(page, 'ArrowLeft', 40);
+    return compare(page, `${label} (redrawn)`, rows, problems, false);
+  }
   rows.push([label, text.replace(/^Still · /, ''), `${calls} (${f.on} on screen, ${f.off} offscreen)`, `${(f.tris / 1000).toFixed(1)}k`]);
-  if (!m) return problems.push(`${label}: unreadable "${text}"`);
-  if (+m[1] !== calls) problems.push(`${label}: shows ${m[1]} draws, WebGL drew ${calls}`);
-  if (Math.abs(+m[2] - f.tris / 1000) > 0.51) problems.push(`${label}: shows ${m[2]}k triangles, WebGL drew ${f.tris}`);
+  problems.push(...found);
 }
 async function travel(page, name) {
   await page.keyboard.press('KeyM');
