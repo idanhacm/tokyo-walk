@@ -355,7 +355,9 @@ function buildingSurfaces() {
       c.restore();
     }),
   );
-  surface('facadeMix', sheet, 0.8, { metalness: 0.02 });
+  // Relief, per-cell wall colours and glass (surfaces-facades.js).
+  const relief = typeof facadeRelief === 'function' ? facadeRelief(sheet.image) : null;
+  surface('facadeMix', sheet, 0.8, relief ? { metalness: 0.02, normalMap: relief, normalScale: new T.Vector2(1, 1) } : { metalness: 0.02 });
   signboardSurface();
 }
 // Façade quads for one wall, in the wall frame of house().
@@ -399,13 +401,16 @@ function facadeLook(b, f) {
   else kind = pick(['mortar', 'alc', 'mortar', 0, 3, 'stained', 'alc']);
   const photo = typeof kind === 'number',
     cell = photo ? -1 : facadeCell[kind];
-  const tint = photo
+  let tint = photo
     ? [0xece4db, 0xfff6eb, 0xe6d9ca, 0xf4e8d1, 0xe5eaf0][b.seed % 5]
     : kind === 'mortar'
       ? pick([0xfff3e2, 0xeef3e8, 0xfbe8e0, 0xe8eef6, 0xf7f0d8, 0xffffff])
       : pick([0xffffff, 0xf6f3ee, 0xeeeae4, 0xfffaf2]);
+  // A wall colour per building (surfaces-facades.js), from its own stream.
+  const colour = typeof facadeColour === 'function' && materials.facadeMix?.normalMap ? facadeColour(b, kind, photo) : null;
+  if (colour) tint = colour.tint;
   // Parapet colours pick up the wall finish.
-  const wall = photo
+  const wall = colour?.wall ?? (photo
     ? [0xd5cec2, 0x8e5c48, 0xb4b6b8, 0xcfcac0][kind]
     : {
         mosaic: 0xd9d2c4,
@@ -416,7 +421,7 @@ function facadeLook(b, f) {
         stained: 0x9e9b93,
         brown: 0x6e4b3f,
         mortar: 0xe2ddd3,
-      }[kind];
+      }[kind]);
   const pitched = b.k === 0 && n <= 3 && b.p.length === 8 && area < 260 && r() < 0.75;
   return (b.look = {
     key: photo ? 'facade' + kind : 'facadeMix',
@@ -443,14 +448,17 @@ const glslFloat = (n) => n.toFixed(3);
 function facadeShader(shader, key) {
   shader.uniforms.facadeOffice = { value: key === 'facade2' ? 1 : 0 };
   let head = 'uniform float facadeOffice;\n';
+  const surfaced = typeof facadeSurfaceShader === 'function' && materials.facadeMix?.normalMap;
   if (key === 'facadeMix') {
     head +=
       'const vec4 facadeRects[9]=vec4[9](' +
       facadeCells.map(([, r]) => 'vec4(' + r.map(glslFloat).join(',') + ')').join(',') +
       ');\nconst float facadeOffices[9]=float[9](' +
       facadeCells.map(([, , o]) => glslFloat(o)).join(',') +
-      ');\n';
-    shader.fragmentShader = shader.fragmentShader.replace(
+      ');\n' +
+      (surfaced ? facadeMixHead() : '');
+    if (surfaced) shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', facadeMixGlsl());
+    else shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
       `float facadeCellId=floor(vMapUv.x/64.);
     vec2 facadeLocal=vec2(vMapUv.x-facadeCellId*64.,vMapUv.y);
@@ -459,6 +467,7 @@ function facadeShader(shader, key) {
     diffuseColor*=textureGrad(map,(facadeOrigin+facadeTexel)/3.,dFdx(facadeLocal)/3.,dFdy(facadeLocal)/3.);`,
     );
   }
+  if (surfaced) facadeSurfaceShader(shader, key);
   shader.fragmentShader = head + shader.fragmentShader;
 }
 function windowLight(key) {
