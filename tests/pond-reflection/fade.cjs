@@ -83,7 +83,8 @@ const turnUntilRefresh = (page, code = 'ArrowRight') =>
           dispatchEvent(new KeyboardEvent('keyup', { code, key: code }));
           // How long the refreshing frame took: a frame longer than the fade
           // can finish it before another frame is drawn.
-          resolve({ released: b.t[b.t.length - 1], frameMs: i > 0 ? b.t[i] - b.t[i - 1] : 0 });
+          const index = b.t.length - 1;
+          resolve({ released: b.t[index], index, frameMs: i > 0 ? b.t[i] - b.t[i - 1] : 0 });
         };
         requestAnimationFrame(wait);
       }),
@@ -95,13 +96,25 @@ async function quiet(page, ms = 1500) {
   await page.waitForTimeout(ms);
   return frames(page, from);
 }
+// Every frame stamped from index on.
+const framesFrom = (page, index) =>
+  page.evaluate((index) => {
+    const b = window.__frames;
+    return b.t.slice(index).map((t, i) => ({ t, main: b.main[index + i], off: b.off[index + i] }));
+  }, index);
 // After a refresh with no input, frames keep drawing until the fade ends,
 // then stop. Returns the fade frames and the time drawing took to stop.
 async function fadeAfterRefresh(page, problems, label) {
-  const { released, frameMs } = await turnUntilRefresh(page);
+  const { released, index, frameMs } = await turnUntilRefresh(page);
   // A CI frame can take over a second, so allow 6 s and require the last
   // 1.5 s to be idle.
-  const after = await quiet(page, 6000);
+  await page.waitForTimeout(6000);
+  // A stamp records what the frame before it drew. The release frame still
+  // drew with the key down, under the next stamp, so frames drawn after the
+  // release carry the stamps from two after it on. Counting by stamp, not by
+  // when this script asks, keeps the count the same when CI holds the page
+  // for seconds before the question arrives.
+  const after = await framesFrom(page, index + 2);
   const drawn = after.filter((f) => f.main);
   const last = drawn.length ? drawn[drawn.length - 1].t - released : 0;
   // On very slow software frames (CI has shown 18 s) the 220 ms fade can end

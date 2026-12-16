@@ -22,7 +22,8 @@ checks:
    settles: 18 seconds with no screen draws, texture uploads or page paints.
 2. Facing the board with 25 and 59 entries (a final partial page): every page
    is painted in turn, wraps to page 1, shows every slot once and stays up for
-   at least 8 seconds.
+   at least 8 seconds. The test waits for the page turns rather than a fixed
+   window, since a CI software frame can hold the page for many seconds.
 3. Three trips to the pond and back: a page is ready on arrival, the next page
    turns only after a full read (no burst of missed pages), and the board
    uploads no texture while away and at most one per page turn (plus one

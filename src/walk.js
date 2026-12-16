@@ -9,6 +9,7 @@ let mapImage,
   bob = 0,
   stride = 0,
   clock = 0,
+  drewLastTick = false,
   lastX,
   lastZ,
   hintTimer,
@@ -829,13 +830,17 @@ function tick(now) {
     placeCamera();
     shadow();
     // A reflection cross-fade keeps drawing frames until it completes.
-    const fading = typeof reflectWard === 'function' && reflectWard();
+    const fading = typeof reflectWard === 'function' && reflectWard(drewLastTick);
     renderView();
     hud();
     promptInspect(nearInspectable());
     dirty = fading;
+    drewLastTick = true;
     showFrameStats(now, true);
-  } else showFrameStats(now, false);
+  } else {
+    drewLastTick = false;
+    showFrameStats(now, false);
+  }
   requestAnimationFrame(tick);
 }
 const savedKey = 'tokyo-walk:' + ward.code,

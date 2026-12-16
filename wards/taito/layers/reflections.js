@@ -67,25 +67,29 @@ function prepareReflection() {
 }
 // Returns true while a cross-fade is still running, so the caller keeps
 // drawing frames until it completes even when the player stands still.
-function reflectWard() {
+// steady: the caller's previous tick drew a frame too.
+function reflectWard(steady = false) {
   const { x, z, yaw, pitch } = player;
   const r = reflection;
   const now = performance.now() / 1000;
+  const gap = r.seen ? now - r.seen.t : Infinity,
+    dt = r.seen ? Math.min(0.25, Math.max(1e-3, gap)) : 0;
+  // Typical interval between frames drawn back to back, each counted up to a
+  // quarter second. An idle pause between two frames says nothing about the
+  // device, but a long frame does: software rendering can queue one frame in
+  // a few milliseconds and then wait seconds for the next, which a pace that
+  // skipped long gaps would take for a fast device.
+  if (steady && dt) r.pace = r.pace ? r.pace * 0.9 + dt * 0.1 : dt;
+  // Smoothed turn rate, used to aim the capture ahead of the turn.
+  const turnRate = dt ? (yaw - r.seen.yaw) / dt : 0;
+  r.rate = (r.rate || 0) * 0.6 + turnRate * 0.4;
+  r.seen = { t: now, yaw };
   r.strength.value = mode === 0 && !nearWater(x, z) ? 0 : 1;
   if (!r.strength.value) {
     r.last = null;
     return false;
   }
-  // Smoothed turn rate, used to aim the capture ahead of the turn.
-  const gap = r.seen ? now - r.seen.t : Infinity,
-    dt = r.seen ? Math.min(0.25, Math.max(1e-3, gap)) : 0;
-  // Typical interval between drawn frames while moving; an idle pause says
-  // nothing about the device.
-  if (gap < 0.2) r.pace = r.pace ? r.pace * 0.8 + gap * 0.2 : gap;
   const fast = r.pace < 0.05;
-  const turnRate = dt ? (yaw - r.seen.yaw) / dt : 0;
-  r.rate = (r.rate || 0) * 0.6 + turnRate * 0.4;
-  r.seen = { t: now, yaw };
   if (r.blend.value < 1) {
     r.blend.value = Math.min(1, r.blend.value + dt / FADE_SECONDS);
   }

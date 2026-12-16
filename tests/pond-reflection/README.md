@@ -43,3 +43,11 @@ turn but drags reflected lights behind a step and then jumps. Software
 rendering stays on the 62 cm steps and the fade above, so this test still
 covers them. Stars are left out of the capture, and water and wet streets
 widen their highlights where the ripples change faster than a pixel.
+
+Since 16 December 2026 the frame pace that picks between the two counts only
+frames drawn back to back, each up to a quarter second. CI's software WebGL
+queues some frames in 17 ms and then waits seconds for the next; the old pace
+skipped every gap over 0.2 s, took CI for a fast device and left no fade to
+test. Fade frames are now counted by frame stamp from two after the release
+(the release frame itself drew with the key down), not from when the script
+asks, which CI could delay past the fade.

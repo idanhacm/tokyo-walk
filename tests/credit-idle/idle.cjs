@@ -152,13 +152,23 @@ const rows = [];
       const { context, page } = await open(browser, writeFixture(dir, n));
       await faceBoard(page);
       const t0 = await now(page);
-      await page.waitForTimeout(READ_MS * pages + 3000);
+      // One turn per page, back to page 1. The pages turn on the clock, but a
+      // CI software frame can hold the page for many seconds, so wait for the
+      // turns themselves instead of a fixed window; a slow frame can only
+      // lengthen the reading time, which is checked below.
+      await page
+        .waitForFunction(([t0, pages]) => window.__idle.paints.filter((p) => p.t > t0).length >= pages, [t0, pages], {
+          timeout: READ_MS * pages + 240000,
+          polling: 500,
+        })
+        .catch(() => {});
+      await page.waitForTimeout(1000);
       const seen = (await since(page, t0)).paints;
       const footers = seen.map((p) => p.footer);
       const gaps = seen.slice(1).map((p, i) => p.t - seen[i].t);
       rows.push({ check: `facing board, ${n} entries`, pagePaints: seen.length, footers: footers.join(' / '), minGapS: (Math.min(...gaps) / 1000).toFixed(1) });
       if (seen.length < pages) problems.push(`${n} entries: only ${seen.length} page paints in front of the board`);
-      if (footers.at(-1) !== `Page 1 of ${pages}  ·  ${n} contributors`) problems.push(`${n} entries: did not wrap to page 1 (${footers.join(', ')})`);
+      if (footers[pages - 1] !== `Page 1 of ${pages}  ·  ${n} contributors`) problems.push(`${n} entries: did not wrap to page 1 (${footers.join(', ')})`);
       const drawn = seen.slice(0, pages).flatMap((p) => p.names);
       // Rotate so the list starts with page 1 whatever page was up first.
       const shown = seen.slice(0, pages).sort((a, b) => a.footer.localeCompare(b.footer, 'en', { numeric: true })).flatMap((p) => p.names);
@@ -177,7 +187,12 @@ const rows = [];
           const label = await page.evaluate(() => window.__idle.paints.at(-1)?.footer);
           await page.waitForTimeout(READ_MS - 1500);
           const early = (await since(page, back)).paints.length;
-          await page.waitForTimeout(3500);
+          // The next turn is due 8 s after coming back; slow frames can only
+          // delay it, so wait for it, then a moment for any burst behind it.
+          await page
+            .waitForFunction((back) => window.__idle.paints.some((p) => p.t > back), back, { timeout: 240000, polling: 500 })
+            .catch(() => {});
+          await page.waitForTimeout(1500);
           const s = await since(page, back);
           rows.push({
             check: `trip ${trip} back to the board`,
