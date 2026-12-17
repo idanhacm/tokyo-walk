@@ -9,10 +9,13 @@
 // (cheap: positions, headings, phases) and drawn by people-body.js on the
 // GPU, near, mid and far versions chosen per person by distance. The crowd
 // at a place is made from seeds, so arriving there twice gives the same
-// first view. Nobody blocks the walker: people are not obstacles.
+// first view. Nobody blocks the walker: people are not obstacles. The far
+// version takes over at 30 m, where a figure stands some 55 pixels tall on a
+// 1080p screen and it looks the same as the mid one: most of a busy view's
+// people are beyond it, at a sixth of the mid one's triangles.
 const PEOPLE_RANGE = 165,
   PEOPLE_NEAR = 15,
-  PEOPLE_MID = 42,
+  PEOPLE_MID = 30,
   PEOPLE_MARGIN = 4,
   PEOPLE_AGENTS = 280,
   PEOPLE_CAP = 470,
@@ -262,7 +265,8 @@ function crowdLook(rnd, kind, place, n, out, at) {
   let outer = 0,
     front = 0,
     f3 = 0,
-    tk = -1;
+    tk = -1,
+    pleats = false;
   const wear = (z) => (f3 |= 1 << (z - 8));
   // A skirt takes the accent colour; the legs under it are in tights (most,
   // in winter) or bare with socks.
@@ -352,6 +356,7 @@ function crowdLook(rnd, kind, place, n, out, at) {
     shoes = crowdHex(rnd() < 0.7 ? '#1b1512' : '#3a2a1e');
     if (fem) {
       skirt(0.55, 0.42, crowdHex(rnd() < 0.5 ? '#3f4249' : rnd() < 0.5 ? '#24283a' : '#4a3f3a'));
+      pleats = true;
       if (legHem < 0.9) (bottom = skin), (legwear = crowdHex(rnd() < 0.7 ? '#1f2333' : '#e9e7e2')), (legHem = 0.42);
     }
     if (rnd() < 0.6) {
@@ -555,7 +560,7 @@ function crowdLook(rnd, kind, place, n, out, at) {
   else if (!blue && ((bottom >> 16) & 255) < 70 && rnd() < 0.4) bk = 2;
   if (tk < 0) tk = rnd() < 0.5 ? 1 : 0;
   const part = rnd();
-  f2 |= tk | (bk << F.bottom) | (part < 0.3 ? 1 << F.partMiddle : part < 0.62 ? 1 << F.partRight : 0);
+  f2 |= tk | (bk << F.bottom) | (part < 0.3 ? 1 << F.partMiddle : part < 0.62 ? 1 << F.partRight : 0) | (pleats ? 1 << F.pleats : 0);
   if (rnd() < 0.45) f2 |= 1 << F.lid;
   if (!fem && kind !== 'child' && kind !== 'student' && rnd() < 0.28) f2 |= 1 << F.stubble;
   const darkShoes = ((shoes >> 16) & 255) < 60;
@@ -576,6 +581,17 @@ function crowdLook(rnd, kind, place, n, out, at) {
   if (f3 & (1 << (Z.scarf - 8))) f3 &= ~(1 << (Z.collar - 8));
   if (!outer) f3 &= ~((1 << F3.pockets) | (1 << (Z.hood - 8)) | (1 << (Z.collar - 8)));
   f3 |= outer | (front << F3.front);
+  // Something in the right hand (PEOPLE_F2 item), from the look so the seed
+  // keeps the rest: a paper shopping bag, most at the market and the
+  // temple's shops; a coffee cup, mostly by day on the way to work or school.
+  const hands = busy | (f3 & (1 << (Z.folded - 8)));
+  if (kind !== 'child' && kind !== 'rider' && kind !== 'jogger' && !hands && !(flags & (Z_BIT(Z.umbrella) | Z_BIT(Z.obi)))) {
+    const ri = (look * 7919.31) % 1,
+      shop = place === CROWD_MARKET ? 0.24 : place === CROWD_TEMPLE ? 0.15 : place === CROWD_LANE ? 0.08 : 0.07,
+      cup = (kind === 'commuter' || kind === 'student' || kind === 'worker' ? 0.1 : kind === 'elder' ? 0.015 : 0.05) * (n === 2 ? 0.4 : 1);
+    if (ri < shop) f2 |= 1 << F.item;
+    else if (ri < shop + cup) f2 |= 2 << F.item;
+  }
   const morph = (k) => clamp(crowdGauss(rnd) * 0.55 * k, -1, 1);
   out.set([H, build, fem ? 1 : kind === 'child' ? 0.15 : 0, head, flags, skirtHem, legHem, sleeve, topHem, flare, stoop, look, skin, hair, top, bottom, shoes, bag, accent, legwear, f2, kind === 'child' ? -0.6 : morph(1), morph(1), 0, inner, scarf, hat, f3], at);
   return speed;
@@ -1460,7 +1476,7 @@ function crowdLists() {
       d = Math.hypot(m.x - c.x, m.z - c.z);
     if (d > PEOPLE_RANGE + 2) continue;
     const y = crowdFloor(m.x, m.z),
-      kind = a.bike ? 2 : m.pose;
+      kind = a.bike ? 2 : m.pose === 1 && ((m.data[20] >> PEOPLE_F2.item) & 3) !== 0 ? 0 : m.pose;
     row[0] = m.x;
     row[1] = y;
     row[2] = m.z;

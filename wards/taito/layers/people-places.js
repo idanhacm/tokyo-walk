@@ -97,9 +97,11 @@ function crowdCross(a, dt) {
   }
   const tx = C.go ? C.fx : C.wx,
     tz = C.go ? C.fz : C.wz,
-    dx = tx - a.x,
-    dz = tz - a.z,
-    d = Math.hypot(dx, dz);
+    d = Math.hypot(tx - a.x, tz - a.z),
+    round = C.go ? crowdRound(a, tx, tz) : null,
+    dx = (round ? round[0] : tx) - a.x,
+    dz = (round ? round[1] : tz) - a.z,
+    dm = Math.hypot(dx, dz);
   if (!C.go && !C.at && d < 0.25) {
     C.at = true;
     if (C.phone && a.members.length === 1) a.members[0].pose = 1;
@@ -108,7 +110,7 @@ function crowdCross(a, dt) {
     vt = C.go ? a.v0 * (light === 0 ? 1.05 : 1.3) : waiting ? 0 : Math.min(a.v0, 0.25 + d * 1.2);
   a.vt = vt;
   a.v += clamp(vt - a.v, -2.2 * dt, 1.2 * dt);
-  const want = waiting || d < 0.05 ? C.face : Math.atan2(dx, -dz);
+  const want = waiting || dm < 0.05 ? C.face : Math.atan2(dx, -dz);
   a.h += clamp(crowdAngle(want - a.h), -2.6 * dt, 2.6 * dt);
   a.hs = a.h;
   a.turn = 0;
@@ -121,10 +123,10 @@ function crowdCross(a, dt) {
       nz = a.z + (pz / pd) * 0.6 * dt;
     if (crowdOpen(nx, nz)) (a.x = nx), (a.z = nz);
   }
-  if (!waiting && d > 0.01) {
-    const step = Math.min(a.v * dt, d),
-      nx = a.x + (dx / d) * step,
-      nz = a.z + (dz / d) * step;
+  if (!waiting && dm > 0.01) {
+    const step = Math.min(a.v * dt, dm),
+      nx = a.x + (dx / dm) * step,
+      nz = a.z + (dz / dm) * step;
     if (step > 0 && crowdSolid(nx, nz, 0.21, 0.27)) {
       // Something in the way: give it a moment, then walk on instead.
       a.v = 0;
@@ -136,6 +138,43 @@ function crowdCross(a, dt) {
     a.z = nz;
   }
   if (C.go && d < 0.35) crowdCrossEnd(a, C.after);
+}
+// A car stopped on the stripes in the way to the far kerb: where to make for
+// to step round its nearer end, along its side and then across in front of
+// or behind it, or null. Reads the traffic's cars (traffic-cars.js) and
+// changes nothing there; a car waits while someone is in its way.
+function crowdRound(a, tx, tz) {
+  if (typeof traffic !== 'object' || !traffic || !Array.isArray(traffic.cars)) return null;
+  for (const c of traffic.cars) {
+    if (!(c.v < 0.8) || c.bike || (a.x - c.x) ** 2 + (a.z - c.z) ** 2 > 81) continue;
+    const L = c.len / 2 + 0.55,
+      W = c.hw + 0.5,
+      pu = (a.x - c.x) * c.hx + (a.z - c.z) * c.hz,
+      pw = (a.z - c.z) * c.hx - (a.x - c.x) * c.hz,
+      qu = (tx - c.x) * c.hx + (tz - c.z) * c.hz,
+      qw = (tz - c.z) * c.hx - (tx - c.x) * c.hz;
+    if (Math.abs(qw) < W) continue;
+    // Does the straight way, within the next 6 m, cross the car's footprint?
+    const du = qu - pu,
+      dw = qw - pw,
+      len = Math.hypot(du, dw);
+    let t0 = 0,
+      t1 = Math.min(1, 6 / Math.max(len, 1e-3));
+    for (const [p, q] of [[-du, pu + L], [du, L - pu], [-dw, pw + W], [dw, W - pw]]) {
+      if (Math.abs(p) < 1e-9) {
+        if (q < 0) t0 = 2;
+      } else if (p < 0) t0 = Math.max(t0, q / p);
+      else t1 = Math.min(t1, q / p);
+    }
+    if (t0 > t1) continue;
+    // Beside the car, to its nearer corner (or straight out along it); past
+    // its end, across.
+    const su = pu + 0.3 * du >= 0 ? 1 : -1,
+      u = su * (L + 0.15),
+      w = Math.abs(pu) >= L ? qw : Math.abs(pw) > W ? Math.sign(pw) * W : pw;
+    return [c.x + c.hx * u - c.hz * w, c.z + c.hz * u + c.hx * w];
+  }
+  return null;
 }
 // Back to walking along the crossed street's pavement, toward the junction
 // (after = 1) or away from it.
