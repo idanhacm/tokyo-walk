@@ -180,7 +180,9 @@ function storeMaterials() {
   surface('storeShell', storeSheet(), 0.86);
   materials.storeShell.map.anisotropy = 4;
   materials.storeLamp = new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide });
-  surface('storeGlass', null, 0.05, { transparent: true, opacity: 0.16, depthWrite: false, envMapIntensity: 0.9 });
+  // The panes are flat and never stand behind one another in view, so both
+  // faces draw in one pass: one program and one draw instead of two each.
+  surface('storeGlass', null, 0.05, { transparent: true, opacity: 0.16, depthWrite: false, envMapIntensity: 0.9, forceSinglePass: true });
   materials.storeGlass.userData.noShadow = true;
 }
 // The lamps of a lit shop are the brightest thing in the street at night.

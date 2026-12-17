@@ -1050,12 +1050,68 @@ function sceneTextures() {
   });
   return [...found];
 }
+// Compiles the programs that the view from the camera can draw (compileView
+// in src/post.js). A mesh wholly out of view has its material set aside for
+// the call, and compiles after the loading card hides (compileLater), so the
+// load links no program that its first view does not draw.
+const seenFrustum = new T.Frustum(),
+  seenMatrix = new T.Matrix4();
+function compileSeen() {
+  scene.updateMatrixWorld();
+  camera.updateMatrixWorld();
+  seenFrustum.setFromProjectionMatrix(seenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  const aside = [];
+  scene.traverse((o) => {
+    if (!o.material || !(o.isMesh || o.isLine || o.isPoints || o.isSprite) || !o.frustumCulled) return;
+    if (o.isSprite ? seenFrustum.intersectsSprite(o) : seenFrustum.intersectsObject(o)) return;
+    aside.push(o, o.material);
+    o.material = null;
+  });
+  const ready = compileView();
+  for (let i = 0; i < aside.length; i += 2) aside[i].material = aside[i + 1];
+  return ready;
+}
+// After the loading card: the programs that compileSeen() left out, a
+// material at a time when the page is idle. Where the browser links in the
+// background (KHR_parallel_shader_compile), no frame waits for them.
+function compileLater() {
+  const waiting = new Map();
+  scene.traverse((o) => {
+    if (!(o.isMesh || o.isLine || o.isPoints || o.isSprite)) return;
+    for (const m of [o.material].flat())
+      if (m && !renderer.properties.has(m)) {
+        if (!waiting.has(m)) waiting.set(m, new Set());
+        waiting.get(m).add(o);
+      }
+  });
+  const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 1000 }) : setTimeout(fn, 50)),
+    next = () => {
+      const [m, users] = waiting.entries().next().value || [];
+      if (!m) return;
+      waiting.delete(m);
+      if (!renderer.properties.has(m)) {
+        const aside = [];
+        scene.traverse((o) => {
+          if (o.material && !users.has(o) && (o.isMesh || o.isLine || o.isPoints || o.isSprite)) {
+            aside.push(o, o.material);
+            o.material = null;
+          }
+        });
+        compileView();
+        for (let i = 0; i < aside.length; i += 2) aside[i].material = aside[i + 1];
+      }
+      idle(next);
+    };
+  idle(next);
+}
 // Draws the first view behind the loading card. Each step waits for the GPU
 // without blocking the page: compile the shader programs, send the textures,
 // then draw every pass of the view but the last, which the first tick adds.
 async function firstView() {
   await loadStep('shaders');
-  await compileView();
+  // A ward may let materials that differ only in their maps share programs.
+  if (typeof sharePrograms === 'function') sharePrograms();
+  await compileSeen();
   await loadGpu();
   // Reading a program's uniforms waits for the GPU to finish linking it.
   // Doing that here, one program at a time between pauses, spares the first
@@ -1088,9 +1144,6 @@ async function start() {
   await landmarks();
   hallOfFame();
   await loadStep('map');
-  // Start compiling what the scene holds so far. The GPU works on it while
-  // the street plan and the first sectors are made; firstView() waits for it.
-  compileView();
   makeMap();
   const linked = linkedPlace(),
     saved = linked ? null : savedPlace();
@@ -1102,6 +1155,13 @@ async function start() {
     if ([0, 1, 2].includes(saved.mode) && saved.mode !== mode) setLight(saved.mode);
     place = [null, null, saved.x, saved.z, saved.yaw, saved.pitch];
   }
+  // Start compiling what the scene holds so far and the first view can
+  // draw. The GPU works on it while the street plan and the first sectors
+  // are made; firstView() waits for it.
+  camera.position.set(place[2], 1.664, place[3]);
+  camera.rotation.set(place[5] || 0, -place[4], 0, 'YXZ');
+  if (typeof sharePrograms === 'function') sharePrograms();
+  compileSeen();
   // The ward's street plan comes before the first sector registers anything.
   if (typeof planWard === 'function') {
     await loadStep('furniture');
@@ -1120,6 +1180,7 @@ async function start() {
   bind();
   tick(performance.now());
   $('loading').hidden = true;
+  compileLater();
   addEventListener('hashchange', () => {
     const p = linkedPlace();
     spotHash = p ? location.hash : '';

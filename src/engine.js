@@ -363,10 +363,28 @@ function skipDarkPointLights(C) {
     direct = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );',
     loop = from < 0 || to < 0 ? '' : begin.slice(from, to);
   if (loop.split(info).length !== 2 || loop.split(direct).length !== 2 || loop.indexOf(info) > loop.indexOf(direct)) return;
+  // Without point light shadows the lights are one loop rather than a copy
+  // of the lighting per light: the same light in a quarter of the code, so a
+  // software renderer builds each lit program faster.
+  const open = '#pragma unroll_loop_start',
+    close = '#pragma unroll_loop_end',
+    unrolled = loop.replace(info, `if ( pointLight.color != vec3( 0.0 ) ) {\n\t\t${info}`).replace(direct, `if ( directLight.visible ) ${direct}\n\t\t}`) + close,
+    declared = unrolled.indexOf(open);
   C.lights_fragment_begin =
     begin.slice(0, from) +
-    loop.replace(info, `if ( pointLight.color != vec3( 0.0 ) ) {\n\t\t${info}`).replace(direct, `if ( directLight.visible ) ${direct}\n\t\t}`) +
-    begin.slice(to);
+    unrolled.slice(0, declared) +
+    `#if defined( USE_SHADOWMAP ) && NUM_POINT_LIGHT_SHADOWS > 0
+	${unrolled.slice(declared)}
+	#else
+	for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
+		pointLight = pointLights[ i ];
+		if ( pointLight.color != vec3( 0.0 ) ) {
+			${info}
+			if ( directLight.visible ) ${direct}
+		}
+	}
+	#endif` +
+    begin.slice(to + close.length);
 }
 // The sun's own shadow map fades into the far cascade towards its edges, and
 // the far cascade's light adds nothing, so its loop pass is skipped. With one
