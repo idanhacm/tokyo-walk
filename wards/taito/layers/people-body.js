@@ -37,14 +37,15 @@ const PEOPLE_ZONES = {
   skirt: 10, sleeve: 11, obi: 12, shoulderBag: 13, backpack: 14, handBag: 15, phone: 16,
   umbrella: 17, cap: 18, tail: 19,
   scarf: 20, scarfEnds: 21, beanie: 22, bobble: 23, stick: 24, folded: 25, suitcase: 26,
-  walker: 27, camera: 28, hood: 29, collar: 30,
+  walker: 27, camera: 28, hood: 29, collar: 30, bag: 31, cup: 32, goods: 33,
 };
 // Bits of a person's second flags (pExtra.x): the fabric of the top (0 a
 // cotton T-shirt, 1 knit, 2 a synthetic jacket, 3 a shirt) and of the
 // trousers (0 cotton twill, 1 denim, 2 suit wool, 3 sportswear), where the
 // hair parts, a double eyelid, a shadow of stubble, leather shoes, bare legs,
-// a down jacket's puffs, the umbrella's colour (3 bits), a pleated skirt.
-const PEOPLE_F2 = { top: 0, bottom: 2, partRight: 4, partMiddle: 5, lid: 6, stubble: 7, leather: 8, bare: 9, puffer: 10, umbrella: 11, pleats: 14 };
+// a down jacket's puffs, the umbrella's colour (3 bits), a pleated skirt,
+// what the right hand carries (2 bits: 1 a paper shopping bag, 2 a cup).
+const PEOPLE_F2 = { top: 0, bottom: 2, partRight: 4, partMiddle: 5, lid: 6, stubble: 7, leather: 8, bare: 9, puffer: 10, umbrella: 11, pleats: 14, item: 15 };
 // Umbrellas at night (1 + their index in PEOPLE_F2's three umbrella bits;
 // 0 takes the accent colour): clear vinyl from a convenience store most
 // often, black, navy, grey, burgundy, beige, green. [hex, weight]
@@ -762,6 +763,38 @@ function peopleBody(lod) {
     }
   else if (lod === 1) for (const z of [-0.07, 0.07]) box(0.19, 0.7, z, 0.012, 0.06, 0.012, B.foreL, 0, Z.handBag, 0.8);
   if (lod < 2) box(-0.17, 0.735, 0.024, 0.068, 0.142, 0.009, B.foreR, 0, Z.phone);
+  // Things in the hand (PEOPLE_F2 item; the figure's shader shows and poses
+  // them): a paper shopping bag in the right hand, both handles gathered in
+  // the grip, which it hangs from; a coffee cup with a lid and a card
+  // sleeve, upright once the forearm comes up to carry it; goods held up in
+  // the left hand at a stall. The strand slot marks the bag's handles and
+  // runs up the cup.
+  box(-0.215, 0.47, 0, 0.11, 0.3, 0.25, B.foreR, 0, Z.bag);
+  if (lod < 2) {
+    const first = P.length / 3;
+    for (const x of [-0.161, -0.269])
+      for (const z of [-0.048, 0.048]) rod([x, 0.616, z], [-0.168, 0.712, z * 0.12], lod ? 0.005 : 0.0042, B.foreR, 0, Z.bag, 3);
+    for (let i = first * 4; i < AU.length; i += 4) AU[i] = 1;
+  }
+  if (lod < 2) {
+    const first = P.length / 3;
+    loft(
+      [[-0.05, 0.027, 0.027, 0.027], [0.048, 0.036, 0.036, 0.036], [0.051, 0.0395, 0.0395, 0.0395], [0.061, 0.039, 0.039, 0.039], [0.066, 0.031, 0.031, 0.031]],
+      n3(14, 7, 4),
+      (y) => [B.foreR, 0, Z.cup, 1, 0, (y + 0.05) / 0.116],
+      { bottom: true, top: 0.067 },
+    );
+    // Stood up along the hanging forearm's forward axis, which turns up as
+    // the elbow bends to carry it.
+    for (let i = first * 3; i < P.length; i += 3) {
+      const y = P[i + 1],
+        z = P[i + 2];
+      P[i] -= 0.141;
+      P[i + 1] = 0.722 - z;
+      P[i + 2] = 0.009 + y;
+    }
+    box(0.163, 0.705, 0.058, 0.088, 0.125, 0.03, B.foreL, 0, Z.goods);
+  }
   // Umbrella in the right hand: built along the forearm's own forward axis,
   // which points up once the elbow bends to hold it. A domed canopy of
   // eight panels that sag between the ribs, with its underside, a shaft and
@@ -1251,7 +1284,12 @@ bool pCycle = abs(pKind - 2.) < .5, pPhone = abs(pKind - 1.) < .5, pSit = abs(pK
 bool pCase = ((pF3 >> 18u) & 1u) == 1u && !pSit, pCart = ((pF3 >> 19u) & 1u) == 1u && !pSit;
 if (pCull(pMove.xyz, 1.3 * pHs + (pCycle ? .7 : pSit ? .5 : 0.) + (pCase || pCart ? .8 : 0.))) { gl_Position = vec4(0., 0., -2., 1.); return; }
 int pZone = int(pSkin.z + .5);
-if (pZone >= 7 && pZone != 16 && (((pZone < 20 ? pFlags >> uint(pZone) : pF3 >> uint(pZone - 8)) & 1u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
+if (pZone >= 7 && pZone != 16 && pZone < 31 && (((pZone < 20 ? pFlags >> uint(pZone) : pF3 >> uint(pZone - 8)) & 1u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
+// What the right hand carries (PEOPLE_F2 item: 1 a shopping bag, 2 a cup),
+// not on a seat or a bicycle; goods in the left hand of one who browses a
+// stall with that hand up (no tote in it).
+uint pItem = (uint(pExtra.x + .5) >> ${PEOPLE_F2.item}u) & 3u;
+if (pZone >= 31 && (pSit || pCycle || (pZone == 33 ? abs(pParam - 2.) > .5 || pGait.y > .235 || ((pFlags >> 15u) & 1u) == 1u : pItem != uint(pZone - 30)))) { gl_Position = vec4(0., 0., -2., 1.); return; }
 // A phone shows while it is held (reading one, or on a seat), unless the
 // hand holds something else.
 if (pZone == 16 && !((pPhone || (pSit && abs(pParam - 1.) < .5)) && ((pFlags >> 17u) & 1u) == 0u && ((pF3 >> 16u) & 15u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
@@ -1479,11 +1517,16 @@ if (pBone == 13) {
     if (pSit) { swing = .46; elbow = .95; abd = .1; twist = .12; if (side < 0. && abs(pParam - 1.) < .5) { swing = .5; elbow = 1.75; abd = .16; twist = 0.; } }
     if (side < 0. && pPhone) { swing = .42; elbow = 1.8; abd = .16; }
     if (side < 0. && pUmb > .5 && !pSit) { swing = .36; elbow = 1.42; abd = .12; }
-    if (side > 0. && pIdle > .5 && !pSit && pParam > 1.5 && pParam < 2.5) { swing = .25; elbow = 1.6; abd = .2; }
+    if (side > 0. && pIdle > .5 && !pSit && pParam > 1.5 && pParam < 2.5 && !handBag) { swing = .25; elbow = 1.6; abd = .2; }
+    // A shopping bag weighs the arm down and out; a cup is carried in front
+    // with the forearm level, hardly swinging.
+    bool carry = side < 0. && pItem != 0u && !pSit && !pCycle;
+    if (carry && pItem == 1u) { swing = .04 + .55 * (swing - .04); elbow *= .6; abd += .05; }
+    if (carry && pItem == 2u) { swing = .1 + .15 * (swing - .04) + .03 * sin(pT * .5); elbow = 1.45; abd = .1; twist = .12; }
     // A stick: the hand stays low and close, the stick follows the other foot.
     if (side < 0. && stick && !pSit) { swing = .06 + .1 * (swing - .04); elbow = .3; abd = .16 + 2.2 * pBulk; }
     // Talking with a hand.
-    if (side < 0. && pTalk > 0. && !pPhone && pUmb < .5 && !stick && !folded) {
+    if (side < 0. && pTalk > 0. && !pPhone && pUmb < .5 && !stick && !folded && !carry) {
       float k = pTalk * (1. - .4 * pWalk);
       swing = mix(swing, .32 + .1 * sin(pT * 2.3), k);
       elbow = mix(elbow, 1.05 + .3 * sin(pT * 3.7 + 1.), k);
@@ -1498,7 +1541,7 @@ if (pBone == 13) {
     // arm (folded) or each other behind the back.
     bool hold = abs(pAct.y) > .01 && side * pAct.y > 0.;
     bool free = !hold && !pCart && !pCycle && !pSit && pKimono < .5 && pRun < .5 && pTalk * float(side < 0.) < .1 &&
-      (side > 0. ? !handBag && pParam < 1.5 : !pPhone && pUmb < .5 && !stick && !folded && !pCase);
+      (side > 0. ? !handBag && pParam < 1.5 : !pPhone && pUmb < .5 && !stick && !folded && !pCase && !carry);
     float idleArm = fract(pL * 17.3);
     bool standing = pIdle > .5 && !pSit && !pCycle && pParam < .5;
     vec3 tgt = vec3(0.), pole = vec3(side * .45, -.2, -1.);
@@ -1552,6 +1595,15 @@ if (pZone == 24) {
   float t = position.y;
   if (t < 1.5) { pLocal = mix(tip, hand, t) + vec3(position.x, 0., position.z); pNl = normalize(vec3(position.x, 0., position.z)); }
   else { pLocal = hand + (t < 2.5 ? vec3(0., .03, -.012) : t < 3.5 ? vec3(0., .048, .03) : vec3(0., .034, .078)) + vec3(position.x, position.z, 0.); pNl = normalize(vec3(position.x, position.z, 0.)); }
+}
+if (pZone == 31) {
+  // The shopping bag hangs from the grip, upright with the hips, and swings
+  // a little behind the arm, its foot clear of the leg.
+  vec3 G = vec3(-.168, .712, 0.);
+  float bs = .5 * (.27 + .12 * pRun) * pWalk * (.55 + .45 * min(pSpeed, 1.6)) * pSwingK * .55 * cos(6.2831853 * (pPhase - .17));
+  mat3 Rh = Rp * pRx(-bs) * pRz(-.05);
+  pLocal = Rb * (G - pivot) + ob + Rh * (v - G);
+  pNl = Rh * normal;
 }
 if (pZone == 10 && !pSit) {
   // A skirt hangs from the hips and drapes over both legs: each ring
@@ -1609,6 +1661,22 @@ else if (pZone == 26) { A = Bc = position.y < .072 ? vec3(.02) : position.z > -.
 else if (pZone == 27) { bool fr = abs(position.x) > .185 || position.y > .69 || position.y < .34; A = Bc = fr ? (position.y < .13 ? vec3(.02) : vec3(.42, .44, .46)) : cBag; rough = fr ? .35 : .85; }
 else if (pZone == 28) { A = Bc = vec3(.018); rough = .4; }
 else if (pZone == 29 || pZone == 30) A = Bc = cTop;
+else if (pZone == 31) {
+  // Kraft paper with twisted paper handles, or a white, black or coloured
+  // shop's bag with cord handles and a printed mark.
+  float k = fract(pL * 9.1);
+  A = k < .38 ? vec3(.42, .22, .095) : k < .66 ? vec3(.8, .79, .75) : k < .8 ? vec3(.017, .017, .019) : k < .9 ? vec3(.3, .035, .03) : vec3(.03, .05, .13);
+  Bc = k < .38 ? A * .8 : k < .66 ? (fract(pL * 3.3) < .5 ? vec3(.02) : vec3(.7)) : A * 1.3;
+  C = k < .38 ? A * .4 : k < .66 ? (fract(pL * 2.1) < .5 ? vec3(.25, .02, .02) : vec3(.02, .04, .1)) : k < .8 ? vec3(.6, .58, .52) : vec3(.8, .76, .62);
+  split = pAux.x - .5; rough = .85;
+}
+else if (pZone == 32) { A = vec3(.8, .78, .74); Bc = fract(pL * 4.7) < .5 ? vec3(.02) : vec3(.76); C = vec3(.3, .17, .085); split = pAux.y - .85; rough = .5; }
+else if (pZone == 33) {
+  float k = fract(pL * 6.3);
+  A = Bc = k < .3 ? vec3(.45, .05, .04) : k < .5 ? vec3(.7, .58, .36) : k < .7 ? vec3(.05, .12, .3) : k < .85 ? vec3(.82, .8, .75) : vec3(.1, .25, .12);
+  C = k < .5 || k > .85 ? vec3(.8, .78, .7) : vec3(.4, .04, .03);
+  rough = .5;
+}
 vPColA = A;
 vPColB = Bc;
 vPColC = C;
@@ -2141,6 +2209,32 @@ if (pZ == 25 && pUp < .5) {
 #endif
 }
 if (pZ == 24 || pZ == 28 || (pZ == 27 && vPRough < .5)) { pSpec = 1.1; pF90 = 1.; pSheen = 0.; }
+if (pZ == 31) {
+  // Paper: matt, dark inside the open top, the shop's mark on both broad
+  // sides, a crease down each gusset and across above the foot.
+  pSpec = .5; pF90 = .5; pSheen = .15;
+  if (vPHair.x < .5) {
+    float bx = abs(r.x + .215);
+    pCol *= r.y > .6195 ? .2 : 1.;
+    pCol = mix(pCol, vPColC, step(.0535, bx) * step(abs(r.y - .52), .022) * step(abs(r.z), .06));
+#ifdef PEOPLE_NEAR
+    float crease = smoothstep(.0025, .0, bx) * step(.12, abs(r.z));
+    pBump -= .0006 * crease * pNear;
+    pCol *= 1. - .06 * smoothstep(.004, .0, abs(r.y - .345)) * pNear;
+#endif
+  }
+}
+if (pZ == 32) {
+  // A card sleeve round the cup's middle, a glossy plastic lid.
+  pCol = mix(pCol, vPColC, step(.3, vPHair.y) * step(vPHair.y, .63));
+  if (pUp > .5) { pRough = .3; pSpec = 1.; pF90 = .9; pSheen = 0.; }
+  else { pRough = .6; pSpec = .6; pF90 = .6; pSheen = .1; }
+}
+if (pZ == 33) {
+  // A printed band across the packet.
+  pCol = mix(pCol, vPColC, step(abs(r.y - .7), .018));
+  pRough = .45; pSpec = .8; pF90 = .8; pSheen = .05;
+}
 if (pZ == 26 && r.y > .072 && r.z < -.5) {
   if (((pF3 >> ${PEOPLE_F3.check}u) & 1u) == 1u) {
     float cu = fract(r.x * 9.), cw = fract((r.y + r.z) * 7.);

@@ -578,6 +578,17 @@ function crowdLook(rnd, kind, place, n, out, at) {
   if (f3 & (1 << (Z.scarf - 8))) f3 &= ~(1 << (Z.collar - 8));
   if (!outer) f3 &= ~((1 << F3.pockets) | (1 << (Z.hood - 8)) | (1 << (Z.collar - 8)));
   f3 |= outer | (front << F3.front);
+  // Something in the right hand (PEOPLE_F2 item), from the look so the seed
+  // keeps the rest: a paper shopping bag, most at the market and the
+  // temple's shops; a coffee cup, mostly by day on the way to work or school.
+  const hands = busy | (f3 & (1 << (Z.folded - 8)));
+  if (kind !== 'child' && kind !== 'rider' && kind !== 'jogger' && !hands && !(flags & (Z_BIT(Z.umbrella) | Z_BIT(Z.obi)))) {
+    const ri = (look * 7919.31) % 1,
+      shop = place === CROWD_MARKET ? 0.24 : place === CROWD_TEMPLE ? 0.15 : place === CROWD_LANE ? 0.08 : 0.07,
+      cup = (kind === 'commuter' || kind === 'student' || kind === 'worker' ? 0.1 : kind === 'elder' ? 0.015 : 0.05) * (n === 2 ? 0.4 : 1);
+    if (ri < shop) f2 |= 1 << F.item;
+    else if (ri < shop + cup) f2 |= 2 << F.item;
+  }
   const morph = (k) => clamp(crowdGauss(rnd) * 0.55 * k, -1, 1);
   out.set([H, build, fem ? 1 : kind === 'child' ? 0.15 : 0, head, flags, skirtHem, legHem, sleeve, topHem, flare, stoop, look, skin, hair, top, bottom, shoes, bag, accent, legwear, f2, kind === 'child' ? -0.6 : morph(1), morph(1), 0, inner, scarf, hat, f3], at);
   return speed;
@@ -1462,7 +1473,7 @@ function crowdLists() {
       d = Math.hypot(m.x - c.x, m.z - c.z);
     if (d > PEOPLE_RANGE + 2) continue;
     const y = crowdFloor(m.x, m.z),
-      kind = a.bike ? 2 : m.pose;
+      kind = a.bike ? 2 : m.pose === 1 && ((m.data[20] >> PEOPLE_F2.item) & 3) !== 0 ? 0 : m.pose;
     row[0] = m.x;
     row[1] = y;
     row[2] = m.z;
