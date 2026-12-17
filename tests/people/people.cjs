@@ -12,6 +12,13 @@
 //   - the walker walks 6 s up Nakamise through the crowd at full walking
 //     pace (2.64 m/s), as far as with the crowd gone (people are not
 //     obstacles), and people coming the other way step aside;
+//   - right after each travel nobody stands within 3 m in front of the
+//     walker;
+//   - at a junction with signalised zebras, over 90 s some people wait at
+//     the kerb and some cross; nobody steps off unless their walk light is
+//     green, and those on the carriageway keep to the stripes;
+//   - at Ueno Park people sit on benches and the fountain's rim: seated,
+//     at a seat's height, feet where the walker could stand, and still;
 //   - with "Moving people and traffic" unticked, nobody moves, turns or
 //     takes a step between drawn frames while the walker looks about, and
 //     the life clock stands still.
@@ -68,6 +75,42 @@ window.people = {
     return [player.x, player.z, closest];
   },
   empty() { for (const a of crowd.agents) if (a.on) crowdDrop(a); crowdLists(); },
+  // Anyone standing within 3 m in front of the walker (and a metre either side).
+  ahead() {
+    const fx = Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+    return crowd.members.filter((m) => {
+      if (!m.on) return false;
+      const dx = m.x - player.x, dz = m.z - player.z, f = dx * fx + dz * fz;
+      return f > 0 && f < 3 && Math.abs(dx * fz - dz * fx) < 1;
+    }).map((m) => [+m.x.toFixed(2), +m.z.toFixed(2)]);
+  },
+  // Crowd time at zebra crossings: groups that waited at the kerb, groups
+  // that crossed, those that stepped off without a green walk light, and how
+  // far beyond the stripes anyone on the carriageway walked.
+  crossings(seconds, dt = 1 / 30) {
+    const mover = lifeMovers.find((m) => m.people), waited = new Set(), crossed = new Set();
+    let red = 0, off = -Infinity;
+    for (let t = 0; t < seconds; t += dt) {
+      mover.move(dt, (lifeTime.value += dt));
+      for (const a of crowd.agents) {
+        if (!a.on || a.state !== 2) continue;
+        const C = a.cx, Z = C.z, V = crowd.nodes[Z.node];
+        if (C.at && !C.go) waited.add(C);
+        if (!C.go) continue;
+        if (!crossed.has(C)) {
+          crossed.add(C);
+          if (trafficLight(Z.sig, Z.g, lifeTime.value)[0] !== 0) red++;
+        }
+        for (const m of a.members) {
+          const along = (m.x - V.x) * Z.dx + (m.z - V.z) * Z.dz, lat = (m.x - V.x) * Z.dz - (m.z - V.z) * Z.dx;
+          if (Math.abs(lat) < Z.h - 0.3) off = Math.max(off, Math.abs(along - Z.dc) - Z.wide / 2);
+        }
+      }
+    }
+    return { waited: waited.size, crossed: crossed.size, red, off };
+  },
+  // Everyone seated, as [x, z, heading, seat height, pose, 1 if clear() at their feet].
+  seated() { return crowd.agents.filter((a) => a.on && a.state === 3).flatMap((a) => a.members.map((m) => [m.x, m.z, m.h, m.data[23], m.pose, clear(m.x, m.z) ? 1 : 0])); },
   get time() { return lifeTime.value; },
   get at() { return [player.x, player.z, player.yaw]; },
   untick() { const box = document.getElementById('movingLife'); box.checked = false; box.onchange(); return look.life; },
@@ -93,6 +136,8 @@ fs.writeFileSync(copy, html);
   // People about the busy stops by day, and nobody inside anything.
   for (const [stop, near, far] of [[1, 25, 60], [3, 20, 50], [7, 12, 40], [9, 2, 10], [14, 1, 10]]) {
     const [x, z, name] = await page.evaluate((i) => people.go(i), stop);
+    const ahead = await page.evaluate(() => people.ahead());
+    assert(!ahead.length, `${name}: people within 3 m in front of the walker on arrival: ${JSON.stringify(ahead)}`);
     await frames(3);
     const n40 = await page.evaluate(() => people.count(40)),
       n150 = await page.evaluate(() => people.count(150));
@@ -122,6 +167,32 @@ fs.writeFileSync(copy, html);
   assert(alone > 2.64 * 6 * 0.99, `The walk up Nakamise itself was blocked (${alone.toFixed(2)} m)`);
   assert(Math.abs(crowded - alone) < 0.05, 'The crowd held the walker up');
   assert(closest > 0.3, `Someone walked into the walker (${closest.toFixed(2)} m)`);
+
+  console.log('On arrival at each stop nobody stood within 3 m in front of the walker');
+
+  // A junction with signalised zebras at Kappabashi: waiting on red,
+  // crossing on green, on the stripes.
+  assert(await page.evaluate(() => people.place(-759, 22, Math.PI)), 'The spot by the Kappabashi junction is not clear');
+  const zebra = await page.evaluate(() => people.crossings(90));
+  console.log(`Kappabashi: in 90 s ${zebra.waited} groups waited at a zebra and ${zebra.crossed} crossed, ${zebra.red} without a green walk light, at most ${Math.max(0, zebra.off).toFixed(2)} m beyond the stripes`);
+  assert(zebra.waited >= 3, `Expected people waiting at the zebras, found ${zebra.waited}`);
+  assert(zebra.crossed >= 3, `Expected people crossing on the zebras, found ${zebra.crossed}`);
+  assert.equal(zebra.red, 0, 'Someone stepped off without a green walk light');
+  assert(zebra.off < 0.5, `Someone crossed ${zebra.off.toFixed(2)} m beyond the stripes`);
+
+  // Seated at Ueno Park: on benches and the fountain's rim, still.
+  await page.evaluate(() => people.go(9));
+  const seated = await page.evaluate(() => people.seated());
+  const badSeat = seated.filter(([x, z, h, y, pose]) => pose !== 3 || y < 0.4 || y > 0.7);
+  assert(seated.length >= 6, `Expected people sitting at Ueno Park, found ${seated.length}`);
+  assert(!badSeat.length, `Seated people not sitting at a seat's height: ${JSON.stringify(badSeat.slice(0, 4))}`);
+  const unclear = seated.filter((p) => !p[5]);
+  assert(!unclear.length, `Seated people with their feet where the walker could not stand: ${JSON.stringify(unclear.slice(0, 4))}`);
+  await page.evaluate(() => people.run(20));
+  const still = await page.evaluate(() => people.seated());
+  const stirred = seated.filter((p) => !still.some((q) => q.every((v, k) => v === p[k])));
+  assert(!stirred.length, `${stirred.length} seated people moved over 20 s`);
+  console.log(`Ueno Park: ${seated.length} people sat on benches and the fountain's rim, still for 20 s`);
 
   // "Moving people and traffic" off: look about; nobody moves.
   await page.evaluate(() => people.go(1));
