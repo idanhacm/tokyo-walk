@@ -216,28 +216,39 @@ function paintFoliage() {
     const yellow = r() < (o.yellow || 0.05);
     return [pick(o.hue), pick(o.light) - (front ? 0 : 8) - (1 - rim) * 9 + (yellow ? 6 : 0), yellow];
   };
-  // A spray: a main twig with alternate side twigs, leaves set along each.
+  // A spray: a few shoots fanning out from the twig at the foot of the cell,
+  // each with alternate side twigs and leaves set along every one, so the
+  // spray is a rounded, ragged mass of leaves with gaps, not a single frond.
   function spray(cell, o) {
     inCell(cell, 6, (ox, oy) => {
-      const main = twigPath(ox + S / 2, oy + S - 10, -PI / 2 + (r() - 0.5) * 0.15, S * o.reach, 14, 0),
-        twigs = [main];
-      for (let k = 0; k < o.twigs; k++) {
-        const t = 0.08 + (0.8 * k) / o.twigs + r() * 0.04,
-          [x, y, a] = main[Math.floor(t * 14)],
-          side = k % 2 ? 1 : -1,
-          twig = twigPath(x, y, a + side * (o.spread + r() * 0.35), S * o.side * (1 - 0.5 * t) * (0.75 + 0.35 * r()), 7, -side * o.curl);
-        twigs.push(twig);
-        // Forked sub-twigs fill the spray out to a rounded, ragged outline.
-        for (const j of [2, 4, 5])
-          if (r() < o.fork) {
-            const [u, v, b] = twig[j];
-            twigs.push(twigPath(u, v, b - side * (0.6 + r() * 0.5), S * o.side * 0.36 * (1 - 0.45 * t), 4, side * 0.05));
-          }
+      const twigs = [],
+        shoots = o.shoots || 1;
+      for (let m = 0; m < shoots; m++) {
+        const fan = shoots > 1 ? (m / (shoots - 1) - 0.5) * o.fan : 0,
+          lead = Math.abs(fan) < 0.01,
+          main = twigPath(ox + S / 2, oy + S - 10, -PI / 2 + fan + (r() - 0.5) * 0.15, S * o.reach * (lead ? 1 : 0.62 + 0.2 * r()), 14, -fan * 0.03),
+          count = Math.round((o.twigs * (lead ? 1 : 0.7)) / Math.sqrt(shoots));
+        twigs.push(main);
+        for (let k = 0; k < count; k++) {
+          const t = 0.12 + (0.8 * k) / count + r() * 0.04,
+            [x, y, a] = main[Math.floor(t * 14)],
+            side = (k + m) % 2 ? 1 : -1,
+            twig = twigPath(x, y, a + side * (o.spread + r() * 0.35), S * o.side * (1 - 0.5 * t) * (0.6 + 0.5 * r()) * (lead ? 1 : 0.8), 7, -side * o.curl);
+          twigs.push(twig);
+          // Forked sub-twigs fill the spray out to a rounded, ragged outline.
+          for (const j of [2, 4, 5])
+            if (r() < o.fork) {
+              const [u, v, b] = twig[j];
+              twigs.push(twigPath(u, v, b - side * (0.6 + r() * 0.5), S * o.side * 0.36 * (1 - 0.45 * t), 4, side * 0.05));
+            }
+        }
       }
+      // Keep whole leaves inside the cell, so no spray shows a cut edge.
+      const margin = 12 + o.len[1];
       for (const path of twigs)
         for (const p of path) {
-          p[0] = Math.max(ox + 34, Math.min(ox + S - 34, p[0]));
-          p[1] = Math.max(oy + 34, p[1]);
+          p[0] = Math.max(ox + margin, Math.min(ox + S - margin, p[0]));
+          p[1] = Math.max(oy + margin, p[1]);
         }
       const place = (front) => {
         for (const path of twigs)
@@ -252,6 +263,8 @@ function paintFoliage() {
                 x = x0 + (x1 - x0) * f,
                 y = y0 + (y1 - y0) * f,
                 rim = Math.min(1, Math.hypot(x - ox - S / 2, (y - oy - S * 0.55) * 1.1) / (S * 0.5));
+              // A few leaves are missing, eaten or shed, so light gets through.
+              if (r() < (o.gaps || 0)) continue;
               if (o.spur) {
                 // Ginkgo: short spurs, each with a whorl of fans on long stalks.
                 if (r() > 0.55) continue;
@@ -276,26 +289,26 @@ function paintFoliage() {
       };
       place(false);
       flush();
-      for (const [k, path] of twigs.entries()) stroke(path, k ? 2 : 4, o.bark);
+      for (const [k, path] of twigs.entries()) stroke(path, k % 8 ? 2 : 3.5, o.bark);
       place(true);
       flush();
     });
   }
   spray(leafCells.zelkova, {
-    reach: 0.84, twigs: 13, side: 0.5, spread: 0.9, curl: 0.05, fork: 0.85, gap: 6.5, len: [15, 24], angle: 0.85,
-    shape: 'zelkova', hue: [80, 96], light: [31, 49], bark: '#5d5046',
+    shoots: 3, fan: 1.05, reach: 0.84, twigs: 14, side: 0.42, spread: 0.9, curl: 0.05, fork: 0.8, gap: 5.6, len: [12, 19], angle: 0.85, gaps: 0.12,
+    shape: 'zelkova', hue: [80, 96], light: [29, 46], bark: '#5d5046',
   });
   spray(leafCells.ginkgo, {
-    reach: 0.84, twigs: 10, side: 0.48, spread: 0.95, curl: 0.03, fork: 0.7, gap: 10, len: [26, 38], angle: 1,
-    spur: true, hue: [70, 84], light: [36, 54], yellow: 0.03, bark: '#6b6155',
+    shoots: 3, fan: 0.8, reach: 0.84, twigs: 10, side: 0.44, spread: 0.95, curl: 0.03, fork: 0.7, gap: 10, len: [24, 34], angle: 1, gaps: 0.1,
+    spur: true, hue: [70, 84], light: [34, 52], yellow: 0.03, bark: '#6b6155',
   });
   spray(leafCells.cherry, {
-    reach: 0.82, twigs: 10, side: 0.55, spread: 1.05, curl: 0.1, fork: 0.7, gap: 11, len: [30, 46], angle: 0.7,
-    shape: 'cherry', hue: [88, 104], light: [22, 38], yellow: 0.08, bark: '#4a3a3a',
+    shoots: 2, fan: 0.75, reach: 0.82, twigs: 11, side: 0.5, spread: 1.05, curl: 0.1, fork: 0.7, gap: 10, len: [28, 42], angle: 0.7, gaps: 0.1,
+    shape: 'cherry', hue: [88, 104], light: [25, 41], yellow: 0.08, bark: '#4a3a3a',
   });
   spray(leafCells.camphor, {
-    reach: 0.85, twigs: 13, side: 0.5, spread: 0.82, curl: 0.05, fork: 0.85, gap: 8.5, len: [22, 32], angle: 0.8,
-    shape: 'camphor', hue: [76, 90], light: [32, 50], gloss: 1, flush: 10, bark: '#58503f',
+    shoots: 3, fan: 0.95, reach: 0.85, twigs: 14, side: 0.45, spread: 0.82, curl: 0.05, fork: 0.85, gap: 7.5, len: [19, 28], angle: 0.8, gaps: 0.06,
+    shape: 'camphor', hue: [76, 90], light: [30, 48], gloss: 1, flush: 10, bark: '#58503f',
   });
   // Black pine: a flat cloud of needle shoots over a short stem, dark below
   // and lighter on top, where pale new shoots (candles) stand up.
@@ -580,8 +593,12 @@ function foliageMaterial() {
   materials.foliage = m;
   if (typeof lightShader === 'function') lightShader(m, 'foliage');
   const street = m.onBeforeCompile;
+  // The mean brightness of each cell's leaves, for leafTurn below.
+  const leafMean = { value: leafMeans.map((c) => Math.max(0.01, 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2])) };
   m.onBeforeCompile = (shader) => {
     street?.(shader);
+    shader.uniforms.leafMean = leafMean;
+    shader.fragmentShader = 'uniform float leafMean[8];\n' + shader.fragmentShader;
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <alphatest_fragment>',
@@ -600,6 +617,19 @@ function foliageMaterial() {
         T.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''),
       )
       .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+    #if NUM_HEMI_LIGHTS > 0
+    {
+    // Skylight through the leaves: seen from below against the sky a leaf
+    // glows yellow-green, most where the crown is thin, at its sides and top.
+    vec3 skyUp = hemisphereLights[ 0 ].direction;
+    float looking = saturate( dot( - geometryViewDir, skyUp ) ), open = .4 + .6 * saturate( .5 + dot( geometryNormal, skyUp ) );
+    reflectedLight.indirectDiffuse += hemisphereLights[ 0 ].skyColor * BRDF_Lambert( material.diffuseColor * vec3( 1.05, 1.4, .5 ) ) * ( .1 + .8 * looking ) * open;
+    }
+    #endif`,
+      )
+      .replace(
         '#include <lights_lambert_fragment>',
         `#include <lights_lambert_fragment>
     {
@@ -608,17 +638,21 @@ function foliageMaterial() {
     float gloss = cell.y < .5 ? (cell.x > 2.5 ? 1. : cell.x > 1.5 ? .55 : .25) : (cell.x > .5 && cell.x < 1.5 ? .6 : .15);
     float bright = dot(diffuseColor.rgb, vec3(.3, .6, .1)) / max(.02, dot(vColor, vec3(.3, .6, .1)));
     material.specularStrength = gloss * smoothstep(.05, .2, bright);
+    // How much brighter or darker this leaf is painted than its clump, which
+    // stands for how squarely it is turned to the light.
+    leafTurn = clamp(dot(sampledDiffuseColor.rgb, vec3(.3, .6, .1)) / leafMean[int(cell.x + 4. * cell.y)] - 1., -.6, .8);
     }`,
       )
       .replace(
         '#include <lights_lambert_pars_fragment>',
-        T.ShaderChunk.lights_lambert_pars_fragment.replace(
+        'float leafTurn = 0.;\n' + T.ShaderChunk.lights_lambert_pars_fragment.replace(
           'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
           `float facing = dot( geometryNormal, directLight.direction );
-	float dotNL = saturate( ( facing + .3 ) / 1.3 );
+	float dotNL = saturate( ( facing + .3 ) / 1.3 ) * ( 1. + .7 * leafTurn );
 	// Through the leaves: strongest looking into the sun, on the far side of the crown.
-	float behind = pow( saturate( dot( - geometryViewDir, directLight.direction ) ), 3. ) * ( .35 + .65 * saturate( - facing ) );
-	reflectedLight.directDiffuse += directLight.color * behind * .2 * BRDF_Lambert( material.diffuseColor * vec3( 1.1, 1.45, .45 ) );
+	float into = saturate( dot( - geometryViewDir, directLight.direction ) );
+	float behind = ( .2 * into + .8 * into * into * into * into ) * ( .3 + .7 * saturate( .2 - facing ) );
+	reflectedLight.directDiffuse += directLight.color * behind * .5 * BRDF_Lambert( material.diffuseColor * vec3( 1.1, 1.45, .45 ) );
 	float sheen = pow( saturate( dot( geometryNormal, normalize( directLight.direction + geometryViewDir ) ) ), 14. );
 	reflectedLight.directDiffuse += directLight.color * sheen * material.specularStrength * .035;`,
         ),
