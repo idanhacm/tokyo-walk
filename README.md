@@ -6,7 +6,7 @@ Walk through Tokyo’s 23 special wards in first person. The first playable ward
 
 [Download for offline play](https://github.com/idanhacm/tokyo-walk/raw/refs/heads/main/index.html) · [Tasks ready to claim](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+is%3Aopen+in%3Atitle+Task+label%3A%22help+wanted%22) · [23 ward trackers](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+in%3Atitle+%2223%22+sort%3Acreated-asc) · [Contribute](CONTRIBUTING.md) · [Agent skill](.agents/skills/tokyo-ward/SKILL.md)
 
-![The first-person view of Kaminarimon in the playable Taitō prototype](docs/taito.jpg)
+![The first-person view of Kaminarimon, with visitors walking through the gate, in the playable Taitō prototype](docs/taito.jpg)
 
 ## How to play
 
@@ -47,7 +47,7 @@ Taitō has 16 stops, a mapped ward boundary, 40,468 simplified building footprin
 
 Try **Nakamise at night** for lanterns and walk-in market stalls, and step through the open door of a convenience store, bookshop, ramen shop or izakaya around **Iriya**. Visit **Shinobazu Pond at golden hour** to see the reflections, or explore **Kuramae** for apartment balconies and storefronts. Around **Ameyoko** the railway runs overhead on a concrete viaduct. Press N to change the light, and look for long shadows and light shafts at golden hour. After dark the streets are wet with rain and mirror the shop signs, and Tokyo Skytree stands above the eastern skyline across the Sumida. The clouds are volumetric, the night sky glows with the city's light, and the view is tone-mapped like a photograph. People walk the pavements, temple grounds, markets and parks, cars and buses keep left and stop at working traffic lights, commuter trains cross the viaduct, trees and shop curtains move in the breeze, your eyes adjust as you step from a sunny street into a shop, and the city runs on to the horizon.
 
-![Night walk between the Nakamise market stalls](docs/nakamise.jpg)
+![Night walk among other visitors between the Nakamise market stalls](docs/nakamise.jpg)
 
 Full photorealism remains a goal. The terrain is flat, buildings repeat a small set of painted and photographed façades, the skyline beyond the streets is simple massing, and homes and offices stay closed: only shops open onto rooms you can walk into. Landmarks and shops are artistic interpretations. AI residents, general object interaction and seamless travel across wards are planned. The current game is unsuitable for navigation.
 
