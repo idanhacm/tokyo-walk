@@ -5,6 +5,13 @@
 // enters at the bottom centre. A spray card spans about 1.3 m, so a texel is
 // some 2.5 mm and a zelkova leaf about 20 texels long.
 const leafCells = { zelkova: 0, ginkgo: 1, cherry: 2, camphor: 3, pine: 4, azalea: 5, tuft: 6, crown: 7 };
+// A second sheet holds what the season needs beside the leaves (trees-season.js):
+// a spray of bare twigs per deciduous species, a whole limb's twigs for
+// distant bare crowns, and fallen leaves and petals to lay on the ground. A
+// card reads it with its texture coordinates moved one sheet to the right
+// (u from 1 to 2), so it shares the leaves' material and draw, and the
+// shadow pass, which reads only the leaf sheet, finds nothing there.
+const twigCells = { zelkova: 8, ginkgo: 9, cherry: 10, broom: 11, ginkgoFallen: 12, brownFallen: 13, petals: 14, ginkgoHeap: 15 };
 // The mean colour of each cell's leaves (linear, 0 to 1), measured as the sheet
 // is painted, so a distant crown can tint the shared clump to its species.
 const leafMeans = [];
@@ -13,8 +20,8 @@ function paintFoliage() {
     canvas = document.createElement('canvas');
   canvas.width = S * 4;
   canvas.height = S * 2;
-  const c = canvas.getContext('2d'),
-    r = random(9011),
+  let c = canvas.getContext('2d');
+  const r = random(9011),
     pick = ([a, b]) => a + (b - a) * r(),
     hsl = (h, s, l, a = 1) => 'hsla(' + h.toFixed(1) + ',' + s.toFixed(1) + '%,' + Math.max(2, Math.min(90, l)).toFixed(1) + '%,' + a + ')';
   // Unit leaf outlines along +x from the stalk at the origin to the tip at 1:
@@ -93,23 +100,23 @@ function paintFoliage() {
     return { shape, half, rib, veins, fan: true };
   }
   // Every outline of a species is painted once, 64 px long, in each tone it
-  // uses (lightness in steps of 4 %, two hues and a yellowing one) on a small
-  // sheet with its shadow, and each leaf is set down with two drawImage calls.
-  function stamps(variants, hue, sat, gloss = 0) {
+  // uses (lightness in steps of 4 %; tones are [hue, saturation] pairs: two
+  // greens, a yellowing one and any the season adds) on a small sheet with
+  // its shadow, and each leaf is set down with two drawImage calls.
+  function stamps(variants, tones, gloss = 0) {
     const sheet = document.createElement('canvas'),
-      hues = [hue[0], hue[1], hue[0] - (variants[0].fan ? 12 : 22)];
+      k = tones.length;
     sheet.width = 14 * 72;
-    sheet.height = (variants.length * 3 + 1) * 72;
+    sheet.height = (variants.length * k + 1) * 72;
     const g = sheet.getContext('2d');
     variants.forEach((v, vi) => {
-      g.setTransform(64, 0, 0, 64, vi * 72 + 4, variants.length * 3 * 72 + 36);
+      g.setTransform(64, 0, 0, 64, vi * 72 + 4, variants.length * k * 72 + 36);
       g.fillStyle = 'rgba(8,16,4,0.3)';
       g.fill(v.shape);
-      hues.forEach((h, hi) => {
-        const sx = hi === 2 ? sat + 8 : sat;
+      tones.forEach(([h, sx], hi) => {
         for (let li = 0; li < 14; li++) {
           const l = 4 + li * 4;
-          g.setTransform(64, 0, 0, 64, li * 72 + 4, (vi * 3 + hi) * 72 + 36);
+          g.setTransform(64, 0, 0, 64, li * 72 + 4, (vi * k + hi) * 72 + 36);
           g.fillStyle = hsl(h, sx, l);
           g.fill(v.shape);
           g.fillStyle = hsl(h - 4, sx * 0.95, l + 8 + 4 * gloss, 0.5);
@@ -130,27 +137,54 @@ function paintFoliage() {
         }
       });
     });
-    return { sheet, hues, n: variants.length };
+    return { sheet, k, n: variants.length, mid: (tones[0][0] + tones[1][0]) / 2 };
+  }
+  // The greens every species has: two hues and one that has begun to yellow.
+  const greens = (hue, sat, fan) => [[hue[0], sat], [hue[1], sat], [hue[0] - (fan ? 12 : 22), sat + 8]];
+  // The tones a deciduous species adds through the year (indices 3 to 6):
+  // fresh spring green, two autumn colours and dry brown, with the lightness
+  // each takes over the green's.
+  const seasonTones = {
+    zelkova: [[72, 58, 11], [22, 64, 3], [34, 66, 8], [24, 34, -5]],
+    ginkgo: [[74, 62, 13], [50, 90, 15], [62, 72, 9], [42, 58, 6]],
+    cherry: [[28, 42, 3], [6, 62, 2], [24, 74, 8], [18, 38, -4]],
+  };
+  const seasonNeeds = typeof seasonSpecies === 'object' && (seasonTwigs || Object.values(seasonSpecies).some((st) => st.turn > 0 || st.fresh > 0)),
+    tonesOf = (name, hue, sat, fan) => greens(hue, sat, fan).concat(seasonNeeds && seasonTones[name] ? seasonTones[name].map(([h, s]) => [h, s]) : []);
+  // Today's share of each tone among a species' leaves: dry brown, the two
+  // autumn colours (the second while turning) and fresh green.
+  function seasonMix(name) {
+    const st = typeof seasonSpecies === 'object' && seasonSpecies[name];
+    if (!st) return null;
+    const dry = Math.min(1, Math.max(0, st.turn - 1)),
+      col = Math.min(1, st.turn) - dry,
+      green = Math.max(0, 1 - col - dry),
+      t = seasonTones[name],
+      mix = [];
+    let p = 0;
+    for (const [w, i] of [[dry, 6], [col * col, 4], [col * (1 - col), 5], [green * st.fresh, 3]])
+      if (w > 0.001) mix.push([(p += w), i, t[i - 3][2]]);
+    return mix.length ? mix : null;
   }
   const kinds = {
-    zelkova: stamps([blade(0.2, 0.36, 8, 5, 0.1), blade(0.18, 0.4, 9, 5, -0.12), blade(0.22, 0.34, 7, 4, 0.05)], [80, 96], 44),
-    cherry: stamps([blade(0.25, 0.58, 11, 6, 0.08), blade(0.22, 0.62, 12, 6, -0.1), blade(0.27, 0.55, 10, 5, 0)], [88, 104], 37),
-    camphor: stamps([blade(0.23, 0.5, 0, 3, 0.06), blade(0.2, 0.46, 0, 3, -0.08), blade(0.25, 0.52, 0, 3, 0)], [76, 90], 48, 1),
-    ginkgo: stamps([fan(true), fan(false), fan(true)], [70, 84], 54),
-    azalea: stamps([blade(0.27, 0.5, 0, 0, 0.05), blade(0.23, 0.45, 0, 0, -0.05), blade(0.3, 0.55, 0, 0, 0)], [94, 112], 37, 0.5),
-    clump: stamps([blade(0.27, 0.5, 0, 0, 0.05), blade(0.23, 0.45, 0, 0, -0.05), blade(0.3, 0.55, 0, 0, 0)], [84, 100], 34),
+    zelkova: stamps([blade(0.2, 0.36, 8, 5, 0.1), blade(0.18, 0.4, 9, 5, -0.12), blade(0.22, 0.34, 7, 4, 0.05)], tonesOf('zelkova', [80, 96], 44)),
+    cherry: stamps([blade(0.25, 0.58, 11, 6, 0.08), blade(0.22, 0.62, 12, 6, -0.1), blade(0.27, 0.55, 10, 5, 0)], tonesOf('cherry', [88, 104], 37)),
+    camphor: stamps([blade(0.23, 0.5, 0, 3, 0.06), blade(0.2, 0.46, 0, 3, -0.08), blade(0.25, 0.52, 0, 3, 0)], greens([76, 90], 48), 1),
+    ginkgo: stamps([fan(true), fan(false), fan(true)], tonesOf('ginkgo', [70, 84], 54, true)),
+    azalea: stamps([blade(0.27, 0.5, 0, 0, 0.05), blade(0.23, 0.45, 0, 0, -0.05), blade(0.3, 0.55, 0, 0, 0)], greens([94, 112], 37), 0.5),
+    clump: stamps([blade(0.27, 0.5, 0, 0, 0.05), blade(0.23, 0.45, 0, 0, -0.05), blade(0.3, 0.55, 0, 0, 0)], greens([84, 100], 34)),
   };
   // A leaf len texels long from its stalk at (x, y), in the nearest painted
   // tone. Leaves wait in a queue: flush() lays the queue's shadows over what
   // is already painted, then the leaves themselves.
   const queue = [];
-  function leaf(x, y, angle, len, st, h, l, yellow = false) {
+  function leaf(x, y, angle, len, st, h, l, yellow = false, hi = -1) {
     const k = len / 64,
       flip = r() < 0.5 ? 1 : -1;
     queue.push([
       st,
       Math.floor(r() * st.n),
-      yellow ? 2 : h < (st.hues[0] + st.hues[1]) / 2 ? 0 : 1,
+      hi >= 0 ? hi : yellow ? 2 : h < st.mid ? 0 : 1,
       Math.max(0, Math.min(13, Math.round((l - 4) / 4))),
       Math.cos(angle) * k,
       Math.sin(angle) * k,
@@ -166,12 +200,12 @@ function paintFoliage() {
     for (const [st, v, , , cos, sin, flip, x, y, len] of queue)
       if (len > 7) {
         c.setTransform(cos, sin, -sin * flip, cos * flip, x + len * 0.08 + 1, y + len * 0.1 + 1.5);
-        c.drawImage(st.sheet, v * 72, st.n * 3 * 72, 72, 72, -4, -36, 72, 72);
+        c.drawImage(st.sheet, v * 72, st.n * st.k * 72, 72, 72, -4, -36, 72, 72);
       }
     c.globalCompositeOperation = 'source-over';
     for (const [st, v, hi, li, cos, sin, flip, x, y] of queue) {
       c.setTransform(cos, sin, -sin * flip, cos * flip, x, y);
-      c.drawImage(st.sheet, li * 72, (v * 3 + hi) * 72, 72, 72, -4, -36, 72, 72);
+      c.drawImage(st.sheet, li * 72, (v * st.k + hi) * 72, 72, 72, -4, -36, 72, 72);
     }
     c.setTransform(1, 0, 0, 1, 0, 0);
     queue.length = 0;
@@ -212,10 +246,66 @@ function paintFoliage() {
   }
   // Light and hue for one leaf: outer leaves of a spray are sunnier and the
   // ones behind its twigs darker; a few have begun to yellow.
+  // In a season of change a share of the leaves takes the season's tones
+  // (o.mix: running shares, the tone and the lightness it adds).
   const tone = (o, rim, front) => {
-    const yellow = r() < (o.yellow || 0.05);
-    return [pick(o.hue), pick(o.light) - (front ? 0 : 8) - (1 - rim) * 9 + (yellow ? 6 : 0), yellow];
+    const yellow = r() < (o.yellow || 0.05),
+      h = pick(o.hue);
+    let l = pick(o.light) - (front ? 0 : 8) - (1 - rim) * 9 + (yellow ? 6 : 0),
+      hi = -1;
+    if (o.mix) {
+      const u = r();
+      for (const [p, i, dl] of o.mix)
+        if (u < p) {
+          hi = i;
+          l += dl;
+          break;
+        }
+    }
+    return [h, l, yellow, hi];
   };
+  // Cherry blossom: five-petalled flowers 3 cm across, pale pink to white,
+  // drawn once in three tones and set down in clusters of three to five.
+  const flowers = (() => {
+    const sheet = document.createElement('canvas');
+    sheet.width = 3 * 32;
+    sheet.height = 32;
+    const g = sheet.getContext('2d');
+    [[350, 38, 95], [346, 48, 91], [342, 52, 86]].forEach(([h, s, l], i) => {
+      const x = i * 32 + 16;
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * 2 * PI - PI / 2;
+        g.fillStyle = hsl(h, s, l - 3 * (k % 2));
+        g.beginPath();
+        g.ellipse(x + Math.cos(a) * 6.5, 16 + Math.sin(a) * 6.5, 6, 4.8, a, 0, 2 * PI);
+        g.fill();
+      }
+      g.fillStyle = hsl(h - 6, s + 15, l - 22);
+      g.beginPath();
+      g.arc(x, 16, 2.6, 0, 2 * PI);
+      g.fill();
+      g.fillStyle = hsl(50, 60, 62, 0.8);
+      for (let k = 0; k < 6; k++) g.fillRect(x + Math.cos(k) * 3.2 - 0.6, 16 + Math.sin(k) * 3.2 - 0.6, 1.3, 1.3);
+    });
+    return sheet;
+  })();
+  function blossom(x, y, size) {
+    const n = 3 + Math.floor(r() * 3);
+    for (let k = 0; k < n; k++) {
+      const a = r() * 2 * PI,
+        d = size * (0.2 + 0.5 * r()),
+        s = size * (0.75 + 0.35 * r()),
+        fx = x + Math.cos(a) * d,
+        fy = y + Math.sin(a) * d;
+      c.globalAlpha = 0.35;
+      c.fillStyle = '#3a2a2c';
+      c.beginPath();
+      c.arc(fx + 1.2, fy + 1.6, s * 0.42, 0, 2 * PI);
+      c.fill();
+      c.globalAlpha = 1;
+      c.drawImage(flowers, Math.floor(r() * 3) * 32, 0, 32, 32, fx - s / 2, fy - s / 2, s, s);
+    }
+  }
   // A spray: a few shoots fanning out from the twig at the foot of the cell,
   // each with alternate side twigs and leaves set along every one, so the
   // spray is a rounded, ragged mass of leaves with gaps, not a single frond.
@@ -269,21 +359,26 @@ function paintFoliage() {
                 // Ginkgo: short spurs, each with a whorl of fans on long stalks.
                 if (r() > 0.55) continue;
                 const n = 3 + Math.floor(r() * 3),
-                  [h, l, yellow] = tone(o, rim, front);
+                  [h, l, yellow, hi] = tone(o, rim, front);
                 for (let k = 0; k < n; k++)
-                  leaf(x, y, a + (k - (n - 1) / 2) * 0.62 + (r() - 0.5) * 0.4 + (r() < 0.5 ? 0 : PI * 0.15), pick(o.len) * taper, kinds.ginkgo, h, l + (r() - 0.5) * 7, yellow);
+                  leaf(x, y, a + (k - (n - 1) / 2) * 0.62 + (r() - 0.5) * 0.4 + (r() < 0.5 ? 0 : PI * 0.15), pick(o.len) * taper * (o.size || 1), kinds.ginkgo, h, l + (r() - 0.5) * 7, yellow, hi);
+                continue;
+              }
+              // Blossom opens on the spurs before the leaves.
+              if (o.bloom && r() < o.bloom) {
+                blossom(x, y, 11 + 4 * r());
                 continue;
               }
               const side = Math.floor(d / o.gap) % 2 ? -1 : 1,
                 angle = a + side * (o.angle + (r() - 0.5) * 0.7),
-                [h, l, yellow] = tone(o, rim, front);
-              leaf(x, y, angle, pick(o.len) * taper * (front ? 1 : 1.08), kinds[o.shape], h, l, yellow);
+                [h, l, yellow, hi] = tone(o, rim, front);
+              leaf(x, y, angle, pick(o.len) * taper * (front ? 1 : 1.08) * (o.size || 1), kinds[o.shape], h, l, yellow, hi);
             }
             if (i === path.length - 1) flush();
             // New growth at the tips: smaller, lighter leaves on the outermost twigs.
-            if (front && i === path.length - 1) {
-              const [h, l] = tone(o, 1, true);
-              leaf(x1, y1, a + (r() - 0.5) * 0.4, pick(o.len) * 0.8, kinds[o.shape || 'ginkgo'], h - (o.flush || 0), l + 5 + (o.flush ? 8 : 0));
+            if (front && i === path.length - 1 && !(o.mix && r() < o.thin)) {
+              const [h, l, , hi] = tone(o, 1, true);
+              leaf(x1, y1, a + (r() - 0.5) * 0.4, pick(o.len) * 0.8 * (o.size || 1), kinds[o.shape || 'ginkgo'], h - (o.flush || 0), l + 5 + (o.flush ? 8 : 0), false, hi);
             }
           }
       };
@@ -294,18 +389,34 @@ function paintFoliage() {
       flush();
     });
   }
-  spray(leafCells.zelkova, {
+  // The deciduous sprays take today's tones and leaf size, and thin as the
+  // leaves fall or before they are all out: the painted density (dens, in
+  // trees-season.js) and the share of cards in leaf together give a tree its
+  // leaves, so a crown thins evenly rather than in whole sprays.
+  const seasonal = (name, o) => {
+    const st = typeof seasonSpecies === 'object' && seasonSpecies[name];
+    if (!st || (st.cover >= 0.999 && st.turn <= 0 && st.fresh <= 0)) return o;
+    const keep = (1 - o.gaps) * st.dens;
+    return Object.assign(o, {
+      mix: seasonMix(name),
+      gaps: 1 - keep,
+      thin: 1 - keep,
+      size: st.size,
+      bloom: st.bloom > 0 ? st.bloom / (st.bloom + st.leaf) : 0,
+    });
+  };
+  spray(leafCells.zelkova, seasonal('zelkova', {
     shoots: 3, fan: 1.05, reach: 0.84, twigs: 14, side: 0.42, spread: 0.9, curl: 0.05, fork: 0.8, gap: 5.6, len: [12, 19], angle: 0.85, gaps: 0.12,
     shape: 'zelkova', hue: [80, 96], light: [29, 46], bark: '#5d5046',
-  });
-  spray(leafCells.ginkgo, {
+  }));
+  spray(leafCells.ginkgo, seasonal('ginkgo', {
     shoots: 3, fan: 0.8, reach: 0.84, twigs: 10, side: 0.44, spread: 0.95, curl: 0.03, fork: 0.7, gap: 10, len: [24, 34], angle: 1, gaps: 0.1,
     spur: true, hue: [70, 84], light: [34, 52], yellow: 0.03, bark: '#6b6155',
-  });
-  spray(leafCells.cherry, {
+  }));
+  spray(leafCells.cherry, seasonal('cherry', {
     shoots: 2, fan: 0.75, reach: 0.82, twigs: 11, side: 0.5, spread: 1.05, curl: 0.1, fork: 0.7, gap: 10, len: [28, 42], angle: 0.7, gaps: 0.1,
     shape: 'cherry', hue: [88, 104], light: [25, 41], yellow: 0.08, bark: '#4a3a3a',
-  });
+  }));
   spray(leafCells.camphor, {
     shoots: 3, fan: 0.95, reach: 0.85, twigs: 14, side: 0.45, spread: 0.82, curl: 0.05, fork: 0.85, gap: 7.5, len: [19, 28], angle: 0.8, gaps: 0.06,
     shape: 'camphor', hue: [76, 90], light: [30, 48], gloss: 1, flush: 10, bark: '#58503f',
@@ -444,15 +555,183 @@ function paintFoliage() {
     c.fillRect(x - S / 2, y - S * 0.62, S, S);
   }
   c.globalCompositeOperation = 'source-over';
+  if (typeof seasonTwigs !== 'undefined' && seasonTwigs) canvas.twigs = paintTwigs();
   return canvas;
+
+  // The season's sheet (twigCells): cells of 256 px, a spray card's 1.3 m at
+  // 5 mm a texel. Twigs grow in internodes that zig-zag a little, with side
+  // twigs at alternate nodes, thinning as they branch.
+  function paintTwigs() {
+    const S2 = 256,
+      sheet = document.createElement('canvas');
+    sheet.width = S2 * 4;
+    sheet.height = S2 * 2;
+    c = sheet.getContext('2d');
+    const cellAt = (k, draw) => {
+      const ox = (k % 4) * S2,
+        oy = ((k >> 2) & 1) * S2;
+      c.save();
+      c.beginPath();
+      c.rect(ox + 3, oy + 3, S2 - 6, S2 - 6);
+      c.clip();
+      draw(ox, oy);
+      flush();
+      c.restore();
+      c.setTransform(1, 0, 0, 1, 0, 0);
+    };
+    function grow(o, x, y, a, len, w, depth, paths, knots) {
+      const path = [[x, y]],
+        seg = len / o.nodes;
+      for (let i = 0; i < o.nodes; i++) {
+        const side = i % 2 ? 1 : -1;
+        a += side * o.zig + (r() - 0.5) * o.wobble;
+        // Shoots turn up towards the light, and spreading ones out level.
+        a += (o.aim - a) * o.rise;
+        x += Math.cos(a) * seg;
+        y += Math.sin(a) * seg;
+        path.push([x, y]);
+        const t = (i + 1) / o.nodes;
+        if (depth > 0 && i < o.nodes - 1 && r() < o.branch * (1 - 0.25 * t))
+          grow(o, x, y, a + side * (o.spread + (r() - 0.5) * 0.4), len * o.shrink * (1 - 0.35 * t), w * 0.64, depth - 1, paths, knots);
+        if (o.knot && r() < o.knot * (depth < 2 ? 1 : 0.4)) knots.push([x, y, a + side * (0.8 + 0.6 * r()), depth]);
+      }
+      paths.push([path, w]);
+    }
+    // Bark from the base of each twig, lighter and warmer to its tip.
+    function draw(paths, bark, tip) {
+      paths.sort((p, q) => q[1] - p[1]);
+      c.lineCap = 'round';
+      for (const [path, w] of paths)
+        for (let i = 1; i < path.length; i++) {
+          const t = i / path.length;
+          c.lineWidth = Math.max(1.15, w * (1 - 0.55 * t));
+          c.strokeStyle = w < 1.6 && t > 0.5 ? tip : bark;
+          c.beginPath();
+          c.moveTo(path[i - 1][0], path[i - 1][1]);
+          c.lineTo(path[i][0], path[i][1]);
+          c.stroke();
+        }
+    }
+    const twigSpray = (cell, o) =>
+      cellAt(cell, (ox, oy) => {
+        const paths = [],
+          knots = [];
+        for (let m = 0; m < o.shoots; m++) {
+          const f = o.shoots > 1 ? m / (o.shoots - 1) - 0.5 : 0;
+          grow(o, ox + S2 / 2 + f * 10, oy + S2 - 5, -PI / 2 + f * o.fan + (r() - 0.5) * 0.2, S2 * o.reach * (1 - 0.3 * Math.abs(f)), o.width, o.depth, paths, knots);
+        }
+        // Shrink the spray about its foot until it fits the cell, so no card
+        // shows a cut edge.
+        const bx = ox + S2 / 2,
+          by = oy + S2 - 5;
+        let k = 1;
+        for (const [path] of paths)
+          for (const [x, y] of path) k = Math.min(k, (S2 / 2 - 9) / Math.max(1, Math.abs(x - bx)), (S2 - 16) / Math.max(1, by - y));
+        for (const [path] of paths)
+          for (const p of path) {
+            p[0] = bx + (p[0] - bx) * k;
+            p[1] = by + (p[1] - by) * k;
+          }
+        for (const q of knots) {
+          q[0] = bx + (q[0] - bx) * k;
+          q[1] = by + (q[1] - by) * k;
+        }
+        draw(paths, o.bark, o.tip);
+        // Ginkgo spurs: short, thick and knobbed; cherry flower buds in clusters.
+        for (const [x, y, a, depth] of knots) {
+          if (o.spur) {
+            const l = 3 + 3 * r();
+            c.strokeStyle = o.tip;
+            c.lineWidth = 2.4;
+            c.beginPath();
+            c.moveTo(x, y);
+            c.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
+            c.stroke();
+            c.fillStyle = o.bark;
+            c.beginPath();
+            c.arc(x + Math.cos(a) * l, y + Math.sin(a) * l, 1.6, 0, 2 * PI);
+            c.fill();
+          } else if (depth < 2) {
+            c.fillStyle = o.bud;
+            for (let k = 0, n = 1 + Math.floor(r() * 3); k < n; k++) {
+              const b = a + (k - (n - 1) / 2) * 0.5;
+              c.beginPath();
+              c.ellipse(x + Math.cos(b) * 2.6, y + Math.sin(b) * 2.6, 1.7, 1.15, b, 0, 2 * PI);
+              c.fill();
+            }
+          }
+        }
+      });
+    // Painted light and neutral: each species tints its twigs with its bark.
+    // Zelkova: a broom of fine, many-times-forked twigs all reaching up.
+    twigSpray(twigCells.zelkova, {
+      shoots: 3, fan: 0.6, reach: 0.5, width: 2.8, depth: 3, nodes: 6, zig: 0.17, wobble: 0.22, aim: -PI / 2, rise: 0.12, branch: 0.72, spread: 0.44, shrink: 0.66,
+      bark: '#97918b', tip: '#a39a94',
+    });
+    // Ginkgo: few stiff shoots angled up, studded with short spurs.
+    twigSpray(twigCells.ginkgo, {
+      shoots: 2, fan: 0.7, reach: 0.62, width: 3.4, depth: 2, nodes: 6, zig: 0.04, wobble: 0.07, aim: -PI / 2, rise: 0.05, branch: 0.42, spread: 0.72, shrink: 0.62, knot: 0.75, spur: true,
+      bark: '#97918b', tip: '#aaa298',
+    });
+    // Cherry: spreading, dark twigs with clusters of flower buds on spurs.
+    twigSpray(twigCells.cherry, {
+      shoots: 2, fan: 1.1, reach: 0.52, width: 3.4, depth: 3, nodes: 5, zig: 0.1, wobble: 0.24, aim: -PI / 2, rise: 0.03, branch: 0.62, spread: 0.78, shrink: 0.64, knot: 0.45,
+      bark: '#8f8686', tip: '#9a8c8a', bud: '#7a5a56',
+    });
+    // A whole limb's twigs for distant bare crowns, finer towards the rim.
+    twigSpray(twigCells.broom, {
+      shoots: 4, fan: 1.05, reach: 0.5, width: 4, depth: 4, nodes: 6, zig: 0.14, wobble: 0.25, aim: -PI / 2, rise: 0.08, branch: 0.7, spread: 0.46, shrink: 0.66,
+      bark: '#8a847e', tip: '#999089',
+    });
+    // Fallen leaves, lying flat: a drift of ginkgo, browns of zelkova and
+    // cherry, cherry petals, and a dense heap of ginkgo swept to a kerb.
+    const scatter = (cell, n, spread, put) =>
+      cellAt(cell, (ox, oy) => {
+        for (let i = 0; i < n; i++) {
+          // Denser in the middle, with a ragged edge.
+          const a = r() * 2 * PI,
+            d = spread * Math.sqrt(-2 * Math.log(1 - 0.999 * r())) * (0.8 + 0.3 * Math.sin(a * 3 + 1)),
+            x = ox + S2 / 2 + Math.cos(a) * d * S2,
+            y = oy + S2 / 2 + Math.sin(a) * d * S2;
+          if (Math.abs(x - ox - S2 / 2) > S2 / 2 - 22 || Math.abs(y - oy - S2 / 2) > S2 / 2 - 22) continue;
+          put(x, y, r() * 2 * PI);
+        }
+      });
+    scatter(twigCells.ginkgoFallen, 170, 0.2, (x, y, a) => {
+      const u = r();
+      leaf(x, y, a, 22 + 9 * r(), kinds.ginkgo, 0, 40 + 16 * r() - (u > 0.9 ? 14 : 0), false, u < 0.62 ? 4 : u < 0.8 ? 5 : 6);
+    });
+    scatter(twigCells.brownFallen, 210, 0.21, (x, y, a) => {
+      const u = r(),
+        cherry = r() < 0.35;
+      leaf(x, y, a, (cherry ? 20 : 14) + 7 * r(), cherry ? kinds.cherry : kinds.zelkova, 0, 22 + 20 * r(), false, u < 0.55 ? 6 : u < 0.8 ? 4 : 5);
+    });
+    scatter(twigCells.petals, 520, 0.22, (x, y, a) => {
+      c.fillStyle = hsl(342 + 8 * r(), 45 + 20 * r(), 84 + 10 * r());
+      c.beginPath();
+      c.ellipse(x, y, 2.2 + r(), 1.5 + 0.6 * r(), a, 0, 2 * PI);
+      c.fill();
+    });
+    scatter(twigCells.ginkgoHeap, 430, 0.15, (x, y, a) => {
+      const u = r();
+      leaf(x, y, a, 20 + 8 * r(), kinds.ginkgo, 0, 36 + 18 * r() - (u > 0.85 ? 12 : 0), false, u < 0.6 ? 4 : u < 0.75 ? 5 : 6);
+    });
+    return sheet;
+  }
 }
 
 // Upload the sheet with its own mipmaps. Each level keeps the share of opaque
 // texels its cell had at full size, so distant crowns do not thin out, and
 // clear texels take the colour of nearby leaves, so edges never fringe dark.
 function foliageTexture(cut) {
-  const canvas = paintFoliage(),
-    W = canvas.width,
+  const canvas = paintFoliage();
+  if (canvas.twigs) twigTexture = coverageTexture(canvas.twigs, cut, []);
+  return coverageTexture(canvas, cut, leafMeans);
+}
+// The twig sheet's texture once painted (seasons with bare or part-bare trees).
+let twigTexture = null;
+function coverageTexture(canvas, cut, means) {
+  const W = canvas.width,
     H = canvas.height,
     S = W / 4,
     src = canvas.getContext('2d').getImageData(0, 0, W, H).data,
@@ -475,7 +754,7 @@ function foliageTexture(cut) {
             n++;
           }
         }
-    leafMeans[cell] = sum.map((v) => v / Math.max(1, n));
+    means[cell] = sum.map((v) => v / Math.max(1, n));
     target[cell] = hit / (S * S);
   });
   // Premultiplied levels below the first, the second read from the bytes.
@@ -603,20 +882,39 @@ function foliageMaterial() {
   const street = m.onBeforeCompile;
   // The mean brightness of each cell's leaves, for leafTurn below.
   const leafMean = { value: leafMeans.map((c) => Math.max(0.01, 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2])) };
+  // The twig sheet, or a clear texel when no tree needs it today.
+  if (!twigTexture) {
+    twigTexture = new T.DataTexture(new Uint8Array(4), 1, 1);
+    twigTexture.needsUpdate = true;
+  }
+  const twigMap = { value: twigTexture };
   m.onBeforeCompile = (shader) => {
     street?.(shader);
     shader.uniforms.leafMean = leafMean;
-    shader.fragmentShader = 'uniform float leafMean[8];\n' + shader.fragmentShader;
+    shader.uniforms.twigMap = twigMap;
+    shader.fragmentShader = 'uniform float leafMean[8];uniform sampler2D twigMap;\n' + shader.fragmentShader;
     shader.fragmentShader = shader.fragmentShader
       .replace(
+        '#include <map_fragment>',
+        `// Cards one sheet to the right read the season's twigs and fallen leaves.
+    float leafLit = step(vMapUv.x, 1.);
+    vec2 leafDx = dFdx(vMapUv), leafDy = dFdy(vMapUv);
+    vec4 sampledDiffuseColor = leafLit > .5 ? textureGrad(map, vMapUv, leafDx, leafDy) : textureGrad(twigMap, vMapUv - vec2(1., 0.), leafDx, leafDy);
+    diffuseColor *= sampledDiffuseColor;`,
+      )
+      .replace(
         '#include <alphatest_fragment>',
-        `{
+        `if (leafLit > .5 || vMapUv.y < .5) {
     // A card seen edge on smears its leaves into streaks: it thins out as it
     // turns away, and the clump's other cards, set at other angles, fill in.
+    // Leaves lying on the ground (the twig sheet's lower row) stay whole.
     vec3 across = cross(dFdx(vViewPosition), dFdy(vViewPosition));
     float span = length(across);
     float edgeOn = span > 0. ? abs(dot(across / span, normalize(vViewPosition))) : 1.;
     diffuseColor.a *= smoothstep(.16, .5, edgeOn);
+    // A bare limb's broom stands for its twigs only from afar; close by, the
+    // twig sprays and branches show instead.
+    if (leafLit < .5 && vMapUv.x > 1.75) diffuseColor.a *= smoothstep(9., 22., length(vViewPosition));
     }
     #include <alphatest_fragment>`,
       )
@@ -633,7 +931,7 @@ function foliageMaterial() {
     // glows yellow-green, most where the crown is thin, at its sides and top.
     vec3 skyUp = hemisphereLights[ 0 ].direction;
     float looking = saturate( dot( - geometryViewDir, skyUp ) ), open = .4 + .6 * saturate( .5 + dot( geometryNormal, skyUp ) );
-    reflectedLight.indirectDiffuse += hemisphereLights[ 0 ].skyColor * BRDF_Lambert( material.diffuseColor * vec3( 1.05, 1.4, .5 ) ) * ( .1 + .8 * looking ) * open;
+    reflectedLight.indirectDiffuse += hemisphereLights[ 0 ].skyColor * BRDF_Lambert( material.diffuseColor * vec3( 1.05, 1.4, .5 ) ) * ( .1 + .8 * looking ) * open * leafLit;
     }
     #endif`,
       )
@@ -642,25 +940,27 @@ function foliageMaterial() {
         `#include <lights_lambert_fragment>
     {
     // Sheen by species, from the cell the texel lies in, on the brighter leaves.
-    vec2 cell = floor(vMapUv * vec2(4., 2.));
-    float gloss = cell.y < .5 ? (cell.x > 2.5 ? 1. : cell.x > 1.5 ? .55 : .25) : (cell.x > .5 && cell.x < 1.5 ? .6 : .15);
+    vec2 cell = floor(vec2(vMapUv.x - 1. + leafLit, vMapUv.y) * vec2(4., 2.));
+    float gloss = leafLit * (cell.y < .5 ? (cell.x > 2.5 ? 1. : cell.x > 1.5 ? .55 : .25) : (cell.x > .5 && cell.x < 1.5 ? .6 : .15));
     float bright = dot(diffuseColor.rgb, vec3(.3, .6, .1)) / max(.02, dot(vColor, vec3(.3, .6, .1)));
     material.specularStrength = gloss * smoothstep(.05, .2, bright);
     // How much brighter or darker this leaf is painted than its clump, which
-    // stands for how squarely it is turned to the light.
-    leafTurn = clamp(dot(sampledDiffuseColor.rgb, vec3(.3, .6, .1)) / leafMean[int(cell.x + 4. * cell.y)] - 1., -.6, .8);
+    // stands for how squarely it is turned to the light. Bark and leaves on
+    // the ground take no light through them.
+    leafTurn = leafLit * clamp(dot(sampledDiffuseColor.rgb, vec3(.3, .6, .1)) / leafMean[int(clamp(cell.x + 4. * cell.y, 0., 7.))] - 1., -.6, .8);
+    leafThrough = leafLit;
     }`,
       )
       .replace(
         '#include <lights_lambert_pars_fragment>',
-        'float leafTurn = 0.;\n' + T.ShaderChunk.lights_lambert_pars_fragment.replace(
+        'float leafTurn = 0., leafThrough = 1.;\n' + T.ShaderChunk.lights_lambert_pars_fragment.replace(
           'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
           `float facing = dot( geometryNormal, directLight.direction );
 	float dotNL = saturate( ( facing + .3 ) / 1.3 ) * ( 1. + .7 * leafTurn );
 	// Through the leaves: strongest looking into the sun, on the far side of the crown.
 	float into = saturate( dot( - geometryViewDir, directLight.direction ) );
 	float behind = ( .2 * into + .8 * into * into * into * into ) * ( .3 + .7 * saturate( .2 - facing ) );
-	reflectedLight.directDiffuse += directLight.color * behind * .5 * BRDF_Lambert( material.diffuseColor * vec3( 1.1, 1.45, .45 ) );
+	reflectedLight.directDiffuse += directLight.color * behind * .5 * leafThrough * BRDF_Lambert( material.diffuseColor * vec3( 1.1, 1.45, .45 ) );
 	float sheen = pow( saturate( dot( geometryNormal, normalize( directLight.direction + geometryViewDir ) ) ), 14. );
 	reflectedLight.directDiffuse += directLight.color * sheen * material.specularStrength * .035;`,
         ),

@@ -550,7 +550,9 @@ function grassShader(shader) {
     grassMean = { value: new T.Vector3(...m) };
   }
   shader.uniforms.grassMean = grassMean;
-  shader.fragmentShader = 'uniform vec3 grassMean;\n' + shader.fragmentShader.replace(
+  // How green the zoysia is today (seasonLawn in trees-season.js).
+  shader.uniforms.lawnGreen = { value: typeof seasonLawn === 'number' ? seasonLawn : 1 };
+  shader.fragmentShader = 'uniform vec3 grassMean;uniform float lawnGreen;\n' + shader.fragmentShader.replace(
     '#include <color_fragment>',
     `#include <color_fragment>
     {
@@ -576,6 +578,15 @@ function grassShader(shader) {
     float wear = gFine.a * .75 + gWide.a * .45;
     float thin = smoothstep(.68, .84, wear) * step(site.y, .1), bare = smoothstep(.8, .9, wear) * step(site.y, .1);
     c = mix(c, c * vec3(1.12, .98, .66) * .92, thin * .7);
+    // Zoysia sleeps from late November to April, the colour of straw, paler
+    // where it is dry and greyer where it is trodden; in spring it greens
+    // first in the lusher hollows.
+    float green = clamp(lawnGreen * 1.7 - .35 + .5 * (.5 - dry), 0., 1.);
+    if (green < 1.) {
+      float blade = dot(c, vec3(.3, .59, .11));
+      vec3 straw = blade * vec3(2.75, 2.25, 1.38) * (.86 + .3 * dry + .12 * (gFine.r - .5));
+      c = mix(mix(straw, straw * vec3(.86, .87, .9), thin), c, green);
+    }
     c = mix(c, vec3(.2, .15, .1) * (.8 + .4 * gFine.r), bare * .85);
     diffuseColor.rgb = c * (1. - .25 * wetness);
     }`,
