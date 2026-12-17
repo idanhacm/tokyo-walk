@@ -630,7 +630,7 @@ function crowdReady() {
     ['pMove', 0], ['pGait', 4], ['pBody', 8], ['pStyle', 12], ['pLook', 16], ['pColA', 20], ['pColB', 24], ['pExtra', 28], ['pWear', 32], ['pAct', 36],
   ]));
   crowd.bikeLods = [[0, 42], [42, PEOPLE_RANGE]].map(([a, b], lod) =>
-    crowdMesh(peopleBikeBody(lod), peopleBikeMaterial(), a, b, PEOPLE_BIKES, 8, [['bMove', 0], ['bGait', 4]]),
+    crowdMesh(typeof bicycleRidden === 'function' ? bicycleRidden(lod) : peopleBikeBody(lod), peopleBikeMaterial(), a, b, PEOPLE_BIKES, 8, [['bMove', 0], ['bGait', 4]]),
   );
   const quad = new T.BufferGeometry();
   quad.setAttribute('position', new T.Float32BufferAttribute([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1], 3));
