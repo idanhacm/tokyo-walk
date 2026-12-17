@@ -48,7 +48,9 @@ function trafficStart() {
   traffic.ready = true;
   const map = vehicleFleet.near.map,
     surface = vehicleFleet.near.roughnessMap,
-    material = trafficMaterial(map, surface);
+    material = trafficMaterial(map, surface, true),
+    distant = trafficMaterial(map, surface, false);
+  if (typeof vehicleShadowMesh === 'function') traffic.shadow = vehicleShadowMesh(200);
   const list = [...new Set(Object.values(trafficMix).flatMap((m) => m.map(([n]) => n)))],
     moving = typeof vehicleMoving === 'function' ? vehicleMoving() : [];
   for (const name of list) {
@@ -57,15 +59,16 @@ function trafficStart() {
     if (!model) continue;
     const bike = !!model.spec.bike,
       hubs = model.high.userData.wheels,
-      first = hubs ? hubs.findIndex((v, i) => i % 3 === 2 && v > 0) : -1,
+      first = hubs ? hubs.findIndex((v, i) => i % 4 === 3 && v > 0) : -1,
       entry = {
         name, len: model.len, wid: model.wid, bike,
         big: name === 'bus' || name === 'boxTruck',
         near: trafficMesh(model.high, material, 40),
-        far: trafficMesh(model.low, material, 120),
+        far: trafficMesh(model.low, distant, 120),
         lamps: model.lamps || trafficLampSpots(model),
+        high: (typeof vehicleHeights === 'object' && vehicleHeights[name]) || 1.6,
         // Wheel radius, for how fast the wheels turn.
-        R: first > 0 ? hubs[first - 1] : 0.3,
+        R: first > 0 ? hubs[first - 2] : 0.3,
       };
     traffic.index.set(name, traffic.models.length);
     traffic.models.push(entry);
@@ -75,11 +78,11 @@ function trafficStart() {
 }
 function trafficMesh(src, material, cap) {
   const g = new T.BufferGeometry();
-  for (const name of ['position', 'normal', 'uv', 'color']) g.setAttribute(name, src.attributes[name]);
+  for (const name of ['position', 'normal', 'uv', 'color', 'vehicleKind']) if (src.attributes[name]) g.setAttribute(name, src.attributes[name]);
   g.setIndex(src.index);
-  if (!src.userData.wheelHubs) src.userData.wheelHubs = new T.BufferAttribute(src.userData.wheels || new Float32Array(src.attributes.position.count * 3), 3);
+  if (!src.userData.wheelHubs) src.userData.wheelHubs = new T.BufferAttribute(src.userData.wheels || new Float32Array(src.attributes.position.count * 4), 4);
   g.setAttribute('vehicleWheel', src.userData.wheelHubs);
-  for (const [name, n] of [['vehicleTint', 3], ['vehicleFinish', 2], ['vehicleLamps', 4]])
+  for (const [name, n] of [['vehicleTint', 3], ['vehicleFinish', 2], ['vehicleLamps', 4], ['vehicleDrive', 4]])
     g.setAttribute(name, new T.InstancedBufferAttribute(new Float32Array(cap * n), n).setUsage(T.DynamicDrawUsage));
   const mesh = new T.InstancedMesh(g, material, cap);
   mesh.count = 0;
@@ -106,33 +109,40 @@ function trafficLampSpots(model) {
   };
 }
 // The parked fleet's material, every instance in reach, with its lamps lit:
-// head lamps and tail lamps after dusk, brake lamps whenever braking. The
-// wheels turn about their hubs by the angle each vehicle has rolled.
-function trafficMaterial(map, surface) {
-  const m = vehicleMaterial(map, surface, false),
+// head lamps and tail lamps after dusk, brake lamps whenever braking, and
+// the indicators on the side of a turn. The wheels turn about their hubs by
+// the angle each vehicle has rolled, and the front ones steer. near: the
+// detailed version, with a driver at the wheel.
+function trafficMaterial(map, surface, near) {
+  const m = vehicleMaterial(map, surface, false, { near, driver: near }),
     base = m.onBeforeCompile;
   m.userData.lod.value.set(-1, 1e12);
   m.onBeforeCompile = (shader, r) => {
     base(shader, r);
     shader.uniforms.trafficNight = traffic.night;
     shader.vertexShader =
-      'attribute vec4 vehicleLamps;\nattribute vec3 vehicleWheel;\nvarying vec3 vTrafficLamps;\n' +
+      'attribute vec4 vehicleLamps;\nattribute vec4 vehicleWheel;\nattribute vec4 vehicleDrive;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\n' +
       shader.vertexShader
         .replace(
           '#include <beginnormal_vertex>',
           `#include <beginnormal_vertex>
-  float wheelA = -vehicleLamps.w * vehicleWheel.z;
+  float wheelA = -vehicleLamps.w * vehicleWheel.w;
   mat2 wheelTurn = mat2(cos(wheelA), sin(wheelA), -sin(wheelA), cos(wheelA));
-  objectNormal.xy = wheelTurn * objectNormal.xy;`,
+  float steerA = vehicleDrive.x * vehicleWheel.w * step(0., vehicleWheel.x);
+  mat2 steerTurn = mat2(cos(steerA), sin(steerA), -sin(steerA), cos(steerA));
+  objectNormal.xy = wheelTurn * objectNormal.xy;
+  objectNormal.xz = steerTurn * objectNormal.xz;`,
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
   transformed.xy = vehicleWheel.xy + wheelTurn * (transformed.xy - vehicleWheel.xy);
-  vTrafficLamps = vehicleLamps.xyz;`,
+  transformed.xz = vehicleWheel.xz + steerTurn * (transformed.xz - vehicleWheel.xz);
+  vTrafficLamps = vehicleLamps.xyz;
+  vTrafficBlink = position.z > 0. ? vehicleDrive.z : vehicleDrive.y;`,
         );
     shader.fragmentShader =
-      'varying vec3 vTrafficLamps;\nuniform float trafficNight;\n' +
+      'varying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nuniform float trafficNight;\n' +
       shader.fragmentShader.replace(
         '#include <opaque_fragment>',
         `#ifdef USE_MAP
@@ -140,14 +150,16 @@ function trafficMaterial(map, surface) {
   float lampRow = step(.0625, lampUV.y) * step(lampUV.y, .125),
     lampTop = step(lampUV.y, .0625),
     inHead = step(.625, lampUV.x) * step(lampUV.x, .75) * lampRow + step(.875, lampUV.x) * step(lampUV.x, .9375) * lampTop,
-    inTail = step(.75, lampUV.x) * step(lampUV.x, .875) * lampRow + step(.9375, lampUV.x) * lampTop;
+    inTail = step(.75, lampUV.x) * step(lampUV.x, .875) * lampRow + step(.9375, lampUV.x) * lampTop,
+    inAmber = step(abs(lampUV.x - .84375) + abs(lampUV.y - .03125), .004);
   outgoingLight += vec3(1., .92, .78) * inHead * vTrafficLamps.x * (1.2 + 7. * trafficNight)
-    + vec3(1., .05, .025) * inTail * (vTrafficLamps.y * (.6 + 1.8 * trafficNight) + vTrafficLamps.z * (2.6 + 3.4 * trafficNight));
+    + vec3(1., .05, .025) * inTail * (vTrafficLamps.y * (.6 + 1.8 * trafficNight) + vTrafficLamps.z * (2.6 + 3.4 * trafficNight))
+    + vec3(1., .36, .03) * inAmber * vTrafficBlink * (2.2 + 4. * trafficNight);
   #endif
   #include <opaque_fragment>`,
       );
   };
-  m.customProgramCacheKey = () => 'trafficVehicle' + (typeof localLighting === 'object' ? 1 : 0);
+  m.customProgramCacheKey = () => 'trafficVehicle' + (typeof localLighting === 'object' ? 1 : 0) + (near ? 'n' : 'f');
   return m;
 }
 function trafficPick(list, rnd) {
@@ -173,6 +185,7 @@ function trafficCar(path, s, seed, v = null) {
     tint: vehicleTint(hex), finish: [metal, clamp((work ? 0.4 : 0.1) + rnd() * 0.5, 0, 1)],
     wait: 0, stopped: 0, committed: false, boxNode: null, boxTurn: null, brake: 0, lat: 0, seen: false,
     x: 0, z: 0, hx: 1, hz: 0, rnd: random(seed * 31 + 7), roll: rnd() * 6.28, R: model.R,
+    steer: 0, aim: 0, signal: 0, blink: 0, phase: rnd() * 0.7,
   };
   trafficRoute(car);
   return car;
@@ -190,8 +203,16 @@ function trafficRoute(car) {
   const after = car.after;
   car.after = null;
   const pick = after && after.from === P ? [after.exit, after.turn] : trafficChoose(car, P);
+  car.signal = 0;
   if (!pick) return;
   [car.exit, car.turn] = pick;
+  // Which way it turns, for the indicators: +1 right, -1 left.
+  const a = trafficAt(P, P.len, traffic.r),
+    ax = a[2],
+    az = a[3],
+    b = trafficAt(car.exit, 0, traffic.r),
+    cross = ax * b[3] - az * b[2];
+  car.signal = cross > 0.35 ? 1 : cross < -0.35 ? -1 : 0;
   // Past a lane shorter than 15 m (two junctions close together) the way on
   // beyond it is chosen now, so the car can judge both junctions before it
   // goes into the first.
@@ -588,6 +609,7 @@ function trafficStep(dt, time) {
     if (c.s > c.path.len) c.s = c.path.len;
     c.lat = trafficSwerve(c, c.path, c.s);
     trafficPlace(c);
+    c.steer += (c.aim - c.steer) * Math.min(1, dt * 5);
   }
 }
 // Where each car is and which way it points: its middle on the path, eased
@@ -622,6 +644,11 @@ function trafficPlace(c) {
   c.z = z;
   c.hx = hx;
   c.hz = hz;
+  // The front wheels follow the lane's direction at the front axle: about
+  // twice the turn between the body and that point (+ to the right).
+  const a = ahead(c.s + c.len * 0.3),
+    cross = hx * a[3] - hz * a[2];
+  c.aim = clamp(2 * Math.asin(clamp(cross, -1, 1)), -0.6, 0.6);
 }
 // Region: the lanes in reach of the walker, refreshed every 20 m walked.
 function trafficRegion(x, z, fresh) {
@@ -773,23 +800,32 @@ function trafficReset(x, z) {
   trafficSort();
 }
 // Writes the instances: each model's near and far versions, cars in view
-// only. True when a car in view moved.
+// only, and the contact shadows of those within 90 m. True when a car in
+// view moved or a lamp in view changed.
 function trafficDraw() {
-  const { x, z } = player,
-    models = traffic.models,
+  const models = traffic.models,
     count = models.map(() => [0, 0]),
     night = mode === 2 ? 1 : mode === 1 ? 0.45 : 0,
-    lamps = mode > 0 ? 1 : 0;
+    lamps = mode > 0 ? 1 : 0,
+    t = lifeTime.value,
+    shade = traffic.shadow;
   traffic.night.value = night;
-  let busy = false;
+  let busy = false,
+    shaded = 0;
   for (const c of traffic.cars) {
     const dx = c.x - camera.position.x,
       dz = c.z - camera.position.z,
       d2 = dx * dx + dz * dz;
     c.seen = d2 < TRAFFIC_FAR * TRAFFIC_FAR && trafficInView(c.x, c.z, c.len / 2 + 1.5);
     if (!c.seen) continue;
-    if (c.v > 0.02 || c.brake !== c.shown) busy = true;
+    // Indicators blink about 85 times a minute from 35 m before the turn
+    // until it is taken.
+    const P = c.path,
+      signal = c.signal && (P.turn || P.len - c.s - c.len / 2 < 35) ? c.signal : 0,
+      on = signal && (t + c.phase) % 0.7 < 0.38 ? 1 : 0;
+    if (c.v > 0.02 || c.brake !== c.shown || on !== c.blink) busy = true;
     c.shown = c.brake;
+    c.blink = on;
     const e = models[c.m],
       near = d2 < TRAFFIC_NEAR * TRAFFIC_NEAR,
       mesh = near ? e.near : e.far,
@@ -813,13 +849,20 @@ function trafficDraw() {
     M[o + 13] = -0.012;
     M[o + 14] = c.z;
     M[o + 15] = 1;
-    const at = mesh.geometry.attributes;
+    const at = mesh.geometry.attributes,
+      L = at.vehicleLamps.array,
+      D = at.vehicleDrive.array;
     at.vehicleTint.array.set(c.tint, k * 3);
     at.vehicleFinish.array.set(c.finish, k * 2);
-    at.vehicleLamps.array[k * 4] = lamps;
-    at.vehicleLamps.array[k * 4 + 1] = lamps;
-    at.vehicleLamps.array[k * 4 + 2] = c.brake;
-    at.vehicleLamps.array[k * 4 + 3] = c.roll;
+    L[k * 4] = lamps;
+    L[k * 4 + 1] = lamps;
+    L[k * 4 + 2] = c.brake;
+    L[k * 4 + 3] = c.roll;
+    D[k * 4] = c.steer;
+    D[k * 4 + 1] = on && signal < 0 ? 1 : 0;
+    D[k * 4 + 2] = on && signal > 0 ? 1 : 0;
+    D[k * 4 + 3] = 0;
+    if (shade && d2 < 8100 && shaded < shade.instanceMatrix.count) vehicleShadowSet(shade, shaded++, M, o, c.len, c.wid, e.high, 1);
   }
   models.forEach((e, i) => {
     for (const [mesh, n] of [[e.near, count[i][0]], [e.far, count[i][1]]]) {
@@ -829,9 +872,10 @@ function trafficDraw() {
       mesh.visible = shown > 0;
       mesh.instanceMatrix.needsUpdate = true;
       const at = mesh.geometry.attributes;
-      at.vehicleTint.needsUpdate = at.vehicleFinish.needsUpdate = at.vehicleLamps.needsUpdate = true;
+      at.vehicleTint.needsUpdate = at.vehicleFinish.needsUpdate = at.vehicleLamps.needsUpdate = at.vehicleDrive.needsUpdate = true;
     }
   });
+  if (shade) vehicleShadowDone(shade, shaded);
   if (typeof trafficLightsDraw === 'function' && trafficLightsDraw(count)) busy = true;
   return busy;
 }
