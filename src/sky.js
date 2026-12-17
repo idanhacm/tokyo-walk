@@ -221,9 +221,9 @@ vec4 skyClouds(vec2 uv) {
     g1.y * (g0.x * texture2D(cloudImage, vec2(h0.x, h1.y)) + g1.x * texture2D(cloudImage, h1));
 }
 #endif
-// The cirrus, 9 km up, in tiles of the weather map per unit of horizontal
-// offset over height. Small tiles keep the trails fine and many: at a
-// larger scale each trail spans as much sky as a cumulus and reads as a
+// The cirrus, 9 km up, in tiles of their map (cloudCirrusMap) per unit of
+// horizontal offset over height. Small tiles keep the trails fine and many:
+// at a larger scale each trail spans as much sky as a cumulus and reads as a
 // brush stroke rather than ice fibres far above.
 #define SKY_HIGH .6
 float skyHash(vec3 p) {
@@ -259,9 +259,11 @@ void main() {
   }
   sky = mix(sky, face, disc);
   if (d.y > .02) {
-    // Cirrus, bright toward the sun, fading into the haze low down.
+    // Cirrus, bright toward the sun, fading into the haze low down. Each
+    // fibre is about as wide as a pixel at most: the map's finer levels show
+    // only where they fit, and far off the fibres blur into a thin veil.
     vec2 high = d.xz / max(d.y, .015) * SKY_HIGH + vec2(.31, .67), fw = fwidth(high);
-    float veil = textureLod(cloudWeather, high, log2(max(max(fw.x, fw.y) * 512., 1e-3))).a * skyCirrus.w * smoothstep(.02, .3, d.y);
+    float veil = textureLod(cloudCirrus, high, log2(max(max(fw.x, fw.y) * 1024., 1e-3))).r * skyCirrus.w * smoothstep(.02, .3, d.y);
     sky = mix(sky, skyCirrus.rgb * (.55 + .45 * skyPhase(mu, .6)), veil);
   }
   #ifdef SKY_DIRECT

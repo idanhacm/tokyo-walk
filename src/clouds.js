@@ -48,6 +48,8 @@ const cloudUniforms = {
   cloudShape: { value: null },
   cloudDetail: { value: null },
   cloudWeather: { value: null },
+  // The cirrus (cloudCirrusMap).
+  cloudCirrus: { value: null },
   // Drift of the whole field with the wind, in metres. It starts where the
   // stops stand in sunshine by day and at golden hour, with cloud shadows on
   // other streets (cloudPlace).
@@ -123,7 +125,7 @@ const cloudState = {
 // direct march. Needs hazeSun from the sky's uniforms and skyClear().
 const cloudGlsl = `
 uniform highp sampler3D cloudShape, cloudDetail;
-uniform sampler2D cloudWeather;
+uniform sampler2D cloudWeather, cloudCirrus;
 uniform vec3 cloudOffset;
 uniform vec4 cloudSun, cloudSky, cloudGround, cloudLook, cloudForm;
 uniform float cloudPixel;
@@ -152,7 +154,7 @@ float cloudPhase(float mu, float g) {
   return (1. - g * g) / (k * sqrt(k));
 }
 // The weather at a point: how far inside the footprint of a cumulus (r), the
-// height of its turrets (g), altocumulus (b), cirrus (a).
+// height of its turrets (g), altocumulus (b).
 vec4 cloudMap(vec2 xz) {
   return textureLod(cloudWeather, xz * CLOUD_MAP, 0.);
 }
@@ -560,9 +562,9 @@ const cloudDay = (() => {
 
 // The weather map, made once at load: one tile of 512 texels, 20 km on a side.
 // Red is the cover of cumulus (a soft footprint per cloud, full over its
-// core), green how tall the cloud there grows, blue patches of altocumulus
-// and alpha the cirrus, which the sky shader lays out on a larger tile. The
-// map's red and green are kept for placing the field (cloudPlace).
+// core), green how tall the cloud there grows and blue patches of
+// altocumulus (the cirrus have their own map, cloudCirrusMap). The map's red
+// and green are kept for placing the field (cloudPlace).
 function cloudWeatherMap(N = 512, day = cloudDay) {
   const kind = day.kind,
     rand = random(day.seed),
@@ -737,16 +739,6 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
         v = y / N,
         wx = x + sample(warp, x / 4, y / 4, G, 2, 0),
         wy = y + sample(warp, x / 4, y / 4, G, 2, 1),
-        // Cirrus: long trails bent by a slow warp, over part of the sky,
-        // combed into fine fibres that a quicker warp kinks into hooks. The
-        // trails stay narrow and the comb leaves gaps between the fibres:
-        // wider, evenly filled trails read as airbrushed swirls at golden
-        // hour, when the sky lights them brightest.
-        w = fbm(u, v, 4, 4, 2, 29) - 0.5,
-        hook = fbm(u, v, 16, 16, 2, 67) - 0.5,
-        fibre = fbm(u + 0.08 * w, v + 0.35 * w, 4, 16, 4, 41),
-        comb = fbm(u + 0.08 * w, v + 0.35 * w + 0.035 * hook, 8, 128, 2, 61),
-        spread = fbm(u, v, 2, 2, 2, 53),
         // Altocumulus in broad patches.
         mid = smooth(kind.alto, kind.alto + 0.14, fbm(u, v, 4, 4, 3, 83));
       let e = sample(inside, wx, wy, N, 1, 0),
@@ -754,7 +746,8 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
       if (kind.sheet > 0) {
         // Stratocumulus: a sheet a few hundred metres thick in rolls drawn
         // out east to west, broken into cells and gaps, over broad patches.
-        const roll = fbm(u + 0.04 * w, v + 0.12 * w, 16, 32, 4, 71),
+        const w = fbm(u, v, 4, 4, 2, 29) - 0.5,
+          roll = fbm(u + 0.04 * w, v + 0.12 * w, 16, 32, 4, 71),
           patch = fbm(u, v, 2, 2, 3, 77),
           sheet = (roll - 0.56 + 0.12 * kind.sheet) * 900 - smooth(0.46, 0.32, patch) * 500;
         if (sheet > -150) {
@@ -766,9 +759,6 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
       out[4 * i + 1] = Math.round(255 * clamp(Math.sqrt(top / 3200), 0, 1));
       if (e > -100) highest = Math.max(highest, top);
       out[4 * i + 2] = Math.round(255 * mid);
-      out[4 * i + 3] = Math.round(
-        255 * clamp((fibre - 0.5) * 4, 0, 1) * (0.2 + 0.8 * clamp((comb - 0.4) * 3, 0, 1)) * clamp((spread - kind.cirrus) * 5, 0, 1),
-      );
     }
   const map = new T.DataTexture(out, N, N, T.RGBAFormat, T.UnsignedByteType);
   map.wrapS = map.wrapT = T.RepeatWrapping;
@@ -779,6 +769,88 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
   map.userData.top = highest;
   return map;
 }
+// The cirrus, drawn on the GPU once a day into a tile of 1024 texels with
+// mipmaps, which the sky shader lays over the sky 9 km up (SKY_HIGH). They
+// are fall streaks of ice: strands drawn out along the wind high above, in
+// patches over part of the sky, each strand a sheaf of fine fibres (value
+// noise on a lattice forty times longer along the wind than across it, in
+// two sizes) that start and fade along their length, bent gently by a slow
+// warp and kinked by a quicker one into hooks, with a denser head where
+// each fibre begins. Between the fibres the sky shows through: evenly
+// filled strands read as brush strokes or airbrushed swirls, worst at
+// golden hour, when the sky lights them brightest.
+const cloudCirrusShader = `
+uniform vec4 cirrusDay;
+float cirrusHash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * vec3(.1031, .103, .0973));
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+// Value noise on a lattice of n cells across the tile, wrapping; o picks
+// another part of the lattice.
+float cirrusNoise(vec2 x, vec2 n, float o) {
+  vec2 i = floor(x * n), f = fract(x * n), u = f * f * (3. - 2. * f);
+  vec2 s = vec2(o * 17.13 + cirrusDay.x, o * 5.71);
+  float a = cirrusHash(mod(i, n) + s), b = cirrusHash(mod(i + vec2(1., 0.), n) + s);
+  float c = cirrusHash(mod(i + vec2(0., 1.), n) + s), d = cirrusHash(mod(i + 1., n) + s);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+float cirrusFbm(vec2 x, vec2 n, int octaves, float o) {
+  float sum = 0., amp = .5, total = 0.;
+  for (int k = 0; k < 5; k++) {
+    if (k >= octaves) break;
+    sum += amp * cirrusNoise(x, n, o + float(k) * 3.1);
+    total += amp;
+    amp *= .5;
+    n *= 2.;
+  }
+  return sum / total;
+}
+void main() {
+  vec2 uv = gl_FragCoord.xy / 1024.;
+  // A slow warp bends the strands; a quicker one kinks them into hooks.
+  float w = cirrusFbm(uv, vec2(3.), 2, 1.) - .5, hook = cirrusFbm(uv, vec2(12.), 2, 2.) - .5;
+  vec2 st = vec2(uv.x + .04 * w, uv.y + .12 * w + .012 * hook);
+  // Strands a few kilometres long, narrow across the wind, in patches.
+  float strand = cirrusFbm(st, vec2(3., 14.), 4, 3.);
+  float spread = cirrusFbm(uv, vec2(2.), 2, 4.);
+  float body = smoothstep(.53, .72, strand) * smoothstep(cirrusDay.y, cirrusDay.y + .18, spread);
+  // Fibres in two sizes, each fading in and out along its length.
+  float f1 = cirrusNoise(st, vec2(5., 220.), 5.), f2 = cirrusNoise(st + vec2(.37, 0.), vec2(9., 520.), 6.);
+  float fibres = smoothstep(.42, .95, .55 * f1 + .45 * f2);
+  // Heads: each sheaf grows denser toward the end where its fibres begin,
+  // then thins quickly, but never along a cut.
+  float head = fract(st.x * 7. + 1.7 * cirrusNoise(vec2(.0, st.y), vec2(1., 24.), 7.));
+  head = .4 + .6 * smoothstep(.05, .85, head) * (1. - smoothstep(.85, 1., head));
+  gl_FragColor = vec4(body * fibres * head, 0., 0., 1.);
+}`;
+// Draws the day's cirrus map on the GPU.
+function cloudCirrusMap(day = cloudDay) {
+  const target = new T.WebGLRenderTarget(1024, 1024, {
+    format: T.RedFormat,
+    depthBuffer: false,
+    wrapS: T.RepeatWrapping,
+    wrapT: T.RepeatWrapping,
+    minFilter: T.LinearMipmapLinearFilter,
+    magFilter: T.LinearFilter,
+    generateMipmaps: true,
+  });
+  const pass = new T.ShaderMaterial({
+    vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+    fragmentShader: cloudCirrusShader,
+    uniforms: { cirrusDay: { value: new T.Vector4((day.seed % 997) + 0.5, day.kind.cirrus, 0, 0) } },
+    depthTest: false,
+    depthWrite: false,
+  });
+  const s = cloudState,
+    before = renderer.getRenderTarget();
+  s.screen.material = pass;
+  renderer.setRenderTarget(target);
+  renderer.render(s.scene, s.camera);
+  renderer.setRenderTarget(before);
+  pass.dispose();
+  return target;
+}
 // Makes the weather map of a day and sets the field from it: the domes, the
 // height where the march can stop (no dome stands more than 150 m
 // above the map's tops) and where the field starts drifting from.
@@ -787,6 +859,9 @@ function cloudWeather(day = cloudDay) {
     old = u.cloudWeather.value,
     map = cloudWeatherMap(512, day);
   u.cloudWeather.value = map;
+  if (cloudState.cirrus) cloudState.cirrus.dispose();
+  cloudState.cirrus = cloudCirrusMap(day);
+  u.cloudCirrus.value = cloudState.cirrus.texture;
   u.cloudForm.value.x = day.kind.dome;
   u.cloudForm.value.y = Math.min(CLOUD_BASE + map.userData.top + 200, CLOUD_TOP);
   cloudPlace(map);
