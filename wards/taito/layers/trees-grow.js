@@ -250,7 +250,7 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
   // crown's outer shell around its end, and twigs reach out to some of them.
   // Many small clumps, a few deeper in, give the crown a ragged outline with
   // sky between them, where a few big ones would read as lumps.
-  const want = Math.round(kind.clumps * 2.3 * Math.min(1.5, Math.max(0.45, (H / 8) ** 1.2))),
+  const want = Math.round(kind.clumps * 2 * Math.min(1.5, Math.max(0.45, (H / 8) ** 1.2))),
     perLimb = Math.max(2, Math.round(want / kind.limbs)),
     cone = kind.cone * Math.sqrt(7 / kind.limbs),
     clumps = [],

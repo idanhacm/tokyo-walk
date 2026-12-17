@@ -529,8 +529,28 @@ function laneShader(shader) {
 // flecks, faint mowing stripes, grass thinning to trodden earth, and close by
 // a second, finer look at the lawn photo on a turned grid, so the 9 m tile
 // breaks up into blades.
+// The mean colour of the lawn sheet in linear light, measured once, so the
+// shader need not read the sheet's last mipmap for it.
+let grassMean = null;
 function grassShader(shader) {
-  shader.fragmentShader = shader.fragmentShader.replace(
+  if (!grassMean) {
+    const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }),
+      im = materials.grass_ground.map?.image;
+    c.canvas.width = c.canvas.height = 8;
+    let m = [0.25, 0.3, 0.15];
+    if (im) {
+      c.drawImage(im, 0, 0, 8, 8);
+      const d = c.getImageData(0, 0, 8, 8).data;
+      m = [0, 1, 2].map((k) => {
+        let sum = 0;
+        for (let i = k; i < d.length; i += 4) sum += (d[i] / 255) ** 2.2;
+        return sum / 64;
+      });
+    }
+    grassMean = { value: new T.Vector3(...m) };
+  }
+  shader.uniforms.grassMean = grassMean;
+  shader.fragmentShader = 'uniform vec3 grassMean;\n' + shader.fragmentShader.replace(
     '#include <color_fragment>',
     `#include <color_fragment>
     {
@@ -539,14 +559,16 @@ function grassShader(shader) {
     float close = 1. - smoothstep(3., 15., length(vViewPosition));
     if (close > 0.) {
       vec3 fine = texture2D(map, mat2(.6, -.8, .8, .6) * site.xz * .71).rgb;
-      vec3 mean = texture2D(map, vMapUv, 10.).rgb;
-      c *= mix(vec3(1.), clamp(fine / max(mean, vec3(.01)), .45, 1.7), close * .6);
+      c *= mix(vec3(1.), clamp(fine / max(grassMean, vec3(.01)), .45, 1.7), close * .6);
     }
-    float mid = texture2D(groundDetail, mat2(.6, .8, -.8, .6) * site.xz * .083 + .37).r;
+    // One read of the detail sheet at 12 m: its tone dries the grass, its
+    // pools channel marks the clover.
+    vec4 midSample = texture2D(groundDetail, mat2(.6, .8, -.8, .6) * site.xz * .083 + .37);
+    float mid = midSample.r;
     float dry = clamp(.45 + .75 * macroTone + .5 * (gFine.r - .5) + .55 * (mid - .5), 0., 1.);
     c *= mix(vec3(.8, 1.04, .84), vec3(1.24, 1.05, .62), smoothstep(.1, .9, dry));
     // Clover and low weeds: small darker, bluer flecks in the lusher grass.
-    float clover = smoothstep(.55, .7, texture2D(groundDetail, site.xz * .31 + .11).r) * (1. - dry);
+    float clover = smoothstep(.6, .72, midSample.a) * (1. - dry);
     c *= mix(vec3(1.), vec3(.82, .95, .9), clover * .6);
     float stripe = sin(dot(site.xz, vec2(.8, .6)) * 1.2566);
     c *= 1. + .1 * smoothstep(-.12, .12, stripe) - .05;

@@ -582,6 +582,14 @@ function foliageTexture(cut) {
 // cherry and azalea less) catch a soft sheen on their lighter leaves.
 function foliageMaterial() {
   if (materials.foliage) return;
+  // Bark takes relief from its own picture: its dark furrows read as
+  // hollows where the light grazes the trunk.
+  const bark = materials.bark_willow_02;
+  if (bark?.map && !bark.bumpMap) {
+    bark.bumpMap = bark.map;
+    bark.bumpScale = 3;
+    bark.needsUpdate = true;
+  }
   const m = new T.MeshLambertMaterial({
     vertexColors: true,
     side: T.DoubleSide,
