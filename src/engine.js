@@ -510,7 +510,9 @@ void main() {
 // Static geometry is combined by material inside each walkable sector.
 // Plan coordinates are east and south in metres, with clockwise bearings from north.
 let batch,
-  frame = [0, 0, 1, 0];
+  frame = [0, 0, 1, 0],
+  // True while box() adds its faces (closedFaces()).
+  boxing = false;
 function at(x, z, angle, fn) {
   const prev = frame,
     [u, v] = world(x, z),
@@ -546,6 +548,7 @@ function combine(build) {
     if (b.n) g.setAttribute('normal', new T.Float32BufferAttribute(b.n, 3));
     // Whatever sways in the wind brings how freely each vertex moves (wind.js).
     if (typeof windAttribute === 'function') windAttribute(g, b, key);
+    if (b.k && !b.n) closedFaces(g, b.k);
     g.computeBoundingSphere();
     const m = new T.Mesh(g, materials[key]);
     m.castShadow = combineCasts(key);
@@ -571,6 +574,7 @@ function combineShared() {
         n = into.p.length / 3;
       for (const k of ['p', 'u', 'c', 'n']) if (b[k]) for (const v of b[k]) into[k].push(v);
       for (const i of b.i) into.i.push(i + n);
+      if (b.k) for (const v of b.k) (into.k ||= []).push(v + n);
       continue;
     }
     if (m && !first.has(m)) first.set(m, key);
@@ -592,6 +596,37 @@ function combineCasts(key) {
     'tactile',
   ].includes(key) && !materials[key]?.userData.noShadow;
 }
+// The faces of a closed solid (box()) that face away from the camera are
+// hidden behind its other faces, yet a double-sided material shades them
+// wherever they are drawn first. Each such face carries its plane in its
+// normal: one unit normal at all four corners, scaled to 8192 plus the
+// plane's distance from the origin in metres. Every shader normalizes its
+// normals, so the scale changes no shading; the lit materials of a ward drop
+// a face whose plane the camera is behind (closedFaceCull in materials.js).
+// All four corners read the same numbers, so a face is dropped or kept whole.
+// Faces that sway in the wind (wind.js) keep plain normals. starts: the
+// first vertex of each such face in the batch.
+function closedFaces(g, starts) {
+  const n = g.attributes.normal.array,
+    p = g.attributes.position.array,
+    uv = g.attributes.uv.array,
+    wind = g.attributes.wind?.array;
+  for (const v of starts) {
+    if (uv[2 * v] < -9000 || uv[2 * v + 2] < -9000 || uv[2 * v + 4] < -9000 || uv[2 * v + 6] < -9000) continue;
+    if (wind && wind.subarray(4 * v, 4 * v + 16).some((w) => w)) continue;
+    const x = n[3 * v],
+      y = n[3 * v + 1],
+      z = n[3 * v + 2];
+    if (Math.abs(x * x + y * y + z * z - 1) > 1e-3) continue;
+    const l = 8192 + x * p[3 * v] + y * p[3 * v + 1] + z * p[3 * v + 2];
+    if (l < 2048) continue;
+    for (let i = 3 * v; i < 3 * v + 12; i += 3) {
+      n[i] = x * l;
+      n[i + 1] = y * l;
+      n[i + 2] = z * l;
+    }
+  }
+}
 function buf(key) {
   if (!batch.has(key)) batch.set(key, { p: [], u: [], c: [], i: [] });
   return batch.get(key);
@@ -612,6 +647,7 @@ function quad(a, b, c, d, tint, key = 'plain', u = 1, v = 1, ox = 0, oy = 0) {
     n = g.p.length / 3,
     col = color(tint),
     { r, g: G, b: B } = col;
+  if (boxing) (g.k ||= []).push(n);
   // Corners are [x, y, z] arrays: pushed one by one, as spreading them costs
   // more than the rest of the quad while a ward is built.
   if (a.length === 3 && b.length === 3 && c.length === 3 && d.length === 3)
@@ -659,12 +695,15 @@ function box(x, y, z, w, h, d, tint, key) {
     Q = pos(b, t, r),
     S = pos(b, t, l),
     U = pos(a, t, l);
+  // Six faces wound outwards close the box when it has a size along each axis.
+  boxing = w > 0 && h > 0 && d > 0;
   quad(p, q, Q, P, tint, key);
   quad(q, s, S, Q, tint, key);
   quad(s, u, U, S, tint, key);
   quad(u, p, P, U, tint, key);
   quad(P, Q, S, U, tint, key);
   quad(u, s, q, p, tint, key);
+  boxing = false;
 }
 function pole(x, y, z, r, h, tint, n = 10, top = r, key) {
   for (let j = 0; j < n; j++) {

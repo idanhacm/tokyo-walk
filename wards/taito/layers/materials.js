@@ -102,10 +102,27 @@ function lightShader(mat, key) {
     if (typeof roomShader === 'function') roomShader(shader, key);
     if (key === 'paving') pavingShader(shader);
     if (asphalt) reflectionShader(shader, key === 'water');
+    closedFaceCull(shader);
   };
   const own = asphalt || (typeof surfaceKey === 'function' && surfaceKey(key)),
     room = typeof roomKey === 'function' && roomKey(key);
   mat.customProgramCacheKey = () => room || (facade ? (key === 'facadeMix' ? key : 'apartment') : own ? key : 'street');
+}
+// Drops the faces of closed solids that face away from the camera: each
+// carries its plane in its normal (closedFaces() in src/engine.js). Only in
+// lit materials that shade both sides of opaque faces and cut no holes, where
+// such a face can never show; the shadow maps draw every face as before.
+function closedFaceCull(shader) {
+  if (!shader.doubleSided || !shader.opaque || shader.alphaTest || shader.alphaHash || shader.alphaToCoverage) return;
+  if (!['lambert', 'phong', 'physical'].includes(shader.shaderID) || /\bdiscard\b/.test(shader.fragmentShader)) return;
+  shader.vertexShader = shader.vertexShader.replace(
+    '#include <project_vertex>',
+    `#include <project_vertex>
+  if (dot(objectNormal, objectNormal) > 4e6) {
+    float closedL = length(objectNormal);
+    if (dot(objectNormal / closedL, cameraPosition) < closedL - 8192.) gl_Position = vec4(0., 0., 2., 1.);
+  }`,
+  );
 }
 const fixtures = new Map();
 function luminaire(x, z, power = 1, height = 3.55) {
