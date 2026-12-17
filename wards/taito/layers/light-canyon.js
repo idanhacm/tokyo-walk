@@ -34,8 +34,11 @@ const canyon = {
   // Strength (0 until the first map), the ground light of shaded floors and
   // the bounce's gain.
   look: { value: new T.Vector3(0, 0.55, 1) },
-  wallTint: { value: new T.Color(1, 1, 1) },
-  floorTint: { value: new T.Color(1, 1, 1) },
+  // The colour of light off a warm wall (beige, brick) and off the floor;
+  // by night the shops' light (rgb) and 1.
+  wallTint: { value: new T.Color(1.15, 0.99, 0.8) },
+  floorTint: { value: new T.Color(1, 0.98, 0.95) },
+  night: { value: new T.Vector4() },
   sky: { value: null },
   sun: { value: null },
   heights: null,
@@ -56,7 +59,8 @@ function canyonHeights() {
 const canyonVertex = 'void main() { gl_Position = vec4(position.xy, 0., 1.); }';
 // Pass 1: the height of the sun's shadow above each metre (shadow at points
 // below it), from the roofs between it and the sun. R: the roof here, G: the
-// shadow, both over 64 m.
+// shadow, both over 64 m; B and A: the walls' albedo (by night the glow of
+// their ground floor) and warmth, from the height map's green and blue.
 const canyonShadeShader = `
 uniform sampler2D heights;
 uniform vec4 sunDir;
@@ -72,23 +76,27 @@ void main() {
     S = max(S, texture2D(heights, at).r * 64. - s * sunDir.z);
     s += max(.6, s * .13);
   }
-  gl_FragColor = vec4(H / 64., S / 64., 0., 1.);
+  gl_FragColor = vec4(H / 64., S / 64., texture2D(heights, uv).gb);
 }`;
 // Pass 2, one height (level) at a time into both 3D textures: the sky that a
 // point sees, relative to open ground, and the sunlight bounced onto it,
 // over the sun's light at normal incidence.
 //   sky: R up-facing, G side-facing (toward the street: away from the
-//        nearest wall), B the sunlit share of the floor around, A unused
+//        nearest wall), B the sunlit share of the floor around, A the warmth
+//        of the walls that light it
 //   sun: R side-facing / 2, G up-facing, B down-facing, A the share of the
 //        side light that comes off walls (the rest off the floor)
+// By night the walls give the light of their lit ground floors (shops and
+// entrances) in place of bounced sunlight, and the floor gives none.
 const canyonMarchShader = `
 uniform sampler2D shade;
 uniform vec4 frame, map, sunDir;
 uniform vec2 albedo;
+uniform float night;
 layout(location = 0) out highp vec4 canyonSkyOut;
 layout(location = 1) out highp vec4 canyonSunOut;
 const float PI = 3.14159265;
-vec2 shadeAt(vec2 p) { return texture(shade, (p - map.xy) * map.z + .5).rg * 64.; }
+vec4 shadeAt(vec2 p) { vec4 v = texture(shade, (p - map.xy) * map.z + .5); return vec4(v.xy * 64., v.zw); }
 // Projected solid angles of an elevation band [a, b] for a receiver facing
 // the band's direction, facing up and facing down.
 float sideBand(float a, float b) { return .5 * (b - a) + .25 * (sin(2. * b) - sin(2. * a)); }
@@ -99,16 +107,19 @@ void main() {
   float y = frame.w, ground = max(y, 0.);
   float sunUp = max(sunDir.w, 0.), sunFlat = sqrt(max(1. - sunDir.w * sunDir.w, 0.));
   vec3 sunL = vec3(sunDir.x * sunFlat, sunDir.w, sunDir.y * sunFlat);
-  float horizon[8], side[8], wallShare[8];
+  float horizon[8], side[8], wallShare[8], warmth[8];
   float vUp = 0., near = 1e9, bUp = 0., bDown = 0., litSum = 0., litW = 0.;
   vec2 face = vec2(1., 0.);
+  // The eight directions turn from texel to texel, so their seams blur into
+  // the filtering instead of drawing rays.
+  float spin = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) * PI * .25;
   for (int i = 0; i < 8; i++) {
-    float a = float(i) * PI * .25;
+    float a = float(i) * PI * .25 + spin;
     vec2 d = vec2(cos(a), sin(a));
-    float t = 0., s = .6, hitD = 0., hitH = 0., hitS = 0., prevS = 0., lit = 0., litN = 0.;
+    float t = 0., s = .6, hitD = 0., hitH = 0., hitS = 0., prevS = 0., lit = 0., litN = 0., hitA = 0., hitW = 0.;
     bool hit = false;
     for (int k = 0; k < CANYON_STEPS; k++) {
-      vec2 v = shadeAt(P + d * s);
+      vec4 v = shadeAt(P + d * s);
       t = max(t, (v.x - y) / s);
       if (!hit) {
         if (v.x > ground + 1.) {
@@ -116,6 +127,10 @@ void main() {
           hitD = s;
           hitH = v.x;
           hitS = prevS;
+          // The wall's own colour, a little inside its outline.
+          vec4 w = shadeAt(P + d * (s + .8));
+          hitA = w.z;
+          hitW = w.w;
         } else {
           // The floor (or a low roof) before the first wall: lit where the
           // shadow lies below it. Nearer floor counts more.
@@ -133,18 +148,24 @@ void main() {
     float floorLit = litN > 0. ? lit / litN : 1.;
     // The floor spans the view below the foot of the first wall.
     float foot = hit ? -atan(ground / max(hitD, .1)) : 0.;
-    float floorR = albedo.y * sunUp * floorLit;
+    float floorR = albedo.y * sunUp * floorLit * (1. - night);
     float wallR = 0., wa = 0., wb = 0.;
     float cosW = max(dot(vec3(-d.x, 0., -d.y), sunL), 0.);
-    if (hit && cosW > 0.) {
+    if (hit && night > .5) {
+      // The lit ground floor, up to the fascia.
+      wa = atan(-y / hitD);
+      wb = atan((min(hitH, 3.6) - y) / hitD);
+      wallR = hitA;
+    } else if (hit && cosW > 0.) {
       float lo = clamp(hitS, 0., hitH);
       wa = atan((lo - y) / hitD);
       wb = atan((hitH - y) / hitD);
-      wallR = albedo.x * cosW;
+      wallR = hitA * cosW;
     }
     float fromWall = wallR * sideBand(wa, wb), fromFloor = floorR * sideBand(-.5 * PI, foot);
     side[i] = fromWall + fromFloor;
     wallShare[i] = fromWall;
+    warmth[i] = hitW;
     bUp += wallR * upBand(wa, wb);
     bDown += floorR * downBand(-.5 * PI, foot) + wallR * downBand(wa, wb);
     float down = downBand(-.5 * PI, foot);
@@ -156,18 +177,20 @@ void main() {
     }
   }
   // A side-facing receiver here faces the street: away from the nearest wall.
-  float vSide = 0., wSum = 0., bSide = 0., bWall = 0.;
+  float vSide = 0., wSum = 0., bSide = 0., bWall = 0., warm = 0.;
   for (int i = 0; i < 8; i++) {
-    float a = float(i) * PI * .25;
+    float a = float(i) * PI * .25 + spin;
     float w = max(dot(vec2(cos(a), sin(a)), face), 0.);
     vSide += w * sideBand(horizon[i], .5 * PI);
     wSum += w;
     bSide += w * side[i];
     bWall += w * wallShare[i];
+    warm += w * wallShare[i] * warmth[i];
   }
   vSide /= max(wSum * PI * .25, 1e-4);
+  warm /= max(bWall, 1e-6);
   bSide *= .25;
-  canyonSkyOut = vec4(vUp / 8., vSide, litW > 0. ? litSum / litW : 1., 1.);
+  canyonSkyOut = vec4(vUp / 8., vSide, litW > 0. ? litSum / litW : 1., warm);
   canyonSunOut = vec4(bSide * .5, bUp * .25, bDown * .25, bSide > 1e-5 ? bWall * .25 / bSide : 0.);
 }`;
 // GLSL for lightShader: after the lights, before the occlusion of aomap.
@@ -184,14 +207,25 @@ if (canyonLook.x > 0.) {
     vec3 cAt = vec3(cUv, (cLevel + .5) / ${canyon.levels.toFixed(1)});
     vec4 cSky = texture(canyonSky, cAt), cSun = texture(canyonSun, cAt);
     float cY = cN.y * cN.y, cUp = cN.y > 0. ? cY : 0., cDown = cY - cUp, cSide = 1. - cY;
+    // The sky's share of the ambient (the hemisphere's sky half and the
+    // image light) dims by the sky the canyon hides; the ground's share by
+    // how much of the floor around lies in shade.
+    float cVsky = (cUp * cSky.r + cSide * cSky.g) / max(cUp + cSide, 1e-3);
     float cGround = mix(canyonLook.y, 1., cSky.b);
-    float cOcc = cUp * cSky.r + cSide * mix(cSky.g, cGround, .45) + cDown * cGround;
-    reflectedLight.indirectDiffuse *= mix(1., cOcc, cFade);
+    vec3 cSkyLight = iblIrradiance, cGroundLight = vec3(0.);
+    #if NUM_HEMI_LIGHTS > 0
+    float cW = .5 * dot(normal, hemisphereLights[0].direction) + .5;
+    cSkyLight += hemisphereLights[0].skyColor * cW;
+    cGroundLight = hemisphereLights[0].groundColor * (1. - cW);
+    #endif
+    reflectedLight.indirectDiffuse = max(reflectedLight.indirectDiffuse
+      - (cSkyLight * (1. - cVsky) + cGroundLight * (1. - cGround)) * cFade * BRDF_Lambert(material.diffuseColor), 0.);
     vec3 cLight = directionalLights[0].color;
     #ifdef CLOUD_SHADE
     cLight *= cloudShadeAt();
     #endif
-    vec3 cTint = mix(canyonFloorTint, canyonWallTint, cSun.a);
+    cLight = mix(cLight, canyonNight.rgb, canyonNight.w);
+    vec3 cTint = mix(canyonFloorTint, mix(vec3(1.), canyonWallTint, cSky.a), cSun.a);
     reflectedLight.indirectDiffuse += cLight * cTint * (cSide * cSun.r * 2. + cUp * cSun.g + cDown * cSun.b)
       * (canyonLook.z * cFade) * BRDF_Lambert(material.diffuseColor);
   }
@@ -208,9 +242,10 @@ function canyonShader(shader) {
     canyonFloorTint: canyon.floorTint,
     canyonSky: canyon.sky,
     canyonSun: canyon.sun,
+    canyonNight: canyon.night,
   });
   shader.fragmentShader =
-    'uniform vec3 canyonFrame, canyonLook, canyonWallTint, canyonFloorTint;\nuniform highp sampler3D canyonSky, canyonSun;\n' +
+    'uniform vec3 canyonFrame, canyonLook, canyonWallTint, canyonFloorTint;\nuniform vec4 canyonNight;\nuniform highp sampler3D canyonSky, canyonSun;\n' +
     shader.fragmentShader.replace('#include <aomap_fragment>', canyonGlsl + '#include <aomap_fragment>');
 }
 // Builds the targets and passes on first use; false where they cannot be.
@@ -279,6 +314,7 @@ function canyonSetup() {
         map: { value: new T.Vector4() },
         sunDir: shadePass.uniforms.sunDir,
         albedo: { value: new T.Vector2(0.45, 0.2) },
+        night: { value: 0 },
       },
       { CANYON_STEPS: 22 },
       true,
@@ -322,7 +358,7 @@ function canyonField(x, z) {
         seen.add(ring);
         const b = heights.get(ring);
         if (!b) continue;
-        c.fillStyle = 'rgb(' + Math.min(255, Math.round((b.height / 64) * 255)) + ',0,0)';
+        c.fillStyle = canyonPaint(b);
         c.beginPath();
         c.moveTo(ring[0], ring[1]);
         for (let k = 2; k < ring.length; k += 2) c.lineTo(ring[k], ring[k + 1]);
@@ -338,6 +374,8 @@ function canyonField(x, z) {
   passes.shadePass.uniforms.sunDir.value.set(a / k, d / k, b / k, b / n);
   const m = passes.marchPass.uniforms;
   m.map.value.set(x, z, 1 / mapSize, 0);
+  m.night.value = mode === 2 ? 1 : 0;
+  canyonLight(mode);
   const prev = renderer.getRenderTarget(),
     face = renderer.getActiveCubeFace(),
     level = renderer.getActiveMipmapLevel(),
@@ -357,4 +395,32 @@ function canyonField(x, z) {
   renderer.autoClear = clear;
   canyon.frame.value.set(x, z, 1 / size);
   canyon.look.value.x = 1;
+}
+// The height map's colour for a building: its height (red), the albedo of
+// its walls or by night the glow of its ground floor (green) and how warm
+// its walls are (blue). Walls not yet built take a light beige.
+const canyonLinear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+function canyonPaint(b) {
+  const look = b.look,
+    hex = look && Number.isFinite(look.wall) ? look.wall : 0xcfc4b2,
+    r = ((hex >> 16) & 255) / 255,
+    g = ((hex >> 8) & 255) / 255,
+    bl = (hex & 255) / 255,
+    albedo = clamp(0.2126 * canyonLinear(r) + 0.7152 * canyonLinear(g) + 0.0722 * canyonLinear(bl), 0.06, 0.75),
+    warmth = clamp(((r - bl) / Math.max(r, 0.05)) * 3, 0, 1),
+    busy = shoppingArea(b.x, b.z) ? 1 : look?.busy ? 0.7 : look?.road ? 0.45 : 0.16,
+    glow = busy * (0.75 + 0.5 * ((b.seed % 97) / 97));
+  const byte = (v) => Math.round(clamp(v, 0, 1) * 255);
+  return 'rgb(' + byte(b.height / 64) + ',' + byte(mode === 2 ? glow / 1.25 : albedo) + ',' + byte(warmth) + ')';
+}
+// Per light: the ground light of a shaded floor against a sunlit one, the
+// bounce's gain, and by night the shops' light.
+function canyonLight(n) {
+  canyon.look.value.y = [0.55, 0.6, 1][n];
+  canyon.look.value.z = [2.6, 3, 1][n];
+  if (n === 2) canyon.night.value.set(1, 0.6, 0.3, 1).multiplyScalar(1).setW(1);
+  else canyon.night.value.set(0, 0, 0, 0);
+  canyon.night.value.x *= n === 2 ? 9 : 0;
+  canyon.night.value.y *= n === 2 ? 9 : 0;
+  canyon.night.value.z *= n === 2 ? 9 : 0;
 }
