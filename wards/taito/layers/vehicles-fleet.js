@@ -487,6 +487,7 @@ function vehicleMaterial(map, surface, far, { near = !far, driver = false } = {}
   outgoingLight *= 1. - .3 * exp(-max(vVehicleSite.y, 0.) * 3.2);
   #include <opaque_fragment>`,
         );
+    if (typeof canyonShader === 'function') canyonShader(shader, 'vVehicleSite');
   };
   m.customProgramCacheKey = () => 'vehicle' + (lit ? 1 : 0) + (near ? 'n' : 'f') + (driver ? 'd' : '');
   return m;
