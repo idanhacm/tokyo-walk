@@ -1584,9 +1584,12 @@ varying vec4 vPInfo;
 varying vec3 vPRest;
 varying vec3 vPSite;
 varying float vPRough;
-varying float vPFlags;
+// The flags ride flat: interpolated, a value near 2^22 (a turned-up collar's
+// bit) came out a little off at some pixels and flipped the low bits, the
+// outer layer's fabric among them, in a dotted pattern over dark coats.
+flat varying float vPFlags;
 varying vec2 vPHair;
-varying vec4 vPX;
+flat varying vec4 vPX;
 float pSmin(float a, float b, float k) {
   float h = clamp(.5 + .5 * (b - a) / k, 0., 1.);
   return mix(b, a, h) - k * h * (1. - h);
@@ -1666,9 +1669,9 @@ varying vec4 vPInfo;
 varying vec3 vPRest;
 varying vec3 vPSite;
 varying float vPRough;
-varying float vPFlags;
+flat varying float vPFlags;
 varying vec2 vPHair;
-varying vec4 vPX;
+flat varying vec4 vPX;
 uniform vec4 peopleLod;
 uniform sampler2D peopleStrands;
 const float pFloor = 0.;
@@ -1877,7 +1880,7 @@ PEOPLE_FABRIC
 // Fabric: a faint weave of light and shade so cloth is not flat paint.
 if (pZ == 1 || pZ == 2 || pZ == 4 || pZ == 10 || pZ == 11) pCol *= 1. + .03 * sin(r.x * 310. + sin(r.y * 120.) * 2.) * sin(r.y * 290. + r.z * 200.);
 #endif
-if ((pZ == 1 || pZ == 2 || pZ == 10) && pUp > .5 && pOuter != 0u && pOpen < .5) {
+if ((pZ == 1 || pZ == 2 || pZ == 10 || pZ == 29 || pZ == 30) && pUp > .5 && pOuter != 0u && pOpen < .5) {
   if (pOuter == 2u) {
     float q = fract((r.y - .9) / (pZ == 2 ? .065 : .075));
     pCol *= .78 + .22 * smoothstep(.0, .3, min(q, 1. - q));
@@ -1985,7 +1988,12 @@ if (pZ == 22 || pZ == 23) {
 #endif
 }
 if (pZ == 29) {
-  pCol *= .9;
+  // A hood lying on the back: a seam down its middle, its rim rolled over
+  // round the opening, a soft fold where it gathers at the neck.
+  float hs = smoothstep(.004, .0012, abs(r.x));
+  pCol *= 1. - .08 * hs;
+  pBump += (.0016 * smoothstep(.12, .03, vPHair.y) - .0005 * hs + .0012 * sin(atan(r.x, -r.z) * 5.) * smoothstep(.4, 1., vPHair.y)) * pNear;
+  pCol *= 1. - .1 * smoothstep(.02, .0, abs(vPHair.y - .13)) * pNear;
   if (((pF3 >> ${PEOPLE_F3.fur}u) & 1u) == 1u && vPHair.y < .3) {
     float fur = smoothstep(.3, .18, vPHair.y);
     pCol = mix(pCol, vec3(.3, .26, .2) * (.7 + .6 * pNoise(r * 900.)), fur);
@@ -1996,7 +2004,10 @@ if (pZ == 29) {
 #endif
   }
 }
-if (pZ == 30) pCol *= .95;
+if (pZ == 30) {
+  pCol *= .95 - .08 * smoothstep(.012, .0, abs(vPHair.y - .88)) * pNear;
+  pBump += .0012 * smoothstep(.75, .95, vPHair.y) * pNear;
+}
 #endif
 if (pZ == 17 && pUp > .5) {
   float rib = fract(vPHair.x), rl = smoothstep(.035, .0, min(rib, 1. - rib)) * step(.05, vPHair.y);
@@ -2055,7 +2066,8 @@ const peopleFabric = `
   float fine = 1. - smoothstep(2., 6., vPInfo.w);
   uint tk = pF2 & 3u, bk = (pF2 >> ${PEOPLE_F2.bottom}u) & 3u;
   // The outer layer's own cloth, where it shows (not through an open front).
-  bool pCoat = pUp > .5 && pOpen < .5 && pOuter != 0u && (pZ == 1 || pZ == 2 || (pZ == 10 && pOuter != 3u));
+  // The hood and the turned-up collar are the coat's own cloth too.
+  bool pCoat = pUp > .5 && pOpen < .5 && pOuter != 0u && (pZ == 1 || pZ == 2 || (pZ == 10 && pOuter != 3u) || pZ == 30 || (pZ == 29 && !(((pF3 >> ${PEOPLE_F3.fur}u) & 1u) == 1u && vPHair.y < .3)));
   if (pZ == 1 || pZ == 11) {
     float ang = atan(r.x, r.z + .01);
     if (pUp > .5 || pZ == 11) {
