@@ -286,7 +286,7 @@ function vehicleShadowLight() {
   vehicleShadow.sun.value.set(-a / b, -c / b, mode === 2 ? 0 : mode === 1 ? 0.45 : 0.55, mode === 2 ? 0.62 : 0.8);
 }
 // Heights of the models, for the sun's shadow.
-const vehicleHeights = { keiBox: 1.79, keiVan: 1.9, hatch: 1.52, sedan: 1.45, taxi: 1.92, minivan: 1.85, van: 1.98, keiTruck: 1.78, boxTruck: 3.05, bus: 3.2, scooter: 1.5, motorbike: 1.5 };
+const vehicleHeights = { keiBox: 1.79, keiVan: 1.9, hatch: 1.52, sedan: 1.45, taxi: 1.92, minivan: 1.85, van: 1.98, keiTruck: 1.78, boxTruck: 3.05, bus: 3.2, scooter: 1.5, scooterBox: 1.5, motorbike: 1.5 };
 // Writes one instance: the vehicle's matrix (column-major array at o) and box.
 function vehicleShadowSet(mesh, k, M, o, len, wid, high, sun) {
   const A = mesh.instanceMatrix.array,

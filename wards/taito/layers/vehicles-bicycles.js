@@ -179,10 +179,10 @@ function bicycleWheel(g, x, y, fine, front) {
 }
 // A mudguard round a wheel at (x, y) from angle a0 to a1 (radians from the
 // front, counterclockwise seen from the right): a shallow channel of steel.
-function bicycleGuard(g, x, y, a0, a1, fine, cell, col) {
-  const r = bicycleSize.R + 0.022,
-    n = fine ? 14 : 5,
-    across = fine
+function bicycleGuard(g, x, y, a0, a1, fine, cell, col, r = bicycleSize.R + 0.022, w = 0.032) {
+  const n = fine ? 14 : 5,
+    kw = w / 0.032,
+    across = (fine
       ? [
           [-0.032, 0],
           [-0.02, 0.008],
@@ -194,14 +194,15 @@ function bicycleGuard(g, x, y, a0, a1, fine, cell, col) {
           [-0.032, 0],
           [0, 0.01],
           [0.032, 0],
-        ];
+        ]
+    ).map(([z, h]) => [z * kw, h * kw]);
   const pt = (a, [z, h]) => [x + (r + h) * Math.cos(a), y + (r + h) * Math.sin(a), z];
   for (let i = 0; i < n; i++) {
     const a = a0 + ((a1 - a0) * i) / n,
       b = a0 + ((a1 - a0) * (i + 1)) / n;
     for (let k = 0; k < across.length - 1; k++) {
       const P = [pt(a, across[k]), pt(b, across[k]), pt(b, across[k + 1]), pt(a, across[k + 1])],
-        nz = (across[k][0] + across[k + 1][0]) * 6,
+        nz = ((across[k][0] + across[k + 1][0]) * 6) / kw,
         out = (ang) => vehicleNorm([Math.cos(ang), Math.sin(ang), nz]),
         inn = (ang) => vehicleNorm([-Math.cos(ang), -Math.sin(ang), -nz]);
       bicycleQuad(g, P, [out(a), out(b), out(b), out(a)], cell, col);
@@ -398,11 +399,11 @@ function bicycleModel(fine, variant, steer = true) {
     // A child seat on the carrier: a moulded shell with a high back, arms
     // and footrests, in grey plastic.
     const shell = vehicleTint(0x58616d);
-    vehicleBox(g, -0.76, cy0 + 0.01, -0.15, -0.4, cy0 + 0.07, 0.15, 'roofLamp', shell, true);
-    vehicleBlob(g, [[-0.82, cy0 + 0.06, 0, 0.004, 0.004], [-0.81, cy0 + 0.09, 0, 0.03, 0.15], [-0.8, cy0 + 0.3, 0, 0.035, 0.16], [-0.79, cy0 + 0.46, 0, 0.03, 0.14], [-0.785, cy0 + 0.5, 0, 0.004, 0.004]], vehicleY, vehicleZ, fine ? 8 : 4, 'roofLamp', shell);
+    vehicleBox(g, -0.76, cy0 + 0.01, -0.15, -0.4, cy0 + 0.07, 0.15, 'cloth', shell, true);
+    vehicleBlob(g, [[-0.82, cy0 + 0.06, 0, 0.004, 0.004], [-0.81, cy0 + 0.09, 0, 0.03, 0.15], [-0.8, cy0 + 0.3, 0, 0.035, 0.16], [-0.79, cy0 + 0.46, 0, 0.03, 0.14], [-0.785, cy0 + 0.5, 0, 0.004, 0.004]], vehicleY, vehicleZ, fine ? 8 : 4, 'cloth', shell);
     for (const s of [-1, 1]) {
-      vehicleBox(g, -0.8, cy0 + 0.06, s > 0 ? 0.13 : -0.16, -0.44, cy0 + 0.22, s > 0 ? 0.16 : -0.13, 'roofLamp', shell, true);
-      if (fine) vehicleBox(g, -0.44, 0.42, s > 0 ? 0.11 : -0.17, -0.38, 0.6, s > 0 ? 0.17 : -0.11, 'roofLamp', shell, true);
+      vehicleBox(g, -0.8, cy0 + 0.06, s > 0 ? 0.13 : -0.16, -0.44, cy0 + 0.22, s > 0 ? 0.16 : -0.13, 'cloth', shell, true);
+      if (fine) vehicleBox(g, -0.44, 0.42, s > 0 ? 0.11 : -0.17, -0.38, 0.6, s > 0 ? 0.17 : -0.11, 'cloth', shell, true);
     }
     if (fine) vehicleBox(g, -0.74, cy0 + 0.07, -0.12, -0.42, cy0 + 0.1, 0.12, 'seat', vehicleWhite, false);
   }
