@@ -24,8 +24,9 @@ function roadsLevel(wear) {
 // Road text, painted as thermoplastic like the other marks. Its glyphs are
 // drawn once into a sheet whose coverage ramps softly across each stroke's
 // edge, so laneShader finds the edge at any distance; kana and kanji take a
-// 64 by 128 cell, two-figure speed numbers 128 by 128, and the quads that
-// carry them stretch them along the road as painted for drivers.
+// 64 by 128 cell, two-figure speed numbers 128 by 128 (two rows of a 1024
+// by 256 sheet), and the quads that carry them stretch them along the road
+// as painted for drivers.
 const roadsGlyphList = ['止', 'ま', 'れ', '徐', '行', 'ス', 'ク', 'ー', 'ル', 'ゾ', 'ン', '通', '学', '路', '30', '40', '50'];
 let roadsGlyphTexture = null;
 function roadsGlyphCell(text) {
@@ -34,7 +35,7 @@ function roadsGlyphCell(text) {
   for (const t of roadsGlyphList) {
     const w = t.length > 1 ? 128 : 64;
     if (x + w > 1024) (x = 0), (y += 128);
-    if (t === text) return [(x + 1.5) / 1024, 1 - (y + 126.5) / 512, (x + w - 1.5) / 1024, 1 - (y + 1.5) / 512];
+    if (t === text) return [(x + 1.5) / 1024, 1 - (y + 126.5) / 256, (x + w - 1.5) / 1024, 1 - (y + 1.5) / 256];
     x += w;
   }
   return null;
@@ -42,7 +43,7 @@ function roadsGlyphCell(text) {
 function roadsGlyphSheet() {
   if (roadsGlyphTexture) return roadsGlyphTexture;
   const W = 1024,
-    H = 512,
+    H = 256,
     canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -75,21 +76,36 @@ function roadsGlyphSheet() {
   const px = c.getImageData(0, 0, W, H).data,
     a = new Float32Array(W * H),
     b = new Float32Array(W * H);
-  for (let i = 0; i < W * H; i++) a[(H - 1 - Math.floor(i / W)) * W + (i % W)] = px[i * 4 + 3] / 255;
-  const pass = (src, dst, dx, dy, n) => {
-    for (let j = 0; j < (dy ? W : H); j++) {
-      let sum = 0;
-      const at = (i) => (dy ? Math.min(H - 1, Math.max(0, i)) * W + j : j * W + Math.min(W - 1, Math.max(0, i)));
-      for (let i = -2; i <= 2; i++) sum += src[at(i)];
-      for (let i = 0; i < n; i++) {
-        dst[at(i)] = sum / 5;
-        sum += src[at(i + 3)] - src[at(i - 2)];
+  for (let r = 0; r < H; r++)
+    for (let i = 0, s = r * W * 4 + 3, d = (H - 1 - r) * W; i < W; i++) a[d + i] = px[s + i * 4] / 255;
+  // Running five-texel sums, clamped at the ends: along each row, then down
+  // every column at once, row by row.
+  const sums = new Float32Array(W);
+  const across = (src, dst) => {
+    for (let r = 0; r < H; r++) {
+      const o = r * W;
+      let sum = 3 * src[o] + src[o + 1] + src[o + 2];
+      for (let i = 0; i < W; i++) {
+        dst[o + i] = sum * 0.2;
+        sum += src[o + Math.min(W - 1, i + 3)] - src[o + Math.max(0, i - 2)];
+      }
+    }
+  };
+  const down = (src, dst) => {
+    for (let i = 0; i < W; i++) sums[i] = 3 * src[i] + src[W + i] + src[2 * W + i];
+    for (let r = 0; r < H; r++) {
+      const o = r * W,
+        add = Math.min(H - 1, r + 3) * W,
+        sub = Math.max(0, r - 2) * W;
+      for (let i = 0; i < W; i++) {
+        dst[o + i] = sums[i] * 0.2;
+        sums[i] += src[add + i] - src[sub + i];
       }
     }
   };
   for (let k = 0; k < 2; k++) {
-    pass(a, b, 1, 0, W);
-    pass(b, a, 0, 1, H);
+    across(a, b);
+    down(b, a);
   }
   const bytes = new Uint8Array(W * H);
   for (let i = 0; i < W * H; i++) bytes[i] = Math.round(255 * Math.min(1, a[i]));
