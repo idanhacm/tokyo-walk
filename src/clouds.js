@@ -370,11 +370,11 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
         // Cells packed into a sheet with gaps where the patch is thick,
         // thinning to scattered smaller cells toward its edge: lone flecks
         // all over would read as popcorn.
-        float lumps = max(cell.g, cell.b * mix(.6, .95, cell.r)) * .75 + cell.r * .35, body = smoothstep(0., .5, lumps - .62 + 1.1 * sheet);
+        float lumps = max(cell.g, cell.b * mix(.6, .95, cell.r)) * .75 + cell.r * .35, body = smoothstep(-.05, .65, lumps - .62 + 1.1 * sheet);
         // The side of a cell toward the sun is lit, the far side shaded by
         // the cell itself.
         float toward = textureLod(cloudDetail, at + vec3(hazeSun.x, 0., hazeSun.z) * (.05 / max(length(hazeSun.xz), .1)), 0.).g;
-        float shade = .6 * smoothstep(0., .6, toward - cell.g);
+        float shade = .4 * smoothstep(0., .7, toward - cell.g);
         body = mix(body, sheet * .45, smoothstep(5000., 30000., tm));
         float thick = body * sheet * 1.8 / max(d.y + .03, .03);
         float hide = 1. - exp(-thick);
@@ -629,7 +629,7 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
     // Height: flat heaps when small (a third to half as tall as wide, not
     // round puffs), about as tall as wide when large, and a few large ones
     // grown into towers.
-    let top = R * 40 * (0.5 + 0.5 * rand()) * (0.55 + 1.3 * Math.sqrt(big));
+    let top = R * 40 * (0.55 + 0.45 * rand()) * (0.55 + 1.5 * Math.sqrt(big));
     if (R > 18 && rand() < 0.25) top = 1700 + 1100 * rand();
     top = clamp(top, 90, 2900);
     const stretch = 1 + 0.4 * rand(),
