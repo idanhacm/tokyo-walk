@@ -262,7 +262,8 @@ function crowdLook(rnd, kind, place, n, out, at) {
   let outer = 0,
     front = 0,
     f3 = 0,
-    tk = -1;
+    tk = -1,
+    pleats = false;
   const wear = (z) => (f3 |= 1 << (z - 8));
   // A skirt takes the accent colour; the legs under it are in tights (most,
   // in winter) or bare with socks.
@@ -352,6 +353,7 @@ function crowdLook(rnd, kind, place, n, out, at) {
     shoes = crowdHex(rnd() < 0.7 ? '#1b1512' : '#3a2a1e');
     if (fem) {
       skirt(0.55, 0.42, crowdHex(rnd() < 0.5 ? '#3f4249' : rnd() < 0.5 ? '#24283a' : '#4a3f3a'));
+      pleats = true;
       if (legHem < 0.9) (bottom = skin), (legwear = crowdHex(rnd() < 0.7 ? '#1f2333' : '#e9e7e2')), (legHem = 0.42);
     }
     if (rnd() < 0.6) {
@@ -555,7 +557,7 @@ function crowdLook(rnd, kind, place, n, out, at) {
   else if (!blue && ((bottom >> 16) & 255) < 70 && rnd() < 0.4) bk = 2;
   if (tk < 0) tk = rnd() < 0.5 ? 1 : 0;
   const part = rnd();
-  f2 |= tk | (bk << F.bottom) | (part < 0.3 ? 1 << F.partMiddle : part < 0.62 ? 1 << F.partRight : 0);
+  f2 |= tk | (bk << F.bottom) | (part < 0.3 ? 1 << F.partMiddle : part < 0.62 ? 1 << F.partRight : 0) | (pleats ? 1 << F.pleats : 0);
   if (rnd() < 0.45) f2 |= 1 << F.lid;
   if (!fem && kind !== 'child' && kind !== 'student' && rnd() < 0.28) f2 |= 1 << F.stubble;
   const darkShoes = ((shoes >> 16) & 255) < 60;

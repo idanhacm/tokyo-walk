@@ -42,8 +42,9 @@ const PEOPLE_ZONES = {
 // Bits of a person's second flags (pExtra.x): the fabric of the top (0 a
 // cotton T-shirt, 1 knit, 2 a synthetic jacket, 3 a shirt) and of the
 // trousers (0 cotton twill, 1 denim, 2 suit wool, 3 sportswear), where the
-// hair parts, a double eyelid, a shadow of stubble, leather shoes, bare legs.
-const PEOPLE_F2 = { top: 0, bottom: 2, partRight: 4, partMiddle: 5, lid: 6, stubble: 7, leather: 8, bare: 9, puffer: 10, umbrella: 11 };
+// hair parts, a double eyelid, a shadow of stubble, leather shoes, bare legs,
+// a down jacket's puffs, the umbrella's colour (3 bits), a pleated skirt.
+const PEOPLE_F2 = { top: 0, bottom: 2, partRight: 4, partMiddle: 5, lid: 6, stubble: 7, leather: 8, bare: 9, puffer: 10, umbrella: 11, pleats: 14 };
 // Umbrellas at night (1 + their index in PEOPLE_F2's three umbrella bits;
 // 0 takes the accent colour): clear vinyl from a convenience store most
 // often, black, navy, grey, burgundy, beige, green. [hex, weight]
@@ -725,14 +726,14 @@ function peopleBody(lod) {
   // the skirt a ring is) and flares it. Each side follows its thigh more
   // toward the hem.
   {
-    const us = [[1, 0.8, 0.6, 0.4, 0.18, 0], [1, 0.6, 0.18, 0], [1, 0.4, 0]][lod];
+    const us = [[1, 0.88, 0.75, 0.6, 0.4, 0.18, 0], [1, 0.6, 0.18, 0], [1, 0.4, 0]][lod];
     loft(
       us.map((u) => {
         const y = 1.035 - u * (1.035 - 0.47),
           hip = smooth(0, 0.18, u);
         return [y, 0.156 + 0.024 * hip, 0.094 + 0.008 * hip, 0.092 + 0.036 * hip, 0, 0];
       }),
-      n3(20, 10, 6),
+      n3(40, 14, 6),
       (y, x) => {
         const u = (1.035 - y) / (1.035 - 0.47);
         return [x > 0 ? B.thighL : B.thighR, 1 - 0.62 * smooth(0.12, 1, u), Z.skirt, u];
@@ -1351,6 +1352,18 @@ if (pZone == 10) {
   float flare = 1. + max(u - .18, 0.) / .82 * pLook.y * (pSit ? .3 : 1.);
   v.y = 1.035 - u * (1.035 - hem);
   v.xz *= flare * vec2(pBuild, .6 + .4 * pBuild);
+  // The cloth hangs in soft folds that deepen toward the hem, each person's
+  // own (a school skirt in knife pleats, a coat in fewer, stiffer ones), and
+  // the hem swings with the stride, a little behind the hips and the knees.
+  bool pleats = ((uint(pExtra.x + .5) >> ${PEOPLE_F2.pleats}u) & 1u) == 1u;
+  float fa = atan(position.x, position.z), fk = pleats ? 20. : 8. + floor(fract(pL * 3.7) * 4.);
+  float fold = pleats ? abs(fract(fa * fk / 6.2832 + pL) - .5) * 4. - 1. : .7 * sin(fa * fk + pL * 40.) + .3 * sin(fa * fk * 1.7 - pL * 23.);
+  float depth = (pleats ? .008 : .004 + .026 * pLook.y) * smoothstep(.12, 1., u) * (pStyle.y < 0. ? .65 : 1.) * (pSit ? .4 : 1.);
+  v.xz += normalize(v.xz + vec2(0., 1e-4)) * depth * fold;
+  v.y += .005 * fold * u * u;
+  float sw = pWalk * u * u * (pStyle.y < 0. ? 1.3 : 1.) * (.6 + .4 * pLook.y / .45);
+  v.x += sw * .026 * sin(6.2832 * (pPhase - .14));
+  v.z += sw * (.016 * cos(12.566 * (pPhase - .1)) - .012);
 }
 if (pZone == 13 && (pFlags & (1u << 20u)) != 0u) v.x = -v.x;
 // Winter layers swell the clothed body along its normals; what lies on
