@@ -70,6 +70,7 @@ const cloudState = {
   history: [],
   front: 0,
   frames: 0,
+  calm: 0,
   // The rotation-only view-projection of the last march, its inverse, and the
   // one before, for reprojection.
   view: new T.Matrix4(),
@@ -105,6 +106,8 @@ uniform vec4 cloudSun, cloudSky, cloudGround, cloudLook;
 #define CLOUD_BASE ${CLOUD_BASE}.
 #define CLOUD_TOP ${CLOUD_TOP}.
 #define CLOUD_MID ${CLOUD_MID}.
+// The tint of the light from below at golden hour.
+#define CLOUD_DUSK vec3(1.3, .84, 1.22)
 // Tiles per metre: the body noise, the erosion noise and the weather map.
 #define CLOUD_SHAPE ${1 / 2400}
 #define CLOUD_DETAIL ${1 / 680}
@@ -185,9 +188,12 @@ vec3 cloudLight(float od, float mu, float hf, float dens) {
     g *= .55;
   }
   // The base faces the ground and sees the sky above only through the
-  // cloud; the crown faces the open sky.
+  // cloud; the crown faces the open sky. With the sun low and red (golden
+  // hour) the light under the clouds runs pink: the sun's red bounced up from
+  // the city and the warm haze, with the blue of the sky.
+  float dusk = smoothstep(1.6, 2.6, cloudSun.r / max(cloudSun.b, 1e-4));
   vec3 sky = cloudSky.rgb * mix(.12, 1., hf);
-  vec3 ground = cloudGround.rgb * (1. - hf);
+  vec3 ground = cloudGround.rgb * (1. - hf) * mix(vec3(1.), CLOUD_DUSK, dusk);
   return cloudSun.rgb * s + sky + ground;
 }
 // Clouds along the view d from the eye (east, height, south), with the step
@@ -538,8 +544,13 @@ void main() {
   vec2 cell = floor(gl_FragCoord.xy) * cloudStride + cloudGrid.xy + .5;
   vec4 far = cloudInverse * vec4(cell * cloudGrid.zw * 2. - 1. + cloudJitter.xy, 1., 1.);
   vec3 d = normalize(far.xyz / far.w);
-  // Interleaved gradient noise, turned each frame, spreads the step offsets.
-  float j = fract(52.9829189 * fract(dot(cell, vec2(.06711056, .00583715))) + cloudJitter.z);
+  // Interleaved gradient noise spreads the step offsets over neighbouring
+  // pixels. For each sample a pixel takes (cloudJitter.w) the pattern moves
+  // to another place, so the few samples a pixel averages are not the same
+  // turn of one fixed pattern, which would leave that pattern behind as a
+  // faint regular stipple.
+  vec2 at = cell + cloudJitter.w * 5.588238;
+  float j = fract(52.9829189 * fract(dot(at, vec2(.06711056, .00583715))) + cloudJitter.z);
   gl_FragColor = cloudTrace(cloudEye.xyz, d, j, cloudPass.x, cloudPass.y) * vec4(vec3(cloudPass.z), 1.);
 }`;
 }
@@ -736,20 +747,25 @@ function cloudPass(view) {
   s.previous.copy(s.view);
   s.view.multiplyMatrices(view.projectionMatrix, s.rotation.makeRotationFromQuaternion(view.quaternion).invert());
   s.inverse.copy(s.view).invert();
-  const moved = view.position.distanceTo(s.eye) > 60;
+  const moved = view.position.distanceTo(s.eye) > 60,
+    turned = !view.quaternion.equals(s.quaternion);
   if (moved) s.frames = 0;
-  if (moved || !view.quaternion.equals(s.quaternion) || view.position.distanceToSquared(s.eye) > 1e-6) s.wanted = CLOUD_SETTLE;
+  if (moved || turned || view.position.distanceToSquared(s.eye) > 1e-6) s.wanted = CLOUD_SETTLE;
+  // Frames since the view last turned.
+  s.calm = moved || turned ? 0 : s.calm + 1;
   s.eye.copy(view.position);
   s.quaternion.copy(view.quaternion);
   // Which pixel of each block to march, in turn; a sub-pixel shift of it on
   // the R2 sequence (in clip space, where a pixel is 2 / width); and the step
-  // offsets turned by the golden ratio: each pixel's samples, one per round
-  // of four frames, spread evenly.
+  // offsets turned by the golden ratio: each pixel's samples spread evenly.
+  // k counts the samples of the pixels marched this frame: all of them in the
+  // first frame, then one more each round of four frames, so the four pixels
+  // of a block take the same shifts in the same order.
   const n = s.frames,
-    round = Math.floor(n / 4),
+    k = Math.ceil(n / 4),
     m = s.marchPass.uniforms,
-    jx = ((0.5 + round * 0.7548776662) % 1) - 0.5,
-    jy = ((0.5 + round * 0.5698402909) % 1) - 0.5,
+    jx = ((0.5 + k * 0.7548776662) % 1) - 0.5,
+    jy = ((0.5 + k * 0.5698402909) % 1) - 0.5,
     [ox, oy] = [[0, 0], [1, 1], [1, 0], [0, 1]][n % 4],
     // The first frame after a jump has no history to fill the blocks from,
     // so it marches every pixel, into the history it then replaces.
@@ -759,7 +775,7 @@ function cloudPass(view) {
   s.grid.y = oy;
   s.stride.value = full ? 1 : 2;
   m.cloudInverse.value.copy(s.inverse);
-  m.cloudJitter.value.set(2 * jx * s.grid.z, 2 * jy * s.grid.w, (round * 0.618034) % 1, 0);
+  m.cloudJitter.value.set(2 * jx * s.grid.z, 2 * jy * s.grid.w, (k * 0.618034) % 1, k % 64);
   m.cloudEye.value.set(view.position.x, view.position.y, view.position.z, n);
   // The first frame after a jump is all there is until the next frames
   // refine it, so it takes half again as many steps.
@@ -775,8 +791,11 @@ function cloudPass(view) {
   r.cloudBlend.value.x = 1 / march.width;
   r.cloudBlend.value.y = 1 / march.height;
   // Each marched pixel keeps a running average of its own samples (one from
-  // the first frame, then one every four frames), then a steady blend.
-  r.cloudBlend.value.z = n > 0 ? Math.max(1 / (2 + Math.floor((n - 1) / 4)), 0.125) : 1;
+  // the first frame, then one every four frames), then a steady blend: of
+  // the last eight or so while the view turns, so the image keeps up, and
+  // of up to 24 once it has rested for a round, so the clouds come clean
+  // while life keeps drawing frames.
+  r.cloudBlend.value.z = n > 0 ? Math.max(1 / (1 + k), s.calm > 4 ? 1 / 24 : 0.125) : 1;
   r.cloudBlend.value.w = n > 0 ? 1 : 0;
   const sun = cloudUniforms.cloudSun.value;
   r.cloudBright.value = (0.2126 * sun.x + 0.7152 * sun.y + 0.0722 * sun.z) * s.scale;
