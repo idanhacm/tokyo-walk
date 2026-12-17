@@ -95,6 +95,12 @@ jobs:
       - name: Install headless Chromium
         run: |
           npm install --no-save --no-package-lock playwright
-          npx playwright install --with-deps chromium
+          # On 2026-12-16 one runner's extra package source (packages.microsoft.com)
+          # refused access, apt-get update failed and so did the install. Chromium's
+          # libraries come from Ubuntu's own archive, so drop such a source and retry.
+          npx playwright install --with-deps chromium || {
+            grep -rl packages.microsoft.com /etc/apt/sources.list.d/ | xargs -r sudo rm -f
+            npx playwright install --with-deps chromium
+          }
       - name: ${{ matrix.name }}
         run: ${{ matrix.run }}
