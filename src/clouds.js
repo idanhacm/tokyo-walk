@@ -231,21 +231,26 @@ float cloudSkyDepth(vec3 q, vec4 w) {
 // cloud, in octaves that each scatter more evenly and fade less with depth
 // (light that has scattered many times), and the light of the sky above
 // (through up of cloud) and the ground below.
-// The phase of each octave toward the eye, for the view's angle to the sun.
+// The phase of each octave toward the eye, for the view's angle to the sun:
+// light scattered once keeps the droplets' strong forward peak (the silver
+// lining of an edge between the eye and the sun) and a faint glory back
+// toward the sun; light scattered many times has all but forgotten where it
+// came from.
 vec3 cloudPhases(float mu) {
-  return vec3(mix(cloudPhase(mu, .8), cloudPhase(mu, -.3), .3), mix(cloudPhase(mu, .44), cloudPhase(mu, -.165), .3),
-    mix(cloudPhase(mu, .242), cloudPhase(mu, -.091), .3));
+  return vec3(mix(cloudPhase(mu, .85), cloudPhase(mu, -.2), .18), mix(cloudPhase(mu, .3), 1., .5), 1.);
 }
 vec3 cloudLight(float od, float up, vec3 phase, float hf) {
   // Light scattered many times builds up only inside the cloud: at its very
-  // edge it is dimmer, which darkens creases facing the sun.
-  float built = 1. - cloudLook.w * exp(-1.5 * od), b = .6 * cloudLook.z;
-  float s = phase.x * exp(-od) + (b * phase.y * exp(-od * .2) + b * b * phase.z * exp(-od * .04)) * built;
+  // edge it is dimmer, which keeps a thin edge from glowing unless the sun
+  // shines through it toward the eye.
+  float built = 1. - cloudLook.w * exp(-1.5 * od), b = .8 * cloudLook.z;
+  float s = phase.x * exp(-od) + (b * phase.y * exp(-od * .25) + b * b * phase.z * exp(-od * .06)) * built;
   // With the sun low and red (golden hour) the light under the clouds runs
   // pink: the sun's red bounced up from the city and the warm haze.
   float dusk = smoothstep(1.6, 2.6, cloudSun.r / max(cloudSun.b, 1e-4));
   float open = exp(-up * .06);
-  vec3 sky = cloudSky.rgb * mix(.18, 1., open) * mix(.45, 1., hf);
+  // The open sky lights the tops; the sides and the base see less of it.
+  vec3 sky = cloudSky.rgb * mix(.15, 1., open) * mix(.3, 1., smoothstep(0., .8, hf));
   vec3 ground = cloudGround.rgb * (1. - hf) * mix(vec3(1.), CLOUD_DUSK, dusk);
   return cloudSun.rgb * s + sky + ground;
 }
@@ -312,7 +317,7 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
     if (dens > .002) {
       // Deeper samples, mostly hidden already, take a shorter march.
       bool front = T > .45;
-      float hf = (q.y - CLOUD_BASE) / tall, od = cloudSunDepth(q, w, front ? lightSteps : lightSteps - 1., .35 + .3 * fract(jitter + float(i) * .618034));
+      float hf = clamp((q.y - CLOUD_BASE) / max(tall, 60.), 0., 1.), od = cloudSunDepth(q, w, front ? lightSteps : lightSteps - 1., .35 + .3 * fract(jitter + float(i) * .618034));
       float up = T > .7 && lightSteps > 2.5 ? cloudSkyDepth(q, w) : 20.;
       float pass = exp(-dens * cloudLook.x * dl), took = T * (1. - pass);
       L += took * cloudLight(od, up, phase, hf);
@@ -558,8 +563,8 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
   // with broad patches between and open sky around them.
   const crowd = (u, v) => {
     const w = fbm(u, v, 2, 2, 2, 7) - 0.5,
-      street = 0.5 + 0.5 * Math.cos(2 * Math.PI * (7 * (v + 0.06 * w) + 0.3 * fbm(u, v, 4, 2, 2, 11)));
-    return 0.45 * street ** 2 * fbm(u, v, 8, 2, 2, 13) * 1.8 + 0.55 * fbm(u + 0.1 * w, v + 0.3 * w, 2, 6, 3, 19);
+      street = 0.5 + 0.5 * Math.cos(2 * Math.PI * (7 * (v + 0.2 * w) + fbm(u, v, 4, 2, 2, 11)));
+    return 0.4 * street ** 2 * fbm(u, v, 8, 2, 2, 13) * 1.8 + 0.6 * fbm(u + 0.1 * w, v + 0.3 * w, 2, 6, 3, 19);
   };
   // Sizes from a power law: many small cumulus, fewer middling ones and a few
   // large, which keep apart; the small ones fall anywhere their crowd allows,
@@ -595,11 +600,13 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
   // middle. A lobe's footprint is drawn out a little along the wind; inside
   // holds how far in from its edge a texel lies, in metres (a distance field
   // that blends smoothly between texels), and tall the height of the turret
-  // over it, a dome that falls to a third at the edge, where the sides stand.
+  // over it: a dome on a low cloud, a column with a domed cap about as tall
+  // as it is wide on a tower.
   const inside = new Float32Array(N * N).fill(-300),
     tall = new Float32Array(N * N);
   const lobe = (cx, cy, R, top, stretch, ca, sa) => {
-    const reach = Math.ceil(R * stretch * 1.6);
+    const reach = Math.ceil(R * stretch * 1.6),
+      cap = Math.min(top, 50 * R);
     for (let y = Math.floor(cy - reach); y <= Math.ceil(cy + reach); y++)
       for (let x = Math.floor(cx - reach); x <= Math.ceil(cx + reach); x++) {
         const dx = x - cx,
@@ -610,7 +617,7 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
         if (d >= 1.6) continue;
         const i = (y & (N - 1)) * N + (x & (N - 1));
         inside[i] = Math.max(inside[i], (1 - d) * R * 40);
-        tall[i] = Math.max(tall[i], top * Math.sqrt(Math.max(1 - d * d, 0.1)));
+        if (d < 1) tall[i] = Math.max(tall[i], top - cap + cap * Math.sqrt(1 - d * d));
       }
   };
   for (const { x: cx, y: cy, R, big } of clouds) {
