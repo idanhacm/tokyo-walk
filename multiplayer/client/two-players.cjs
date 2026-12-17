@@ -121,12 +121,38 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   phase('travelled and left');
   // The relay restarts on the same port: B reconnects with a fresh identity.
+  // B's client tries three times over about six seconds. In CI's software
+  // renderer that can all happen between two of the test's looks at the page,
+  // so B keeps a log of every status it shows, and the relay comes back at
+  // once instead of after the test has seen "Reconnecting".
+  await b.page.evaluate(() => {
+    const el = document.getElementById('togetherStatus');
+    window.statusLog = [el.textContent];
+    new MutationObserver(() => window.statusLog.push(el.textContent)).observe(el, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  });
   await relay.close();
-  await b.page.keyboard.press('KeyJ');
-  if (!(await until(b, 'Reconnecting'))) problems.push(`Relay loss shows: ${await status(b)}`);
   relay = startRelay({ port });
   await relay.ready;
-  if (!(await until(b, 'In room kaminarimon', 60000))) problems.push(`B did not reconnect: ${await status(b)}`);
+  await b.page.keyboard.press('KeyJ');
+  const back = await b.page
+    .waitForFunction(
+      () => {
+        const lost = window.statusLog.findIndex((s) => s.includes('Reconnecting'));
+        return lost >= 0 && window.statusLog.slice(lost + 1).some((s) => s.includes('In room kaminarimon'));
+      },
+      null,
+      { timeout: 120000, polling: 250 },
+    )
+    .then(() => true, () => false);
+  if (!back) {
+    const log = await b.page.evaluate(() => window.statusLog);
+    if (!log.some((s) => s.includes('Reconnecting'))) problems.push(`Relay loss shows: ${log.join(' / ')}`);
+    else problems.push(`B did not reconnect: ${log.join(' / ')}`);
+  }
   await b.page.click('#closeBtn');
   await join(a);
   await b.page.keyboard.press('KeyJ');
