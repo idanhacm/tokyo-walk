@@ -17,23 +17,43 @@
 // fragment shader, with cloth, knit, denim, wool and synthetic fabric and
 // skin that light bleeds into (wrap lighting, warmer where it falls off).
 // The body is built for a person 1.70 m tall (x their left, y up, z ahead)
-// and scaled per person.
+// and scaled per person. December clothes: a wool coat, a down jacket or a
+// tailored jacket over the top, worn with bulk (the shader swells the
+// clothed body along its normals), long coats, scarves, knit hats with or
+// without a bobble, hoods and turned-up collars, gloves and boots; and the
+// things people take about: a walking stick, a folded umbrella, a wheeled
+// suitcase or shopping trolley pulled behind, a shopping walker pushed in
+// front and a camera on the chest. A hand reaches its handle, or a child's
+// hand a parent's, by a two-bone arm (pArm).
 const PEOPLE_BONES = {
   pelvis: 0, chest: 1, head: 2, upperL: 3, foreL: 4, upperR: 5, foreR: 6,
-  thighL: 7, shinL: 8, footL: 9, thighR: 10, shinR: 11, footR: 12,
+  thighL: 7, shinL: 8, footL: 9, thighR: 10, shinR: 11, footR: 12, root: 13,
 };
 // Colour zones. Zones from 7 up are parts a person may lack; bit z of the
-// person's flags shows zone z.
+// person's flags shows zone z below 20, bit z - 8 of the wear flags (pWear.w)
+// from 20 up.
 const PEOPLE_ZONES = {
   skin: 0, torso: 1, arm: 2, hand: 3, leg: 4, shoe: 5, hair: 6, bob: 7, long: 8, bun: 9,
   skirt: 10, sleeve: 11, obi: 12, shoulderBag: 13, backpack: 14, handBag: 15, phone: 16,
   umbrella: 17, cap: 18, tail: 19,
+  scarf: 20, scarfEnds: 21, beanie: 22, bobble: 23, stick: 24, folded: 25, suitcase: 26,
+  walker: 27, camera: 28, hood: 29, collar: 30,
 };
 // Bits of a person's second flags (pExtra.x): the fabric of the top (0 a
 // cotton T-shirt, 1 knit, 2 a synthetic jacket, 3 a shirt) and of the
 // trousers (0 cotton twill, 1 denim, 2 suit wool, 3 sportswear), where the
 // hair parts, a double eyelid, a shadow of stubble, leather shoes, bare legs.
-const PEOPLE_F2 = { top: 0, bottom: 2, partRight: 4, partMiddle: 5, lid: 6, stubble: 7, leather: 8, bare: 9, puffer: 10 };
+const PEOPLE_F2 = { top: 0, bottom: 2, partRight: 4, partMiddle: 5, lid: 6, stubble: 7, leather: 8, bare: 9, puffer: 10, umbrella: 11 };
+// Umbrellas at night (1 + their index in PEOPLE_F2's three umbrella bits;
+// 0 takes the accent colour): clear vinyl from a convenience store most
+// often, black, navy, grey, burgundy, beige, green. [hex, weight]
+const PEOPLE_UMBRELLAS = [['#e8eef2', 9], ['#151517', 6], ['#1f2a44', 2.5], ['#3a3c40', 2], ['#5a1f2a', 1], ['#b9a98a', 1], ['#22392f', 1]];
+// Bits of the wear flags (pWear.w), below the parts' own bits: the outer
+// layer (0 none, 1 a wool coat, 2 a down jacket, 3 a tailored jacket), its
+// front (0 closed, 1 lapels open in a V over a shirt, 2 unbuttoned over the
+// inner layer, 3 zipped), a tie and its colour (2 bits), gloves, boots, a
+// tartan check (scarf, trolley), hands kept in the pockets, fur on the hood.
+const PEOPLE_F3 = { outer: 0, front: 2, tie: 4, tieColour: 5, gloves: 7, boots: 8, check: 9, pockets: 10, fur: 11 };
 // Half the width, in metres, over which a figure's levels of detail cross
 // fade (dithered) at each band's edge.
 const PEOPLE_FADE = 1.5;
@@ -109,19 +129,19 @@ function peopleFace(x, y) {
 function peopleBody(lod) {
   const P = [],
     K = [],
-    HU = [],
-    FM = [],
+    AU = [],
     I = [],
     B = PEOPLE_BONES,
     Z = PEOPLE_ZONES,
     n3 = (a, b, c) => [a, b, c][lod];
   // A vertex: position, [bone, parent share, zone, occlusion], strand
-  // coordinates (hair) and the face's three morph weights.
+  // coordinates (hair) and the face's three morph weights, packed in one
+  // attribute (pAux): hair has no face and the face no strands, so the
+  // face's third weight takes the first strand slot on the skin.
   const vert = (x, y, z, bone, w, zone, ao, hu = 0, hv = 0, fa = 0, fb = 0, fc = 0) => {
     P.push(x, y, z);
     K.push(bone, w, zone, ao);
-    HU.push(hu, hv);
-    FM.push(fa, fb, fc);
+    AU.push(zone === Z.skin ? fc : hu, zone === Z.skin ? 0 : hv, fa, fb);
     return P.length / 3 - 1;
   };
   // Rings round the vertical, low to high: [y, rx, front, back, cx, cz, d]
@@ -711,33 +731,253 @@ function peopleBody(lod) {
     }
   else if (lod === 1) for (const z of [-0.07, 0.07]) box(0.19, 0.7, z, 0.012, 0.06, 0.012, B.foreL, 0, Z.handBag, 0.8);
   if (lod < 2) box(-0.17, 0.735, 0.024, 0.068, 0.142, 0.009, B.foreR, 0, Z.phone);
-  // Umbrella or parasol in the right hand: built along the forearm's own
-  // forward axis, which points up once the elbow bends to hold it.
+  // Umbrella in the right hand: built along the forearm's own forward axis,
+  // which points up once the elbow bends to hold it. A domed canopy of
+  // eight panels that sag between the ribs, with its underside, a shaft and
+  // a tip; the strand slot carries the angle round (ribs) and how far out.
   {
     const hx = -0.175,
-      hy = 0.72;
-    box(hx, hy, 0.4, 0.014, 0.014, 0.86, B.foreR, 0, Z.umbrella, 0.5);
-    const n = n3(8, 8, 6),
-      apex = vert(hx, hy, 0.865, B.foreR, 0, Z.umbrella, 1),
-      inner = vert(hx, hy, 0.85, B.foreR, 0, Z.umbrella, 0.55),
-      first = P.length / 3;
-    for (let j = 0; j < n; j++) {
-      const a = ((j + 0.5) / n) * 2 * PI;
-      vert(hx + 0.47 * Math.cos(a), hy + 0.47 * Math.sin(a), 0.655, B.foreR, 0, Z.umbrella, 1);
-      vert(hx + 0.468 * Math.cos(a), hy + 0.468 * Math.sin(a), 0.648, B.foreR, 0, Z.umbrella, 0.55);
+      hy = 0.72,
+      R = 0.5,
+      ribs = 8,
+      n = n3(16, 8, 6),
+      rs = [[0.32, 0.65, 1], [0.55, 1], [1]][lod],
+      top = 0.89,
+      at = (r, a, under) => {
+        const sag = n > ribs ? Math.sin(PI * ((((a / (2 * PI)) * ribs) % 1 + 1) % 1)) * r ** 3 : 0;
+        return [hx + R * r * (1 - 0.05 * sag) * Math.cos(a), hy + R * r * (1 - 0.05 * sag) * Math.sin(a), top - 0.2 * r * r - 0.035 * sag - (under ? 0.007 : 0)];
+      };
+    box(hx, hy, 0.42, 0.013, 0.013, 0.9, B.foreR, 0, Z.umbrella, 0.5);
+    if (lod < 2) box(hx, hy, top + 0.025, 0.008, 0.008, 0.05, B.foreR, 0, Z.umbrella, 0.5);
+    for (const under of [0, 1]) {
+      const apex = vert(hx, hy, top - (under ? 0.007 : 0), B.foreR, 0, Z.umbrella, under ? 0.5 : 1, 0, 0),
+        first = P.length / 3;
+      // n + 1 vertices a ring: the last repeats the first at a full turn,
+      // so the slot round runs on to the eighth rib there.
+      for (const r of rs)
+        for (let j = 0; j <= n; j++) {
+          const a = (j / n) * 2 * PI,
+            p = at(r, a, under);
+          vert(p[0], p[1], p[2], B.foreR, 0, Z.umbrella, under ? 0.5 : 1, (j / n) * ribs, r);
+        }
+      for (let j = 0; j < n; j++) {
+        const j1 = j + 1;
+        if (under) I.push(apex, first + j1, first + j);
+        else I.push(apex, first + j, first + j1);
+        for (let i = 0; i + 1 < rs.length; i++) {
+          const a = first + i * (n + 1) + j,
+            b = first + i * (n + 1) + j1,
+            c = a + n + 1,
+            d = b + n + 1;
+          if (under) I.push(a, b, c, b, d, c);
+          else I.push(a, c, b, b, c, d);
+        }
+      }
     }
-    for (let j = 0; j < n; j++) {
-      const a = first + j * 2,
-        b = first + ((j + 1) % n) * 2;
-      I.push(apex, a, b);
-      I.push(inner, b + 1, a + 1);
+  }
+  // Winter things. A box with its own axes (u, v, w right-handed) and half
+  // sizes, and the chest's front at height y, for parts that lie on it.
+  function obox(c, u, v, w, h, bone, zone, ao = 1) {
+    const ax = [u, v, w];
+    for (let k = 0; k < 3; k++)
+      for (const s of [1, -1]) {
+        const a = ax[(k + 1) % 3],
+          b = ax[(k + 2) % 3],
+          first = P.length / 3;
+        for (const [p, q] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+          const o = [0, 1, 2].map((i) => c[i] + ax[k][i] * s * h[k] + a[i] * p * s * h[(k + 1) % 3] + b[i] * q * h[(k + 2) % 3]);
+          vert(o[0], o[1], o[2], bone, 0, zone, ao);
+        }
+        I.push(first, first + 1, first + 2, first, first + 2, first + 3);
+      }
+  }
+  const chestFront = (y) => {
+    const F = [[0.95, 0.085], [1.01, 0.085], [1.08, 0.09], [1.15, 0.1], [1.22, 0.108], [1.29, 0.105], [1.345, 0.092], [1.385, 0.071], [1.41, 0.053], [1.426, 0.043], [1.44, 0.038]];
+    let i = 0;
+    while (i < F.length - 2 && F[i + 1][0] < y) i++;
+    const t = clamp((y - F[i][0]) / (F[i + 1][0] - F[i][0]), 0, 1);
+    return F[i][1] + (F[i + 1][1] - F[i][1]) * t;
+  };
+  // A scarf wound round the neck: a thick, lumpy roll resting on the
+  // shoulders, lower in front (strand slot: the angle round and round the
+  // roll, for its knit).
+  {
+    const n = n3(20, 10, 6),
+      k = n3(8, 5, 4);
+    band(k + 1, n, (i, f) => {
+      const a = f * 2 * PI - PI / 2,
+        t = (i / k) * 2 * PI - PI / 2,
+        c = Math.cos(a),
+        s = Math.sin(a),
+        ez = s > 0 ? 0.09 : 0.088,
+        cy = 1.452 - 0.024 * Math.max(s, 0) ** 1.5 + 0.004 * Math.sin(3 * a + 1),
+        ro = 0.03 + 0.004 * Math.sin(2 * a + 0.5),
+        ru = 0.025,
+        ox = c / 0.088,
+        oz = s / ez,
+        ol = Math.hypot(ox, oz),
+        x = c * 0.088 + (Math.cos(t) * ro * ox) / ol,
+        z = -0.012 + s * ez + (Math.cos(t) * ro * oz) / ol,
+        y = cy + Math.sin(t) * ru;
+      return [x, y, z, B.chest, 0, Z.scarf, 0.72 + 0.28 * (0.5 + 0.5 * Math.sin(t)), f * 8, i / k];
+    });
+    // Its two ends hanging down the chest, flat, with a fringe.
+    if (lod < 2)
+      for (const s of [1, -1]) {
+        const ys = lod ? [1.03, 1.16, 1.3, 1.43] : [1.03, 1.09, 1.16, 1.23, 1.3, 1.37, 1.43],
+          hw = 0.052,
+          th = 0.006,
+          first = P.length / 3;
+        for (const y of ys) {
+          const t = (1.43 - y) / 0.4,
+            cx = s * (0.048 + 0.022 * t),
+            cz = Math.max(chestFront(y), 0.06) + 0.014 + 0.004 * s;
+          for (const [dx, dz] of [[hw, -th], [hw, th], [-hw, th], [-hw, -th]]) vert(cx + dx, y, cz + dz, B.chest, 0, Z.scarfEnds, dz > 0 ? 1 : 0.7, (dx + hw) / (2 * hw), t);
+        }
+        for (let i = 0; i + 1 < ys.length; i++)
+          for (let j = 0; j < 4; j++) {
+            const a = first + i * 4 + j,
+              b = first + i * 4 + ((j + 1) % 4);
+            I.push(a, a + 4, b, b, a + 4, b + 4);
+          }
+        I.push(first, first + 2, first + 1, first, first + 3, first + 2);
+      }
+  }
+  // A knit hat: a deep cuff turned up round the head, the crown slouching
+  // a little above the hair; a bobble on top for some.
+  {
+    const n = n3(24, 12, 6),
+      rim = (a) => {
+        const s = Math.sin(a);
+        return s > 0 ? 1.612 + 0.02 * s ** 1.5 : 1.612 - 0.024 * (-s) ** 1.3;
+      },
+      rows = [
+        [[0, 0.021], [0.3, 0.024], [0.34, 0.019], [0.55, 0.021], [0.78, 0.023], [1, 0.024]],
+        [[0, 0.021], [0.32, 0.024], [0.36, 0.019], [0.7, 0.022], [1, 0.024]],
+        [[0, 0.021], [1, 0.024]],
+      ][lod],
+      first = band(rows.length, n, (i, f) => {
+        const a = f * 2 * PI - PI / 2,
+          [t, out] = rows[i],
+          y0 = rim(a),
+          y = y0 + t * (1.703 - y0),
+          [x, , z] = peopleHeadAt(y, a, out);
+        return [x, y, z, B.head, 0, Z.beanie, i === 0 ? 0.8 : t > 0.3 && t < 0.36 ? 0.82 : 1, f * 12, t];
+      }),
+      last = first + (rows.length - 1) * (n + 1),
+      pole = vert(0, 1.742, -0.006, B.head, 0, Z.beanie, 1, 6, 1.2);
+    for (let j = 0; j < n; j++) I.push(pole, last + j + 1, last + j);
+    if (lod < 2) {
+      const m = n3(8, 5, 0),
+        rows2 = lod ? 4 : 6;
+      band(rows2, m, (i, f) => {
+        const ph = -PI / 2 + ((i + 0.5) / rows2) * PI,
+          a = f * 2 * PI,
+          r = 0.033;
+        return [Math.cos(a) * Math.cos(ph) * r, 1.765 + Math.sin(ph) * r, -0.008 + Math.sin(a) * Math.cos(ph) * r, B.head, 0, Z.bobble, 0.85 + 0.15 * Math.sin(ph), f * 6, i / rows2];
+      });
+    }
+  }
+  // A hood lying on the upper back (parkas and down jackets), and a coat's
+  // collar turned up round the back and sides of the neck; both with an
+  // inner face.
+  if (lod < 2) {
+    const hood = [
+      [1.3, 0.06, 0.06, 0.122],
+      [1.355, 0.1, 0.1, 0.148],
+      [1.41, 0.118, 0.118, 0.146],
+      [1.452, 0.104, 0.104, 0.118],
+      [1.47, 0.08, 0.08, 0.086],
+    ].filter((r, i) => lod === 0 || i % 2 === 0);
+    for (const inner of [0, 1])
+      loft(
+        hood.map(([y, rs, rf, rb]) => [y, rs - inner * 0.006, rf - inner * 0.006, rb - inner * 0.007, 0, -0.012]),
+        n3(11, 6, 0),
+        (y) => [B.chest, 0, Z.hood, (inner ? 0.55 : 1) * (y < 1.33 ? 0.85 : 1), 0, (1.47 - y) / 0.17],
+        { arc: [PI - 0.35, 2 * PI + 0.35], flip: !!inner },
+      );
+    const collar = [[1.405, 0.088, 0.084, 0.086], [1.442, 0.082, 0.078, 0.082], [1.487, 0.087, 0.083, 0.09]].filter((r, i) => lod === 0 || i !== 1);
+    for (const inner of [0, 1])
+      loft(
+        collar.map(([y, rs, rf, rb]) => [y, rs - inner * 0.005, rf - inner * 0.005, rb - inner * 0.005, 0, -0.012]),
+        n3(14, 8, 0),
+        (y) => [B.chest, y > 1.44 ? 0.3 : 0, Z.collar, (inner ? 0.6 : 1) * (y < 1.42 ? 0.85 : 1), 0, (y - 1.405) / 0.082],
+        { arc: [PI / 2 + 0.62, PI / 2 + 2 * PI - 0.62], flip: !!inner },
+      );
+  }
+  // A walking stick in the right hand. Its rings are placed by the shader
+  // between the hand and the tip on the ground: y is 0 at the tip and 1 at
+  // the hand, then 2 to 4 round the crook; x and z are the ring's offsets.
+  if (lod < 2) {
+    const n = n3(5, 4, 0),
+      rings = [[0, 0.0085], [0.5, 0.0095], [1, 0.0105], [2, 0.011], [3, 0.011], [4, 0.0105]].filter((r, i) => lod === 0 || i !== 1),
+      first = P.length / 3;
+    for (const [t, r] of rings)
+      for (let j = 0; j < n; j++) {
+        const a = (j / n) * 2 * PI;
+        vert(Math.cos(a) * r, t, Math.sin(a) * r, B.foreR, 0, Z.stick, 0.9);
+      }
+    for (let i = 0; i + 1 < rings.length; i++)
+      for (let j = 0; j < n; j++) {
+        const a = first + i * n + j,
+          b = first + i * n + ((j + 1) % n);
+        I.push(a, a + n, b, b, a + n, b + n);
+      }
+    // A folded umbrella hanging from the right hand by its handle.
+    loft(
+      [[0.075, 0.002, 0.002, 0.002], [0.1, 0.005, 0.005, 0.005], [0.2, 0.013, 0.013, 0.013], [0.35, 0.019, 0.02, 0.02], [0.48, 0.02, 0.021, 0.021], [0.6, 0.012, 0.013, 0.013], [0.64, 0.006, 0.006, 0.006], [0.79, 0.008, 0.008, 0.008]]
+        .filter((r, i) => lod === 0 || i % 2 === 1 || i === 7)
+        .map(([y, rx, rf, rb]) => [y, rx, rf, rb, -0.178, 0.012]),
+      n3(6, 4, 0),
+      (y) => [B.foreR, 0, Z.folded, y < 0.64 ? 0.9 : 1, 0, y],
+      { bottom: true, top: 0.795 },
+    );
+  }
+  // A wheeled suitcase (or a shopping trolley) pulled behind on the right,
+  // tilted back on its two wheels; its handle where the right hand reaches
+  // (pArm). It rides with the walker's root, not a bone.
+  {
+    const a = [0, 0.735, 0.678],
+      nn = [0, 0.678, -0.735],
+      W = [-0.25, 0.035, -0.907],
+      at = (s, t, x = 0) => [W[0] + x, W[1] + a[1] * s + nn[1] * t, W[2] + a[2] * s + nn[2] * t],
+      u = [1, 0, 0],
+      w = [0, -0.735, 0.678];
+    obox(at(0.3, 0.13), u, a, w, [0.19, 0.27, 0.12], B.root, Z.suitcase);
+    if (lod < 2) {
+      for (const x of [-0.08, 0.08]) rod(at(0.56, 0.012, x), at(0.98, 0.012, x), 0.006, B.root, 0, Z.suitcase, lod ? 3 : 4);
+      rod(at(0.985, 0.012, -0.1), at(0.985, 0.012, 0.1), 0.012, B.root, 0, Z.suitcase, lod ? 3 : 5);
+      for (const x of [-0.165, 0.165]) rod(at(0, 0, x - 0.014), at(0, 0, x + 0.014), 0.035, B.root, 0, Z.suitcase, lod ? 5 : 8);
+    }
+  }
+  // A shopping walker pushed in front with both hands: a bag on a light
+  // frame with four small wheels and a handlebar.
+  {
+    const bar = [0, 0.86, 0.3];
+    obox([0, 0.5, 0.58], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0.18, 0.15, 0.16], B.root, Z.walker);
+    if (lod < 2) {
+      obox([0, 0.665, 0.58], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0.195, 0.015, 0.175], B.root, Z.walker, 0.9);
+      rod([-0.21, bar[1], bar[2]], [0.21, bar[1], bar[2]], 0.014, B.root, 0, Z.walker, lod ? 4 : 6);
+      for (const s of [-1, 1]) {
+        rod([s * 0.2, bar[1], bar[2]], [s * 0.2, 0.07, 0.78], 0.01, B.root, 0, Z.walker, 4);
+        rod([s * 0.2, 0.62, 0.36], [s * 0.2, 0.07, 0.4], 0.01, B.root, 0, Z.walker, 4);
+        for (const z of [0.4, 0.78]) rod([s * 0.2 - 0.014, 0.06, z], [s * 0.2 + 0.014, 0.06, z], 0.06, B.root, 0, Z.walker, lod ? 5 : 8);
+      }
+    }
+  }
+  // A camera hanging on the chest from its strap.
+  if (lod < 2) {
+    obox([0.03, 1.19, 0.122], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0.06, 0.038, 0.028], B.chest, Z.camera);
+    rod([0.045, 1.186, 0.14], [0.045, 1.186, 0.2], 0.025, B.chest, 0, Z.camera, lod ? 5 : 8);
+    if (lod === 0) {
+      rod([-0.025, 1.226, 0.115], [-0.068, 1.43, 0.035], 0.004, B.chest, 0, Z.camera, 3);
+      rod([0.085, 1.226, 0.115], [0.075, 1.43, 0.035], 0.004, B.chest, 0, Z.camera, 3);
     }
   }
   const g = new T.BufferGeometry();
   g.setAttribute('position', new T.Float32BufferAttribute(P, 3));
   g.setAttribute('pSkin', new T.Float32BufferAttribute(K, 4));
-  g.setAttribute('pHair', new T.Float32BufferAttribute(HU, 2));
-  g.setAttribute('pFace', new T.Float32BufferAttribute(FM, 3));
+  g.setAttribute('pAux', new T.Float32BufferAttribute(AU, 4));
   g.setIndex(I);
   g.computeVertexNormals();
   return g;
@@ -972,23 +1212,47 @@ bool pFadeOut(float d, float dither) {
 // culls, poses and skins the vertex and leaves world position and normal.
 const peopleVertex = `
 float pHs = pBody.x / 1.7;
-if (pCull(pMove.xyz, 1.3 * pHs + (abs(pGait.z - 2.) < .5 ? .7 : abs(pGait.z - 3.) < .5 ? .5 : 0.))) { gl_Position = vec4(0., 0., -2., 1.); return; }
 uint pFlags = uint(pStyle.x);
-int pZone = int(pSkin.z + .5);
-if (pZone >= 7 && ((pFlags >> uint(pZone)) & 1u) == 0u) { gl_Position = vec4(0., 0., -2., 1.); return; }
-// The loose outer layer of hair stays under a cap.
-if (pZone == 6 && pFace.x > .5 && ((pFlags >> 18u) & 1u) == 1u) { gl_Position = vec4(0., 0., -2., 1.); return; }
-int pBone = int(pSkin.x + .5);
-float pPhase = pGait.x, pSpeed = pGait.y, pKind = pGait.z;
-float pT = peopleTime + pLook.w * 61.;
+uint pF3 = uint(pWear.w + .5);
+float pPhase = pGait.x, pSpeed = pGait.y, pKind = pGait.z, pParam = pGait.w;
 bool pCycle = abs(pKind - 2.) < .5, pPhone = abs(pKind - 1.) < .5, pSit = abs(pKind - 3.) < .5;
+// A suitcase trails a metre behind, a walker goes ahead.
+bool pCase = ((pF3 >> 18u) & 1u) == 1u && !pSit, pCart = ((pF3 >> 19u) & 1u) == 1u && !pSit;
+if (pCull(pMove.xyz, 1.3 * pHs + (pCycle ? .7 : pSit ? .5 : 0.) + (pCase || pCart ? .8 : 0.))) { gl_Position = vec4(0., 0., -2., 1.); return; }
+int pZone = int(pSkin.z + .5);
+if (pZone >= 7 && pZone != 16 && (((pZone < 20 ? pFlags >> uint(pZone) : pF3 >> uint(pZone - 8)) & 1u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
+// A phone shows while it is held (reading one, or on a seat), unless the
+// hand holds something else.
+if (pZone == 16 && !((pPhone || (pSit && abs(pParam - 1.) < .5)) && ((pFlags >> 17u) & 1u) == 0u && ((pF3 >> 16u) & 15u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
+bool pBeanie = ((pF3 >> 14u) & 1u) == 1u;
+// The loose outer layer of hair stays under a cap or a knit hat, a bun
+// under the hat; nothing is carried on a seat but an umbrella.
+if ((pZone == 6 && pAux.z > .5 && (((pFlags >> 18u) & 1u) == 1u || pBeanie)) || (pZone == 9 && pBeanie) || (pSit && pZone >= 24 && pZone <= 27)) { gl_Position = vec4(0., 0., -2., 1.); return; }
+int pBone = int(pSkin.x + .5);
+float pT = peopleTime + pLook.w * 61.;
 float pKimono = float((pFlags >> 12u) & 1u), pUmb = float((pFlags >> 17u) & 1u);
+// The person's own walk (crowdStrideK in people-crowd.js takes the same
+// stride): its length, the swing of the arms, the bend of the elbows, toes
+// turned out, the width of the step and the lean.
+float pL = pLook.w;
+float pStrideK = .93 + .14 * fract(pL * 13.7);
+float pSwingK = .7 + .6 * fract(pL * 7.13);
+float pElbowK = fract(pL * 3.31);
+float pToe = .04 + .18 * fract(pL * 5.77);
+float pWidthK = .85 + .3 * fract(pL * 9.41);
+float pLeanK = -.012 + .05 * fract(pL * 2.39);
 float pWalk = pCycle || pSit ? 0. : smoothstep(.05, .42, pSpeed);
 float pRun = smoothstep(1.9, 2.7, pSpeed);
 float pIdle = 1. - pWalk;
-float pS = 1.7 * (.5 + .26 * pSpeed) * mix(1., .66, pKimono) * pWalk;
+float pS = 1.7 * (.5 + .26 * pSpeed) * mix(1., .66, pKimono) * pWalk * pStrideK;
 float pBeta = mix(mix(.64, .59, clamp((pSpeed - .9) * 1.2, 0., 1.)), .4, pRun);
 float pFem = pBody.z, pBuild = pBody.y;
+// Winter layers: how far a coat (1), a down jacket (2) or a tailored jacket
+// (3) stands off the body, a knit top a little; a man's belly with a
+// heavier build.
+uint pOuter = pF3 & 3u;
+float pBulk = pOuter == 2u ? .025 + .012 * fract(pL * 4.1) : pOuter == 1u ? .013 : pOuter == 3u ? .006 : (uint(pExtra.x + .5) & 3u) == 1u ? .004 : 0.;
+float pBelly = smoothstep(1.03, 1.16, pBuild) * (1. - pFem);
 // Shape: narrower shoulders and waist, fuller hips and bust for a woman's
 // figure, and the build widens the body; the arms move with the shoulders.
 vec3 v = position;
@@ -1000,22 +1264,26 @@ if (pBone <= 1 && pZone != 13 && pZone != 14) {
   sx = y > 1.2 ? mix(sx, pShoulder, smoothstep(1.2, 1.32, y)) : sx;
   v.x *= sx * mix(1., pBuild, smoothstep(1.5, 1.4, y));
   v.z *= mix(1., .55 + .45 * pBuild, smoothstep(1.48, 1.4, y));
-  if (v.z > 0.) v.z += pFem * .03 * exp(-pow((y - 1.215) / .055, 2.)) * smoothstep(.0, .07, v.z) * (1. - smoothstep(.06, .15, abs(v.x)) * .6);
+  if (v.z > 0.) {
+    float mid = 1. - smoothstep(.06, .15, abs(v.x)) * .6;
+    v.z += pFem * .03 * exp(-pow((y - 1.215) / .055, 2.)) * smoothstep(.0, .07, v.z) * mid;
+    v.z += pBelly * .045 * exp(-pow((y - 1.) / .1, 2.)) * smoothstep(.0, .06, v.z) * mid;
+  }
   if (v.z < 0.) v.z -= pFem * .014 * exp(-pow((y - .9) / .06, 2.));
 }
 // The face: each person's own prominence of brow, nose and chin, width of
 // jaw, and a softer brow for a woman's face.
 if (pBone == 2 && pZone == 0) {
-  v.z += pExtra.y * pFace.x - pFem * pFace.z;
-  v.x += pExtra.z * pFace.y;
+  v.z += pExtra.y * pAux.z - pFem * pAux.x;
+  v.x += pExtra.z * pAux.w;
   // A slimmer neck on a woman's figure.
   if (pSkin.y > 0.) v.xz = vec2(0., -.012) + (v.xz - vec2(0., -.012)) * (1. - .1 * pFem);
 }
 // A fringe: the front of the hairline comes down over the forehead.
-if (pZone == 6 && ((pFlags >> 2u) & 1u) == 1u && pFace.y > 0.) {
-  float drop = (.02 + .012 * fract(pLook.w * 7.)) * pFace.y;
+if (pZone == 6 && ((pFlags >> 2u) & 1u) == 1u && pAux.w > 0.) {
+  float drop = (.02 + .012 * fract(pLook.w * 7.)) * pAux.w;
   v.y -= drop;
-  v.xz *= 1. + 4.2 * drop;
+  v.xz *= 1. + (pBeanie ? 2. : 4.2) * drop;
 }
 vec3 pAxis = vec3(0.);
 if (pArmBone) {
@@ -1035,6 +1303,18 @@ if (pZone == 10) {
   v.xz *= flare * vec2(pBuild, .6 + .4 * pBuild);
 }
 if (pZone == 13 && (pFlags & (1u << 20u)) != 0u) v.x = -v.x;
+// Winter layers swell the clothed body along its normals; what lies on
+// them (a scarf, a hood, a collar, bags, a camera) moves out with them.
+if (pBulk > 0.) {
+  float sw = pZone == 1 ? smoothstep(pLook.x - .015, pLook.x + .015, position.y) : pZone == 2 ? .75 * smoothstep(pStyle.w - .012, pStyle.w + .008, position.y) : pZone == 10 ? (pStyle.y < 0. ? .55 : .15) : 0.;
+  v += normal * pBulk * sw;
+  if (pZone == 20 || pZone == 29 || pZone == 30) {
+    v.xz = vec2(0., -.012) + (v.xz - vec2(0., -.012)) * (1. + pBulk / (pZone == 29 ? .12 : .088));
+    v.y += pBulk * .55;
+  } else if (pZone == 21 || pZone == 28) v.z += pBulk;
+  else if (pZone == 14) v.z -= pBulk;
+  else if (pZone == 13) v.x += sign(v.x) * pBulk * .9;
+}
 if (pBone == 2) v = vec3(0., 1.5, 0.) + (v - vec3(0., 1.5, 0.)) * pBody.w;
 // Feet: where each ankle is and how the foot is pitched.
 vec4 fL, fR;
@@ -1043,6 +1323,11 @@ vec3 oP;
 mat3 Rp;
 float pYaw = 0., pRoll = 0., pSway = 0., pHeadTurn = 0., pHeadDown = 0.;
 float pc = cos(6.2831853 * pPhase), ps = sin(6.2831853 * pPhase);
+// Where the head turns, from the crowd (ahead into a turn, at the walker,
+// at a shop, at a friend).
+float pLookYaw = clamp(pAct.x, -.75, .75);
+// Talking: a friend in a group speaks now and then, with a hand.
+float pTalk = abs(pParam - 4.) < .5 ? smoothstep(.15, .75, sin(pT * .41 + pL * 30.)) : 0.;
 if (pCycle) {
   // Pedals turn with the phase; the hips sit on the saddle.
   float a = 6.2831853 * pPhase;
@@ -1055,6 +1340,7 @@ if (pCycle) {
   oP = vec3(0., pHip, -.215 / pHs);
   pYaw = .03 * sin(a);
   pRoll = .02 * sin(a);
+  pHeadTurn = pLookYaw * .5;
 } else if (pSit) {
   // Sitting: the root is at the feet, the seat (pExtra.w metres high) half
   // a metre behind them; the pelvis rolls back and the chest sits up.
@@ -1065,15 +1351,20 @@ if (pCycle) {
   oP = vec3(0., pHip, -.47 / pHs);
   pTilt = -.12;
   pLean = .16 + pLook.z + .01 * sin(pT * 1.3);
-  pHeadTurn = .5 * sin(pT * .19) * smoothstep(.1, .8, sin(pT * .07 + pLook.w * 9.));
+  pHeadTurn = .5 * sin(pT * .19) * smoothstep(.1, .8, sin(pT * .07 + pLook.w * 9.)) + pLookYaw;
 } else {
-  fL = pFoot(pPhase, pS, pBeta, 1., pWalk, pSpeed, pRun);
-  fR = pFoot(fract(pPhase + .5), pS, pBeta, -1., pWalk, pSpeed, pRun);
-  pSway = .022 * ps * pWalk * (1. - pRun) + pIdle * .02 * sin(pT * .42);
+  fL = pFoot(pPhase, pS, pBeta, pWidthK, pWalk, pSpeed, pRun);
+  fR = pFoot(fract(pPhase + .5), pS, pBeta, -pWidthK, pWalk, pSpeed, pRun);
+  // Standing, the weight rests on one leg now and then, the other knee
+  // eased.
+  float rest = pIdle * smoothstep(-.3, .6, sin(pT * .13 + pL * 17.)) * (fract(pL * 6.1) < .5 ? 1. : -1.);
+  fL.z += .05 * max(-rest, 0.);
+  fR.z += .05 * max(rest, 0.);
+  pSway = .022 * ps * pWalk * (1. - pRun) * (1. + .5 * pFem) + pIdle * (.02 * sin(pT * .42) + .028 * rest);
   pYaw = -.075 * pc * pWalk * (.7 + .3 * min(pSpeed, 1.6));
-  pRoll = .05 * sin(6.2831853 * (pPhase + .06)) * pWalk * (1. - .5 * pRun) + pIdle * .035 * sin(pT * .42);
+  pRoll = .05 * sin(6.2831853 * (pPhase + .06)) * pWalk * (1. - .5 * pRun) + pIdle * (.035 * sin(pT * .42) + .04 * rest);
   pTilt = .05 + .04 * pWalk + .08 * pRun;
-  pLean = .03 + .045 * pWalk * min(pSpeed, 1.6) + .1 * pRun + .01 * sin(pT * 1.55) + pLook.z;
+  pLean = .03 + .045 * pWalk * min(pSpeed, 1.6) + .1 * pRun + .01 * sin(pT * 1.55) + pLook.z + pLeanK + (pCart ? .12 : 0.);
   // The stance legs hold the hips up as far as they reach: the body rises
   // over a straight leg and dips between steps.
   float Lm = .796;
@@ -1083,20 +1374,24 @@ if (pCycle) {
   pHip += .045 * pRun * max(0., -cos(12.566371 * pPhase));
   oP = vec3(pSway, pHip, 0.);
   // Standing: now and then a look around.
-  pHeadTurn = pIdle * .55 * sin(pT * .23) * smoothstep(.2, .7, sin(pT * .11 + 1.3));
+  pHeadTurn = pIdle * .55 * sin(pT * .23) * smoothstep(.2, .7, sin(pT * .11 + 1.3)) * (1. - pTalk) + pLookYaw;
 }
 Rp = pRy(pYaw) * pRz(pRoll) * pRx(pTilt);
-if (pPhone || (pSit && abs(pGait.w - 1.) < .5)) pHeadDown = .45;
+if (pPhone || (pSit && abs(pParam - 1.) < .5)) pHeadDown = .45;
 else if (pSit) pHeadDown = .1;
-if (pIdle > .5 && !pSit && pGait.w > .5) pHeadDown += .18;
+if (pIdle > .5 && !pSit && pParam > .5 && pParam < 2.5) pHeadDown += .18;
+pHeadDown += .045 * sin(pT * 4.3) * pTalk;
 vec3 pivot = vec3(0., .88, 0.), pivotQ = pivot;
 mat3 Rb = Rp, Rq = Rp;
 vec3 ob = oP, oq = oP;
 float pW = pSkin.y;
 if (pSit && pZone == 10) pW = .75 * (1. - smoothstep(0., .45, pSkin.w));
-if (pBone >= 1 && pBone <= 6) {
-  mat3 Rc = Rp * pRy(-1.6 * pYaw) * pRz(-.8 * pRoll) * pRx(pLean);
-  vec3 oC = Rp * vec3(0., .14, 0.) + oP;
+mat3 Rc = Rp * pRy(-1.6 * pYaw) * pRz(-.8 * pRoll) * pRx(pLean);
+vec3 oC = Rp * vec3(0., .14, 0.) + oP;
+if (pBone == 13) {
+  // Carried on the ground with the walker (suitcase, walker): no bone.
+  Rb = mat3(1.); ob = vec3(0.); pivot = vec3(0.); pW = 0.;
+} else if (pBone >= 1 && pBone <= 6) {
   if (pBone == 1) { Rb = Rc; ob = oC; pivot = vec3(0., 1.02, 0.); }
   else if (pBone == 2) {
     float hPitch = -(pTilt + pLean) * .75 + pHeadDown;
@@ -1107,26 +1402,61 @@ if (pBone >= 1 && pBone <= 6) {
   } else {
     float side = pBone <= 4 ? 1. : -1.;
     float lag = 6.2831853 * (pPhase - .05);
-    float amp = (.27 + .12 * pRun) * pWalk * (.55 + .45 * min(pSpeed, 1.6)) * mix(1., .45, pKimono) * (.75 + .5 * fract(pLook.w * 7.13));
+    float amp = (.27 + .12 * pRun) * pWalk * (.55 + .45 * min(pSpeed, 1.6)) * mix(1., .45, pKimono) * pSwingK;
     float swing = .04 - side * amp * cos(lag) + pIdle * .03 * sin(pT * .42 + side);
-    float elbow = .2 + .38 * max(swing, 0.) + .06 * pIdle + 1.25 * pRun;
-    float abd = .085 + .03 * pBuild, twist = 0.;
+    float elbow = .1 + .22 * pElbowK + .38 * max(swing, 0.) + .06 * pIdle + 1.25 * pRun;
+    float abd = .085 + .03 * pBuild + 2.2 * pBulk, twist = 0.;
+    bool stick = ((pF3 >> 16u) & 1u) == 1u, folded = ((pF3 >> 17u) & 1u) == 1u, handBag = ((pFlags >> 15u) & 1u) == 1u;
     // Clear of a skirt, a dress or a coat.
     if (((pFlags >> 10u) & 1u) == 1u) abd += .04 + .22 * pLook.y;
     // In a kimono the hands rest together in front.
     if (pKimono > .5) { swing = .2 + .3 * (swing - .04); elbow = 1.2; abd = .16; twist = .55; }
     if (pCycle) { swing = .95; elbow = .3; abd = .17; twist = 0.; }
     // Seated: forearms on the thighs, or a phone held up.
-    if (pSit) { swing = .46; elbow = .95; abd = .1; twist = .12; if (side < 0. && abs(pGait.w - 1.) < .5) { swing = .5; elbow = 1.75; abd = .16; twist = 0.; } }
+    if (pSit) { swing = .46; elbow = .95; abd = .1; twist = .12; if (side < 0. && abs(pParam - 1.) < .5) { swing = .5; elbow = 1.75; abd = .16; twist = 0.; } }
     if (side < 0. && pPhone) { swing = .42; elbow = 1.8; abd = .16; }
     if (side < 0. && pUmb > .5 && !pSit) { swing = .36; elbow = 1.42; abd = .12; }
-    if (side > 0. && pIdle > .5 && !pSit && pGait.w > 1.5) { swing = .25; elbow = 1.6; abd = .2; }
-    mat3 Ru = Rc * pRz(side * abd) * pRx(-swing) * pRy(-side * twist);
-    vec3 sh = vec3(side * .175 * pShoulder, 1.375, -.01);
+    if (side > 0. && pIdle > .5 && !pSit && pParam > 1.5 && pParam < 2.5) { swing = .25; elbow = 1.6; abd = .2; }
+    // A stick: the hand stays low and close, the stick follows the other foot.
+    if (side < 0. && stick && !pSit) { swing = .06 + .1 * (swing - .04); elbow = .3; abd = .16 + 2.2 * pBulk; }
+    // Talking with a hand.
+    if (side < 0. && pTalk > 0. && !pPhone && pUmb < .5 && !stick && !folded) {
+      float k = pTalk * (1. - .4 * pWalk);
+      swing = mix(swing, .32 + .1 * sin(pT * 2.3), k);
+      elbow = mix(elbow, 1.05 + .3 * sin(pT * 3.7 + 1.), k);
+      abd = mix(abd, .2 + .06 * sin(pT * 1.7), k);
+      twist = mix(twist, .35, k);
+    }
+    mat3 Ru = Rc * pRz(side * abd) * pRx(-swing) * pRy(-side * twist), Rf = Ru * pRx(-elbow);
+    vec3 sh = vec3(side * .175 * pShoulder, 1.375 + .01 * pBulk / .03, -.01);
     vec3 oS = Rc * (sh - vec3(0., 1.02, 0.)) + oC;
+    // Hands that reach for something: a walker's handlebar, a suitcase's
+    // handle, a child's (or a parent's) hand, the coat's pockets, the other
+    // arm (folded) or each other behind the back.
+    bool hold = abs(pAct.y) > .01 && side * pAct.y > 0.;
+    bool free = !hold && !pCart && !pCycle && !pSit && pKimono < .5 && pRun < .5 && pTalk * float(side < 0.) < .1 &&
+      (side > 0. ? !handBag && pParam < 1.5 : !pPhone && pUmb < .5 && !stick && !folded && !pCase);
+    float idleArm = fract(pL * 17.3);
+    bool standing = pIdle > .5 && !pSit && !pCycle && pParam < .5;
+    vec3 tgt = vec3(0.), pole = vec3(side * .45, -.2, -1.);
+    bool ik = true;
+    if (pCart) { tgt = vec3(side * .17, .86, .3); pole = vec3(side * .7, -.4, -1.); }
+    else if (pCase && side < 0.) tgt = vec3(-.25, .767, -.248);
+    else if (hold) tgt = pAct.yzw;
+    else if (free && (((pF3 >> 10u) & 1u) == 1u || (standing && idleArm < .3 && pOuter != 0u))) {
+      tgt = Rp * (vec3(side * (.13 + .6 * pBulk), .9, .075 + 1.2 * pBulk) - vec3(0., .88, 0.)) + oP;
+      pole = vec3(side * .35, -.2, -1.);
+    } else if (free && standing && idleArm < .42 && pLook.z < .05) {
+      tgt = Rc * (vec3(-side * .1, 1.1 - .015 * side, .135 + pBulk) - vec3(0., 1.02, 0.)) + oC;
+      pole = vec3(side * .8, -1., .1);
+    } else if (free && standing && idleArm < .55 && pLook.z >= .05) {
+      tgt = Rp * (vec3(side * .035, .97, -.14 - pBulk) - vec3(0., .88, 0.)) + oP;
+      pole = vec3(side, -.3, .4);
+    } else ik = false;
+    if (ik) pArm(oS, tgt, Rc * normalize(pole), Ru, Rf);
     if (pBone == 3 || pBone == 5) { Rb = Ru; ob = oS; pivot = sh; Rq = Rc; oq = oC; pivotQ = vec3(0., 1.02, 0.); }
     else {
-      Rb = Ru * pRx(-elbow);
+      Rb = Rf;
       ob = Ru * vec3(0., -.3, 0.) + oS;
       pivot = sh - vec3(0., .3, 0.);
       Rq = Ru; oq = oS; pivotQ = sh;
@@ -1143,7 +1473,7 @@ if (pBone >= 1 && pBone <= 6) {
   if (pBone == 7 || pBone == 10) { Rb = Rt; ob = h; pivot = hipR; }
   else if (pBone == 8 || pBone == 11) { Rb = Rs; ob = knee; pivot = hipR - vec3(0., .4, 0.); Rq = Rt; oq = h; pivotQ = hipR; }
   else {
-    Rb = pRy(side * .1) * pRx(-f.w);
+    Rb = pRy(side * pToe) * pRx(-f.w);
     ob = ankle;
     pivot = vec3(side * .085, .08, 0.);
     Rq = Rs; oq = knee; pivotQ = hipR - vec3(0., .4, 0.);
@@ -1151,6 +1481,15 @@ if (pBone >= 1 && pBone <= 6) {
 }
 vec3 pLocal = mix(Rb * (v - pivot) + ob, Rq * (v - pivotQ) + oq, pW);
 vec3 pNl = normalize(mix(Rb * normal, Rq * normal, pW));
+if (pZone == 24) {
+  // The stick: from the hand down to its tip, which is set down with the
+  // other foot and lifted as it steps; the crook curls forward over the hand.
+  vec3 hand = Rb * vec3(0., -.305, .015) + ob;
+  vec3 tip = vec3(-.31, max(fL.y - .08, 0.) * .7, fL.z + .16);
+  float t = position.y;
+  if (t < 1.5) { pLocal = mix(tip, hand, t) + vec3(position.x, 0., position.z); pNl = normalize(vec3(position.x, 0., position.z)); }
+  else { pLocal = hand + (t < 2.5 ? vec3(0., .03, -.012) : t < 3.5 ? vec3(0., .048, .03) : vec3(0., .034, .078)) + vec3(position.x, position.z, 0.); pNl = normalize(vec3(position.x, position.z, 0.)); }
+}
 if (pZone == 10 && !pSit) {
   // A skirt hangs from the hips and drapes over both legs: each ring
   // reaches at least past the legs at its height, so a stride tents it.
@@ -1169,9 +1508,9 @@ if (pZone == 10 && !pSit) {
     // The leg's reach at this height: its radius, wider where it slants.
     if (y > knee.y) { float t = clamp((h.y - y) / max(h.y - knee.y, 1e-3), 0., 1.); q = mix(h, knee, t); rl = mix(.088, .062, t) / max((h.y - knee.y) / .4, .5); }
     else { float t = clamp((knee.y - y) / max(knee.y - ankle.y, 1e-3), 0., 1.); q = mix(knee, ankle, t); rl = mix(.066, .042, t) / max((knee.y - ankle.y) / max(length(knee - ankle), 1e-3), .5); }
-    req = max(req, dot(q.xz - cY.xz, dir) + rl + .024);
+    req = max(req, dot(q.xz - cY.xz, dir) + rl + .024 + pBulk * .5);
   }
-  pLocal.xz = cY.xz + dir * (r0 + max(req - r0, 0.) * smoothstep(.9, .74, v.y));
+  pLocal.xz = cY.xz + dir * (r0 + max(req - r0, 0.) * smoothstep(1., .84, v.y));
 }
 float pCh = cos(pMove.w), pSh = sin(pMove.w);
 vec3 pWorld = pMove.xyz + vec3(-pCh * pLocal.x + pSh * pLocal.z, pLocal.y, -pSh * pLocal.x - pCh * pLocal.z) * pHs;
@@ -1180,38 +1519,53 @@ vec3 objectNormal = vec3(-pCh * pNl.x + pSh * pNl.z, pNl.y, -pSh * pNl.x - pCh *
 // above the hem the vertex is, in metres of the body).
 vec3 cSkin = pLin(pColA.x), cHair = pLin(pColA.y), cTop = pLin(pColA.z), cBot = pLin(pColA.w);
 vec3 cShoe = pLin(pColB.x), cBag = pLin(pColB.y), cAcc = pLin(pColB.z), cLeg = pLin(pColB.w);
+// The person's own skin: a little pinker or more olive, lighter or darker.
+cSkin *= mix(vec3(1.035, .985, .96), vec3(.975, 1., 1.03), fract(pL * 5.3)) * (.95 + .1 * fract(pL * 3.7));
+vec3 cInner = pLin(pWear.x), cScarf = pLin(pWear.y), cHat = pLin(pWear.z);
 vec3 A = cSkin, Bc = cSkin, C = cBag;
 float split = 1., rough = .82;
 if (pZone == 0) { Bc = cHair; split = -1.; rough = .56; }
 else if (pZone == 1) { A = cBot; Bc = cTop; split = position.y - pLook.x; C = pKimono > .5 ? cAcc : cBag; }
 else if (pZone == 2) { Bc = cTop; split = position.y - pStyle.w; }
-else if (pZone == 3) rough = .6;
+else if (pZone == 3) { rough = .6; if (((pF3 >> 7u) & 1u) == 1u) { A = Bc = abs(pFem - .15) < .01 ? cHat : vec3(.016, .014, .013); rough = .5; } }
 else if (pZone == 4) { A = cLeg; Bc = cBot; split = position.y - pStyle.z; }
 else if (pZone == 5) { A = mix(cShoe, vec3(.8), step(.45, dot(cShoe, vec3(.33)))) * .9; Bc = cShoe; split = position.y - .016; rough = .55; }
 else if (pZone == 6 || (pZone >= 7 && pZone <= 9) || pZone == 19) { A = Bc = cHair; C = cSkin; rough = .5; }
-else if (pZone == 10) { A = Bc = pStyle.y < 0. ? cTop : cAcc; }
+else if (pZone == 10) { A = Bc = pStyle.y < 0. ? cTop : cAcc; C = cBot; split = pStyle.y < 0. ? 1. : -1.; }
 else if (pZone == 11) A = Bc = cTop;
 else if (pZone == 12) A = Bc = cAcc;
 else if (pZone >= 13 && pZone <= 15) { A = Bc = cBag; rough = .6; }
 else if (pZone == 16) { A = Bc = vec3(.012); rough = .25; }
-else if (pZone == 17) { A = vec3(.03); Bc = cAcc; split = position.z - .6; rough = .6; }
+else if (pZone == 17) { uint uc = (uint(pExtra.x + .5) >> ${PEOPLE_F2.umbrella}u) & 7u; A = vec3(.03); Bc = uc == 0u ? cAcc : pUmbrella(uc); split = position.z - .6; rough = .6; }
 else if (pZone == 18) A = Bc = cAcc;
+else if (pZone == 20 || pZone == 21) { A = Bc = cScarf; rough = .95; }
+else if (pZone == 22 || pZone == 23) { A = Bc = cHat; rough = .95; }
+else if (pZone == 24) { A = Bc = fract(pL * 11.) < .5 ? vec3(.33, .34, .36) : vec3(.03, .022, .016); rough = .4; }
+else if (pZone == 25) { A = cAcc; Bc = vec3(.025); split = position.y - .64; rough = .5; }
+else if (pZone == 26) { A = Bc = position.y < .072 ? vec3(.02) : position.z > -.5 ? vec3(.3, .31, .33) : cBag; rough = .4; }
+else if (pZone == 27) { bool fr = abs(position.x) > .185 || position.y > .69 || position.y < .34; A = Bc = fr ? (position.y < .13 ? vec3(.02) : vec3(.42, .44, .46)) : cBag; rough = fr ? .35 : .85; }
+else if (pZone == 28) { A = Bc = vec3(.018); rough = .4; }
+else if (pZone == 29 || pZone == 30) A = Bc = cTop;
 vPColA = A;
 vPColB = Bc;
 vPColC = C;
+vPInner = cInner;
 vPInfo = vec4(split, float(pZone), pSkin.w, length(pMove.xz - cameraPosition.xz));
 vPRest = position;
 vPSite = pWorld;
 vPRough = rough;
 vPFlags = float((pFlags >> 20u) * 4u + (pFlags & 3u));
-vPHair = pHair;
-vPX = vec4(pExtra.x, pLook.w, pFace.x, pStyle.z);
+vPHair = pAux.xy;
+vPX = vec4(pExtra.x, pFem, pAux.z, pWear.w);
 `;
 // Helpers of the figure's vertex shader.
 const peopleVertexFunctions = `
+vec3 pUmbrella(uint i) {
+  ${PEOPLE_UMBRELLAS.map(([h], i) => `if (i == ${i + 1}u) return pLin(${parseInt(h.slice(1), 16)}.);`).join('\n  ')}
+  return vec3(.03);
+}
 attribute vec4 pSkin;
-attribute vec2 pHair;
-attribute vec3 pFace;
+attribute vec4 pAux;
 attribute vec4 pMove;
 attribute vec4 pGait;
 attribute vec4 pBody;
@@ -1220,9 +1574,12 @@ attribute vec4 pLook;
 attribute vec4 pColA;
 attribute vec4 pColB;
 attribute vec4 pExtra;
+attribute vec4 pWear;
+attribute vec4 pAct;
 varying vec3 vPColA;
 varying vec3 vPColB;
 varying vec3 vPColC;
+varying vec3 vPInner;
 varying vec4 vPInfo;
 varying vec3 vPRest;
 varying vec3 vPSite;
@@ -1236,7 +1593,8 @@ float pSmin(float a, float b, float k) {
 }
 // The ankle (xyz) and the foot's pitch, toe up positive (w), for a leg at
 // phase p of its cycle: heel strike at 0, the foot flat, the heel rising to
-// toe-off at beta, then the swing. S is the stride (both steps).
+// toe-off at beta, then the swing. S is the stride (both steps); side is
+// +-1 times the person's own width of step.
 vec4 pFoot(float p, float S, float beta, float side, float w, float speed, float run) {
   // The stance sits a little behind the hips: the heel lands about a
   // third of a step ahead and the foot rolls off its toes well behind.
@@ -1277,15 +1635,33 @@ void pLeg(vec3 h, vec3 a, vec3 fwd, out mat3 Rt, out mat3 Rs, out vec3 knee, out
   Rt = mat3(nL, -u1, cross(nL, -u1));
   Rs = mat3(nL, -u2, cross(nL, -u2));
 }
+// Two-bone arm from the shoulder s to a target t for the middle of the
+// hand: the upper arm (0.3) and the forearm to the hand (0.315), the elbow
+// toward pole. Gives each bone's rotation, as the arm's own swing would.
+void pArm(vec3 s, vec3 t, vec3 pole, out mat3 Ru, out mat3 Rf) {
+  vec3 d = t - s;
+  float L = clamp(length(d), .08, .612);
+  vec3 dn = d / max(length(d), 1e-4);
+  vec3 pp = pole - dn * dot(pole, dn);
+  pp = dot(pp, pp) > 1e-8 ? normalize(pp) : vec3(0., 0., -1.);
+  float ca = clamp((.09 + L * L - .099225) / (.6 * L), -1., 1.);
+  float sa = sqrt(max(1. - ca * ca, 0.));
+  vec3 u1 = dn * ca + pp * sa;
+  vec3 z1 = dn * sa - pp * ca;
+  Ru = mat3(cross(-u1, z1), -u1, z1);
+  Rf = Ru * pRx(-acos(clamp((L * L - .189225) / .189, -1., 1.)));
+}
 `;
 // Declarations of the figure's fragment shader: its varyings, the strand
 // sheet, the weights the lighting reads (skin, hair and the strand's
-// direction) and relief from a height (three's bump mapping, by screen
-// derivatives).
+// direction, cloth's sheen, how strongly a surface reflects head on and at
+// a grazing angle) and relief from a height (three's bump mapping, by
+// screen derivatives).
 const peopleFragmentHead = `
 varying vec3 vPColA;
 varying vec3 vPColB;
 varying vec3 vPColC;
+varying vec3 vPInner;
 varying vec4 vPInfo;
 varying vec3 vPRest;
 varying vec3 vPSite;
@@ -1296,8 +1672,19 @@ varying vec4 vPX;
 uniform vec4 peopleLod;
 uniform sampler2D peopleStrands;
 const float pFloor = 0.;
-float pSkinW = 0., pHairW = 0., pHairS = 1.;
+float pSkinW = 0., pHairW = 0., pHairS = 1., pSheen = 0., pSpec = 1., pF90 = 1.;
 vec3 pHairT = vec3(0., 1., 0.);
+// A soft value noise, for cloth's mottle and wear.
+float pNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3. - 2. * f);
+  float n = dot(i, vec3(1., 57., 113.));
+  vec4 a = fract(sin(mod(vec4(n, n + 1., n + 57., n + 58.), 6283.1853)) * 43758.5453);
+  vec4 b = fract(sin(mod(vec4(n + 113., n + 114., n + 170., n + 171.), 6283.1853)) * 43758.5453);
+  vec4 m = mix(a, b, f.z);
+  vec2 k = mix(m.xz, m.yw, f.x);
+  return mix(k.x, k.y, f.y);
+}
 vec3 pPerturb(vec3 p, vec3 n, vec2 dH, float fd) {
   // Mikkelsen's surface gradient with unnormalised screen derivatives, so a
   // height in metres gives the same relief at any distance.
@@ -1320,14 +1707,20 @@ int pZ = int(vPInfo.y + .5);
 vec3 r = vPRest;
 float pAo = vPInfo.z;
 float pRough = vPRough;
-uint pF2 = uint(vPX.x + .5);
-float pBump = 0., pAlpha = 1.;
+uint pF2 = uint(vPX.x + .5), pF3 = uint(vPX.w + .5);
+uint pOuter = pF3 & 3u, pFront = (pF3 >> 2u) & 3u;
+float pFem = vPX.y;
+float pBump = 0., pAlpha = 1., pOpen = 0.;
 float pNear = 1. - smoothstep(4., 11., vPInfo.w);
 vec2 pHst0 = dFdx(vPHair), pHst1 = dFdy(vPHair);
+// Cloth unless said otherwise: it hardly reflects, least of all at a
+// grazing angle, and its fibres catch the light toward its edges.
+pSpec = .45; pF90 = .4; pSheen = .3;
 if (pZ == 10) pAo = 1. - .25 * smoothstep(.85, 1., vPInfo.z);
 if (pZ == 0) {
   pSkinW = 1.;
   pRough = .56;
+  pSpec = .7; pF90 = .75; pSheen = 0.;
   if (r.y > 1.5) {
     // The scalp under the hair takes the hair's colour up from a soft
     // hairline, with a sideburn before each ear.
@@ -1346,14 +1739,18 @@ if (pZ == 0) {
     // brows, nostrils, lips, and on some men a shadow of stubble.
     float ax = abs(r.x);
     pCol *= 1. + .07 * exp(-pow((ax - .045) / .016, 2.) - pow((r.y - 1.566) / .016, 2.)) * vec3(1., .32, .26);
+#ifndef PEOPLE_FAR
     pRough -= .15 * clamp(smoothstep(1.62, 1.655, r.y) + exp(-pow(r.x / .011, 2.)) * smoothstep(1.536, 1.552, r.y) * (1. - smoothstep(1.596, 1.61, r.y)), 0., 1.);
     float ex = ax - .0312, ey = r.y - 1.5916 - .0012 * ex / .0128;
     float ew = 1. - pow(clamp(ex / .0128, -1., 1.), 2.);
     float eu = .0042 * ew, el = .003 * ew;
     float eye = smoothstep(-.00045, .00045, eu - ey) * smoothstep(-.00045, .00045, ey + el) * step(abs(ex), .0128) * smoothstep(.07, .082, r.z);
-    vec3 eyeC = mix(mix(pCol, vec3(.5, .47, .45), .4) * .8, vec3(.03, .021, .016), smoothstep(.0057, .0046, length(vec2(ex + .0006, ey + .0002))));
+    vec3 eyeC = mix(mix(pCol, vec3(.62, .58, .55), .55) * .85, vec3(.026, .018, .014), smoothstep(.0053, .0043, length(vec2(ex + .0006, ey + .0002))));
     eyeC = mix(eyeC, vec3(.016, .012, .011), smoothstep(.0015, .0003, eu - ey) * .9);
     pCol = mix(pCol, eyeC, eye);
+    // Wet eyes, glossy against the matte skin.
+    pRough = mix(pRough, .16, eye);
+    pSpec = mix(pSpec, 1., eye);
     if (((pF2 >> ${PEOPLE_F2.lid}u) & 1u) == 1u) pCol *= 1. - .2 * smoothstep(.001, 0., abs(ey - eu - .0031)) * step(abs(ex), .0118);
     pCol *= 1. - .12 * smoothstep(.0022, 0., abs(ey + el + .0013)) * step(abs(ex), .011);
     float bt = clamp((ax - .012) / .041, 0., 1.), bw = mix(.002, .0009, bt);
@@ -1361,11 +1758,16 @@ if (pZ == 0) {
     pCol = mix(pCol, vPColB * .85, brow * mix(.85, .5, bt));
     pCol *= 1. - .6 * smoothstep(.0029, .0012, length(vec2((ax - .0073) * .9, (r.y - 1.5405) * 1.7)));
     float lip = smoothstep(1.06, .9, length(vec2(r.x / (.0236 - .003 * smoothstep(1.5185, 1.526, r.y)), (r.y - 1.5178) / .0088)));
-    pCol *= mix(vec3(1.), vec3(.9, .64, .62), lip * .72);
-    pRough -= .12 * lip;
+    // Lips, coloured on many women.
+    float rouge = pFem > .5 && fract(vPColA.r * 97.) < .6 ? 1. : 0.;
+    pCol *= mix(vec3(1.), mix(vec3(.9, .64, .62), vec3(.86, .44, .46), rouge), lip * .72);
+    pRough -= (.12 + .1 * rouge) * lip;
+    // Some blush on the cheeks, more on women.
+    pCol *= 1. + (.03 + .04 * step(.5, pFem)) * exp(-pow((ax - .046) / .014, 2.) - pow((r.y - 1.562) / .013, 2.)) * vec3(.6, -.4, -.4);
     pCol *= 1. - .5 * smoothstep(.0009, .0002, abs(r.y - 1.5186 + .0007 * pow(ax / .023, 2.))) * smoothstep(.0245, .019, ax);
     if (((pF2 >> ${PEOPLE_F2.stubble}u) & 1u) == 1u)
       pCol *= mix(vec3(1.), vec3(.82, .84, .9), .5 * (1. - lip) * smoothstep(1.537, 1.527, r.y) * smoothstep(1.458, 1.475, r.y) * smoothstep(.065, .045, ax));
+#endif
     // A face mask, where the person wears one, with its pleats.
     float mk = mod(floor(vPFlags + .5), 4.);
     if (mk > .5) {
@@ -1380,10 +1782,24 @@ if (pZ == 0) {
       pBump += mask * .0005 * pleat * pNear;
     }
   }
+  // Blood under the skin: the shaded hollows redder and deeper.
+  pCol *= mix(vec3(1.), vec3(1.07, .9, .85), clamp((1. - pAo) * 1.4, 0., .5));
 } else if (pZ == 3) {
-  pSkinW = 1.;
-  pRough = .58;
+  if (((pF3 >> ${PEOPLE_F3.gloves}u) & 1u) == 1u) {
+    // Gloves: leather, or knit mittens on a child.
+    bool knit = abs(pFem - .15) < .01;
+    pRough = knit ? .95 : .42;
+    pSpec = knit ? .3 : 1.;
+    pF90 = knit ? .3 : 1.;
+    pSheen = knit ? .6 : .1;
+  } else {
+    pSkinW = 1.;
+    pRough = .58;
+    pSpec = .7; pF90 = .75; pSheen = 0.;
+    pCol *= mix(vec3(1.), vec3(1.05, .93, .9), .5 * smoothstep(.79, .74, r.y));
+  }
 } else if (pZ == 6 || (pZ >= 7 && pZ <= 9) || pZ == 19) {
+  pSpec = 1.; pF90 = 1.; pSheen = 0.;
   // Hair: strands with their own shades, roots a little darker; near ones
   // break into strands at the ends and in the loose outer layer.
   float hv = vPHair.y;
@@ -1414,8 +1830,18 @@ if (pZ == 0) {
     float part = smoothstep(.0026, .0007, abs(r.x - px)) * smoothstep(.0, .035, r.z) * smoothstep(1.662, 1.682, r.y);
     pCol = mix(pCol, vPColC * .8, part * .75);
   }
-} else if (pZ == 2) pSkinW = 1. - pUp;
-else if (pZ == 4) pSkinW = (1. - pUp) * float((pF2 >> ${PEOPLE_F2.bare}u) & 1u);
+} else if (pZ == 2) {
+  pSkinW = 1. - pUp;
+  if (pUp < .5) { pSpec = .7; pF90 = .75; pSheen = 0.; }
+} else if (pZ == 4 && pUp < .5) {
+  pSkinW = float((pF2 >> ${PEOPLE_F2.bare}u) & 1u);
+  if (pSkinW > .5) { pSpec = .7; pF90 = .75; pSheen = 0.; }
+  else if (((pF3 >> ${PEOPLE_F3.boots}u) & 1u) == 1u) {
+    // Boots: polished leather, creased at the ankle.
+    pRough = .34; pSpec = 1.1; pF90 = 1.; pSheen = 0.;
+    pCol *= 1. - .12 * smoothstep(.02, .0, abs(r.y - .16)) * pNear;
+  } else { pRough = .5; pSpec = .6; pF90 = .9; pSheen = .55; }
+}
 if (pZ == 1) {
   float flags = floor((vPFlags + .5) / 4.);
   bool mirror = mod(flags, 2.) > .5;
@@ -1438,16 +1864,178 @@ if (pZ == 1) {
     pBump += strap * .002;
   }
 }
+PEOPLE_WEAR
 #ifdef PEOPLE_NEAR
 PEOPLE_FABRIC
 #else
+#ifndef PEOPLE_FAR
 // Fabric: a faint weave of light and shade so cloth is not flat paint.
 if (pZ == 1 || pZ == 2 || pZ == 4 || pZ == 10 || pZ == 11) pCol *= 1. + .03 * sin(r.x * 310. + sin(r.y * 120.) * 2.) * sin(r.y * 290. + r.z * 200.);
+#endif
+if ((pZ == 1 || pZ == 2 || pZ == 10) && pUp > .5 && pOuter != 0u && pOpen < .5) {
+  if (pOuter == 2u) {
+    float q = fract((r.y - .9) / (pZ == 2 ? .065 : .075));
+    pCol *= .78 + .22 * smoothstep(.0, .3, min(q, 1. - q));
+    pRough = .32; pSpec = 1.25; pF90 = 1.; pSheen = .12;
+  } else if (pOuter == 1u) { pRough = .93; pSpec = .35; pF90 = .3; pSheen = .6; }
+}
 #endif
 diffuseColor.rgb *= pCol;
 #ifdef PEOPLE_NEAR
 if (pAlpha < .02) discard;
 diffuseColor.a = pAlpha;
+#endif
+`;
+// Winter wear in the fragment shader, at every level: the front of a coat
+// or jacket (lapels open in a V over a shirt and tie, an unbuttoned coat
+// over the layer beneath, a zip, buttons), the scarf's knit, check and
+// fringe, the knit hat's ribs and cuff, fur on a hood, the umbrella's ribs
+// and clear vinyl, a suitcase's shell or a trolley's check, and the cloth's
+// own mottle near by.
+const peopleWear = `
+#ifndef PEOPLE_FAR
+if (pZ == 1 && pUp > .5 && r.z > 0. && pOuter != 0u) {
+  float ax = abs(r.x), fx = fwidth(r.x) + 1e-4;
+  if (pFront == 1u) {
+    float yV = pOuter == 3u ? 1.19 : 1.13;
+    float w = .011 + max(r.y - yV, 0.) / (1.41 - yV) * .058;
+    float open = smoothstep(fx, -fx, ax - w) * smoothstep(yV - .004, yV + .004, r.y);
+    vec3 inner = vPInner;
+    if (((pF3 >> ${PEOPLE_F3.tie}u) & 1u) == 1u) {
+      uint tc = (pF3 >> ${PEOPLE_F3.tieColour}u) & 3u;
+      vec3 tie = tc == 0u ? vec3(.025, .04, .1) : tc == 1u ? vec3(.16, .022, .035) : tc == 2u ? vec3(.09, .1, .12) : vec3(.03, .065, .04);
+      float tw = mix(.0105, .0062, smoothstep(1.3, 1.385, r.y)) + .0035 * smoothstep(1.377, 1.39, r.y);
+      tie *= 1. + .14 * step(.5, fract((r.y - ax * .7) * 60.)) * pNear;
+      inner = mix(inner, tie, smoothstep(fx, -fx, ax - tw) * step(r.y, 1.405));
+    }
+    pCol = mix(pCol, inner, open);
+    pOpen = open;
+    // The lapels roll over at their edge.
+    float edge = smoothstep(.0035, .0, abs(ax - w - .0015)) * smoothstep(yV - .01, yV + .01, r.y);
+    pCol *= 1. - .3 * edge;
+    pBump += (.0014 * smoothstep(.0, .006, ax - w) * smoothstep(.045, .02, ax - w) * step(yV, r.y) - .0006 * edge) * pNear;
+    if (open > .5) { pSpec = .5; pF90 = .5; pSheen = .15; pRough = .8; }
+    for (int k = 0; k < 2; k++) {
+      float b = smoothstep(.0072, .0058, length(vec2(r.x, r.y - yV + .055 + .1 * float(k))));
+      pCol = mix(pCol, pCol * .5, b);
+      pBump += .0012 * b * pNear;
+    }
+  } else if (pFront == 2u) {
+    float w = .026 + .032 * smoothstep(1.3, 1.41, r.y);
+    float open = smoothstep(fx, -fx, abs(r.x + .005) - w);
+    pCol = mix(pCol, vPInner, open);
+    pOpen = open;
+    pCol *= 1. - .3 * smoothstep(.004, .0, abs(abs(r.x + .005) - w));
+    if (open > .5) { pSpec = .4; pF90 = .4; pSheen = .4; pRough = .9; }
+  } else if (pFront == 3u) {
+    float zip = smoothstep(.0045, .0015, ax);
+    pCol = mix(pCol, pCol * .55, zip);
+    pRough = mix(pRough, .35, zip);
+    pBump += (.0016 * smoothstep(1.39, 1.41, r.y) - .0006 * zip) * pNear;
+  } else if (r.y > 1.0 && r.y < 1.35) {
+    float by = (fract((1.33 - r.y) / .095 + .5) - .5) * .095;
+    float b = smoothstep(.0075, .006, length(vec2(r.x - .004, by)));
+    pCol = mix(pCol, pCol * .55, b);
+    pBump += .0012 * b * pNear;
+  }
+}
+if (pZ == 10 && pUp > .5 && pOuter != 0u && r.z > 0.) {
+  float fx = fwidth(r.x) + 1e-4;
+  if (pFront == 2u) {
+    // An open coat: the trousers between its fronts, in their shade.
+    float w = .026 + .04 * vPInfo.z;
+    float open = smoothstep(fx, -fx, abs(r.x + .005) - w);
+    pCol = mix(pCol, vPColC * .55, open);
+    pOpen = open;
+    pCol *= 1. - .3 * smoothstep(.004, .0, abs(abs(r.x + .005) - w));
+  } else pCol *= 1. - .22 * smoothstep(.003, .0, abs(r.x - (pFront == 3u ? 0. : .012)));
+  // Pocket flaps.
+  float pk = max(abs(abs(r.x) - .105) - .035, abs(vPInfo.z - .14) - .004);
+  pCol *= 1. - .2 * smoothstep(.003, .0, abs(pk)) * step(.2, pNear);
+  pBump += .0008 * smoothstep(.003, .0, abs(pk)) * pNear;
+}
+if (pZ == 20 || pZ == 21) {
+  pRough = .95; pSpec = .3; pF90 = .3; pSheen = .65;
+  float u = vPHair.x, w = vPHair.y;
+  if (((pF3 >> ${PEOPLE_F3.check}u) & 1u) == 1u) {
+    // A tartan check.
+    float cu = fract(u * (pZ == 20 ? 2. : 1.5)), cw = fract(w * (pZ == 20 ? 2. : 5.));
+    pCol *= .55 + .25 * step(.5, cu) + .25 * step(.5, cw);
+    pCol = mix(pCol, vec3(.5, .44, .3), .55 * max(smoothstep(.03, .0, abs(cu - .25)), smoothstep(.03, .0, abs(cw - .75))));
+  }
+#ifdef PEOPLE_NEAR
+  // Knit ribs along the scarf; its ends fray into a fringe.
+  pBump += .0009 * abs(sin(pZ == 20 ? w * 37.7 : u * 31.4)) * pNear;
+  if (pZ == 21 && w > .95) pAlpha = step(.45, fract(u * 14.));
+#endif
+}
+if (pZ == 22 || pZ == 23) {
+  pRough = .95; pSpec = .3; pF90 = .3; pSheen = .6;
+#ifdef PEOPLE_NEAR
+  if (pZ == 22) {
+    float t = vPHair.y;
+    pBump += (t < .34 ? .0011 : .0006) * abs(sin(vPHair.x * 18.85)) * pNear;
+    pCol *= 1. - .16 * smoothstep(.04, .0, abs(t - .34));
+  } else pBump += .0012 * (pNoise(r * 700.) - .5) * pNear;
+#endif
+}
+if (pZ == 29) {
+  pCol *= .9;
+  if (((pF3 >> ${PEOPLE_F3.fur}u) & 1u) == 1u && vPHair.y < .3) {
+    float fur = smoothstep(.3, .18, vPHair.y);
+    pCol = mix(pCol, vec3(.3, .26, .2) * (.7 + .6 * pNoise(r * 900.)), fur);
+    pRough = mix(pRough, 1., fur);
+    pSheen = mix(pSheen, .9, fur);
+#ifdef PEOPLE_NEAR
+    pBump += .0016 * pNoise(r * 1600.) * fur * pNear;
+#endif
+  }
+}
+if (pZ == 30) pCol *= .95;
+#endif
+if (pZ == 17 && pUp > .5) {
+  float rib = fract(vPHair.x), rl = smoothstep(.035, .0, min(rib, 1. - rib)) * step(.05, vPHair.y);
+  float hem = smoothstep(.96, .99, vPHair.y);
+  if (dot(vPColB, vec3(.333)) > .7) {
+    // Clear vinyl: milky where it is not seen through, the ribs white.
+    pCol = mix(vec3(.6, .65, .7), vec3(.85), max(rl, hem));
+    pRough = .12; pSpec = 1.2; pF90 = 1.; pSheen = 0.;
+#ifdef PEOPLE_NEAR
+    pAlpha = .42 + .58 * max(rl, hem);
+#endif
+  } else {
+    pCol *= 1. - .25 * rl - .15 * hem;
+    pRough = .45; pSpec = .8; pF90 = .8; pSheen = .1;
+  }
+}
+#ifndef PEOPLE_FAR
+if (pZ == 25 && pUp < .5) {
+  pRough = .5; pSpec = .7; pF90 = .7; pSheen = .15;
+#ifdef PEOPLE_NEAR
+  pBump += .0012 * sin(atan(r.x + .178, r.z - .012) * 5.) * pNear;
+#endif
+}
+if (pZ == 24 || pZ == 28 || (pZ == 27 && vPRough < .5)) { pSpec = 1.1; pF90 = 1.; pSheen = 0.; }
+if (pZ == 26 && r.y > .072 && r.z < -.5) {
+  if (((pF3 >> ${PEOPLE_F3.check}u) & 1u) == 1u) {
+    float cu = fract(r.x * 9.), cw = fract((r.y + r.z) * 7.);
+    pCol *= .55 + .25 * step(.5, cu) + .25 * step(.5, cw);
+    pRough = .9; pSpec = .4; pF90 = .4; pSheen = .4;
+  } else {
+    pRough = .3; pSpec = 1.1; pF90 = 1.; pSheen = 0.;
+#ifdef PEOPLE_NEAR
+    pBump += .0012 * smoothstep(.2, .8, abs(sin(r.x * 37.7))) * pNear;
+#endif
+  }
+}
+if (pZ == 5 || (pZ >= 13 && pZ <= 15)) {
+  bool dark = dot(pCol, vec3(.33)) < .06;
+  pSpec = dark ? .9 : .5; pF90 = dark ? .9 : .5; pSheen = dark ? .05 : .25;
+}
+#endif
+#ifdef PEOPLE_NEAR
+// Cloth near by is never one flat colour: a soft mottle and wear.
+if (pSheen > .2 && pSkinW < .5 && pZ != 6) pCol *= .95 + .1 * pNoise(r * vec3(13., 9., 13.) + vPColB * 23.);
 #endif
 `;
 // The near figure's clothes, as relief and fabric: folds where cloth
@@ -1461,6 +2049,8 @@ const peopleFabric = `
 {
   float fine = 1. - smoothstep(2., 6., vPInfo.w);
   uint tk = pF2 & 3u, bk = (pF2 >> ${PEOPLE_F2.bottom}u) & 3u;
+  // The outer layer's own cloth, where it shows (not through an open front).
+  bool pCoat = pUp > .5 && pOpen < .5 && pOuter != 0u && (pZ == 1 || pZ == 2 || (pZ == 10 && pOuter != 3u));
   if (pZ == 1 || pZ == 11) {
     float ang = atan(r.x, r.z + .01);
     if (pUp > .5 || pZ == 11) {
@@ -1472,7 +2062,9 @@ const peopleFabric = `
       float above = vPInfo.x;
       pBump += .0022 * sin(r.y * 170. + sin(ang * 3.) * 2.) * exp(-pow((above - .06) / .05, 2.)) * step(0., above);
       pBump -= .0012 * smoothstep(.012, .0, above);
-      if (tk == 3u) {
+      if (pCoat) {
+        // The coat's own cloth, below.
+      } else if (tk == 3u) {
         float collar = smoothstep(1.392, 1.4, r.y + .03 * smoothstep(.05, .0, abs(r.x)) * step(0., r.z));
         pCol *= 1. + .06 * collar;
         pBump += .0016 * collar;
@@ -1482,16 +2074,16 @@ const peopleFabric = `
         float button = smoothstep(.0046, .0032, length(vec2(r.x, by))) * plack;
         pCol *= 1. - .25 * button;
         pBump += .001 * button;
-        pRough = .74;
+        pRough = .74; pSpec = .5; pF90 = .45; pSheen = .25;
       } else if (tk == 2u) {
-        pRough = .46;
+        pRough = .46; pSpec = .9; pF90 = .8; pSheen = .15;
         pBump += .0018 * smoothstep(1.395, 1.41, r.y);
         float zip = smoothstep(.0016, .0004, abs(r.x)) * step(0., r.z);
         pCol = mix(pCol, pCol * .6, zip);
         pRough -= .2 * zip;
         if (((pF2 >> ${PEOPLE_F2.puffer}u) & 1u) == 1u) pBump += .0032 * sin(3.1416 * fract(r.y / .068));
       } else if (tk == 1u) {
-        pRough = .96;
+        pRough = .96; pSpec = .3; pF90 = .3; pSheen = .6;
         pBump += .00035 * sin(ang * 260.) * fine;
         pBump += .0008 * smoothstep(1.405, 1.415, r.y) * sin(ang * 140.);
         pCol *= .97 + .05 * sin(ang * 260.) * fine;
@@ -1526,8 +2118,9 @@ const peopleFabric = `
     if (tk == 1u) pBump += .0004 * sin(ang * 120.) * smoothstep(.03, .02, hem) * fine;
     pBump += .001 * smoothstep(.016, .012, hem) - .0008 * smoothstep(.003, .0, abs(hem - .014));
     pCol *= 1. - .06 * smoothstep(.003, .0, abs(hem - .014));
-    if (tk == 2u) pRough = .46;
-    else if (tk == 1u) pRough = .96;
+    if (pCoat) {}
+    else if (tk == 2u) { pRough = .46; pSpec = .9; pF90 = .8; pSheen = .15; }
+    else if (tk == 1u) { pRough = .96; pSpec = .3; pF90 = .3; pSheen = .6; }
   }
   if (pZ == 4) {
     float side = r.x > 0. ? 1. : -1.;
@@ -1542,15 +2135,15 @@ const peopleFabric = `
       pBump -= .0006 * (outer + inner);
       pBump += .0008 * smoothstep(.012, .016, above) - .0006 * smoothstep(.003, .0, abs(above - .014));
       if (bk == 1u) {
-        pRough = .9;
+        pRough = .9; pSpec = .4; pF90 = .35; pSheen = .35;
         pBump += .00025 * sin((r.y + ang * .06) * 1400.) * fine;
         pCol *= 1. + .16 * exp(-pow((r.y - .62) / .12, 2.)) * smoothstep(-.2, .8, cos(ang)) + .1 * exp(-pow((r.y - .47) / .04, 2.)) * smoothstep(0., 1., cos(ang));
         pCol = mix(pCol, vec3(.5, .33, .16), .4 * outer);
       } else if (bk == 2u) {
-        pRough = .72;
+        pRough = .72; pSpec = .45; pF90 = .4; pSheen = .3;
         pBump += .0007 * smoothstep(.05, .0, abs(ang));
       } else if (bk == 3u) {
-        pRough = .55;
+        pRough = .55; pSpec = .8; pF90 = .7; pSheen = .2;
       } else {
         pRough = .86;
         pBump += .00018 * sin((r.y - ang * .05) * 1500.) * fine;
@@ -1559,8 +2152,27 @@ const peopleFabric = `
   }
   if (pZ == 10) {
     float ang = atan(r.x, r.z);
-    pBump += .004 * sin(ang * 11. + vPInfo.z * 2.) * smoothstep(.15, 1., vPInfo.z);
+    pBump += .004 * sin(ang * 11. + vPInfo.z * 2.) * smoothstep(.15, 1., vPInfo.z) * (pUp > .5 ? .5 : 1.);
     pBump -= .0008 * smoothstep(.97, 1., vPInfo.z);
+  }
+  if (pCoat) {
+    // The coat's own cloth: wool with a soft nap, mottled, its fibres
+    // catching the light; a down jacket's glossy nylon puffed between
+    // stitched baffles (closer on the sleeves); a tailored jacket's twill.
+    if (pOuter == 2u) {
+      float k = pZ == 2 ? .065 : .075, q = fract((r.y - .9) / k);
+      pRough = .32; pSpec = 1.25; pF90 = 1.; pSheen = .12;
+      pBump += .08 * k * (1. - pow(2. * q - 1., 2.));
+      pCol *= .74 + .26 * smoothstep(.0, .3, min(q, 1. - q));
+    } else if (pOuter == 1u) {
+      float nap = pNoise(r * vec3(380., 300., 380.));
+      pRough = .93; pSpec = .35; pF90 = .3; pSheen = .6;
+      pBump += .0004 * (nap - .5) * fine;
+      pCol *= .95 + .1 * nap;
+    } else {
+      pRough = .72; pSpec = .45; pF90 = .4; pSheen = .3;
+      pBump += .00018 * sin((r.y + r.x * .5) * 1500.) * fine;
+    }
   }
   if (pZ == 5) {
     if (((pF2 >> ${PEOPLE_F2.leather}u) & 1u) == 1u) pRough = pUp > .5 ? .3 : .6;
@@ -1595,10 +2207,11 @@ const peopleFragmentNormal = `
 }
 #endif
 `;
-// Light on skin and hair, in three's direct lighting: skin takes light round
+// Light on skin, hair and cloth, in three's lighting: skin takes light round
 // its edge, red furthest (a subsurface look); hair adds a strand highlight
 // across its fall (shifted toward the root, white) and a broader, tinted one
-// toward the ends, and a softer edge to its shading.
+// toward the ends, and a softer edge to its shading; cloth has a sheen at
+// its edges, in sun and in the sky's light.
 const peopleLights = () =>
   T.ShaderChunk.lights_physical_pars_fragment
     .replace(
@@ -1610,6 +2223,7 @@ const peopleLights = () =>
 		vec3 pWrap = clamp( ( vec3( pNL ) + vec3( .3, .14, .09 ) ) / vec3( 1.3, 1.14, 1.09 ), 0., 1. );
 		pIrr = mix( pIrr, pWrap * directLight.color, pSkinW );
 	}
+#ifdef PEOPLE_NEAR
 	if ( pHairW > 0. ) {
 		vec3 pH = normalize( directLight.direction + geometryViewDir );
 		vec3 pT1 = normalize( pHairT + geometryNormal * .14 ), pT2 = normalize( pHairT - geometryNormal * .12 );
@@ -1617,7 +2231,20 @@ const peopleLights = () =>
 		float pS1 = pow( max( 1. - pa * pa, 0. ), 90. ), pS2 = pow( max( 1. - pb * pb, 0. ), 26. );
 		reflectedLight.directSpecular += directLight.color * pHairW * pHairS * smoothstep( -.2, .4, pNL ) * ( .055 * pS1 + .2 * pS2 * ( material.diffuseColor * 1.6 + .012 ) );
 		pIrr = mix( pIrr, directLight.color * clamp( pNL * .62 + .38, 0., 1. ) * smoothstep( -.4, .1, pNL ), pHairW * .55 );
-	}`,
+	}
+#endif
+#ifndef PEOPLE_FAR
+	if ( pSheen > 0. ) {
+		// Cloth's fibres light up toward its edges, round past the light's
+		// terminator a little.
+		float pNV = saturate( dot( geometryNormal, geometryViewDir ) );
+		reflectedLight.directDiffuse += directLight.color * smoothstep( -.25, .5, pNL ) * pSheen * pow( 1. - pNV, 4. ) * BRDF_Lambert( material.diffuseColor * 1.6 + .015 );
+	}
+#endif`,
+    )
+    .replace(
+      'reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );\n}',
+      'reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseColor ) * ( 1. + pSheen * 1.2 * pow( 1. - saturate( dot( geometryNormal, geometryViewDir ) ), 4. ) );\n}',
     )
     // The wrapped light reaches the diffuse term only: the specular keeps
     // three's own, which has no highlight on the side away from the light.
@@ -1640,13 +2267,26 @@ outgoingLight *= pLight;
 #endif
 `;
 
+// The sky in what reflects it (the scene has no environment map): the
+// hemisphere's light from the reflected direction, blurred toward the
+// normal with roughness, as radiance. Glossy nylon, leather, wet eyes and
+// a clear umbrella show it; matte cloth hardly does (pSpec, pF90).
+const peopleSkyGlint = `
+#if NUM_HEMI_LIGHTS > 0
+{
+  vec3 pRd = normalize(mix(reflect(-geometryViewDir, geometryNormal), geometryNormal, material.roughness * material.roughness));
+  radiance += getHemisphereLightIrradiance(hemisphereLights[0], pRd) * RECIPROCAL_PI;
+}
+#endif
+`;
 // The material of one level of the figure. Lit like the street (sun
 // shadows, haze, the light field), never into the shadow map. The near one
 // cuts its hair into strands with alpha to coverage.
 function peopleMaterial(lod = 1) {
   const m = new T.MeshStandardMaterial({ roughness: 0.82, metalness: 0 }),
     lit = typeof localLighting === 'object',
-    near = lod === 0;
+    near = lod === 0,
+    far = lod === 2;
   m.alphaToCoverage = near;
   m.userData.lod = { value: new T.Vector4(0, 1e9, 0, 1e4) };
   m.onBeforeCompile = (shader) => {
@@ -1662,7 +2302,7 @@ function peopleMaterial(lod = 1) {
       .replace('#include <beginnormal_vertex>', peopleVertex)
       .replace('#include <begin_vertex>', 'vec3 transformed = pWorld;');
     shader.fragmentShader =
-      (near ? '#define PEOPLE_NEAR\n' : '') +
+      (near ? '#define PEOPLE_NEAR\n' : far ? '#define PEOPLE_FAR\n' : '') +
       (lit ? '#define PEOPLE_FIELD\nuniform vec2 streetCenter;\nuniform float lampPower;\nuniform sampler2D streetField;\n' : '') +
       peopleFragmentHead +
       shader.fragmentShader
@@ -1677,13 +2317,15 @@ function peopleMaterial(lod = 1) {
     if (pFadeOut(vPInfo.w, pD)) discard;
   }`,
         )
-        .replace('#include <color_fragment>', peopleFragmentColor.replace('PEOPLE_FABRIC', peopleFabric))
+        .replace('#include <color_fragment>', peopleFragmentColor.replace('PEOPLE_WEAR', peopleWear).replace('PEOPLE_FABRIC', peopleFabric))
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(pRough, .2, 1.);')
         .replace('#include <normal_fragment_maps>', peopleFragmentNormal)
         .replace('#include <lights_physical_pars_fragment>', peopleLights())
+        .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= pSpec;\nmaterial.specularF90 = pF90;')
+        .replace('#include <lights_fragment_end>', peopleSkyGlint + '#include <lights_fragment_end>')
         .replace('#include <opaque_fragment>', peopleFragmentLight + '#include <opaque_fragment>');
   };
-  m.customProgramCacheKey = () => 'people' + (lit ? 1 : 0) + (near ? 'n' : 'm');
+  m.customProgramCacheKey = () => 'people' + (lit ? 1 : 0) + (near ? 'n' : far ? 'f' : 'm');
   return m;
 }
 // The bicycles' material: frame paint per bicycle, wheels and cranks turned

@@ -40,15 +40,24 @@ drives the crowd's own life mover and the game's own `step()`:
   fountain's rim, in the seated pose, at a seat's height (0.4 to 0.7 m),
   their feet where the walker could stand, and over 20 s of crowd time none
   of them moves.
+- **Together.** At Ueno Park, over 30 s of crowd time sampled every half
+  second, at least ten groups of two or three walk together, some of them
+  talking, never more than 2.4 m between two of a group; at least two
+  families walk with a child, and side by side the child holds the parent's
+  hand (at least 90 % of the time): both hands reach for one point (within
+  a centimetre), within arm's reach of each one's shoulder (6 cm to spare),
+  the two less than 1.1 m apart.
 - **Still with life off.** With "Moving people and traffic" unticked the
   walker looks about with the arrow keys; between drawn frames nobody moves,
   turns or takes a step, nobody comes or goes, and the life clock stands still.
 
 Page errors and any HTTP or WebSocket attempt fail the test.
 
-On 17 December 2026 (SwiftShader, 640 × 360) it counted 145 people within
-40 m of the walker at Nakamise (460 within 150 m), 103 at Sensō-ji, 94 at
-Ameyoko, 56 at Ueno Park and 10 at Kuramae; people coming the other way up
-Nakamise kept 0.69 m ahead of the walker; at Kappabashi 23 groups waited at
-a zebra and 41 crossed in 90 s, none on red, at most 0.15 m beyond the
-stripes; 15 people sat at Ueno Park.
+On 17 December 2026 (SwiftShader, 640 × 360) it counted 154 people within
+40 m of the walker at Nakamise (435 within 150 m), 90 at Sensō-ji, 109 at
+Ameyoko, 60 at Ueno Park and 10 at Kuramae; people coming the other way up
+Nakamise kept 0.60 m ahead of the walker; at Kappabashi 14 groups waited at
+a zebra and 18 crossed in 90 s, none on red, at most 0.03 m beyond the
+stripes; 23 people sat at Ueno Park; 107 groups walked together there (92
+talking, at most 1.39 m between two of a group), and 17 children held a
+parent's hand 891 of 898 times side by side, 0.74 m apart.
