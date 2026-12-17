@@ -56,7 +56,7 @@ function towerSystem(b, area, road, busy) {
   // A stair and lift core standing out of some corridor walls (towerCore).
   extra.core = extra.back >= 0 && t() < 0.65 ? pick([0xc9c4ba, 0xb3afa6, 0xd9d4ca, 0xa39f98]) : 0;
   extra.towerSeed = b.seed;
-  return { kind, extra };
+  return { kind, extra, office };
 }
 // An expressed stair and lift core on a mansion's open-corridor wall: a
 // blank shaft standing out of the corridors, with a steel door at its foot

@@ -462,9 +462,11 @@ function facadeFace(w, h, first, floors, shop, look) {
 // Paints of corrugated steel cladding (sRGB): faded grey-green, oxide brown,
 // blue-grey, cream, oxide red, green, galvanised grey and slate.
 const facadeSiding = [0x8f948a, 0x9a6f55, 0x6f8190, 0xcfc6ac, 0x84503f, 0x66755f, 0xa9aaa5, 0x5f6b75];
-// Choose a wall type per building from its height, footprint and street.
-function facadeLook(b, f) {
-  if (b.look) return b.look;
+// The first choice of wall type for a building, from its height, footprint
+// and street, with the stream its look goes on drawing from. Kept on the
+// building, as its neighbours look at it too (facadeLook).
+function facadeBase(b) {
+  if (b.base) return b.base;
   const r = random(b.seed ^ 0x5bd1e995),
     pick = (list) => list[Math.floor(r() * list.length)];
   let area = 0;
@@ -476,25 +478,99 @@ function facadeLook(b, f) {
     busy = shopping || !!road,
     n = b.floors;
   // Photo walls keep their indices 0 to 3; painted cells follow from 6.
-  let kind,
+  let list = null,
     tower = null;
   if (n >= 6 && typeof towerSystem === 'function') {
     r();
     tower = towerSystem(b, area, road, busy);
-    kind = tower.kind;
   } else if (n >= 8)
-    kind = busy || area > 450
-      ? pick(['curtain', 'brown', 'curtain', 2, 'mosaic', 'brown'])
-      : pick(['beige', 'grey', 'beige', 0, 1, 3, 'mosaic']);
+    list = busy || area > 450 ? ['curtain', 'brown', 'curtain', 2, 'mosaic', 'brown'] : ['beige', 'grey', 'beige', 0, 1, 3, 'mosaic'];
   else if (n >= 5)
-    kind = busy
-      ? pick(['mosaic', 'brown', area > 250 ? 'curtain' : 'stained', 2, 0, 'stained', 'mosaic'])
-      : pick(['beige', 'grey', 0, 1, 3, 'mosaic', 'stained', 'beige']);
+    list = busy
+      ? ['mosaic', 'brown', area > 250 ? 'curtain' : 'stained', 2, 0, 'stained', 'mosaic']
+      : ['beige', 'grey', 0, 1, 3, 'mosaic', 'stained', 'beige'];
   else if (n >= 3)
-    kind = busy
-      ? pick(['mosaic', 'alc', 'stained', 0, 3, 'brown', 'mosaic'])
-      : pick(['alc', 'mortar', 0, 3, 'grey', 'mosaic', 'stained', 'alc']);
-  else kind = pick(['mortar', 'alc', 'mortar', 0, 3, 'stained', 'alc']);
+    list = busy ? ['mosaic', 'alc', 'stained', 0, 3, 'brown', 'mosaic'] : ['alc', 'mortar', 0, 3, 'grey', 'mosaic', 'stained', 'alc'];
+  else list = ['mortar', 'alc', 'mortar', 0, 3, 'stained', 'alc'];
+  return (b.base = { r, pick, area, shopping, road, busy, list, tower, kind: tower ? tower.kind : pick(list) });
+}
+// Buildings that stand against this one (outlines within 1.2 m) and come
+// before it in a fixed order (by seed), so the choice cannot depend on which
+// sector loads first.
+let facadeOwners = null;
+// The bounding box of an outline, kept on its building.
+function facadeBox(b) {
+  if (b.box) return b.box;
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < b.p.length; i += 2) {
+    box[0] = Math.min(box[0], b.p[i]);
+    box[1] = Math.min(box[1], b.p[i + 1]);
+    box[2] = Math.max(box[2], b.p[i]);
+    box[3] = Math.max(box[3], b.p[i + 1]);
+  }
+  return (b.box = box);
+}
+function facadeNeighbours(b) {
+  if (b.nb) return b.nb;
+  if (!facadeOwners) {
+    facadeOwners = new Map();
+    for (const s of sectors.values()) for (const o of s.buildings) facadeOwners.set(o.p, o);
+  }
+  const p = b.p,
+    [x0, z0, x1, z1] = facadeBox(b),
+    seen = new Set(),
+    out = [];
+  // True when a corner of a comes within 1.2 m of an edge of c.
+  const near = (a, c) => {
+    for (let i = 0; i < a.length; i += 2)
+      for (let j = 0, k = c.length - 2; j < c.length; k = j, j += 2) {
+        const dx = c[j] - c[k],
+          dz = c[j + 1] - c[k + 1],
+          t = clamp(((a[i] - c[k]) * dx + (a[i + 1] - c[k + 1]) * dz) / (dx * dx + dz * dz || 1), 0, 1),
+          ex = c[k] + t * dx - a[i],
+          ez = c[k + 1] + t * dz - a[i + 1];
+        if (ex * ex + ez * ez < 1.44) return true;
+      }
+    return false;
+  };
+  for (let x = Math.floor((x0 - 1.2) / 16); x <= Math.floor((x1 + 1.2) / 16); x++)
+    for (let z = Math.floor((z0 - 1.2) / 16); z <= Math.floor((z1 + 1.2) / 16); z++)
+      for (const path of solids.get(x * 10000 + z) || []) {
+        if (path === p || seen.has(path)) continue;
+        seen.add(path);
+        const o = facadeOwners.get(path);
+        if (!o || o.seed >= b.seed) continue;
+        const [u0, v0, u1, v1] = facadeBox(o);
+        if (u0 > x1 + 1.2 || u1 < x0 - 1.2 || v0 > z1 + 1.2 || v1 < z0 - 1.2) continue;
+        if (near(p, path) || near(path, p)) out.push(o);
+      }
+  return (b.nb = out);
+}
+// Choose a wall type per building. Where a neighbour standing against it
+// starts from the same type, it takes another from the same choices (a
+// mansion stays a mansion, an office an office), so a street does not show
+// the same façade twice side by side.
+function facadeLook(b, f) {
+  if (b.look) return b.look;
+  const base = facadeBase(b),
+    { r, pick, area, shopping, road, busy, tower } = base,
+    n = b.floors;
+  let kind = base.kind;
+  const taken = new Set(facadeNeighbours(b).map((o) => facadeBase(o).kind));
+  if (taken.has(kind)) {
+    const v = random((b.seed ^ 0x2545f491) >>> 0),
+      mansion = ['balcony', 'railing', 'beige'],
+      choices = tower
+        ? mansion.includes(kind)
+          ? mansion
+          : tower.office
+            ? ['office', 'ribbon', 'curtain', 'brown', 'banded', 'alc']
+            : ['banded', 'mosaic', 'grey', 'stained']
+        : base.list,
+      free = [...new Set(choices)].filter((k) => !taken.has(k));
+    if (free.length) kind = free[Math.floor(v() * free.length)];
+    if (tower) tower.kind = kind;
+  }
   const photo = typeof kind === 'number',
     cell = photo ? -1 : facadeCell[kind];
   let tint = photo
