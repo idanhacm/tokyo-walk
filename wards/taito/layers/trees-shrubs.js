@@ -95,12 +95,19 @@ function treeShrub(X, Z) {
   if (!clear(x, z, r + 1.1) || stops.some((s) => Math.hypot(s[2] - x, s[3] - z) < 12)) return null;
   for (let i = 0; i < 4; i++)
     if (nearRoad(x + Math.cos(i * 1.57) * (r + 0.8), z + Math.sin(i * 1.57) * (r + 0.8))) return null;
-  return [x, z, r, 0.5 + R() * 0.35, a];
+  // One in four is a deciduous shrub (an enkianthus or a spiraea) among the
+  // evergreen satsuki: red in autumn and bare in winter.
+  return [x, z, r, 0.5 + R() * 0.35, a, R() < 0.25];
 }
-function azaleaDome([x, z, r, h, phase]) {
+function azaleaDome([x, z, r, h, phase, deciduous]) {
   if (typeof windSpot === 'function') windSpot(x, h / 2, z, r, 30);
+  // It keeps the zelkova's calendar: bare when the zelkovas are.
+  const season = deciduous && typeof seasonSpecies === 'object' ? seasonSpecies.zelkova : null;
+  if (season && season.cover < 0.5 && typeof twigCells === 'object') return twigDome(x, z, r, h, phase);
+  const turn = season ? Math.min(1, season.turn) : 0,
+    autumn = turn ? [1 + 0.9 * turn, 1 - 0.45 * turn, 1 - 0.5 * turn] : null;
   const leaves = buf('foliage'),
-    tint = color(0xeef4e8),
+    tint = autumn ? { r: 0.93 * autumn[0], g: 0.96 * autumn[1], b: 0.91 * autumn[2] } : color(0xeef4e8),
     sides = 7,
     rings = [
       [1, -0.05],
@@ -133,4 +140,40 @@ function azaleaDome([x, z, r, h, phase]) {
       }
       leaves.i.push(n0, n0 + 1, n0 + 2, n0, n0 + 2, n0 + 3);
     }
+}
+// A bare shrub: a dome of upright twigs, five cards of the zelkova's twig
+// spray leaning out from its foot, so the ground shows through it.
+function twigDome(x, z, r, h, phase) {
+  const leaves = buf('foliage'),
+    bark = color(0x9a8a7c);
+  if (!leaves.n) leaves.n = [];
+  for (let i = 0; i < 5; i++) {
+    const a = phase + (i / 5) * 2 * PI,
+      lean = 0.35 + 0.2 * Math.sin(i * 2.7 + phase),
+      dir = [Math.cos(a) * lean, 1, Math.sin(a) * lean],
+      l = Math.hypot(...dir),
+      d = dir.map((v) => v / l),
+      across = [-Math.sin(a + 1.2), 0, Math.cos(a + 1.2)],
+      len = h * 1.35,
+      w = r * 1.5,
+      cx = (twigCells.zelkova % 4) + 4,
+      u0 = cx / 4 + 0.003,
+      u1 = (cx + 1) / 4 - 0.003,
+      n0 = leaves.p.length / 3;
+    for (const [s, u] of [
+      [-1, u0],
+      [1, u1],
+    ])
+      for (const [k, v] of [
+        [0, 0.497],
+        [len, 0.003],
+      ]) {
+        leaves.p.push(x + (s * across[0] * w) / 2 + d[0] * k, d[1] * k - 0.02, z + (s * across[2] * w) / 2 + d[2] * k);
+        leaves.n.push(Math.cos(a) * 0.5, 0.85, Math.sin(a) * 0.5);
+        leaves.u.push(u, v);
+        leaves.c.push(bark.r, bark.g, bark.b);
+        if (typeof windSet === 'function') windSet(leaves, leaves.p.length / 3 - 1, 0, 0, phase / (2 * PI), k ? 0.12 : 0);
+      }
+    leaves.i.push(n0, n0 + 2, n0 + 3, n0, n0 + 3, n0 + 1);
+  }
 }

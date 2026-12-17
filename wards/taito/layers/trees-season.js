@@ -31,7 +31,7 @@ const seasonStep = (a, b, t) => {
 // swept. Somei-yoshino cherries bloom before their leaves (bloom: first
 // flowers, full bloom, petals falling, last petals).
 const seasonKinds = {
-  zelkova: { out: [93, 128], turn: [314, 336], dry: 14, fall: [326, 357], ground: 24 },
+  zelkova: { out: [93, 128], turn: [314, 336], dry: 14, fall: [322, 354], ground: 24 },
   ginkgo: { out: [101, 136], turn: [312, 330], dry: 20, fall: [334, 353], ground: 22 },
   cherry: { out: [94, 120], turn: [283, 312], dry: 12, fall: [298, 336], ground: 16, bloom: [83, 89, 96, 103] },
 };

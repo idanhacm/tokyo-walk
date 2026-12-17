@@ -271,7 +271,7 @@ function paintFoliage() {
     sheet.width = 3 * 32;
     sheet.height = 32;
     const g = sheet.getContext('2d');
-    [[345, 55, 93], [342, 62, 88], [338, 58, 82]].forEach(([h, s, l], i) => {
+    [[350, 38, 95], [346, 48, 91], [342, 52, 86]].forEach(([h, s, l], i) => {
       const x = i * 32 + 16;
       for (let k = 0; k < 5; k++) {
         const a = (k / 5) * 2 * PI - PI / 2;

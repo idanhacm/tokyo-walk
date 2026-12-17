@@ -14,7 +14,7 @@
 const treeKinds = {
   zelkova: {
     cell: 0, scale: 1.08, fork: 0.26, limbs: 7, aim: [0.35, 0.95], reach: [0.45, 0.62], crown: [0.66, 0.47, 0.31],
-    clump: 0.095, clumps: 46, cards: 3, twigCards: 1, cone: 0.8, bark: 0xb8ab9a, tint: 0xf2f4e4,
+    clump: 0.095, clumps: 46, cards: 3, twigCards: 2, cone: 0.8, bark: 0xb8ab9a, tint: 0xf2f4e4,
   },
   ginkgo: {
     cell: 1, scale: 1.25, fork: 0.14, limbs: 13, aim: [0.45, 0.85], reach: [0.7, 1], crown: [0.56, 0.21, 0.42],
@@ -316,13 +316,32 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
       if (detail && (twigged || (share < 1 && S() < 1.15 - share))) {
         const g = 0.5 + 0.5 * (twigged ? R() : S()),
           from = g < 0.45 ? mix(start, mid, g / 0.45) : mix(mid, end, (g - 0.45) / 0.55),
-          rb = r0 * 0.3 * (1.2 - 0.5 * g),
+          // Bare, the branches thin out to the twigs; in leaf only the
+          // thicker ones show between the clumps.
+          rb = r0 * (share < 1 ? 0.19 : 0.3) * (1.2 - 0.5 * g),
           // The twig bows up a little on its way out, as shoots seek the light.
-          bend = mix(from, P, 0.45);
+          bend = mix(from, P, 0.45),
+          tip = mix(from, P, share < 1 ? 0.97 : 0.82);
         bend[1] += 0.06 * Math.hypot(P[0] - from[0], P[2] - from[2]);
         sway.free = 0.03 + (limbFree - 0.03) * g;
         sway.free1 = freedom(P) * 0.9;
-        tube([[...from, rb], [...bend, rb * 0.6], [...mix(from, P, share < 1 ? 0.97 : 0.82), rb * (share < 1 ? 0.22 : 0.3)]], 3);
+        tube([[...from, rb], [...bend, rb * 0.6], [...tip, rb * (share < 1 ? 0.2 : 0.3)]], 3);
+        // Off a bare branch, two thinner shoots fork towards the light:
+        // steeply up in a zelkova's vase, out and level in a cherry.
+        if (share < 1) {
+          const f0 = sway.free,
+            f1 = sway.free1;
+          for (let f = 0; f < 2; f++) {
+            const t = 0.25 + 0.4 * S(),
+              at = mix(bend, tip, t),
+              a = S() * 2 * PI,
+              rise = kind.droop ? 0.25 : kind.leader ? 0.55 : 1,
+              end2 = [at[0] + (tip[0] - bend[0]) * 0.5 + Math.cos(a) * size * 0.9, at[1] + size * (0.4 + rise * (0.5 + 0.6 * S())), at[2] + (tip[2] - bend[2]) * 0.5 + Math.sin(a) * size * 0.9];
+            sway.free = f0 + (f1 - f0) * (0.45 + 0.55 * t);
+            sway.free1 = Math.min(1, freedom(end2) * 0.95);
+            tube([[...at, rb * 0.42], [...end2, rb * 0.12]], 3);
+          }
+        }
       }
     }
     groups.push(group);
@@ -383,14 +402,20 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
   // A few dense clumps fill the core, so the sky shows only near the rim:
   // small crossed cards of the shared clump, each pair turned its own way, so
   // no broad card shows its plane.
-  const fill = share < 1 ? Math.round((kind.dense ? 9 : 5) * share * share) : kind.dense ? 9 : 5;
+  // A thinning crown has no dense core left, and one in autumn colour tints
+  // the shared clump to its species' leaves as painted today.
+  const fill = share < 1 ? (share > 0.75 ? Math.round((kind.dense ? 9 : 5) * share * share) : 0) : kind.dense ? 9 : 5,
+    turned = share < 1 || season?.turn > 0.02 || season?.fresh > 0.02,
+    mean = turned && leafMeans[kind.cell],
+    base = turned && leafMeans[leafCells.crown],
+    fillHue = mean && base ? [0, 1, 2].map((k) => (treeHue[k] * mean[k]) / Math.max(1e-4, base[k])) : treeHue;
   for (let i = 0; i < fill; i++) {
     const a = phase + i * 2.1,
       e = (R() - 0.3) * 0.9,
       k = 0.3 + 0.32 * R(),
       P = [C[0] + Math.cos(a) * Math.cos(e) * A * k, C[1] + Math.sin(e) * B * k, C[2] + Math.sin(a) * Math.cos(e) * A * k],
       size = H * kind.clump * 1.25,
-      shade = crownShade(C, A, B, P, size, treeTone * 0.85, treeHue);
+      shade = crownShade(C, A, B, P, size, treeTone * 0.85, fillHue);
     sway.limb = gust();
     sway.free = 0.22;
     for (let j = 0; j < 2; j++) {

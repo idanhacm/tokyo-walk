@@ -584,7 +584,7 @@ function grassShader(shader) {
     float green = clamp(lawnGreen * 1.7 - .35 + .5 * (.5 - dry), 0., 1.);
     if (green < 1.) {
       float blade = dot(c, vec3(.3, .59, .11));
-      vec3 straw = blade * vec3(2.45, 1.95, 1.08) * (.86 + .3 * dry + .12 * (gFine.r - .5));
+      vec3 straw = blade * vec3(2.75, 2.25, 1.38) * (.86 + .3 * dry + .12 * (gFine.r - .5));
       c = mix(mix(straw, straw * vec3(.86, .87, .9), thin), c, green);
     }
     c = mix(c, vec3(.2, .15, .1) * (.8 + .4 * gFine.r), bare * .85);
