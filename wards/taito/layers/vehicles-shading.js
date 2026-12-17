@@ -183,7 +183,9 @@ function vehicleShadingBody(near, driver) {
       ${near ? `if(vehNear>0.){
         vec3 vehRd=normalize(vVehicleLocal-vVehicleEye);
         vec4 vehC=vehicleCabin(vVehicleLocal+vehRd*.004,vehRd,vehAmb*.42,${driver ? '1.' : '0.'},dot(vVehicleTint,vec3(.31,.57,.83))+vVehicleFinish.y);
-        vec3 vehOut=vehV.y<-.04?vec3(.07)*(vehAmb+vehSun):vehicleSky(vehV)*.8;
+        // Out through the far glass: the street and the buildings round
+        // the horizon, the sky only well above it, behind a second pane.
+        vec3 vehOut=mix(vec3(.07)*(vehAmb+vehSun),vehicleSky(vehV)*.8,smoothstep(.06,.3,vehV.y))*.6;
         vehIn=mix(vehIn,mix(vehC.rgb,vehOut,vehC.a),vehNear);
       }` : ''}
       outgoingLight=mix(vehIn*vec3(.74,.8,.79)*vColor,vehM,vehF)+reflectedLight.directSpecular;
