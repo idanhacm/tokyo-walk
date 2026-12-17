@@ -22,9 +22,13 @@ const birds = {
   mode: -1,
   sites: [],
   perches: new Map(),
+  cells: new Map(),
+  water: null,
   flock: [],
   at: [NaN, NaN],
-  listAt: [NaN, NaN, NaN],
+  // The camera the lists were last written for, and whether birds moved since.
+  listAt: [NaN, NaN, NaN, NaN, NaN, NaN, NaN],
+  stale: true,
   frustum: null,
   matrix: null,
   sphere: null,
@@ -41,6 +45,7 @@ const birdSitesPlan = [
   ['ground', -2035, -598, 8, 12, 'pigeon', 15],
   ['ground', -1880, -820, 8, 10, 'pigeon', 16],
   ['ground', -2284, -184, 5, 10, 'pigeon', 17],
+  ['ground', -1957, -676, 6, 3, 'crow', 18],
   ['ground', -1996, -640, 5, 9, 'sparrow', 21],
   ['ground', 212, -52, 5, 8, 'sparrow', 22],
   ['ground', -2205, -236, 5, 7, 'sparrow', 23],
@@ -66,7 +71,8 @@ const birdPosts = [
 // Species of each kind of place: [species, weight, size, size spread].
 const birdMixes = {
   pigeon: [['pigeon', 1, 1, 0.07]],
-  sparrow: [['sparrow', 1, 1, 0.06]],
+  sparrow: [['sparrow', 1, 0.47, 0.06]],
+  crow: [['crow', 1, 1.75, 0.05]],
   ducks: [
     ['pintail', 4, 1.55, 0.06],
     ['tufted', 4, 1.32, 0.05],
@@ -90,14 +96,42 @@ function birdFloor(x, z) {
   return typeof crowdFloor === 'function' ? crowdFloor(x, z) : 0;
 }
 function birdWet(x, z) {
-  return data.water.some(([outer, ...holes]) => inside(x, z, outer) && !holes.some((h) => inside(x, z, h)));
+  const water = (birds.water ||= data.water.map(([outer, ...holes]) => {
+    const xs = outer.filter((_, i) => !(i % 2)),
+      zs = outer.filter((_, i) => i % 2);
+    return { outer, holes, box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] };
+  }));
+  for (const { outer, holes, box } of water)
+    if (x >= box[0] && x <= box[2] && z >= box[1] && z <= box[3] && inside(x, z, outer) && !holes.some((h) => inside(x, z, h))) return true;
+  return false;
 }
-// Open water at least m metres from any bank.
+// Open water at least m metres from any bank (m a multiple of half a metre).
 function birdOpenWater(x, z, m = 2.5) {
-  return birdWet(x, z) && birdWet(x + m, z) && birdWet(x - m, z) && birdWet(x, z + m) && birdWet(x, z - m);
+  return birdCell(Math.round(m * 2), x, z);
 }
 function birdGround(x, z) {
-  return typeof clear === 'function' ? clear(x, z, 0.3) : true;
+  return birdCell(0, x, z);
+}
+// Ground and open-water answers for 25 cm cells, kept until the city next
+// changes: a walking bird asks about the same few cells frame after frame.
+function birdCell(k, x, z) {
+  const qx = Math.round(x * 4),
+    qz = Math.round(z * 4),
+    key = (qx * 40000 + qz) * 8 + k;
+  let v = birds.cells.get(key);
+  if (v === undefined) {
+    if (birds.cells.size > 50000) birds.cells.clear();
+    const cx = qx / 4,
+      cz = qz / 4,
+      m = k / 2;
+    v = k
+      ? birdWet(cx, cz) && birdWet(cx + m, cz) && birdWet(cx - m, cz) && birdWet(cx, cz + m) && birdWet(cx, cz - m)
+      : typeof clear === 'function'
+        ? clear(cx, cz, 0.3)
+        : true;
+    birds.cells.set(key, v);
+  }
+  return v;
 }
 function birdReady() {
   if (birds.ready) return true;
@@ -123,7 +157,14 @@ function birdReady() {
     if (typeof shadowAim === 'function') m.shadow.material.userData.sun.value.set(...shadowAim()).normalize();
     m.shadow.material.userData.strength.value = mode === 2 ? 0 : mode === 1 ? 0.75 : 1;
     if (birds.mode !== mode) birdsStream(true);
-    else if (Math.hypot(view.position.x - birds.listAt[0], view.position.z - birds.listAt[2]) > 2) birdLists();
+    else {
+      // Lists hold only the birds in view, so a new view, or birds that
+      // moved, write them again.
+      const p = view.position,
+        q = view.quaternion,
+        L = birds.listAt;
+      if (birds.stale || p.x !== L[0] || p.y !== L[1] || p.z !== L[2] || q.x !== L[3] || q.y !== L[4] || q.z !== L[5] || q.w !== L[6]) birdLists();
+    }
   };
   birds.ready = true;
   return true;
@@ -314,6 +355,8 @@ function birdsStream(force) {
   const { x, z } = player,
     reset = force || birds.mode !== mode;
   birds.mode = mode;
+  // New sectors may have put obstacles down.
+  birds.cells.clear();
   for (const site of birds.sites) {
     const d = Math.hypot(site.x - x, site.z - z) - site.r;
     if (reset) site.on = false;
@@ -334,7 +377,7 @@ function birdsStream(force) {
       if (old) now.set(p.key, old);
       else {
         const rnd = random(p.seed * 13 + 7),
-          b = birdMake('crow', p.x, p.y, p.z, rnd, 1, 0.05);
+          b = birdMake('crow', p.x, p.y, p.z, rnd, 1.75, 0.05);
         b.state = 10;
         b.perchY = p.y;
         b.h = p.h;
@@ -439,7 +482,7 @@ function birdStep(b, dt) {
   if (b.state === 10) return birdPerched(b, dt);
   // On the ground. A walker close by: fly up, and frighten the neighbours.
   const near = Math.hypot(b.x - player.x, b.z - player.z),
-    scare = sp === 'sparrow' ? 3.2 : 2.6;
+    scare = sp === 'sparrow' ? 3.2 : sp === 'crow' ? 3.6 : 2.6;
   if (b.delay >= 0) {
     b.delay -= dt;
     if (b.delay < 0) {
@@ -502,7 +545,9 @@ function birdStep(b, dt) {
       return true;
     }
   }
-  const hopper = sp === 'sparrow';
+  // Sparrows hop; some crows hop too, and any crow hurrying aside.
+  const crow = sp === 'crow',
+    hopper = sp === 'sparrow' || (crow && (pushX || pushZ || b.seed0 > 4));
   let want = 0;
   if (b.state === 1 || pushX || pushZ) {
     let dx = b.tx - b.x,
@@ -536,14 +581,15 @@ function birdStep(b, dt) {
     else (b.state = 0), (b.speed = 0);
   }
   if (hopper) {
-    // Sparrows hop with both feet together.
-    b.walking = 0;
+    // Hops with both feet together.
+    b.walking = birdEase(b.walking, 0, 8, dt);
     if (b.speed > 0.05 || b.hop > 0.001) {
-      b.hopPh += dt * 4.5;
+      b.hopPh += dt * (crow ? 2.6 : 4.5);
       const f = b.hopPh % 1;
-      b.hop = b.speed > 0.05 ? Math.sin(f * PI) * 0.035 * Math.min(1, b.speed * 3) : Math.max(0, b.hop - dt * 0.3);
+      b.hop = b.speed > 0.05 ? Math.sin(f * PI) * (crow ? 0.075 : 0.035) * Math.min(1, b.speed * 3) : Math.max(0, b.hop - dt * 0.3);
     }
   } else {
+    b.hop = Math.max(0, b.hop - dt * 0.3);
     b.walking = birdEase(b.walking, b.speed > 0.04 ? 1 : 0, 8, dt);
     // Cycles per metre: two steps of 7 cm stride each, at the bird's size.
     b.step += (v / (0.14 * b.scale * (sp === 'crow' ? 1.35 : 1))) * (b.walking > 0.05 ? 1 : 0);
@@ -775,6 +821,7 @@ function birdInView(x, y, z, r) {
 // Writes every bird in reach into the near or far list, and shadows.
 function birdLists() {
   if (!birds.ready) return;
+  birdFrustum();
   const m = birdMeshes(),
     cx = camera.position.x,
     cz = camera.position.z,
@@ -790,6 +837,8 @@ function birdLists() {
   const write = (b) => {
     const d = Math.hypot(b.x - cx, b.z - cz);
     if (d > BIRD_RANGE * (b.sp === 'sparrow' ? 0.5 : 1)) return;
+    if (!b.water && d < BIRD_SHADE && ns < shade.cap && mode !== 2) birdShadow(b, d, S, ns * 8) && ns++;
+    if (!birdInView(b.x, b.y + 0.15 * b.scale, b.z, 0.6 * b.scale + 0.3)) return;
     let A, o;
     if (d < BIRD_NEAR) {
       if (nn >= near.cap) return;
@@ -820,20 +869,6 @@ function birdLists() {
     A[o + 17] = b.tail;
     A[o + 18] = b.hop;
     A[o + 19] = b.seed0 || 0;
-    if (!b.water && d < BIRD_SHADE && ns < shade.cap && mode !== 2) {
-      const g = b.state === 3 || b.state === 9 || b.state === 10 ? birdFloor(b.x, b.z) : b.y,
-        s = ns++ * 8,
-        len = (b.sp === 'crow' ? 0.5 : b.sp === 'sparrow' ? 0.15 : b.sp === 'gull' ? 0.42 : 0.33) * b.scale,
-        wide = b.fold < 0.5 ? 2.1 : 0.55;
-      S[s] = b.x;
-      S[s + 1] = g;
-      S[s + 2] = b.z;
-      S[s + 3] = Math.max(0, b.y - g) + 0.1 * b.scale;
-      S[s + 4] = len * (b.fold < 0.5 ? 0.8 : 1);
-      S[s + 5] = len * wide;
-      S[s + 6] = b.h;
-      S[s + 7] = d > BIRD_SHADE - 8 ? (BIRD_SHADE - d) / 8 : 1;
-    }
   };
   for (const site of birds.sites) if (site.on) for (const b of site.members) write(b);
   for (const b of birds.perches.values()) write(b);
@@ -849,7 +884,28 @@ function birdLists() {
     mesh.userData.buffer.needsUpdate = true;
     mesh.userData.buffer.addUpdateRange(0, n * mesh.userData.stride);
   }
-  birds.listAt = [cx, 0, cz];
+  const p = camera.position,
+    q = camera.quaternion;
+  birds.listAt = [p.x, p.y, p.z, q.x, q.y, q.z, q.w];
+  birds.stale = false;
+}
+// A bird's shadow on the ground below it, if that is in view: written at s.
+function birdShadow(b, d, S, s) {
+  const g = b.state === 3 || b.state === 9 || b.state === 10 ? birdFloor(b.x, b.z) : b.y,
+    len = (b.sp === 'gull' ? 0.36 : 0.33) * b.scale,
+    wide = b.fold < 0.5 ? 2.1 : 0.55,
+    lift = Math.max(0, b.y - g) + 0.1 * b.scale;
+  // The sun throws a high bird's shadow off to the side.
+  if (!birdInView(b.x, g, b.z, len * wide + lift * 2 + 0.3)) return false;
+  S[s] = b.x;
+  S[s + 1] = g;
+  S[s + 2] = b.z;
+  S[s + 3] = lift;
+  S[s + 4] = len * (b.fold < 0.5 ? 0.8 : 1);
+  S[s + 5] = len * wide;
+  S[s + 6] = b.h;
+  S[s + 7] = d > BIRD_SHADE - 8 ? (BIRD_SHADE - d) / 8 : 1;
+  return true;
 }
 lifeMovers.push({
   birds: true,
@@ -882,7 +938,8 @@ lifeMovers.push({
       if (!seen && birdInView(b.x, b.y, b.z, 1.5)) seen = true;
     }
     birds.time += dt;
-    birdLists();
+    // Written before the next drawn frame, for its view.
+    birds.stale = true;
     return seen;
   },
 });

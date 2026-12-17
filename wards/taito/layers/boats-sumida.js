@@ -379,11 +379,12 @@ function boatsReady() {
     boats.lines = rows.length > 8 ? [0.32, 0.38, 0.45, 0.62, 0.68, 0.76].reduce((o, f) => ((o[f] = boatLine(rows, f)), o), {}) : null;
     const mat = boatMaterial(true),
       still = boatMaterial(false);
+    // Each boat mesh is culled by the sphere around its boats (boatsPlace
+    // works it out afresh), so nothing is drawn while the boats are out of view.
     const inst = (geo, cap, material) => {
       const mesh = new T.InstancedMesh(geo, material, cap);
       mesh.count = 0;
       mesh.visible = false;
-      mesh.frustumCulled = false;
       mesh.receiveShadow = true;
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       if (typeof reflectWard === 'function') mesh.layers.enable(1);
@@ -393,14 +394,14 @@ function boatsReady() {
     boats.bus = inst(boatBusGeometry(), 4, mat);
     boats.launch = inst(boatLaunchGeometry(), 2, mat);
     // The wakes.
-    const wq = new T.PlaneGeometry(1, 2, 24, 8);
+    const wq = new T.PlaneGeometry(1, 2);
     wq.rotateX(-PI / 2);
     wq.translate(0.5, 0, 0);
     const info = new T.InstancedBufferAttribute(new Float32Array(80 * 4), 4);
     info.setUsage(T.DynamicDrawUsage);
     wq.setAttribute('wakeInfo', info);
     boats.wake = new T.InstancedMesh(wq, boatWakeMaterial(), 80);
-    Object.assign(boats.wake, { count: 0, visible: false, frustumCulled: false, renderOrder: 3 });
+    Object.assign(boats.wake, { count: 0, visible: false, renderOrder: 3 });
     boats.wake.instanceMatrix.setUsage(T.DynamicDrawUsage);
     scene.add(boats.wake);
     // The swan boats at the boathouse, and the pier and posts.
@@ -536,6 +537,7 @@ function boatsPlace(t) {
     mesh.count = n;
     mesh.visible = n > 0;
     mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
   }
   // Ducks paddling leave small wakes.
   if (typeof birds === 'object' && birds.ready)
@@ -560,6 +562,7 @@ function boatsPlace(t) {
     W.visible = wakes > 0;
     W.instanceMatrix.needsUpdate = true;
     W.geometry.attributes.wakeInfo.needsUpdate = true;
+    W.computeBoundingSphere();
   }
   return seen;
 }

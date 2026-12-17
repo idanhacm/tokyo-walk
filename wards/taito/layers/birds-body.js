@@ -19,7 +19,7 @@ const BIRD_STRIDE = 20,
 // wing chord, leg length). The overall size is per instance.
 const birdShapes = [
   [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-  [1.02, 0.86, 0.92, 0.8, 1.08, 2.3, 1.35, 1.9, 1.35, 1.12, 1.12, 1.35],
+  [1.02, 0.86, 0.92, 0.8, 1.1, 1.8, 1.5, 2.5, 1.35, 1.12, 1.12, 1.35],
   [0.95, 1.05, 1.08, 0.45, 1.32, 0.75, 1.9, 1.9, 0.95, 0.95, 1.1, 0.9],
   [1.18, 1.16, 0.8, 1.5, 0.95, 1.55, 2.4, 0.62, 1.15, 1.0, 0.85, 0.7],
   [1.0, 1.22, 0.9, 0.7, 1.22, 1.35, 2.3, 0.7, 0.7, 0.92, 0.9, 0.7],
@@ -502,6 +502,9 @@ varying vec2 vBirdUv;
 varying vec3 vBirdRest;
 varying float vBirdFold;
 float birdHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+// How much of the sky the plumage mirrors: feathers have a soft sheen, far
+// from the polish of glass or paint, which would turn a black bird grey.
+float birdSheen = .3;
 vec3 birdPaint(out float rough, out float iris) {
   int sp = int(floor(vBirdKind / 16. + .01));
   float vr = vBirdKind - float(sp) * 16.;
@@ -542,8 +545,9 @@ vec3 birdPaint(out float rough, out float iris) {
     c *= .92 + .16 * speck;
   } else if (sp == 1) {
     // Jungle crow: black all over, glossy.
-    c = vec3(.028, .028, .034) * (.9 + .2 * speck);
-    rough = rg == 5 ? .45 : .32;
+    c = vec3(.022, .022, .027) * (.9 + .2 * speck);
+    rough = rg == 5 ? .5 : .42;
+    birdSheen = .42;
     if (rg == 11 || rg == 12) c *= .8;
   } else if (sp == 2) {
     // Tree sparrow: chestnut cap, white cheek with a black spot, streaked back.
@@ -657,6 +661,12 @@ function birdMaterial(shapes, far) {
       .replace(
         '#include <roughnessmap_fragment>',
         `float roughnessFactor = birdRough;`,
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+  reflectedLight.indirectSpecular *= birdSheen;
+  reflectedLight.directSpecular *= .5 + .5 * birdSheen;`,
       )
       .replace(
         '#include <emissivemap_fragment>',
