@@ -40,9 +40,9 @@ jobs:
   browser:
     needs: check
     runs-on: ubuntu-latest
-    # The map pin check reloads the ward about fifteen times and takes about
-    # 22 minutes on hosted runners; the tea stall kettle check takes about 27,
-    # so the doorway walk has a job of its own.
+    # The map pin check reloads the ward about fifteen times and the tea stall
+    # kettle check takes about 13 minutes on hosted runners, so the long checks
+    # are spread over jobs that each stay well inside this limit.
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -59,8 +59,12 @@ jobs:
             run: |
               node tests/credit-idle/idle.cjs build/taito.html
               node tests/post-resources/resources.cjs build/taito.html
+          # The map pin check took 35 of its 40 minutes on de8c68e, so its
+          # passes are spread over two jobs of about eight ward loads each.
           - name: Resume a map pin after reload on desktop and touch
-            run: node tests/pin-resume/pin.cjs build/taito.html
+            run: node tests/pin-resume/pin.cjs build/taito.html --only=desktop,touch
+          - name: Ignore bad saved map pins, load older saves and walk with storage blocked
+            run: node tests/pin-resume/pin.cjs build/taito.html --only=saves,blocked
           - name: Meet another player through the local relay
             run: node multiplayer/client/two-players.cjs build/taito.html
           - name: Walk every Taitō stop on desktop and phone, and check moving traffic and trains

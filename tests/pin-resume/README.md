@@ -14,7 +14,8 @@ never appears in copied links, is never sent to the relay, and keeps no trail.
 
 ```
 python3 tools/build.py taito -o preview.html
-node tests/pin-resume/pin.cjs preview.html    # about 3 minutes in software rendering
+node tests/pin-resume/pin.cjs preview.html    # about 7 minutes in software rendering
+node tests/pin-resume/pin.cjs preview.html --only=desktop,touch    # one or more of desktop, saves, blocked, touch
 ```
 
 The test covers the following:

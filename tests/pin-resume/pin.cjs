@@ -169,6 +169,18 @@ async function desktop(browser, problems, log) {
     log.push(`${label}: pin cleared from the save`);
   }
 
+  await ctx.close();
+}
+
+// Bad saved pins and older saves, each a full ward load, so this pass runs
+// beside the desktop one on CI. It plants saves at the spot where a fresh
+// visit starts.
+async function saves(browser, problems, log) {
+  const ctx = await context(browser, problems);
+  const page = await ctx.newPage();
+  await load(page);
+  const here = await pos(page);
+  const withPin = (pin, extra = {}) => JSON.stringify({ ...here, guide: -1, pin, ...extra });
   // Bad pins are ignored and the saved viewpoint still loads.
   // One case per rule in savedPin(): shape, finiteness, ward border, standable.
   // Each costs a full ward load, which is slow on CI runners.
@@ -237,11 +249,19 @@ async function touch(browser, problems, log) {
     console.error('Usage: node tests/pin-resume/pin.cjs preview.html');
     process.exit(2);
   }
+  // --only=desktop,touch or --only=saves,blocked runs some of the passes, so
+  // CI can spread them over two jobs.
+  const only = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7).split(',').filter(Boolean);
+  const runs = [desktop, saves, blocked, touch].filter((run) => !only.length || only.includes(run.name));
+  if (!runs.length) {
+    console.error('--only takes desktop, saves, blocked and touch');
+    process.exit(2);
+  }
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const problems = [],
     log = [];
   const started = Date.now();
-  for (const run of [desktop, blocked, touch]) {
+  for (const run of runs) {
     try {
       await run(browser, problems, log);
     } catch (e) {
