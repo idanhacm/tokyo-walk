@@ -1689,6 +1689,11 @@ vec3 pPerturb(vec3 p, vec3 n, vec2 dH, float fd) {
   // Mikkelsen's surface gradient with unnormalised screen derivatives, so a
   // height in metres gives the same relief at any distance.
   vec3 sx = dFdx(p), sy = dFdy(p);
+  // No relief on a figure is steeper than 45 degrees. A steeper slope comes
+  // from a 2 x 2 pixel block that straddles a triangle's edge, and it flipped
+  // the normal there: white specks on glossy cloth such as a down jacket.
+  vec2 lim = vec2(length(sx), length(sy));
+  dH = clamp(dH, -lim, lim);
   vec3 r1 = cross(sy, n), r2 = cross(n, sx);
   float det = dot(sx, r1) * fd;
   vec3 m = abs(det) * n - sign(det) * (dH.x * r1 + dH.y * r2);
