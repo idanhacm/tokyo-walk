@@ -750,6 +750,12 @@ function trafficSpawn(dt) {
     if (rear && rear.s - rear.len / 2 < s + 9) continue;
     const car = trafficCar(P, s, Math.floor(traffic.rnd() * 1e9));
     car.s = s;
+    // Joining just short of a light that is not green, or close behind the
+    // last car, it comes in slow enough to stop.
+    const sig = trafficSignalPlan(P.endNode);
+    if (sig && sig.group.has(P.endArm) && trafficLight(sig, sig.group.get(P.endArm), lifeTime.value)[0] !== 0)
+      car.v = Math.min(car.v, Math.sqrt(6 * Math.max(0, P.stop - s - car.len / 2 - 1)));
+    if (rear) car.v = Math.min(car.v, rear.v + Math.sqrt(8 * Math.max(0, rear.s - rear.len / 2 - s - car.len / 2 - 2)));
     car.lat = trafficSwerve(car, P, s);
     trafficPlace(car);
     traffic.cars.push(car);
