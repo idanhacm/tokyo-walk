@@ -539,6 +539,7 @@ function* cityWork(force) {
   }
   if (typeof vehicleStream === 'function') vehicleStream();
   if (typeof peopleStream === 'function') peopleStream(force);
+  if (typeof birdsStream === 'function') birdsStream(force);
   if (force) shadowX = Infinity;
 }
 
