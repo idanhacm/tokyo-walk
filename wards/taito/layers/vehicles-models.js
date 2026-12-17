@@ -169,6 +169,8 @@ function vehicleFace(g, x, dir, z0, z1, y0, y1, cell, col = vehicleWhite) {
 }
 // Wheels: a tyre with rounded shoulders and a dished face showing the rim.
 function vehicleWheel(g, x, z, R, tw, side, rim, fine, both = false) {
+  // Moving vehicles turn their wheels about the hub (traffic-cars.js).
+  (g.wheels || (g.wheels = [])).push([g.p.length / 3, x, R]);
   const n = fine ? 18 : 8,
     ring = (r, dz, j) => {
       const a = (j * 2 * PI) / n;
@@ -250,6 +252,7 @@ function vehicleWheel(g, x, z, R, tw, side, rim, fine, both = false) {
         vehicleQuadN(g, pts, [nz, nz, nz, nz], uvs, vehicleWhite);
       }
   }
+  g.wheels[g.wheels.length - 1].push(g.p.length / 3);
 }
 
 // The body: a loft of cross sections from the front bumper to the rear one.
@@ -715,7 +718,9 @@ function vehicleSpecs() {
 function vehicleExtras(s) {
   return (g, body, fine) => {
     if (s.taxi) {
+      // The roof lamp: a plain lens across the roof on a dark base.
       vehicleBox(g, -0.52, 1.49, -0.17, -0.18, 1.52, 0.17, 'trim');
+      vehicleBox(g, -0.42, 1.52, -0.21, -0.28, 1.67, 0.21, 'headPlain');
       if (fine)
         for (const k of [-1, 1]) {
           const x = 1.82,
@@ -956,8 +961,8 @@ function vehicleScooter(fine) {
   }
   return g;
 }
-// A roadster motorcycle leaning on its side stand.
-function vehicleMotorbike(fine) {
+// A roadster motorcycle leaning on its side stand (or upright, ridden).
+function vehicleMotorbike(fine, stand = true) {
   const g = vehicleGeo(),
     n = fine ? 10 : 5;
   vehicleWheel(g, 0.7, 0, 0.3, 0.12, 1, 'spoke', fine, true);
@@ -990,6 +995,7 @@ function vehicleMotorbike(fine) {
     vehicleBlob(g, [[0.5, 0.56, 0, 0.012, 0.05], [0.58, 0.63, 0, 0.02, 0.075], [0.72, 0.65, 0, 0.02, 0.08], [0.86, 0.58, 0, 0.02, 0.075], [0.92, 0.5, 0, 0.012, 0.05]], vehicleY, vehicleZ, n, 'paint');
     vehicleBlob(g, [[-0.6, 0.62, 0, 0.012, 0.05], [-0.72, 0.68, 0, 0.02, 0.08], [-0.88, 0.7, 0, 0.02, 0.08], [-0.93, 0.66, 0, 0.012, 0.05]], vehicleY, vehicleZ, n, 'trim');
   }
+  if (!stand) return g;
   // Lean about the tyre contact line onto the left-hand stand.
   const a = -0.14,
     c = Math.cos(a),
@@ -1007,51 +1013,60 @@ function vehicleMotorbike(fine) {
   return g;
 }
 // Every model with its footprint and both versions.
+// A finished geometry: welded corners, plus each vertex's wheel hub (x, y,
+// 1 on a wheel) so a moving vehicle can turn its wheels.
+function vehicleGeometry(g) {
+  // Weld corners that agree in every attribute, so each is shaded once.
+  const seen = new Map(),
+    p = [],
+    n = [],
+    u = [],
+    c = [],
+    remap = [];
+  const q = (v, k) => Math.round(v * k);
+  for (let i = 0; i < g.p.length / 3; i++) {
+    const key = [
+      q(g.p[i * 3], 1e4), q(g.p[i * 3 + 1], 1e4), q(g.p[i * 3 + 2], 1e4),
+      q(g.n[i * 3], 1e3), q(g.n[i * 3 + 1], 1e3), q(g.n[i * 3 + 2], 1e3),
+      q(g.u[i * 2], 1e5), q(g.u[i * 2 + 1], 1e5),
+      q(g.c[i * 3], 1e3), q(g.c[i * 3 + 1], 1e3), q(g.c[i * 3 + 2], 1e3),
+    ].join(',');
+    let j = seen.get(key);
+    if (j === undefined) {
+      j = p.length / 3;
+      seen.set(key, j);
+      p.push(g.p[i * 3], g.p[i * 3 + 1], g.p[i * 3 + 2]);
+      n.push(g.n[i * 3], g.n[i * 3 + 1], g.n[i * 3 + 2]);
+      u.push(g.u[i * 2], g.u[i * 2 + 1]);
+      c.push(g.c[i * 3], g.c[i * 3 + 1], g.c[i * 3 + 2]);
+    }
+    remap.push(j);
+  }
+  // Drop triangles left with no area (two corners welded together).
+  const index = [];
+  for (let i = 0; i < g.i.length; i += 3) {
+    const [a, b, d] = [remap[g.i[i]], remap[g.i[i + 1]], remap[g.i[i + 2]]];
+    if (a !== b && b !== d && a !== d) index.push(a, b, d);
+  }
+  // Wheel hubs (x, y, 1) of the corners on a wheel, for moving vehicles.
+  const hubs = new Float32Array(p.length);
+  for (const [first, x, R, last] of g.wheels || [])
+    for (let i = first; i < last; i++) hubs.set([x, R, 1], remap[i] * 3);
+  const geo = new T.BufferGeometry();
+  geo.userData.wheels = hubs;
+  geo.setAttribute('position', new T.Float32BufferAttribute(p, 3));
+  geo.setAttribute('normal', new T.Float32BufferAttribute(n, 3));
+  geo.setAttribute('uv', new T.Float32BufferAttribute(u, 2));
+  geo.setAttribute('color', new T.Float32BufferAttribute(c, 3));
+  geo.setIndex(index);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 function vehicleBuild() {
   const specs = vehicleSpecs(),
     list = [];
-  const geometry = (g) => {
-    // Weld corners that agree in every attribute, so each is shaded once.
-    const seen = new Map(),
-      p = [],
-      n = [],
-      u = [],
-      c = [],
-      remap = [];
-    const q = (v, k) => Math.round(v * k);
-    for (let i = 0; i < g.p.length / 3; i++) {
-      const key = [
-        q(g.p[i * 3], 1e4), q(g.p[i * 3 + 1], 1e4), q(g.p[i * 3 + 2], 1e4),
-        q(g.n[i * 3], 1e3), q(g.n[i * 3 + 1], 1e3), q(g.n[i * 3 + 2], 1e3),
-        q(g.u[i * 2], 1e5), q(g.u[i * 2 + 1], 1e5),
-        q(g.c[i * 3], 1e3), q(g.c[i * 3 + 1], 1e3), q(g.c[i * 3 + 2], 1e3),
-      ].join(',');
-      let j = seen.get(key);
-      if (j === undefined) {
-        j = p.length / 3;
-        seen.set(key, j);
-        p.push(g.p[i * 3], g.p[i * 3 + 1], g.p[i * 3 + 2]);
-        n.push(g.n[i * 3], g.n[i * 3 + 1], g.n[i * 3 + 2]);
-        u.push(g.u[i * 2], g.u[i * 2 + 1]);
-        c.push(g.c[i * 3], g.c[i * 3 + 1], g.c[i * 3 + 2]);
-      }
-      remap.push(j);
-    }
-    // Drop triangles left with no area (two corners welded together).
-    const index = [];
-    for (let i = 0; i < g.i.length; i += 3) {
-      const [a, b, d] = [remap[g.i[i]], remap[g.i[i + 1]], remap[g.i[i + 2]]];
-      if (a !== b && b !== d && a !== d) index.push(a, b, d);
-    }
-    const geo = new T.BufferGeometry();
-    geo.setAttribute('position', new T.Float32BufferAttribute(p, 3));
-    geo.setAttribute('normal', new T.Float32BufferAttribute(n, 3));
-    geo.setAttribute('uv', new T.Float32BufferAttribute(u, 2));
-    geo.setAttribute('color', new T.Float32BufferAttribute(c, 3));
-    geo.setIndex(index);
-    geo.computeBoundingSphere();
-    return geo;
-  };
+  const geometry = vehicleGeometry;
   for (const name of ['keiBox', 'keiVan', 'hatch', 'sedan', 'taxi', 'minivan', 'van']) {
     const s = specs[name];
     s.extra = vehicleExtras(s);
@@ -1062,4 +1077,138 @@ function vehicleBuild() {
   list.push({ name: 'scooter', len: 1.8, wid: 0.62, high: geometry(vehicleScooter(true)), low: geometry(vehicleScooter(false)), spec: { bike: true } });
   list.push({ name: 'motorbike', len: 2.05, wid: 0.78, high: geometry(vehicleMotorbike(true)), low: geometry(vehicleMotorbike(false)), spec: { bike: true } });
   return list;
+}
+
+// A rider in a dark jacket and a full-face helmet (no face shows), seated
+// with hands on the grips and feet on the board or pegs. Points in the
+// model frame: hip, knee and foot heights, shoulders and grips.
+function vehicleRider(g, r, fine) {
+  const n = fine ? 8 : 4,
+    dark = vehicleTint(0x4d5360),
+    legs = vehicleTint(0x3a3d44);
+  // Torso, leaning forward from the seat to the shoulders.
+  const [hx, hy] = r.hip,
+    [sx, sy] = r.shoulder;
+  const at = (t, dx = 0) => [hx + (sx - hx) * t + dx, hy + (sy - hy) * t];
+  vehicleBlob(
+    g,
+    [[...at(-0.05), 0, 0.04, 0.06], [...at(0.04), 0, 0.15, 0.18], [...at(0.45), 0, 0.15, 0.2], [...at(0.82), 0, 0.14, 0.22], [...at(0.97), 0, 0.09, 0.15], [...at(1.04), 0, 0.03, 0.05]],
+    vehicleX,
+    vehicleZ,
+    n,
+    'paint',
+    dark,
+  );
+  // Helmet over the shoulders, the visor dark.
+  const [ex, ey] = [sx + 0.03, sy + 0.12];
+  vehicleBlob(
+    g,
+    [[ex, ey, 0, 0.03, 0.03], [ex, ey + 0.03, 0, 0.12, 0.11], [ex + 0.01, ey + 0.13, 0, 0.16, 0.14], [ex, ey + 0.24, 0, 0.135, 0.12], [ex - 0.01, ey + 0.31, 0, 0.05, 0.045]],
+    vehicleX,
+    vehicleZ,
+    n,
+    'paint',
+    vehicleWhite,
+  );
+  if (fine) vehicleQuad(g, [ex + 0.165, ey + 0.08, -0.09], [ex + 0.165, ey + 0.08, 0.09], [ex + 0.155, ey + 0.18, 0.085], [ex + 0.155, ey + 0.18, -0.085], 'trim', vehicleWhite, [1, 0, 0]);
+  for (const k of [-1, 1]) {
+    const sh = [sx - 0.02, sy - 0.04, k * 0.18],
+      grip = [r.grip[0], r.grip[1], k * r.grip[2]],
+      elbow = [(sh[0] + grip[0]) / 2 - 0.02, (sh[1] + grip[1]) / 2 - 0.06, k * (r.grip[2] + 0.02)];
+    vehicleTube(g, sh, elbow, 0.05, n, 'paint', dark, true, 0.045);
+    vehicleTube(g, elbow, grip, 0.045, n, 'paint', dark, true, 0.04);
+    const hip = [hx + 0.02, hy + 0.06, k * 0.11],
+      knee = [r.knee[0], r.knee[1], k * r.knee[2]],
+      foot = [r.foot[0], r.foot[1], k * r.foot[2]];
+    vehicleTube(g, hip, knee, 0.075, n, 'paint', legs, true, 0.06);
+    vehicleTube(g, knee, foot, 0.06, n, 'paint', legs, true, 0.045);
+    vehicleBox(g, foot[0] - 0.04, foot[1] - 0.06, foot[2] - 0.05, foot[0] + 0.2, foot[1] + 0.02, foot[2] + 0.05, 'trim');
+  }
+}
+// A city bus: low floor, a tall glass screen, windows along both sides, the
+// doors on the kerb (left, -z) side, an ivory body with a blue skirt band and
+// a blank destination panel. No operator name or emblem.
+function vehicleBus(fine) {
+  const P = vehiclePlates,
+    s = {
+      L: 10.5, W: 2.49, H: 3.08, R: 0.47, tw: 0.26, axles: [3.05, -2.55], clear: 0.3, cornerF: 0.2, cornerB: 0.14,
+      top: [[5.25, 0.62], [5.24, 1.02], [5.2, 1.1], [5.14, 1.35], [5.06, 2.86], [4.96, 3.02], [4.7, 3.07], [-4.9, 3.08], [-5.15, 3.02], [-5.23, 2.86], [-5.25, 1.2]],
+      belt: [[5.2, 1.12], [4.0, 1.18], [3.9, 1.32], [-5.25, 1.32]], xc: 5.2, xf: 4.96, xr: -5.15, xt: -5.23, roofW: 1,
+      glass: [[5.0, -5.1]], pillars: [[3.62, 3.52], [2.15, 2.05], [0.62, 0.52], [-1.55, -1.65], [-3.1, -3.2], [-4.45, -4.55]], pillar: 'trim', frame: 'paint', rearGlass: true, wrap: false,
+      rim: 'van', front: { lamp: [0.5, 0.7, 0.72, 1.12], bumper: [0.3, 0.5, 1.22, 'trim'], plate: [0.42, P.white] },
+      rear: { lamp: [0.72, 1.18, 0.98, 1.18], bumper: [0.3, 0.52, 1.22, 'trim'], plate: [0.62, P.white] },
+    };
+  const g = vehicleGeo(),
+    body = vehicleLoft(g, s, fine);
+  body.belt = s.belt;
+  for (const a of s.axles)
+    for (const side of [-1, 1]) {
+      vehicleWheel(g, a, side * (s.W / 2 - 0.05 - s.tw / 2), s.R, s.tw, side, s.rim, fine);
+      if (a < 0) vehicleWheel(g, a, side * (s.W / 2 - 0.06 - s.tw * 1.5), s.R, s.tw, side, s.rim, fine);
+    }
+  vehicleEnd(g, body, s, s.front, 1);
+  vehicleEnd(g, body, s, s.rear, -1);
+  if (fine) vehicleWipers(g, body, s);
+  // The sides are upright: the glass stands at W/2 - 0.07 up to the roof.
+  const low = s.W / 2 + 0.004,
+    high = s.W / 2 - 0.065,
+    band = vehicleTint(0x1f4f8f),
+    side = (x0, x1, y0, y1, k, cell, col = vehicleWhite, w = y0 >= 1.3 ? high : low) =>
+      k > 0
+        ? vehicleQuad(g, [x0, y0, w], [x1, y0, w], [x1, y1, w], [x0, y1, w], cell, col, [0, 0, 1])
+        : vehicleQuad(g, [x1, y0, -w], [x0, y0, -w], [x0, y1, -w], [x1, y1, -w], cell, col, [0, 0, -1]);
+  const doors = [[4.02, 4.96], [-1.48, -0.3]],
+    arches = s.axles.map((a) => [a - s.R - 0.1, a + s.R + 0.1]);
+  for (const k of [-1, 1]) {
+    // The painted band over the top of the windows, and the skirt band.
+    side(-5.1, 4.98, 2.6, 2.98, k, 'paint');
+    const cuts = [...arches, ...(k < 0 ? doors : [])].sort((a, b) => a[0] - b[0]);
+    let x = -5.12;
+    for (const [c0, c1] of [...cuts, [5.1, 5.1]]) {
+      if (c0 - x > 0.1) side(x, c0, 0.42, 0.78, k, 'paint', band);
+      x = Math.max(x, c1);
+    }
+  }
+  // Doors: glass down to the step, a rubber seam up the middle.
+  for (const [x0, x1] of doors) {
+    side(x0, x1, 0.36, 1.32, -1, 'glass', vehicleTint(0x5d666e));
+    for (const [y0, y1] of [[0.34, 1.32], [1.32, 2.6]]) {
+      side((x0 + x1) / 2 - 0.02, (x0 + x1) / 2 + 0.02, y0, y1, -1, 'trim');
+      side(x0 - 0.04, x0, y0, y1, -1, 'trim');
+      side(x1, x1 + 0.04, y0, y1, -1, 'trim');
+    }
+  }
+  // Rear window and the blank destination panel at the top of the screen.
+  vehicleFace(g, body.xB - 0.006, -1, -0.95, 0.95, 1.95, 2.72, 'glass', vehicleTint(0x50585f));
+  vehicleFace(g, body.xB - 0.006, -1, -0.62, 0.62, 0.62, 0.98, 'grille');
+  vehicleQuad(g, [5.082, 2.64, 0.92], [5.082, 2.64, -0.92], [5.008, 2.95, -0.9], [5.008, 2.95, 0.9], 'trim', vehicleWhite, [1, 0.24, 0]);
+  // Air conditioning on the roof, and mirrors on stalks ahead of the screen.
+  vehicleBox(g, -1.6, 3.06, -0.78, 1.4, 3.32, 0.78, 'paint', vehicleTint(0xd8d8d2));
+  if (fine)
+    for (const k of [-1, 1]) {
+      vehicleTube(g, [5.15, 2.75, k * 1.12], [5.5, 2.6, k * 1.3], 0.02, 5, 'trim');
+      vehicleBox(g, 5.44, 2.05, k * 1.3 - 0.09, 5.52, 2.6, k * 1.3 + 0.09, 'trim');
+    }
+  return g;
+}
+// Models that only move: the bus, and the two-wheelers upright with a rider.
+// Built once, when traffic starts.
+function vehicleMoving() {
+  if (vehicleMoving.list) return vehicleMoving.list;
+  const scoot = (fine) => {
+      const g = vehicleScooter(fine);
+      vehicleRider(g, { hip: [-0.42, 0.8], shoulder: [-0.22, 1.36], grip: [0.5, 1.02, 0.31], knee: [0.08, 0.9, 0.17], foot: [0.12, 0.33, 0.13] }, fine);
+      return g;
+    },
+    bike = (fine) => {
+      const g = vehicleMotorbike(fine, false);
+      vehicleRider(g, { hip: [-0.36, 0.9], shoulder: [-0.06, 1.42], grip: [0.42, 1.06, 0.3], knee: [0.14, 0.86, 0.18], foot: [-0.12, 0.4, 0.2] }, fine);
+      return g;
+    };
+  vehicleMoving.list = [
+    { name: 'bus', len: 10.5, wid: 2.49, high: vehicleGeometry(vehicleBus(true)), low: vehicleGeometry(vehicleBus(false)), spec: { van: true, bus: true } },
+    { name: 'scooter', len: 1.8, wid: 0.66, high: vehicleGeometry(scoot(true)), low: vehicleGeometry(scoot(false)), spec: { bike: true } },
+    { name: 'motorbike', len: 2.05, wid: 0.8, high: vehicleGeometry(bike(true)), low: vehicleGeometry(bike(false)), spec: { bike: true } },
+  ];
+  return vehicleMoving.list;
 }
