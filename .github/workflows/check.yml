@@ -48,20 +48,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Load each ward, replay two remote walkers, check the frame time readout, an idle Hall of Fame and freed effect buffers
+          # This job took 38 of its 40 minutes on 46713d2 (the Hall of Fame and
+          # effect buffer checks alone 25), so those two run in a job of their own.
+          - name: Load each ward, replay two remote walkers and check the frame time readout
             run: |
               node tools/smoke.cjs build/*.html
               node tests/remote-walker/replay.cjs
               node tests/frame-draws/draws.cjs build/taito.html
+          - name: Check an idle Hall of Fame and freed effect buffers
+            run: |
               node tests/credit-idle/idle.cjs build/taito.html
               node tests/post-resources/resources.cjs build/taito.html
           - name: Resume a map pin after reload on desktop and touch
             run: node tests/pin-resume/pin.cjs build/taito.html
           - name: Meet another player through the local relay
             run: node multiplayer/client/two-players.cjs build/taito.html
-          - name: Walk every Taitō stop on desktop and phone
-            run: node tools/smoke.cjs --full build/taito.html
-          - name: Catch a broken build, fade pond reflections, check the river fixtures and walk into shops
+          - name: Walk every Taitō stop on desktop and phone, and check moving traffic and trains
+            run: |
+              node tools/smoke.cjs --full build/taito.html
+              node tests/traffic/traffic.cjs build/taito.html
+          - name: Catch a broken build, fade pond reflections, check the river fixtures, walk into shops and through a crowd
             run: |
               node tools/smoke.cjs --self-test build/taito.html
               node tests/pond-reflection/fade.cjs build/taito.html

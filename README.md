@@ -23,6 +23,7 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 | Visit the Hall of Fame | C or the button in Help |
 | Daylight, golden hour, night | N or the sun icon. Tick "Light follows my clock" in Help to match your local time |
 | Frame time | Tick "Show frame time" in Help to see the time between drawn frames, draw calls and triangles, for checking smoothness on your own device. "Limit to 60 fps" (on by default) keeps a 120 Hz or faster screen from drawing every refresh while you walk; untick it for the full refresh rate. With Rich effects on, frames that run late while you move draw at a slightly lower resolution, and the view sharpens again when you stop |
+| People and traffic | Untick "Moving people and traffic" in Help to stop people, vehicles, trains and the wind. They move while you walk and look around, and rest two minutes after you stop. While you stand still they keep moving only on a device that draws a frame within 50 ms, at up to 30 frames a second |
 | Fullscreen or hide controls | F or H |
 | Help or release the pointer | ? or Esc |
 
@@ -44,7 +45,7 @@ On touchscreens, move with the left stick and swipe the scene to turn. With a ga
 
 Taitō has 16 stops, a mapped ward boundary, 40,468 simplified building footprints and 10,422 street line features. The 2024 PLATEAU survey supplied heights for 36,456 footprints through spatial matching. The remaining 4,012 use estimates. See the [Taitō build notes](wards/taito/README.md) for data sources and uncertainty.
 
-Try **Nakamise at night** for lanterns and walk-in market stalls, and step through the open door of a convenience store, bookshop, ramen shop or izakaya around **Iriya**. Visit **Shinobazu Pond at golden hour** to see the reflections, or explore **Kuramae** for apartment balconies and storefronts. Around **Ameyoko** the railway runs overhead on a concrete viaduct. Press N to change the light, and look for long shadows and light shafts at golden hour. After dark the streets are wet with rain and mirror the shop signs, and Tokyo Skytree stands above the eastern skyline across the Sumida. The clouds are volumetric, the night sky glows with the city's light, and the view is tone-mapped like a photograph.
+Try **Nakamise at night** for lanterns and walk-in market stalls, and step through the open door of a convenience store, bookshop, ramen shop or izakaya around **Iriya**. Visit **Shinobazu Pond at golden hour** to see the reflections, or explore **Kuramae** for apartment balconies and storefronts. Around **Ameyoko** the railway runs overhead on a concrete viaduct. Press N to change the light, and look for long shadows and light shafts at golden hour. After dark the streets are wet with rain and mirror the shop signs, and Tokyo Skytree stands above the eastern skyline across the Sumida. The clouds are volumetric, the night sky glows with the city's light, and the view is tone-mapped like a photograph. People walk the pavements, temple grounds, markets and parks, cars and buses keep left and stop at working traffic lights, commuter trains cross the viaduct, trees and shop curtains move in the breeze, your eyes adjust as you step from a sunny street into a shop, and the city runs on to the horizon.
 
 ![Night walk between the Nakamise market stalls](docs/nakamise.jpg)
 
