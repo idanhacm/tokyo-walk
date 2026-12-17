@@ -39,14 +39,14 @@ const skyModes = [
     density: 0.0007, height: 340, forward: 5, disc: [60, 55, 46, 0.99996],
     glow: [0.42, 0.38, 0.3, 14], aureole: [0.0026, 0.0023, 0.0018, 0.93],
     lit: [0.95, 0.92, 0.86], shade: [0.3, 0.36, 0.46], below: [0.1, 0.095, 0.09], haze: 0.4, cover: 1, mid: 0.45,
-    cirrus: [1.15, 1.15, 1.18, 0.55], stars: 0, env: 0.4,
+    cirrus: [1.15, 1.15, 1.18, 0.5], stars: 0, env: 0.4,
   },
   {
     sun: [82, 25, 46], zenith: [0.07, 0.1, 0.22], away: [0.5, 0.42, 0.44], toward: [1.6, 0.9, 0.45],
     density: 0.0009, height: 300, forward: 4, disc: [46, 22, 7, 0.99995],
     glow: [1.1, 0.55, 0.2, 9], aureole: [0.006, 0.0035, 0.0014, 0.9],
     lit: [2.0, 1.15, 0.66], shade: [0.2, 0.19, 0.28], below: [0.11, 0.075, 0.055], haze: 0.45, cover: 1, mid: 0.7,
-    cirrus: [1.9, 1.0, 0.62, 0.6], stars: 0, env: 0.3,
+    cirrus: [1.9, 1.0, 0.62, 0.5], stars: 0, env: 0.3,
   },
   {
     sun: [-60, 38, 86], zenith: [0.005, 0.0055, 0.008], away: [0.085, 0.058, 0.037], toward: [0.09, 0.062, 0.041],
@@ -222,8 +222,10 @@ vec4 skyClouds(vec2 uv) {
 }
 #endif
 // The cirrus, 9 km up, in tiles of the weather map per unit of horizontal
-// offset over height.
-#define SKY_HIGH .225
+// offset over height. Small tiles keep the trails fine and many: at a
+// larger scale each trail spans as much sky as a cumulus and reads as a
+// brush stroke rather than ice fibres far above.
+#define SKY_HIGH .6
 float skyHash(vec3 p) {
   p = fract(p * vec3(.1031, .103, .0973));
   p += dot(p, p.yxz + 33.33);
