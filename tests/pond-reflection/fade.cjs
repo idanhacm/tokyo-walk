@@ -133,8 +133,13 @@ const framesFrom = (page, index) =>
 async function fadeAfterRefresh(page, problems, label) {
   const { released, index, frameMs } = await turnUntilRefresh(page);
   // A CI frame can take over a second, so allow 6 s and require the last
-  // 1.5 s to be idle.
+  // 1.5 s to be idle. The stamps then run on for two more frames, so the
+  // window ends at a stamp taken now: when the page was busy for seconds
+  // before the question arrived, the last stamp could be older than the 6 s
+  // and the window reached back to a frame drawn well before it (CI's
+  // "Light 2: drawing never stopped" with drawing stopped 4 s after release).
   await page.waitForTimeout(6000);
+  await nextFrames(page, 2);
   // A stamp records what the frame before it drew. The release frame still
   // drew with the key down, under the next stamp, so frames drawn after the
   // release carry the stamps from two after it on. Counting by stamp, not by
