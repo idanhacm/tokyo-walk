@@ -565,6 +565,7 @@ function vehicleStream() {
   vehicleFleet.moved = false;
   vehicleFleet.at = [x, z];
   dirty = true;
+  if (typeof bicycleStream === 'function') bicycleStream();
 }
 
 // car(x, z, k, kind): kind names a model; without it (coin parking and the

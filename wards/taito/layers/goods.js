@@ -380,6 +380,7 @@ function goodsBike(r) {
   else goodsBikeFrame(paint, steel);
 }
 function goodsBikeFrame(paint, steel) {
+  if (typeof bicycleAt === 'function' && bicycleAt(0, 0, 0)) return;
   for (const x of [-0.53, 0.53]) goodsPanel(x, 0, 0, 0.66, 0.66, 'wheel');
   const back = [-0.53, 0.33, 0],
     crank = [-0.07, 0.3, 0],

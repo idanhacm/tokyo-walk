@@ -355,6 +355,7 @@ function furnitureCell(name) {
 function furnitureBike(x, r) {
   const paint = [0xd9d6cf, 0x2a2c30, 0x9fb4c6, 0xb5332b, 0xe9dcc0, 0x5f7a5a][Math.floor(r() * 6)];
   at(x, 0, -0.95 + r() * 0.12, () => {
+    if (typeof bicycleAt === 'function' && bicycleAt(0, 0, PI / 2)) return;
     for (const z of [-0.52, 0.52]) at(0, z, -PI / 2, () => kerbPanel(0, 0.02, 0, 0.66, 0.66, 'wheel'));
     box(0, 0.33, -0.18, 0.03, 0.03, 0.72, paint);
     box(0, 0.62, 0.02, 0.03, 0.03, 0.62, paint);

@@ -102,6 +102,7 @@ function homePot(x, z, s, kind, pot) {
 }
 // A bicycle parked at (x, z), turned by yaw from lying along the wall.
 function homeBike(x, z, yaw, tint) {
+  if (typeof bicycleAt === 'function' && bicycleAt(x, z, yaw)) return;
   at(x, z, yaw, () => homeFace(-0.9, 0, 0.9, 1.08, 0, 'bike', tint));
 }
 // Outline paths of all buildings, to measure the room in front of a wall.
