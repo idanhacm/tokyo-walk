@@ -1,7 +1,7 @@
 // Vehicle shading, shared by parked (vehicles-fleet.js) and moving vehicles
 // (traffic-cars.js): paint under a clear coat and glass that mirror the sky
-// and, near the walker, the street and the buildings across it (the same
-// picture the shop windows reflect, rooms-interiors.js); behind the glass a
+// and, near the walker, the street and the buildings across it (traced over
+// the canyon map of light-canyon.js); behind the glass a
 // simple cabin traced in the shader (seats with headrests, a dashboard, the
 // steering wheel on the right, a driver in moving vehicles) and the far
 // windows; and soft contact shadows on the road under every vehicle, with
@@ -133,11 +133,10 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
     // the face's normal would swing by metres from pixel to pixel this far
     // from the origin as the normal wavers, scrambling the windows.
     vec2 gp=vec2((abs(n.x)>abs(n.y)?q.y:q.x)/cell.x,(y-.4)/cell.y);
-    // The footprint, widened with distance, where the march's stride makes
-    // neighbouring rays meet different walls.
-    // Faces met at a glancing angle or far off show only their average:
-    // the march's stride and the map's metre texels cannot place their
-    // windows from one pixel to the next.
+    // The windows' footprint: the rays' spread over the face, widened where
+    // the face is met at a glancing angle or far off, which then shows only
+    // its average: the march's stride and the map's metre texels cannot
+    // place windows there from one pixel to the next.
     float cosA=abs(dot(d,n));
     vec2 gw=fw*hit/(cell*max(cosA,.1))*1.5+(1.-smoothstep(.3,.65,cosA))*.8+smoothstep(8.,28.,hit)*.8+1e-3;
     float win=vehiclePulse(gp.x,.16,.84,gw.x)*vehiclePulse(gp.y,.32,.86,gw.y)*step(3.4,y);
