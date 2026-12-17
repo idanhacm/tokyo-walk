@@ -105,7 +105,12 @@ jobs:
           node-version: '22'
       - name: Install headless Chromium
         run: |
-          npm install --no-save --no-package-lock playwright
+          # Playwright 1.63 and its Chromium 158. The newest Playwright brings
+          # Chromium 160, whose software renderer compiles this game's shaders
+          # about ten times slower: a load took 158 s instead of 24 s on the
+          # same machine, and a frame that first drew a program could stall
+          # for minutes (a phone photo for 142 s on 21751ab).
+          npm install --no-save --no-package-lock playwright@1.63.0
           # On 2026-12-16 one runner's extra package source (packages.microsoft.com)
           # refused access, apt-get update failed and so did the install. Chromium's
           # libraries come from Ubuntu's own archive, so drop such a source and retry.
