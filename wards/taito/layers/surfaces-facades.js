@@ -250,7 +250,7 @@ function facadeMixGlsl() {
       facadeF0=facadeGk<.35?vec3(.1):facadeGk<.72?vec3(.22,.26,.29):vec3(.24,.21,.17);
       facadeTrans=facadeGk<.35?vec3(.6,.66,.64):facadeGk<.72?vec3(.26,.32,.34):vec3(.34,.29,.24);
     }
-    float facadeCover=0.,facadeShine=0.,facadeDirt=0.,facadeScreen=0.;
+    float facadeCover=0.,facadeShine=0.,facadeDirt=0.,facadeScreen=0.,facadeGrille=0.;
     vec3 facadeCloth=vec3(.82);
     // Folds, slats and lace fade before they can shimmer; edges are as soft
     // as a pixel.
@@ -272,6 +272,7 @@ function facadeMixGlsl() {
         // Wired, frosted glass of the stair and of the rooms on the corridor.
         float wire=fine*(1.-smoothstep(.0,.06,min(abs(fract(wx*14.+wy*12.)-.5),abs(fract(wx*14.-wy*12.)-.5))));
         facadeCover=.86;facadeCloth=vec3(.76,.78,.78)*(1.-.25*wire);facadeShine=.8;
+        facadeGrille=step(.3,k2);
       }else{
         // An insect screen across the half of the sash that opens.
         float ks=fract(k*57.31+facadeH*3.1);
@@ -308,7 +309,17 @@ function facadeMixGlsl() {
         }else{
           // Frosted glass of a bathroom or stair.
           facadeCover=.84;facadeCloth=vec3(.74,.76,.76);facadeShine=.78;
+          facadeGrille=step(.25,k2);
         }
+      }
+      // An aluminium grille of upright bars over the frosted ones, rails at
+      // its head and foot, fading to a light veil before the bars shimmer.
+      if(facadeGrille>0.){
+        float bars=1.-smoothstep(.07,.07+aa.x*8.,abs(fract(facadeWin.x*8.)-.5));
+        bars=max(bars,1.-smoothstep(.02,.02+aa.y,min(facadeWin.y,1.-facadeWin.y)));
+        facadeGrille=mix(.3,bars,fine)*facadeGlass;
+        facadeC=mix(facadeC,vec3(.62,.63,.62),facadeGrille);
+        facadeGlass*=1.-facadeGrille;
       }
       facadeCover*=facadeGlass;
       // Dust and dried rain along the frames, worst at the foot of a pane:
