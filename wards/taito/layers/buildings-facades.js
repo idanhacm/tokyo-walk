@@ -520,7 +520,7 @@ function facadeLook(b, f) {
     parapet: pitched ? 0 : n <= 2 ? 0.28 + r() * 0.3 : 0.55 + r() * 0.55,
     coping: pick([0xb3b5b3, 0x9d9a93, 0xc4c2bc, 0x8d8f91]),
     roof: pick([0x8b8882, 0x7d8a80, 0x9b9a94, 0x6f7a76, 0x87817a]),
-    signs: busy && n >= 3 && ![1, 3, 'beige', 'balcony', 'railing', 'office'].includes(kind) && r() < 0.7,
+    signs: busy && n >= 2 && ![1, 3, 'beige', 'balcony', 'railing', 'office'].includes(kind) && r() < 0.7,
     billboard: busy && n >= 5 && area > 120 && r() < 0.32 && !tower?.extra.crown,
   });
 }

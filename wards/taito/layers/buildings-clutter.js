@@ -38,22 +38,27 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
         if (xx >= x1) return true;
       }
     },
-    pipe = !shop && w > 8 && floors >= 3 && !(plan && plan.fence) && extra() < 0.55 && open(w / 2 - 0.3, w / 2 - 0.1, 0);
+    pipe = !shop && w > 8 && floors >= 3 && !(plan && plan.fence) && extra() < 0.55 && open(w / 2 - 0.3, w / 2 - 0.1, 0),
+    // The wall the tenant signs cover (tenantPlan in buildings-signs.js),
+    // planned from the building's own top, as house() drew them.
+    signer = shop && relief ? reliefBuilding(seed) : null,
+    keep = signer && signer.look && signer.look.signs && w > 4.2 ? tenantPlan(w, signer.height, first, signer.floors, signer.look, seed).keep : null,
+    signed = (x0, x1, y0, y1) => !!keep && keep.some(([a, c, d, e]) => x1 > a && x0 < c && y1 > d && y0 < e);
   let columns = false;
   if (relief) {
     // Signs and the fire escape keep the relief off their part of the wall.
     const b = reliefBuilding(seed),
       look = b && b.look,
-      signs = shop && look && look.signs && w > 4.2,
-      band = Math.min(w * 0.6, 4.6);
+      signs = !!keep;
     const clear = (x0, x1, y0, y1) => {
       if (shop && x1 > -w * 0.42 - 0.3 && x0 < -w * 0.42 + 0.3 && y1 > 3.3 && y0 < 6.3) return false;
-      if (signs && (x1 > w / 2 - 0.7 || (y0 < first + 1.05 && x1 > -band / 2 - 0.15 && x0 < band / 2 + 0.15))) return false;
+      if (signed(x0, x1, y0, y1)) return false;
       if (esc && x1 > esc.x0 - 0.3 && x0 < esc.x0 + esc.len + 0.3) return false;
       if (pipe && x1 > w / 2 - 0.3) return false;
       return open(x0, x1, y0);
     };
     columns = reliefWindows(w, h, first, floors, fc, front, clear, look ? look.wall : 0xd0ccc3, !!(look && look.base && front && look.tower));
+    if (signs) tenantGlassSigns(w, b.height, first, b.floors, look, seed, (i) => reliefRect(fc, i));
     if (pipe) reliefPipe(w, h, -0.04, seed % 2 ? 0x918b82 : 0xbab9b1);
     reliefRoofOnce(seed);
   }
@@ -127,7 +132,7 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
             yy = y + 0.12;
           if (esc && x + 0.5 > esc.x0 - 0.2 && x - 0.5 < esc.x0 + esc.len + 0.2) continue;
           if (i === 1 && plan && plan.balcony && x + 0.95 > plan.balcony[0] && x - 0.95 < plan.balcony[1]) continue;
-          if (!open(x - 0.4, x + 0.4, yy, 0.3)) continue;
+          if (!open(x - 0.4, x + 0.4, yy, 0.3) || signed(x - 0.45, x + 0.45, yy, yy + 0.6)) continue;
           units++;
           box(x, yy, 0.21, 0.78, 0.55, 0.28, 0xe2dfd7);
           wall(x - 0.1, yy + 0.04, 0.355, 0.5, 0.47, white, 'compressor');
