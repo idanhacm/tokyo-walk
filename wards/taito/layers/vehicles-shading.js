@@ -18,7 +18,7 @@ const vehicleCabins = {
   keiVan: [[1.42, 0.72, -1.55, 1.04], [0.42, 1.82, 0.64, 2]],
   hatch: [[0.82, -0.28, -1.12, 0.95], [0.32, 1.45, 0.76, 0]],
   sedan: [[0.66, -0.4, -1.18, 0.94], [0.3, 1.38, 0.78, 0]],
-  taxi: [[0.6, -0.42, -1.2, 0.95], [0.32, 1.44, 0.76, 1]],
+  taxi: [[1.25, 0.3, -1.0, 1.02], [0.36, 1.68, 0.74, 1]],
   minivan: [[1.5, 0.45, -0.62, 1.07], [0.38, 1.78, 0.76, 0]],
   van: [[2.05, 1.2, -2.2, 1.1], [0.45, 1.9, 0.76, 2]],
   keiTruck: [[1.52, 0.66, 0.44, 1.08], [0.45, 1.7, 0.64, 4]],
@@ -286,7 +286,7 @@ function vehicleShadowLight() {
   vehicleShadow.sun.value.set(-a / b, -c / b, mode === 2 ? 0 : mode === 1 ? 0.45 : 0.55, mode === 2 ? 0.62 : 0.8);
 }
 // Heights of the models, for the sun's shadow.
-const vehicleHeights = { keiBox: 1.79, keiVan: 1.9, hatch: 1.52, sedan: 1.45, taxi: 1.55, minivan: 1.85, van: 1.98, keiTruck: 1.78, boxTruck: 3.05, bus: 3.2, scooter: 1.5, motorbike: 1.5 };
+const vehicleHeights = { keiBox: 1.79, keiVan: 1.9, hatch: 1.52, sedan: 1.45, taxi: 1.92, minivan: 1.85, van: 1.98, keiTruck: 1.78, boxTruck: 3.05, bus: 3.2, scooter: 1.5, motorbike: 1.5 };
 // Writes one instance: the vehicle's matrix (column-major array at o) and box.
 function vehicleShadowSet(mesh, k, M, o, len, wid, high, sun) {
   const A = mesh.instanceMatrix.array,

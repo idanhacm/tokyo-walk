@@ -151,9 +151,13 @@ function trafficMaterial(map, surface, near) {
     lampTop = step(lampUV.y, .0625),
     inHead = step(.625, lampUV.x) * step(lampUV.x, .75) * lampRow + step(.875, lampUV.x) * step(lampUV.x, .9375) * lampTop,
     inTail = step(.75, lampUV.x) * step(lampUV.x, .875) * lampRow + step(.9375, lampUV.x) * lampTop,
-    inAmber = step(abs(lampUV.x - .84375) + abs(lampUV.y - .03125), .004);
+    inAmber = step(abs(lampUV.x - .84375) + abs(lampUV.y - .03125), .004),
+    inStop = step(abs(lampUV.x - .90625) + abs(lampUV.y - .53125), .004),
+    inRoof = step(abs(lampUV.x - .96875) + abs(lampUV.y - .53125), .004);
   outgoingLight += vec3(1., .92, .78) * inHead * vTrafficLamps.x * (1.2 + 7. * trafficNight)
     + vec3(1., .05, .025) * inTail * (vTrafficLamps.y * (.6 + 1.8 * trafficNight) + vTrafficLamps.z * (2.6 + 3.4 * trafficNight))
+    + vec3(1., .05, .025) * inStop * vTrafficLamps.z * (3. + 3.4 * trafficNight)
+    + vec3(1., .8, .46) * inRoof * (.3 + 2.6 * trafficNight)
     + vec3(1., .36, .03) * inAmber * vTrafficBlink * (2.2 + 4. * trafficNight);
   #endif
   #include <opaque_fragment>`,

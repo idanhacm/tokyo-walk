@@ -90,29 +90,41 @@ function vehicleSheet() {
   // housing and a bright reflector.
   cell('headPlain', '#4d565d', 0.04, 0.85);
   cell('tailPlain', '#8e1414', 0.1, 0.2);
-  // Headlamp: a dark housing behind a clear lens, a projector, a lamp
-  // strip along the top and the indicator at the outer end.
+  // Headlamp under a clear lens: a black bezel, two projector bowls in
+  // chrome reflectors, a lamp strip along the bottom and the indicator at
+  // the outer end.
   {
-    const [x, y, w, h] = cell('head', '#59636b', 0.06, 0.75);
+    const [x, y, w, h] = cell('head', '#1c2024', 0.06, 0.8);
     const g = alb.createLinearGradient(0, y, 0, y + h);
-    g.addColorStop(0, '#9aa5ae');
-    g.addColorStop(0.45, '#56616a');
-    g.addColorStop(1, '#3c454c');
+    g.addColorStop(0, '#30363b');
+    g.addColorStop(0.5, '#1a1e22');
+    g.addColorStop(1, '#262b30');
     alb.fillStyle = g;
     alb.fillRect(x, y, w, h);
-    const p = alb.createRadialGradient(x + w * 0.36, y + h * 0.48, 1, x + w * 0.36, y + h * 0.48, h * 0.3);
-    p.addColorStop(0, '#e9eef1');
-    p.addColorStop(0.45, '#9aa6af');
-    p.addColorStop(0.8, '#2b3237');
-    p.addColorStop(1, '#4d575f');
-    alb.fillStyle = p;
-    alb.beginPath();
-    alb.arc(x + w * 0.36, y + h * 0.48, h * 0.3, 0, 2 * PI);
-    alb.fill();
-    alb.fillStyle = '#d9e2e8';
-    alb.fillRect(x + w * 0.08, y + h * 0.12, w * 0.74, h * 0.09);
-    alb.fillStyle = '#b8691a';
-    alb.fillRect(x + w * 0.84, y + h * 0.25, w * 0.12, h * 0.5);
+    for (const [cx, r] of [
+      [0.2, 0.34],
+      [0.47, 0.3],
+    ]) {
+      const px = x + w * cx,
+        py = y + h * 0.44,
+        R = h * r;
+      const p = alb.createRadialGradient(px, py, 1, px, py, R);
+      p.addColorStop(0, '#0d1013');
+      p.addColorStop(0.42, '#3e4850');
+      p.addColorStop(0.55, '#e3e9ee');
+      p.addColorStop(0.8, '#9ba6af');
+      p.addColorStop(1, '#5b656d');
+      alb.fillStyle = p;
+      alb.beginPath();
+      alb.arc(px, py, R, 0, 2 * PI);
+      alb.fill();
+    }
+    alb.fillStyle = '#c9d2d8';
+    alb.fillRect(x + w * 0.62, y + h * 0.2, w * 0.18, h * 0.46);
+    alb.fillStyle = '#f2f5f7';
+    alb.fillRect(x + w * 0.06, y + h * 0.8, w * 0.76, h * 0.08);
+    alb.fillStyle = '#c0711c';
+    alb.fillRect(x + w * 0.84, y + h * 0.18, w * 0.13, h * 0.62);
     rough.fillStyle = grey(0.05);
     rough.fillRect(x, y, w, h);
   }
@@ -167,6 +179,26 @@ function vehicleSheet() {
     alb.fillRect(x, y + h - 4, w, 4);
   }
   cell('seat', '#141416', 0.42, 0);
+  // The lower grille: a black honeycomb. The high stop lamp: a red lens.
+  {
+    const [x, y, w, h] = cell('honey', '#08090a', 0.55, 0.05);
+    alb.fillStyle = '#25282b';
+    for (let j = 0; j < h; j += 7)
+      for (let i = (j / 7) % 2 ? 4 : 0; i < w; i += 8) {
+        alb.beginPath();
+        alb.arc(x + i + 4, y + j + 3.5, 2.6, 0, 2 * PI);
+        alb.fill();
+      }
+    alb.fillStyle = '#08090a';
+    for (let j = 0; j < h; j += 7)
+      for (let i = (j / 7) % 2 ? 4 : 0; i < w; i += 8) {
+        alb.beginPath();
+        alb.arc(x + i + 4, y + j + 4.2, 1.9, 0, 2 * PI);
+        alb.fill();
+      }
+  }
+  cell('stop', '#8e1414', 0.1, 0.2);
+  cell('roofLamp', '#e9dfc2', 0.25, 0);
   {
     const [x, y, w, h] = cell('engine', '#3a3c40', 0.45, 0.6);
     for (let i = 3; i < h; i += 7) {
@@ -554,8 +586,7 @@ function vehicleCar(x, z, k, kind) {
     vehiclePlace(model, Math.abs(Math.round(u * 13 + v * 7)) + k);
     // The taxi's roof lamp glows with the street's other lamps.
     if (m.name === 'taxi' && batch) {
-      box(-0.35, 1.52, 0, 0.3, 0.12, 0.29, 0xfff2c8, 'glow');
-      box(-0.35, 1.64, 0, 0.26, 0.012, 0.25, 0xfff2c8, 'glow');
+      box(-0.43, 1.756, 0, 0.11, 0.16, 0.4, 0xfff2c8, 'glow');
     }
   });
   return true;
