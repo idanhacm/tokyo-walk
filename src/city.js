@@ -314,16 +314,18 @@ function house(building, details) {
           (typeof streetFacing !== 'function' || streetFacing());
         if (look) facadeFace(w, h, first, floors, shop, look);
         else if (floors > 1)
-          wall(
-            0,
-            first,
-            0,
-            w,
-            h - first,
-            base,
-            'facade' + f,
-            Math.max(0.5, Math.round(w / 3.6) / 2),
-            (floors - 1) / 2,
+          closing(() =>
+            wall(
+              0,
+              first,
+              0,
+              w,
+              h - first,
+              base,
+              'facade' + f,
+              Math.max(0.5, Math.round(w / 3.6) / 2),
+              (floors - 1) / 2,
+            ),
           );
         if (shop) {
           const bays = Math.max(1, Math.round(w / 5.6)),
@@ -343,13 +345,15 @@ function house(building, details) {
                 }
               });
             if (!room)
-              wall(center, -0.08, 0, w / bays, first + 0.08, white, 'shop' + (typeof shopWallPicture === 'function' ? shopWallPicture(center, picture) : picture));
+              closing(() =>
+                wall(center, -0.08, 0, w / bays, first + 0.08, white, 'shop' + (typeof shopWallPicture === 'function' ? shopWallPicture(center, picture) : picture)),
+              );
             box(center - w / (2 * bays) + 0.06, 0, 0.05, 0.125, first, 0.16, dark);
             if (typeof buildingDetail !== 'function' && i % 3 === 1)
               box(center, 2.43, 0.27, w / bays, 0.17, 0.58, seed % 2 ? red : jade);
           }
           taken.push(...guards);
-        } else if (!look) wall(0, -0.08, 0, w, first + 0.08, white, 'facade' + f, Math.max(1, Math.round(w / 5)), 0.5);
+        } else if (!look) closing(() => wall(0, -0.08, 0, w, first + 0.08, white, 'facade' + f, Math.max(1, Math.round(w / 5)), 0.5));
         if (typeof buildingDetail === 'function' && w > 3) {
           // A setback gives the detail layer its terrace as the top (buildings-massing.js).
           details.push([c, d, a, b, look?.cut ? look.cut.hs : h, first, look?.cut ? look.cut.floors : floors, look ? look.f : f, seed, shop]);

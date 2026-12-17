@@ -725,6 +725,7 @@ function box(x, y, z, w, h, d, tint, key) {
     S = pos(b, t, l),
     U = pos(a, t, l);
   // Six faces wound outwards close the box when it has a size along each axis.
+  const was = boxing;
   boxing = w > 0 && h > 0 && d > 0;
   quad(p, q, Q, P, tint, key);
   quad(q, s, S, Q, tint, key);
@@ -732,7 +733,17 @@ function box(x, y, z, w, h, d, tint, key) {
   quad(u, p, P, U, tint, key);
   quad(P, Q, S, U, tint, key);
   quad(u, s, q, p, tint, key);
-  boxing = false;
+  boxing = was;
+}
+// The quads that fn builds close a solid with others, wound outwards: a
+// building's walls, which its roof and the ground close from above and
+// below. Like a box's faces they carry their plane (closedFaces()) and are
+// dropped while the camera stands behind it, where they cannot show.
+function closing(fn) {
+  const was = boxing;
+  boxing = true;
+  fn();
+  boxing = was;
 }
 function pole(x, y, z, r, h, tint, n = 10, top = r, key) {
   for (let j = 0; j < n; j++) {

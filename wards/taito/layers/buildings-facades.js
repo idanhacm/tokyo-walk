@@ -412,17 +412,20 @@ function facadeFace(w, h, first, floors, shop, look) {
     below = edge >= 0 ? cut.floors : floors;
   // n storeys of the cell from y0 up to y1 over the wall from x0 to x1 at
   // depth z, from V v0, with the U of the whole wall so windows line up.
-  const span = (x0, x1, y0, y1, n, z, v0) => {
-    const u0 = ((x0 + w / 2) / w) * across,
-      uw = ((x1 - x0) / w) * across;
-    if (!flagged) {
-      quad(pos(x0, y0, z), pos(x1, y0, z), pos(x1, y1, z), pos(x0, y1, z), tint, key, uw, n / 2, ox + u0, v0);
-      return;
-    }
-    const ym = y1 - (y1 - y0) / n;
-    if (n > 1) quad(pos(x0, y0, z), pos(x1, y0, z), pos(x1, ym, z), pos(x0, ym, z), tint, key, uw, (n - 1) / 2, ox + side + u0, v0);
-    quad(pos(x0, ym, z), pos(x1, ym, z), pos(x1, y1, z), pos(x0, y1, z), tint, key, uw, 0.5, ox + side + 16 + u0, v0 + (n - 1) / 2);
-  };
+  // The wall itself closes the building (closing() in src/engine.js); the
+  // relief in front of it does not.
+  const span = (x0, x1, y0, y1, n, z, v0) =>
+    closing(() => {
+      const u0 = ((x0 + w / 2) / w) * across,
+        uw = ((x1 - x0) / w) * across;
+      if (!flagged) {
+        quad(pos(x0, y0, z), pos(x1, y0, z), pos(x1, y1, z), pos(x0, y1, z), tint, key, uw, n / 2, ox + u0, v0);
+        return;
+      }
+      const ym = y1 - (y1 - y0) / n;
+      if (n > 1) quad(pos(x0, y0, z), pos(x1, y0, z), pos(x1, ym, z), pos(x0, ym, z), tint, key, uw, (n - 1) / 2, ox + side + u0, v0);
+      quad(pos(x0, ym, z), pos(x1, ym, z), pos(x1, y1, z), pos(x0, y1, z), tint, key, uw, 0.5, ox + side + 16 + u0, v0 + (n - 1) / 2);
+    });
   // n storeys of the cell from y0 up to the parapet (or the terrace).
   const upper = (y0, n) => span(-w / 2, w / 2, y0, top, n, 0, oy);
   // Mansion balconies and open corridors as seen from afar (towers-relief.js).
@@ -446,8 +449,10 @@ function facadeFace(w, h, first, floors, shop, look) {
     upper(first + storey, below - 2);
     recessed(oy + (below - 2) / 2);
     deep();
-    quad(pos(-w / 2, first, 0), pos(w / 2, first, 0), pos(w / 2, first + storey, 0), pos(-w / 2, first + storey, 0), look.base, key, ground, 0.5, lobby, oy + 0.5);
-    if (!shop) quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, first, 0), pos(-w / 2, first, 0), look.base, key, ground, 0.5, lobby, oy + 2);
+    closing(() => {
+      quad(pos(-w / 2, first, 0), pos(w / 2, first, 0), pos(w / 2, first + storey, 0), pos(-w / 2, first + storey, 0), look.base, key, ground, 0.5, lobby, oy + 0.5);
+      if (!shop) quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, first, 0), pos(-w / 2, first, 0), look.base, key, ground, 0.5, lobby, oy + 2);
+    });
     return;
   }
   if (below > 1) upper(first, below - 1);
@@ -456,7 +461,9 @@ function facadeFace(w, h, first, floors, shop, look) {
   // A tower's street storey in stone and glass (look.foot), else its cell.
   const foot = tower && front && look.foot;
   if (!shop)
-    quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, first, 0), pos(-w / 2, first, 0), foot || tint, key, ground, 0.5, foot ? facadeCell.lobby * 64 : ox + side, oy + 2);
+    closing(() =>
+      quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, first, 0), pos(-w / 2, first, 0), foot || tint, key, ground, 0.5, foot ? facadeCell.lobby * 64 : ox + side, oy + 2),
+    );
   if (tower && !front && look.core && cell === look.back && typeof towerCore === 'function') towerCore(look, w, h, first, floors);
 }
 // Paints of corrugated steel cladding (sRGB): faded grey-green, oxide brown,
