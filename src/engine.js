@@ -195,7 +195,11 @@ async function setup() {
   // (layered() in a ward's materials) draws where the first of them did
   // (userData.drawOrder). Where two faces nearly coincide, such as a sign a
   // few millimetres off its board seen from afar, the same face wins as before.
-  const order = (m) => m.userData.drawOrder ?? m.id;
+  // The ground's finishes draw after everything else that is opaque, in
+  // their own order, so the ground behind buildings, people and furniture is
+  // hidden before it is shaded rather than shaded and then covered.
+  const groundLate = { has: (m) => groundKeys.some((k) => materials[k] === m) };
+  const order = (m) => (m.userData.drawLate ??= groundLate.has(m)) * 1e9 + (m.userData.drawOrder ?? m.id);
   renderer.setOpaqueSort(
     (a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || order(a.material) - order(b.material) || a.z - b.z || a.id - b.id,
   );
@@ -572,6 +576,9 @@ void main() {
   };
 }
 
+// The ground's finishes, flat on the ground or on one another: they cast no
+// shadows and draw after the rest of what is opaque (setup()).
+const groundKeys = ['worn_asphalt', 'paving', 'grass_ground', 'dirty_concrete', 'lane', 'cover', 'drain', 'tactile', 'lotGround'];
 // Static geometry is combined by material inside each walkable sector.
 // Plan coordinates are east and south in metres, with clockwise bearings from north.
 let batch,
@@ -665,17 +672,7 @@ function combineShared() {
 }
 // Whether meshes of this key cast shadows (and so show in reflections).
 function combineCasts(key) {
-  return ![
-    'worn_asphalt',
-    'paving',
-    'grass_ground',
-    'dirty_concrete',
-    'water',
-    'lane',
-    'cover',
-    'drain',
-    'tactile',
-  ].includes(key) && !materials[key]?.userData.noShadow;
+  return !['water', ...groundKeys].includes(key) && !materials[key]?.userData.noShadow;
 }
 // The faces of a closed solid (box()) that face away from the camera are
 // hidden behind its other faces, yet a double-sided material shades them
