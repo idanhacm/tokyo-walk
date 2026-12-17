@@ -162,7 +162,7 @@ float cloudTall(vec4 w) {
 float cloudCore(vec3 q, vec4 w, float tall) {
   float y = q.y - CLOUD_BASE, hf = y / tall;
   if (hf <= 0. || hf >= 1.) return -1.;
-  float env = w.r * cloudLook.y * (1. - pow(hf, 2.2 + 1.5 * w.g)) * smoothstep(0., 45., y);
+  float env = w.r * cloudLook.y * (1. - pow(hf, 2.2 + .7 * w.g)) * smoothstep(0., 45., y);
   if (env < .02) return -1.;
   vec4 n = textureLod(cloudShape, q * CLOUD_SHAPE, 0.);
   float heaps = mix(n.a, n.b * .6 + n.a * .4, sqrt(w.g));
@@ -188,7 +188,7 @@ float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
     vec4 d = textureLod(cloudDetail, q * CLOUD_DETAIL, 0.);
     float billow = dot(mix(vec3(.5), d.gba, keep), vec3(.55, .3, .15));
     // Only the skin is carved, and the flat base less.
-    c -= (1. - billow) * .4 * mix(.5, 1., smoothstep(0., .15, hf)) * (1. - smoothstep(0., .3, c));
+    c -= (1. - billow) * .6 * mix(.5, 1., smoothstep(0., .15, hf)) * (1. - smoothstep(0., .35, c));
   }
   return clamp(c * sharp, 0., 1.);
 }
@@ -571,7 +571,7 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
     // grown into towers.
     let top = (R * 40 * (0.55 + 0.6 * rand()) * (0.8 + 1.2 * Math.sqrt(big))) / 2800;
     top *= 0.45 + 0.55 * smooth(0, 0.3, big);
-    if (R > 18 && rand() < 0.35) top = 0.8 + 0.2 * rand();
+    if (R > 18 && rand() < 0.2) top = 0.75 + 0.25 * rand();
     top = clamp(top, 0.012, 1);
     // A footprint drawn out a little along the streets, full over most of
     // its core and falling off over its outer third: a long faint fringe
