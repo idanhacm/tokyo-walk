@@ -27,7 +27,11 @@ const lifeTime = { value: 0 },
   lifeMovers = [];
 const textures = {},
   materials = {},
-  colors = new Map();
+  colors = new Map(),
+  // Keys whose pictures are layers of one texture array: key → [the array
+  // material's key, the picture's index]. Their batches draw as one
+  // (combineShared()).
+  layerKeys = new Map();
 function color(c) {
   if (!colors.has(c)) colors.set(c, new T.Color(c));
   return colors.get(c);
@@ -170,6 +174,15 @@ async function setup() {
     antialias: true,
     powerPreference: 'high-performance',
   });
+  // Opaque meshes draw grouped by material in the order the materials were
+  // made, as three.js draws them, except that a material standing for several
+  // (layered() in a ward's materials) draws where the first of them did
+  // (userData.drawOrder). Where two faces nearly coincide, such as a sign a
+  // few millimetres off its board seen from afar, the same face wins as before.
+  const order = (m) => m.userData.drawOrder ?? m.id;
+  renderer.setOpaqueSort(
+    (a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || order(a.material) - order(b.material) || a.z - b.z || a.id - b.id,
+  );
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
@@ -546,6 +559,7 @@ function combine(build) {
     g.computeVertexNormals();
     // Foliage brings normals bent out of each crown.
     if (b.n) g.setAttribute('normal', new T.Float32BufferAttribute(b.n, 3));
+    if (b.l) g.setAttribute('layer', new T.Float32BufferAttribute(b.l, 1));
     // Whatever sways in the wind brings how freely each vertex moves (wind.js).
     if (typeof windAttribute === 'function') windAttribute(g, b, key);
     if (b.k && !b.n) closedFaces(g, b.k);
@@ -563,10 +577,25 @@ function combine(build) {
 // Keys that name one opaque material (facade4 is facade0, for instance)
 // draw as one mesh: the same picture in one draw call instead of two. Each
 // key keeps its own vertices, so the normals come out the same.
+// Pictures that differ only in their texture (layerKeys) draw as one batch
+// too: each keeps its vertices, and its index goes with them as the
+// attribute 'layer', which their material reads as the picture (layered()
+// in a ward's materials).
 function combineShared() {
   const first = new Map(),
     out = new Map();
   for (const [key, b] of batch) {
+    const [into, index] = layerKeys.get(key) || [];
+    if (into && materials[into] && !b.n && !b.w) {
+      if (!out.has(into)) out.set(into, { p: [], u: [], c: [], i: [], l: [] });
+      const t = out.get(into),
+        n = t.p.length / 3;
+      for (const k of ['p', 'u', 'c']) for (const v of b[k]) t[k].push(v);
+      for (const i of b.i) t.i.push(i + n);
+      for (let j = b.p.length / 3; j > 0; j--) t.l.push(index);
+      if (b.k) for (const v of b.k) (t.k ||= []).push(v + n);
+      continue;
+    }
     const m = materials[key],
       same = m && !m.transparent && first.get(m);
     if (same && combineCasts(same) === combineCasts(key) && !batch.get(same).n === !b.n) {
