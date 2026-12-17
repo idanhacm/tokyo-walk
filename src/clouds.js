@@ -60,6 +60,9 @@ const cloudUniforms = {
   // Extinction per metre of the densest cloud, the cover, the strength of the
   // light scattered many times, and of the powdery darkening at the edges.
   cloudLook: { value: new T.Vector4(0.1, 1, 1, 0.5) },
+  // How high the domes stand on the cumulus (lower on days of
+  // stratocumulus, whose cells spread flat).
+  cloudForm: { value: new T.Vector4(1, 0, 0, 0) },
   // Steps along the view and toward the sun, for the direct march in the sky
   // shader (reflections and the environment).
   cloudSteps: { value: new T.Vector4(16, 3, 0, 0) },
@@ -117,7 +120,7 @@ const cloudGlsl = `
 uniform highp sampler3D cloudShape, cloudDetail;
 uniform sampler2D cloudWeather;
 uniform vec3 cloudOffset;
-uniform vec4 cloudSun, cloudSky, cloudGround, cloudLook;
+uniform vec4 cloudSun, cloudSky, cloudGround, cloudLook, cloudForm;
 uniform float cloudPixel;
 #define CLOUD_RE 6371000.
 #define CLOUD_BASE ${CLOUD_BASE}.
@@ -176,9 +179,9 @@ float cloudCore(vec3 q, vec4 w, float tall) {
   float d = cloudSmax(-cloudInside(w), y - tall, clamp(.7 * tall, 40., 500.)), big = smoothstep(300., 1100., tall);
   if (d > 95. + 140. * big || y < -30.) return max(d, 30.);
   vec4 n = textureLod(cloudShape, q * CLOUD_SHAPE, 0.);
-  float lift = mix(.35, 1., smoothstep(0., min(.4 * tall, 300.), y));
-  d += lift * (big * (85. - 225. * n.g) + (40. - 112. * n.b) + .6 * (20. - 56. * n.a));
-  return max(d, (n.r - .55) * 24. - y);
+  float lift = mix(.55, 1., smoothstep(0., min(.4 * tall, 300.), y));
+  d += lift * cloudForm.x * (big * (85. - 225. * n.g) + (40. - 112. * n.b) + .6 * (20. - 56. * n.a));
+  return cloudSmax(d, (n.r - .55) * 24. - y, 30.);
 }
 // The footprint of a pixel in metres where the fine march samples (set by
 // cloudTrace), for the level of detail of the smallest billows.
@@ -198,7 +201,8 @@ float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
     vec2 keep = 1. - smoothstep(vec2(14., 7.), vec2(28., 14.), vec2(cloudFoot));
     if (keep.x > 0. && d > -46.) {
       vec4 b = textureLod(cloudDetail, q * CLOUD_DETAIL, 0.);
-      d += keep.x * (16. - 42. * b.b) + keep.y * (8. - 21. * b.a);
+      // Fewer on the flat base, which is smooth but for its rags.
+      d += (keep.x * (16. - 42. * b.b) + keep.y * (8. - 21. * b.a)) * mix(.25, 1., smoothstep(0., 150., q.y - CLOUD_BASE));
     }
   }
   return clamp(-d / 22., 0., 1.);
@@ -354,17 +358,23 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
       float sheet = cloudMap(xz).b * cloudGround.w;
       if (sheet > .01) {
         if (sky.r < 0.) sky = skyClear(d);
-        // Cells of a few hundred metres, which far off blur into a veil
-        // rather than speckle.
-        vec4 cell = textureLod(cloudDetail, vec3(xz.x, 140., xz.y) * (CLOUD_DETAIL * .45), 0.);
+        // Rounded cells of a few hundred metres and smaller ones between
+        // them, of every size between (the balls of the dome noise), which
+        // far off blur into a veil rather than speckle.
+        vec3 at = vec3(xz.x * .75, 140., xz.y) * (CLOUD_DETAIL * .45);
+        vec4 cell = textureLod(cloudDetail, at, 0.);
         // Cells packed into a sheet with gaps where the patch is thick,
-        // thinning to scattered cells toward its edge: lone flecks all over
-        // would read as popcorn.
-        float body = smoothstep(-.06, .45, cell.r - .62 + .5 * sheet);
+        // thinning to scattered smaller cells toward its edge: lone flecks
+        // all over would read as popcorn.
+        float lumps = max(cell.g, cell.b * mix(.6, .95, cell.r)) * .75 + cell.r * .35, body = smoothstep(0., .5, lumps - .62 + 1.1 * sheet);
+        // The side of a cell toward the sun is lit, the far side shaded by
+        // the cell itself.
+        float toward = textureLod(cloudDetail, at + vec3(hazeSun.x, 0., hazeSun.z) * (.05 / max(length(hazeSun.xz), .1)), 0.).g;
+        float shade = .6 * smoothstep(0., .6, toward - cell.g);
         body = mix(body, sheet * .45, smoothstep(5000., 30000., tm));
-        float thick = body * sheet * 1.6 / max(d.y + .03, .03);
+        float thick = body * sheet * 1.8 / max(d.y + .03, .03);
         float hide = 1. - exp(-thick);
-        vec3 lit = cloudSun.rgb * (mix(cloudPhase(mu, .7), 1., .55) * exp(-body * 1.2)) + cloudSky.rgb * 1.1;
+        vec3 lit = cloudSun.rgb * (mix(cloudPhase(mu, .7), 1., .55) * exp(-body * 1.1 - shade * 1.2)) + cloudSky.rgb * 1.1;
         float air = exp(-cloudSun.w * tm * cloudSky.w / CLOUD_MID);
         L += T * hide * mix(sky, lit, air);
         T *= 1. - hide;
@@ -481,13 +491,14 @@ function cloudNoise(size, kind) {
 // broken sheet of stratocumulus, or a veil of cirrus over a few small
 // cumulus. Each sets the share of days it takes, the cover of cumulus and
 // the range and spread of their radii (texels of 40 m; the slope of a power
-// law), the cover of the stratocumulus sheet, and where the altocumulus
-// patches and the cirrus begin (lower takes more of the sky).
+// law), the cover of the stratocumulus sheet, where the altocumulus
+// patches and the cirrus begin (lower takes more of the sky), and how high
+// the domes on the cumulus stand.
 const CLOUD_DAYS = [
-  { name: 'fair', share: 0.5, cover: 0.2, r0: 6.5, r1: 40, slope: 1.3, sheet: 0, alto: 0.6, cirrus: 0.42 },
-  { name: 'alto', share: 0.2, cover: 0.09, r0: 6, r1: 26, slope: 1.4, sheet: 0, alto: 0.44, cirrus: 0.3 },
-  { name: 'strato', share: 0.15, cover: 0.06, r0: 6, r1: 20, slope: 1.5, sheet: 0.6, alto: 0.8, cirrus: 0.62 },
-  { name: 'cirrus', share: 0.15, cover: 0.04, r0: 5.5, r1: 16, slope: 1.6, sheet: 0, alto: 0.7, cirrus: 0.2 },
+  { name: 'fair', share: 0.5, cover: 0.2, r0: 6.5, r1: 40, slope: 1.3, sheet: 0, alto: 0.6, cirrus: 0.42, dome: 1 },
+  { name: 'alto', share: 0.2, cover: 0.09, r0: 6, r1: 26, slope: 1.4, sheet: 0, alto: 0.44, cirrus: 0.3, dome: 1 },
+  { name: 'strato', share: 0.15, cover: 0.06, r0: 6, r1: 20, slope: 1.5, sheet: 0.6, alto: 0.8, cirrus: 0.62, dome: 0.5 },
+  { name: 'cirrus', share: 0.15, cover: 0.04, r0: 5.5, r1: 16, slope: 1.6, sheet: 0, alto: 0.7, cirrus: 0.2, dome: 1 },
 ];
 // Today's sky: the day number (in Tokyo), its kind and the seed of its
 // weather map. ?sky=<day number or kind> in the address picks another day,
@@ -674,9 +685,12 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
         v = y / N,
         wx = x + sample(warp, x / 4, y / 4, G, 2, 0),
         wy = y + sample(warp, x / 4, y / 4, G, 2, 1),
-        // Cirrus: long fibres bent by a slow warp, over part of the sky.
+        // Cirrus: long trails bent by a slow warp, over part of the sky,
+        // combed into fine fibres that a quicker warp kinks into hooks.
         w = fbm(u, v, 4, 4, 2, 29) - 0.5,
+        hook = fbm(u, v, 16, 16, 2, 67) - 0.5,
         fibre = fbm(u + 0.08 * w, v + 0.35 * w, 4, 16, 4, 41),
+        comb = fbm(u + 0.08 * w, v + 0.35 * w + 0.035 * hook, 2, 128, 2, 61),
         spread = fbm(u, v, 2, 2, 2, 53),
         // Altocumulus in broad patches.
         mid = smooth(kind.alto, kind.alto + 0.14, fbm(u, v, 4, 4, 3, 83));
@@ -690,13 +704,15 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
           sheet = (roll - 0.56 + 0.12 * kind.sheet) * 900 - smooth(0.46, 0.32, patch) * 500;
         if (sheet > -150) {
           e = Math.max(e, sheet);
-          top = Math.max(top, 230 + 300 * fbm(u, v, 8, 8, 2, 89));
+          top = Math.max(top, 170 + 260 * fbm(u, v, 8, 8, 2, 89));
         }
       }
       out[4 * i] = Math.round(255 * clamp(0.3 + e / 1000, 0, 1));
       out[4 * i + 1] = Math.round(255 * clamp(Math.sqrt(top / 3200), 0, 1));
       out[4 * i + 2] = Math.round(255 * mid);
-      out[4 * i + 3] = Math.round(255 * clamp((fibre - 0.5) * 4, 0, 1) * clamp((spread - kind.cirrus) * 5, 0, 1));
+      out[4 * i + 3] = Math.round(
+        255 * clamp((fibre - 0.47) * 4, 0, 1) * (0.3 + 0.7 * clamp((comb - 0.4) * 3.5, 0, 1)) * clamp((spread - kind.cirrus) * 5, 0, 1),
+      );
     }
   const map = new T.DataTexture(out, N, N, T.RGBAFormat, T.UnsignedByteType);
   map.wrapS = map.wrapT = T.RepeatWrapping;
@@ -1086,6 +1102,7 @@ function cloudSetup() {
   gl.finish();
   s.pace = performance.now() - drawing > 30 ? 100 : 0;
   cloudUniforms.cloudWeather.value = cloudWeatherMap();
+  cloudUniforms.cloudForm.value.x = cloudDay.kind.dome;
   cloudPlace(cloudUniforms.cloudWeather.value);
   cloudShadeChunks();
   // Light values above 1 need float targets; without them the march stores a
