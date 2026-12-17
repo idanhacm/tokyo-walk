@@ -701,10 +701,14 @@ function paintFoliage() {
       const u = r();
       leaf(x, y, a, 22 + 9 * r(), kinds.ginkgo, 0, 40 + 16 * r() - (u > 0.9 ? 14 : 0), false, u < 0.62 ? 4 : u < 0.8 ? 5 : 6);
     });
+    // Leaves dry on the ground as on the tree: by December nearly all are
+    // brown, and the red and amber ones a few among them (a drift of mostly
+    // red leaves read as stains on the pavement).
+    const dried = typeof seasonSpecies === 'object' ? Math.min(1, Math.max(0, (seasonSpecies.zelkova?.turn ?? 2) - 1)) : 1;
     scatter(twigCells.brownFallen, 210, 0.21, (x, y, a) => {
       const u = r(),
         cherry = r() < 0.35;
-      leaf(x, y, a, (cherry ? 20 : 14) + 7 * r(), cherry ? kinds.cherry : kinds.zelkova, 0, 22 + 20 * r(), false, u < 0.55 ? 6 : u < 0.8 ? 4 : 5);
+      leaf(x, y, a, (cherry ? 20 : 14) + 7 * r(), cherry ? kinds.cherry : kinds.zelkova, 0, 22 + 20 * r(), false, u < 0.55 + 0.4 * dried ? 6 : u < 0.8 + 0.17 * dried ? 4 : 5);
     });
     scatter(twigCells.petals, 520, 0.22, (x, y, a) => {
       c.fillStyle = hsl(342 + 8 * r(), 45 + 20 * r(), 84 + 10 * r());
