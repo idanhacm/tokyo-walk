@@ -375,7 +375,7 @@ function roadsPaint(a, b, c, d, k, len, w, y) {
       x0 = -len / 2 + S.dep + 8,
       limit = k === 4 && roadsHash(mu, mv, 17) < 0.4 ? '50' : '40';
     if (x0 + 6 < len / 2 - E.app)
-      for (let i = 0; i < k - 1; i++) roadsText((s, z) => [x0 + s, -((i + 0.5) * laneW + z)], [limit], 1.6, 4, 0, yp, base + 0.15);
+      for (let i = 0; i < k - 1; i++) roadsText((s, z) => [x0 + s, -((i + 0.5) * laneW + z)], [limit], 1.6, 4, 0, yp, base + 0.08);
   }
   // Crossings, stop lines, anti-skid approaches, arrows and diamonds, each
   // drawn by the segment that holds its middle.
@@ -475,10 +475,10 @@ function roadsLanePaint(ends, len, k, h, yp, yc, base) {
   const say = (chars, w, l, gap, dir, xFar, wear) => roadsText((s, z) => [xFar - dir * s, dir * z], chars, w, l, gap, yp, wear);
   // スクールゾーン along the school routes with green belts.
   if (k === 1 && lined < 0.12) {
-    const L = roadsTextLength(7, 1.5, 0.2),
+    const L = roadsTextLength(7, 2, 0.3),
       dir = roadsHash(u, v, 18) < 0.5 ? 1 : -1;
-    if (x1 - x0 > L + 6) say(['ス', 'ク', 'ー', 'ル', 'ゾ', 'ー', 'ン'], 0.8, 1.5, 0.2, dir, (dir * L) / 2, base + 0.1);
-  } else if (k === 1 && x1 - x0 > 22 && roadsHash(u, v, 19) < 0.3) say(['30'], 1.4, 2.6, 0, -1, x0 + 4, base + 0.1);
+    if (x1 - x0 > L + 6) say(['ス', 'ク', 'ー', 'ル', 'ゾ', 'ー', 'ン'], 1, 2, 0.3, dir, (dir * L) / 2, base - 0.05);
+  } else if (k === 1 && x1 - x0 > 22 && roadsHash(u, v, 19) < 0.3) say(['30'], 1.4, 2.6, 0, -1, x0 + 4, base - 0.05);
   // 止まれ behind the stop line the street plan sets where a lane meets
   // another road, and 徐行 on some other approaches to junctions.
   const marks = roadsStopMarks(len);
@@ -487,14 +487,14 @@ function roadsLanePaint(ends, len, k, h, yp, yc, base) {
       room = (dir > 0 ? len / 2 - lx : lx + len / 2) - 1.6,
       l = Math.min(2.4, (room - 0.8) / 3);
     roadsRect(lx - 0.225, lx + 0.225, -e, e, yp, roadsWhite, base);
-    if (l >= 1.3) say(['止', 'ま', 'れ'], Math.min(1.1, item.w * 0.26), l, 0.4, dir, lx + dir * (1.4 + roadsTextLength(3, l, 0.4)), base + 0.05);
+    if (l >= 1.3) say(['止', 'ま', 'れ'], Math.min(1.1, item.w * 0.26), l, 0.4, dir, lx + dir * (1.4 + roadsTextLength(3, l, 0.4)), base - 0.05);
   }
   for (const end of ends) {
     if (!end.junction || marks.some(([, dir]) => dir === end.sg)) continue;
     const V = end.sg > 0 ? world(-len / 2, 0) : world(len / 2, 0),
       L = roadsTextLength(2, 2.2, 0.4),
       t = end.dep + 2.5;
-    if (roadsHash(V[0], V[1], 20) < 0.3 && t + L < len - 2) say(['徐', '行'], 1, 2.2, 0.4, end.sg, end.x(t + L), base + 0.1);
+    if (roadsHash(V[0], V[1], 20) < 0.3 && t + L < len - 2) say(['徐', '行'], 1, 2.2, 0.4, end.sg, end.x(t + L), base);
   }
   for (const end of ends) {
     const { e, junction } = end;

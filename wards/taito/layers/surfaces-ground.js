@@ -465,9 +465,9 @@ function asphaltShader(shader, head) {
     c = mix(c, vec3(.03, .029, .027), tar * .92);
     freshFlat = max(fresh * .25 * dense, .3 * inPatch * patchNew);
     // Water stands in the ruts of old roads, against the kerb and in sunken
-    // patches; porous asphalt drains it away.
-    wetAmount = wetness * mix(.45, 1., dense);
-    float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerbZone + .22 * trackMask * ageC * dense - .08 * crack + .12 * inPatch * (1. - patchNew) - .4 * (1. - dense);
+    // patches; porous asphalt drains it away and holds only a thin sheen.
+    wetAmount = wetness * mix(.72, 1., dense);
+    float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerbZone + .22 * trackMask * ageC * dense - .08 * crack + .12 * inPatch * (1. - patchNew) - .2 * (1. - dense);
     float level = mix(1.5, .73, wetness);
     puddleMask = smoothstep(level, level + .035, field);
     float detail = 1. - smoothstep(.008, .03, fw);
@@ -594,7 +594,9 @@ function laneShader(shader) {
       float cover = texture2D(laneGlyphs, laneGlyph).r;
       float cx = dFdx(cover), cy = dFdy(cover);
       vec2 gC = vec2(cx * ey.y - cy * ex.y, cy * ex.x - cx * ey.x) / det;
-      edge = (cover - .5) / max(length(gC), 1.);
+      // The ramp reads only a few centimetres in: start the edge's wear a
+      // little outside it, so strokes keep their painted width.
+      edge = .014 + (cover - .5) / max(length(gC), 1.);
     }
     // The paint lies over the chips of the asphalt and takes their relief,
     // a millimetre or so, and stands proud of it with a rounded edge
