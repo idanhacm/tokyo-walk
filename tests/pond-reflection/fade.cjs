@@ -1,8 +1,8 @@
 // Pond reflection checks at Shinobazu Pond, offline in headless Chromium.
 //   node tests/pond-reflection/fade.cjs preview.html
 // 1. After a turn refreshes the reflection, the 220 ms cross-fade must finish
-//    while the player stands still, and drawing must then stop (the last
-//    1.5 s of a 6 s window must be idle).
+//    while the player stands still, in no more frames than it needs, and
+//    drawing must then stop (1.5 s with nothing drawn).
 // 2. A slow pan, a short step and a rapid turn report reflection updates and
 //    the median and 95th percentile interval between drawn frames.
 // 3. Map travel, a new aspect ratio and each light mode replace the reflection
@@ -14,6 +14,15 @@ const path = require('path');
 const file = process.argv.slice(2).find((a) => a.endsWith('.html'));
 const POND = 'Shinobazu Pond';
 const FADE_MS = 220; // the reflection cross-fade in wards/taito/layers/reflections.js
+// Each frame advances the fade by the time since the last, and slowFrames()
+// holds frames at least 60 ms apart, so the fade, begun in the refreshing
+// frame before the release, needs at most 4 frames after it. One more may
+// redraw a view drawn at a smaller scale at full scale; one more is spare.
+const FADE_FRAMES = Math.ceil(FADE_MS / 60) + 2;
+// How long the screen must stay undrawn to count as stopped, and the longest
+// wait for that before drawing counts as never stopping.
+const STILL_MS = 1500,
+  STOP_CAP_MS = 60000;
 
 // Stamp every animation frame with what WebGL drew in it: to the screen, into
 // the reflection's render target, and framebuffers created. The reflection
@@ -122,38 +131,46 @@ async function quiet(page, ms = 1500) {
   await page.waitForTimeout(ms);
   return frames(page, from);
 }
-// Every frame stamped from index on.
-const framesFrom = (page, index) =>
-  page.evaluate((index) => {
-    const b = window.__frames;
-    return b.t.slice(index).map((t, i) => ({ t, main: b.main[index + i], off: b.off[index + i] }));
-  }, index);
 // After a refresh with no input, frames keep drawing until the fade ends,
 // then stop. Returns the fade frames and the time drawing took to stop.
 async function fadeAfterRefresh(page, problems, label) {
   const { released, index, frameMs } = await turnUntilRefresh(page);
-  // A CI frame can take over a second, so allow 6 s and require the last
-  // 1.5 s to be idle. The stamps then run on for two more frames, so the
-  // window ends at a stamp taken now: when the page was busy for seconds
-  // before the question arrived, the last stamp could be older than the 6 s
-  // and the window reached back to a frame drawn well before it (CI's
-  // "Light 2: drawing never stopped" with drawing stopped 4 s after release).
-  await page.waitForTimeout(6000);
-  await nextFrames(page, 2);
   // A stamp records what the frame before it drew. The release frame still
   // drew with the key down, under the next stamp, so frames drawn after the
-  // release carry the stamps from two after it on. Counting by stamp, not by
-  // when this script asks, keeps the count the same when CI holds the page
-  // for seconds before the question arrives.
-  const after = await framesFrom(page, index + 2);
-  const drawn = after.filter((f) => f.main);
-  const last = drawn.length ? drawn[drawn.length - 1].t - released : 0;
+  // release carry the stamps from two after it on. Wait, by those stamps,
+  // until STILL_MS pass with nothing drawn to the screen. Stamps rather than
+  // a fixed wait in this script keep the check the same for any frame
+  // length: one software frame at the pond has taken 8 s on CI, and a fixed
+  // 6 s window whose last 1.5 s had to be idle then still held the single
+  // frame that finished the fade.
+  const { drawn, still } = await page.evaluate(
+    ([from, stillMs, capMs, most]) =>
+      new Promise((resolve) => {
+        const b = window.__frames,
+          start = performance.now();
+        const wait = () => {
+          const drawn = [];
+          for (let i = from; i < b.t.length; i++) if (b.main[i]) drawn.push(b.t[i]);
+          if (b.t.length > from) {
+            const lastDraw = drawn.length ? drawn[drawn.length - 1] : b.t[from - 1];
+            if (b.t[b.t.length - 1] - lastDraw >= stillMs) return resolve({ drawn, still: true });
+          }
+          // More frames than the fade needs, or no stop within the cap.
+          if (drawn.length > most || performance.now() - start > capMs) return resolve({ drawn, still: false });
+          window.__raf(wait);
+        };
+        window.__raf(wait);
+      }),
+    [index + 2, STILL_MS, STOP_CAP_MS, FADE_FRAMES],
+  );
+  const last = drawn.length ? drawn[drawn.length - 1] - released : 0;
   // On very slow software frames (CI has shown 18 s) the 220 ms fade can end
   // inside the refreshing frame; only a fast frame must leave fade frames.
   if (!drawn.length && frameMs < FADE_MS)
     problems.push(`${label}: the fade stopped as soon as the player stood still (frame ${frameMs.toFixed(0)} ms)`);
-  const end = after.length ? after[after.length - 1].t : released;
-  if (after.filter((f) => f.t > end - 1500).some((f) => f.main)) problems.push(`${label}: drawing never stopped`);
+  if (drawn.length > FADE_FRAMES)
+    problems.push(`${label}: drawing never stopped (${drawn.length} frames after the release; the fade needs at most ${FADE_FRAMES})`);
+  else if (!still) problems.push(`${label}: drawing never stopped (no ${STILL_MS} ms without drawing in ${STOP_CAP_MS / 1000} s)`);
   return { frames: drawn.length, ms: last };
 }
 
@@ -197,7 +214,7 @@ async function travel(page, name) {
     // 1. Fade completes while still, in every light mode.
     for (let m = 0; m < 3; m++) {
       const label = await page.evaluate(() => document.getElementById('hint').textContent || 'start');
-      const fade = await fadeAfterRefresh(page, problems, `Light ${m}`);
+      const fade = await fadeAfterRefresh(page, problems, `Light ${m + 1}`);
       log.push(`fade in light ${m + 1}/3 (${label}): ${fade.frames} frames, drawing stopped ${fade.ms.toFixed(0)} ms after release`);
       // Changing the light replaces the reflection at once.
       const from = await now(page);
