@@ -91,7 +91,7 @@ function crowdKind(e) {
 function crowdDensity(e) {
   const x = e.mx,
     z = e.mz;
-  let d = [e.k >= 3 ? 0.12 : 0.07, 0.02, z > -300 ? 1.6 : 0.7, 0.3, 1][e.kind];
+  let d = [e.k >= 3 ? 0.12 : 0.07, 0.02, z > -300 ? 1.6 : 0.7, 0.3, 2.4][e.kind];
   if ((e.kind === CROWD_STREET || e.kind === CROWD_LANE) && shoppingArea(x, z)) d *= 2;
   for (const [bx, bz, r, f] of crowdBusy) if (Math.hypot(x - bx, z - bz) < r) d *= f;
   return d;
