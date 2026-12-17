@@ -54,7 +54,11 @@ function sharedChunks() {
   const read = 'vec4 sampledDiffuseColor = texture2D( map, vMapUv );',
     emissive = 'vec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );',
     normal = 'vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;\n\tmapN.xy *= normalScale;\n\tnormal = normalize( tbn * mapN );';
+  const frame = 'mat3 tbn = getTangentFrame( - vViewPosition, normal,';
   if (C.map_fragment.split(read).length !== 2 || C.emissivemap_fragment.split(emissive).length !== 2 || C.normal_fragment_maps.split(normal).length !== 2) return false;
+  const begin = C.normal_fragment_begin.indexOf(frame),
+    end = begin < 0 ? -1 : C.normal_fragment_begin.indexOf(');', begin);
+  if (end < 0 || C.normal_fragment_begin.split(frame).length !== 2) return false;
   const close = C.emissivemap_fragment.lastIndexOf('#endif');
   if (!C.emissivemap_fragment.slice(0, close).trim().endsWith('totalEmissiveRadiance *= emissiveColor.rgb;')) return false;
   C.map_fragment = C.map_fragment.replace(
@@ -78,6 +82,16 @@ function sharedChunks() {
     ) +
     '}\n' +
     C.emissivemap_fragment.slice(close);
+  // The tangent frame only where the material has a normal map of its own.
+  C.normal_fragment_begin =
+    C.normal_fragment_begin.slice(0, begin) +
+    `#ifdef SHARED_MAPS
+		mat3 tbn = mat3( 1.0 );
+		if ( sharedMaps.y > .5 ) tbn = getTangentFrame( - vViewPosition, normal, vNormalMapUv );
+		#else
+		${C.normal_fragment_begin.slice(begin, end + 2)}
+		#endif` +
+    C.normal_fragment_begin.slice(end + 2);
   C.normal_fragment_maps = C.normal_fragment_maps.replace(
     normal,
     `#ifdef SHARED_MAPS
