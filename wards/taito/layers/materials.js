@@ -455,10 +455,16 @@ function fadeSlots() {
 function showLitGlows() {
   for (const slot of glowSlots) slot.object.visible = slot.object.material.opacity > 0.001;
 }
+// The field is FIELD_RES texels over 96 m, anchored to world texels. When it
+// recentres after a walk, the part that both fields cover moves across on the
+// GPU and only the strips that come into the field are painted and sent, so a
+// recentre costs an eighth of a full one: the same pixels, as every stroke,
+// fill and glow is drawn in the same world texels whichever way it is made.
+// A travel, a change of light and the first field are painted whole.
+const FIELD_RES = 1024,
+  fieldState = { canvas: null, source: null, targets: null, current: 0, at: null };
 function lightNeighborhood(x, z) {
-  const tex = localLighting.field.value,
-    c = tex.image.getContext('2d'),
-    px = 1024 / 96;
+  const px = FIELD_RES / 96;
   // Anchor the samples to world texels so the paving keeps its light and AO.
   const walked = fadeFrom && Math.hypot(x - fadeFrom[0], z - fadeFrom[1]) < 30;
   const immediate = fadeMode !== mode || !walked;
@@ -466,17 +472,56 @@ function lightNeighborhood(x, z) {
   fadeMode = mode;
   x = Math.round(x * px) / px;
   z = Math.round(z * px) / px;
+  fieldUpdate(x, z, immediate);
   localLighting.center.value.set(x, z);
+  const close = [];
+  for (const entry of fixtures.values()) {
+    const [u, v, p, h] = entry;
+    const distance = Math.hypot(u - x, v - z);
+    if (distance > 72) continue;
+    close.push([distance, u, v, p, h, u + ',' + v]);
+  }
+  close.sort((a, b) => a[0] - b[0]);
+  // Keep each light and glow on the same fixture across refreshes and fade
+  // between targets, so nearby patches do not jump when the field recenters.
+  assignSlots(glowSlots, close.slice(0, glows.length), (g, [, u, v, p, h]) => {
+    g.position.set(u, h, v);
+    g.scale.setScalar(1.78 * p);
+  }, ([dist, , , p]) => (mode === 0 ? 0 : (mode === 2 ? 0.72 : 0.25) * Math.min(1, 15 / (1 + dist))), immediate);
+  assignSlots(lightSlots, close.slice(0, nearLights.length), (l, [, u, v, , h]) => {
+    l.position.set(u, h - 0.25, v);
+  }, ([, , , p]) => p * [0, 1.2, 4.5][mode], immediate);
+  if (!immediate) fadeSlots();
+  else {
+    for (const slot of [...glowSlots, ...lightSlots]) level(slot.object, slot.target);
+    showLitGlows();
+  }
+  fadeMode = mode;
+  if (typeof canyonField === 'function') canyonField(x, z, immediate);
+}
+// Paints the field around (x, z), texel-aligned, into the canvas, or only
+// its texels [x0, x1) × [y0, y1), from what reaches into them.
+function fieldPaint(c, x, z, x0 = 0, y0 = 0, x1 = FIELD_RES, y1 = FIELD_RES) {
+  const px = FIELD_RES / 96;
+  c.save();
   c.resetTransform();
+  c.beginPath();
+  c.rect(x0, y0, x1 - x0, y1 - y0);
+  c.clip();
   c.globalCompositeOperation = 'source-over';
   c.fillStyle = '#ff0000';
-  c.fillRect(0, 0, 1024, 1024);
+  c.fillRect(x0, y0, x1 - x0, y1 - y0);
   c.scale(px, px);
   c.translate(48 - x, 48 - z);
-  const shapes = new Set();
-  for (let i = -4; i <= 4; i++)
-    for (let j = -4; j <= 4; j++)
-      for (const ring of solids.get(hash(x + 16 * i, z + 16 * j)) || []) shapes.add(ring);
+  // The texels in metres, widened by the reach of the widest stroke.
+  const u0 = x - 48 + x0 / px - 1.5,
+    u1 = x - 48 + x1 / px + 1.5,
+    v0 = z - 48 + y0 / px - 1.5,
+    v1 = z - 48 + y1 / px + 1.5,
+    shapes = new Set();
+  for (let i = Math.floor(u0 / 16); i <= Math.floor(u1 / 16); i++)
+    for (let j = Math.floor(v0 / 16); j <= Math.floor(v1 / 16); j++)
+      for (const ring of solids.get(i * 10000 + j) || []) shapes.add(ring);
   c.lineJoin = 'round';
   c.beginPath();
   for (const r of shapes) {
@@ -512,13 +557,9 @@ function lightNeighborhood(x, z) {
   c.lineWidth = 0.5;
   c.stroke();
   c.globalCompositeOperation = 'lighter';
-  const close = [];
-  for (const entry of fixtures.values()) {
-    const [u, v, p, h] = entry,
-      r = h + p * 3;
-    const distance = Math.hypot(u - x, v - z);
-    if (distance > 72) continue;
-    close.push([distance, u, v, p, h, u + ',' + v]);
+  for (const [u, v, p, h] of fixtures.values()) {
+    const r = h + p * 3;
+    if (u + r < u0 || u - r > u1 || v + r < v0 || v - r > v1 || Math.hypot(u - x, v - z) > 72) continue;
     const gradient = c.createRadialGradient(u, v, 0, u, v, r);
     for (const [frac, a] of [
       [0, 0.94],
@@ -531,24 +572,86 @@ function lightNeighborhood(x, z) {
     c.fillStyle = gradient;
     c.fillRect(u - r, v - r, r * 2, r * 2);
   }
-  close.sort((a, b) => a[0] - b[0]);
-  // Keep each light and glow on the same fixture across refreshes and fade
-  // between targets, so nearby patches do not jump when the field recenters.
-  assignSlots(glowSlots, close.slice(0, glows.length), (g, [, u, v, p, h]) => {
-    g.position.set(u, h, v);
-    g.scale.setScalar(1.78 * p);
-  }, ([dist, , , p]) => (mode === 0 ? 0 : (mode === 2 ? 0.72 : 0.25) * Math.min(1, 15 / (1 + dist))), immediate);
-  assignSlots(lightSlots, close.slice(0, nearLights.length), (l, [, u, v, , h]) => {
-    l.position.set(u, h - 0.25, v);
-  }, ([, , , p]) => p * [0, 1.2, 4.5][mode], immediate);
-  if (!immediate) fadeSlots();
-  else {
-    for (const slot of [...glowSlots, ...lightSlots]) level(slot.object, slot.target);
-    showLitGlows();
+  c.restore();
+}
+// Sends texels [x0, x1) × [y0, y1) of a painted canvas (source, a canvas
+// texture that is never drawn with) into the same texels of a target.
+const tileBox = new T.Box2(),
+  tileAt = new T.Vector2();
+function tileUpload(source, target, x0, y0, x1, y1) {
+  if (x1 <= x0 || y1 <= y0) return;
+  tileBox.min.set(x0, y0);
+  tileBox.max.set(x1, y1);
+  renderer.getContext().pixelStorei(renderer.getContext().UNPACK_COLORSPACE_CONVERSION_WEBGL, renderer.getContext().NONE);
+  renderer.copyTextureToTexture(source, target.texture, tileBox, tileAt.set(x0, y0));
+}
+// Moves what two fields of res texels share from one target into the other,
+// for a field whose centre moved by (di, dj) texels.
+function tileShift(from, into, di, dj, res) {
+  const w = res - Math.abs(di),
+    h = res - Math.abs(dj);
+  if (w <= 0 || h <= 0) return;
+  tileBox.min.set(Math.max(0, di), Math.max(0, dj));
+  tileBox.max.set(Math.max(0, di) + w, Math.max(0, dj) + h);
+  renderer.copyTextureToTexture(from.texture, into.texture, tileBox, tileAt.set(Math.max(0, -di), Math.max(0, -dj)));
+}
+// Two targets in turn: the one drawn with and the next.
+function tileTargets(res) {
+  return [0, 1].map(() => {
+    const t = new T.WebGLRenderTarget(res, res, {
+      depthBuffer: false,
+      generateMipmaps: false,
+      minFilter: T.LinearFilter,
+      magFilter: T.LinearFilter,
+    });
+    t.texture.flipY = false;
+    renderer.initRenderTarget(t);
+    return t;
+  });
+}
+// The strips [x0, y0, x1, y1] of a res-texel field that come into it when
+// its centre moves by (di, dj) texels.
+function tileStrips(di, dj, res) {
+  const strips = [];
+  const c0 = di > 0 ? res - di : 0,
+    c1 = di > 0 ? res : -di;
+  if (di) strips.push([c0, 0, c1, res]);
+  const r0 = dj > 0 ? res - dj : 0,
+    r1 = dj > 0 ? res : -dj;
+  if (dj) strips.push([di > 0 ? 0 : c1, r0, di > 0 ? c0 : res, r1]);
+  return strips;
+}
+function fieldUpdate(x, z, whole) {
+  const f = fieldState,
+    px = FIELD_RES / 96,
+    i = Math.round(x * px),
+    j = Math.round(z * px);
+  if (!f.canvas) {
+    const first = localLighting.field.value;
+    f.canvas = first.image;
+    f.source = new T.CanvasTexture(f.canvas);
+    f.source.flipY = false;
+    f.targets = tileTargets(FIELD_RES);
+    first.dispose();
   }
-  fadeMode = mode;
-  tex.needsUpdate = true;
-  if (typeof canyonField === 'function') canyonField(x, z);
+  const c = f.canvas.getContext('2d'),
+    di = f.at ? i - f.at[0] : Infinity,
+    dj = f.at ? j - f.at[1] : Infinity,
+    into = f.targets[1 - f.current];
+  if (!whole && !di && !dj) return;
+  if (whole || Math.abs(di) >= FIELD_RES || Math.abs(dj) >= FIELD_RES) {
+    fieldPaint(c, x, z);
+    tileUpload(f.source, into, 0, 0, FIELD_RES, FIELD_RES);
+  } else {
+    tileShift(f.targets[f.current], into, di, dj, FIELD_RES);
+    for (const [x0, y0, x1, y1] of tileStrips(di, dj, FIELD_RES)) {
+      fieldPaint(c, x, z, x0, y0, x1, y1);
+      tileUpload(f.source, into, x0, y0, x1, y1);
+    }
+  }
+  f.at = [i, j];
+  f.current = 1 - f.current;
+  localLighting.field.value = into.texture;
 }
 
 function templeSurfaces() {
