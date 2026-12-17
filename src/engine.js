@@ -348,7 +348,7 @@ function shadowCascadeChunks() {
 		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
 		directionalLightShadow = directionalLightShadows[ i ];
 		#if UNROLLED_LOOP_INDEX == 0 && NUM_DIR_LIGHT_SHADOWS > 1
-		directLight.color *= ( directLight.visible && receiveShadow ) ? shadowCascade( ${call}, vDirectionalShadowCoord[ i ] ) : 1.0;
+		directLight.color *= ( directLight.visible && receiveShadow ) ? shadowCascade( ${call.replace('getShadow', 'shadowNear')}, vDirectionalShadowCoord[ i ] ) : 1.0;
 		#else
 		directLight.color *= ( directLight.visible && receiveShadow ) ? ${call} : 1.0;
 		#endif
@@ -358,8 +358,43 @@ function shadowCascadeChunks() {
 	}
 	` +
     C.lights_fragment_begin.slice(end);
+  // A fragment whose filter footprint is wholly nearer or farther than every
+  // depth under it is lit or shadowed without the 16 taps (shadowBounds()).
+  const soft = C.shadowmap_pars_fragment.split('#elif defined( SHADOWMAP_TYPE_PCF_SOFT )')[1]?.split('#elif')[0],
+    taps = 'shadow = (',
+    bounded =
+      soft?.includes('uv -= f * texelSize;') && soft.split(taps).length === 2
+        ? soft.replace(
+            taps,
+            `vec2 bound = SHADOW_BOUND( 0, ivec2( floor( uv * shadowMapSize ) ) + 1 );
+			if ( shadowCoord.z <= bound.x ) shadow = 1.0;
+			else if ( shadowCoord.z > bound.y ) shadow = 0.0;
+			else ${taps}`,
+          )
+        : null;
   C.shadowmap_pars_fragment += `
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1
+uniform sampler2D shadowBounds[ 2 ];
+vec2 shadowBound( vec4 t ) {
+	t = floor( t * 255. + .5 );
+	return vec2( t.r * 256. + t.g, t.b * 256. + t.a ) / 65535.;
+}
+#define SHADOW_BOUND( k, n ) shadowBound( texelFetch( shadowBounds[ k ], clamp( ( n ) >> 1, ivec2( 0 ), textureSize( shadowBounds[ k ], 0 ) - 1 ), 0 ) )
+float shadowNear( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+#if ${bounded ? 1 : 0} && defined( SHADOWMAP_TYPE_PCF_SOFT ) && !defined( USE_REVERSED_DEPTH_BUFFER )
+	float shadow = 1.0;
+	shadowCoord.xyz /= shadowCoord.w;
+	shadowCoord.z += shadowBias;
+	bool inFrustum = shadowCoord.x >= 0.0 && shadowCoord.x <= 1.0 && shadowCoord.y >= 0.0 && shadowCoord.y <= 1.0;
+	bool frustumTest = inFrustum && shadowCoord.z <= 1.0;
+	if ( frustumTest ) {
+	${bounded}
+	}
+	return mix( 1.0, shadow, shadowIntensity );
+#else
+	return getShadow( shadowMap, shadowMapSize, shadowIntensity, shadowBias, shadowRadius, shadowCoord );
+#endif
+}
 float shadowCascade( float near, vec4 nearCoord ) {
 	vec2 edge = abs( nearCoord.xy / nearCoord.w - .5 ) * 2.;
 	float blend = smoothstep( .8, .95, max( edge.x, edge.y ) );
@@ -371,7 +406,14 @@ float shadowCascade( float near, vec4 nearCoord ) {
 	if ( max( rim.x, rim.y ) >= 1. || c.z >= 1. ) return mix( near, 1., blend );
 	vec2 size = directionalLightShadows[ 1 ].shadowMapSize, t = c.xy * size - .5, f = fract( t );
 	vec2 uv = ( floor( t ) + .5 ) / size, dx = vec2( 1. / size.x, 0. ), dy = vec2( 0., 1. / size.y );
-	float far = mix(
+	float far;
+	#ifndef USE_REVERSED_DEPTH_BUFFER
+	vec2 bound = SHADOW_BOUND( 1, ivec2( floor( t ) ) );
+	if ( c.z <= bound.x ) far = 1.;
+	else if ( c.z > bound.y ) far = 0.;
+	else
+	#endif
+	far = mix(
 		mix( texture2DCompare( directionalShadowMap[ 1 ], uv, c.z ), texture2DCompare( directionalShadowMap[ 1 ], uv + dx, c.z ), f.x ),
 		mix( texture2DCompare( directionalShadowMap[ 1 ], uv + dy, c.z ), texture2DCompare( directionalShadowMap[ 1 ], uv + dx + dy, c.z ), f.x ),
 		f.y );
@@ -380,6 +422,89 @@ float shadowCascade( float near, vec4 nearCoord ) {
 }
 #endif
 `;
+  shadowBounds();
+}
+// After a shadow map is redrawn, each texel of a half-size map holds the
+// nearest and farthest depth (16 bits each, rounded outwards) under the
+// lookups that can land on it: the near map's 4 × 4 soft filter and the far
+// cascade's 2 × 2. Until a map is first drawn its bounds hold 0 and 1 (one
+// texel), which always runs the full filter, as without bounds.
+function shadowBounds() {
+  const lights = [sun, sunFar],
+    targets = lights.map(() => {
+      const t = new T.WebGLRenderTarget(1, 1, {
+        depthBuffer: false,
+        minFilter: T.NearestFilter,
+        magFilter: T.NearestFilter,
+      });
+      t.texture.name = 'shadowBounds';
+      return t;
+    }),
+    passes = [-2, 0].map(
+      (from, i) =>
+        new T.ShaderMaterial({
+          defines: { BOUND_FROM: from, BOUND_SPAN: 5 - 2 * i },
+          uniforms: { depths: { value: null } },
+          vertexShader: 'void main() { gl_Position = vec4( position.xy, 0., 1. ); }',
+          fragmentShader: `uniform sampler2D depths;
+#include <packing>
+void main() {
+	ivec2 size = textureSize( depths, 0 ), o = ivec2( gl_FragCoord.xy ) * 2 + BOUND_FROM;
+	float lo = 1., hi = 0.;
+	for ( int y = 0; y < BOUND_SPAN; y ++ )
+		for ( int x = 0; x < BOUND_SPAN; x ++ ) {
+			float d = unpackRGBAToDepth( texelFetch( depths, clamp( o + ivec2( x, y ), ivec2( 0 ), size - 1 ), 0 ) );
+			lo = min( lo, d );
+			hi = max( hi, d );
+		}
+	float l = clamp( floor( ( lo - 1e-6 ) * 65535. ), 0., 65535. ), h = clamp( ceil( ( hi + 1e-6 ) * 65535. ), 0., 65535. );
+	gl_FragColor = vec4( floor( l / 256. ), mod( l, 256. ), floor( h / 256. ), mod( h, 256. ) ) / 255.;
+}`,
+          depthTest: false,
+          depthWrite: false,
+          blending: T.NoBlending,
+        }),
+    ),
+    shape = new T.BufferGeometry(),
+    quad = new T.Mesh(shape, passes[0]),
+    view = new T.Scene(),
+    eye = new T.OrthographicCamera(),
+    map = renderer.shadowMap,
+    draw = map.render.bind(map);
+  shape.setAttribute('position', new T.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  quad.frustumCulled = false;
+  view.add(quad);
+  for (const shader of Object.values(T.ShaderLib))
+    if (shader.uniforms?.directionalShadowMap) shader.uniforms.shadowBounds = { value: targets.map((t) => t.texture) };
+  const into = (target, fn) => {
+    const prev = renderer.getRenderTarget(),
+      face = renderer.getActiveCubeFace(),
+      level = renderer.getActiveMipmapLevel(),
+      clear = renderer.autoClear;
+    renderer.setRenderTarget(target);
+    renderer.autoClear = false;
+    fn();
+    renderer.autoClear = clear;
+    renderer.setRenderTarget(prev, face, level);
+  };
+  const color = renderer.getClearColor(new T.Color()),
+    alpha = renderer.getClearAlpha();
+  renderer.setClearColor(0x0000ff, 1);
+  for (const t of targets) into(t, () => renderer.clear(true, false, false));
+  renderer.setClearColor(color, alpha);
+  map.render = (shadows, ...rest) => {
+    const due = map.enabled && (map.autoUpdate || map.needsUpdate) ? lights.filter((l) => shadows.includes(l) && (l.shadow.autoUpdate || l.shadow.needsUpdate)) : [];
+    draw(shadows, ...rest);
+    for (const light of due) {
+      const i = lights.indexOf(light);
+      const depths = light.shadow.map;
+      if (!depths || light.shadow.needsUpdate) continue;
+      targets[i].setSize(Math.ceil(depths.width / 2), Math.ceil(depths.height / 2));
+      quad.material = passes[i];
+      passes[i].uniforms.depths.value = depths.texture;
+      into(targets[i], () => renderer.render(view, eye));
+    }
+  };
 }
 
 // Static geometry is combined by material inside each walkable sector.
@@ -485,9 +610,14 @@ function quad(a, b, c, d, tint, key = 'plain', u = 1, v = 1, ox = 0, oy = 0) {
   }
   const g = buf(key),
     n = g.p.length / 3,
-    col = color(tint);
-  g.p.push(...a, ...b, ...c, ...d);
-  for (let k = 0; k < 4; k++) g.c.push(col.r, col.g, col.b);
+    col = color(tint),
+    { r, g: G, b: B } = col;
+  // Corners are [x, y, z] arrays: pushed one by one, as spreading them costs
+  // more than the rest of the quad while a ward is built.
+  if (a.length === 3 && b.length === 3 && c.length === 3 && d.length === 3)
+    g.p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+  else g.p.push(...a, ...b, ...c, ...d);
+  g.c.push(r, G, B, r, G, B, r, G, B, r, G, B);
   g.u.push(ox, oy, u + ox, oy, u + ox, v + oy, ox, v + oy);
   g.i.push(n, n + 1, n + 2, n, n + 2, n + 3);
 }
