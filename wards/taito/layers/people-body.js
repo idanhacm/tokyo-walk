@@ -342,8 +342,9 @@ function peopleBody(lod) {
     ],
     n3(20, 10, 6),
     (y, x, z) => {
+      // The front of the neck is shaded most under the jaw.
       const crotch = y < 0.83 ? 0.6 + 0.4 * smooth(0.77, 0.86, y) : 1,
-        chin = y > 1.44 && z > 0 ? 0.72 : 1;
+        chin = y > 1.435 ? 1 - 0.2 * smooth(1.43, 1.5, y) * smooth(-0.01, 0.03, z) : 1;
       if (y >= 1.43) return [B.head, y > 1.5 ? 0.35 : y > 1.46 ? 0.6 : 0.88, Z.skin, chin];
       if (y < 0.95) return [B.pelvis, 0, Z.torso, crotch];
       if (y < 1.1) return [B.chest, smooth(1.1, 0.95, y), Z.torso, 1];
@@ -517,8 +518,7 @@ function peopleBody(lod) {
         : [1.452, 1.459, 1.466, 1.472, 1.477, 1.482, 1.487, 1.492, 1.497, 1.502, 1.506, 1.51, 1.514, 1.518, 1.522, 1.526, 1.53, 1.534, 1.538, 1.542, 1.546, 1.55, 1.555, 1.56, 1.565, 1.57, 1.575, 1.58, 1.585, 1.589, 1.593, 1.597, 1.601, 1.605, 1.609, 1.613, 1.618, 1.624, 1.632, 1.642, 1.654, 1.667, 1.68, 1.691, 1.701],
       e = 2 / 2.05,
       k0 = lod ? 0.55 : 0.3,
-      first = P.length / 3,
-      relief = (x, y) => peopleFace(x, y)[0];
+      first = P.length / 3;
     for (const y of ys) {
       const [hw, rf, rb, cz] = peopleSkull(y);
       for (let j = 0; j < n; j++) {
@@ -534,12 +534,11 @@ function peopleBody(lod) {
           [dz, mA, mC] = peopleFace(x, y),
           jaw = Math.sign(x) * 0.0045 * Math.exp(-(((y - 1.5) / 0.024) ** 2)) * Math.abs(c) ** 0.7;
         z += front * dz;
-        // Occlusion: the face's hollows (where its relief is concave, as in
-        // the sockets, round the nose's wings, under the nose, at the mouth
-        // and under the lip) and under the jaw.
-        const h = 0.007,
-          cav = (relief(x + h, y) + relief(x - h, y) + relief(x, y + h) + relief(x, y - h) - 4 * dz) / (h * h),
-          ao = (1 - 0.25 * smooth(1.478, 1.46, y) * smooth(-0.02, 0.03, z)) * clamp(1 - front * Math.max(cav, 0) * 0.04, 0.86, 1) * clamp(1 + front * Math.min(dz, 0) * 20, 0.8, 1);
+        // Occlusion under the jaw only. The face's hollows are shaded per
+        // pixel (peopleFragmentColor): taken from the relief's curvature at
+        // each vertex, they came out as rings round every cheekbone, wing and
+        // lip, sampled on this grid into patches that read as dirt.
+        const ao = 1 - 0.25 * smooth(1.478, 1.46, y) * smooth(-0.02, 0.03, z);
         vert(x, y, z, B.head, 0, Z.skin, ao, 0, 0, front * mA * 0.35, jaw, front * mC);
       }
     }
@@ -1888,6 +1887,17 @@ if (pZ == 0) {
     float ax = abs(r.x);
     pCol *= 1. + .07 * exp(-pow((ax - .045) / .016, 2.) - pow((r.y - 1.566) / .016, 2.)) * vec3(1., .32, .26);
 #ifndef PEOPLE_FAR
+    // The face's hollows, as soft broad shade: the eye sockets, deepest at
+    // the inner corners under the brow, beside the nose's bridge, under the
+    // nose, the folds from the nose's wings to the mouth's corners, under the
+    // lower lip. Cheeks, brow and chin stay evenly lit.
+    float ox = ax - .021 - .29 * (1.545 - r.y);
+    pAo *= 1. - .1 * exp(-pow((ax - .019) / .008, 2.) - pow((r.y - 1.5935) / .007, 2.))
+      - .05 * exp(-pow((ax - .032) / .014, 2.) - pow((r.y - 1.5975) / .0065, 2.))
+      - .04 * exp(-pow((ax - .0155) / .0055, 2.) - pow((r.y - 1.567) / .012, 2.))
+      - .07 * exp(-pow(r.x / .011, 2.) - pow((r.y - 1.5395) / .0035, 2.))
+      - .035 * exp(-pow(ox / .0045, 2.)) * smoothstep(1.508, 1.52, r.y) * smoothstep(1.552, 1.54, r.y)
+      - .05 * exp(-pow(r.x / .016, 2.) - pow((r.y - 1.5015) / .0045, 2.));
     pRough -= .15 * clamp(smoothstep(1.62, 1.655, r.y) + exp(-pow(r.x / .011, 2.)) * smoothstep(1.536, 1.552, r.y) * (1. - smoothstep(1.596, 1.61, r.y)), 0., 1.);
     float fwf = max(fwidth(r.y), 1e-5), aa = max(.00035, fwf * .7), detail = smoothstep(.0032, .0012, fwf);
     // The nose's tip and the skin under the eyes.
