@@ -336,14 +336,32 @@ function shadowPlace(light, x, z, offset, reach, texel) {
   light.target.position.set(px, py, pz);
   light.position.set(px + a * reach, py + b * reach, pz + c * reach);
 }
+// A point light whose colour is black, as the street's bulbs are by day, or
+// that is out of reach of the point it would light, adds nothing to it: the
+// lit shaders skip such a light at one test instead of shading with it.
+function skipDarkPointLights(C) {
+  const begin = C.lights_fragment_begin,
+    from = begin.indexOf('#if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )'),
+    to = begin.indexOf('#pragma unroll_loop_end', from),
+    info = 'getPointLightInfo( pointLight, geometryPosition, directLight );',
+    direct = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );',
+    loop = from < 0 || to < 0 ? '' : begin.slice(from, to);
+  if (loop.split(info).length !== 2 || loop.split(direct).length !== 2 || loop.indexOf(info) > loop.indexOf(direct)) return;
+  C.lights_fragment_begin =
+    begin.slice(0, from) +
+    loop.replace(info, `if ( pointLight.color != vec3( 0.0 ) ) {\n\t\t${info}`).replace(direct, `if ( directLight.visible ) ${direct}\n\t\t}`) +
+    begin.slice(to);
+}
 // The sun's own shadow map fades into the far cascade towards its edges, and
 // the far cascade's light adds nothing, so its loop pass is skipped. With one
 // shadow-casting light (no far cascade) the chunks behave as three.js's own.
 function shadowCascadeChunks() {
-  const C = T.ShaderChunk,
-    start = C.lights_fragment_begin.indexOf('#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'),
+  const C = T.ShaderChunk;
+  if (C.shadowmap_pars_fragment.includes('shadowCascade')) return;
+  skipDarkPointLights(C);
+  const start = C.lights_fragment_begin.indexOf('#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'),
     end = C.lights_fragment_begin.indexOf('#pragma unroll_loop_end', start);
-  if (start < 0 || end < 0 || C.shadowmap_pars_fragment.includes('shadowCascade')) return;
+  if (start < 0 || end < 0) return;
   const call =
     'getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] )';
   C.lights_fragment_begin =

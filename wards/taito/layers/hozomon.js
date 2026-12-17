@@ -5,25 +5,34 @@ function hozomon(x, z, yaw) {
   lightShader(materials.straw, 'straw');
   const group = combine(() => at(x, z, yaw, () => gate(true)));
   const frameXZ = { value: new T.Vector4(x, z, Math.cos(yaw), Math.sin(yaw)) };
-  const finishes = new Set([
+  floodlit(group, new Set([
     materials.lacquer, materials.joinery, materials.plaster, materials.door, materials.straw,
     materials.kawara, materials.iron, materials.medallion, materials.brass, materials.oxide,
-  ]);
+  ]), frameXZ, 0);
+}
+// The floodlit landmarks, Hōzōmon (kind 0) and the main hall (kind 1), each
+// light their finishes in their own frame. A finish of either takes one
+// program, which holds both lights and draws the one its material's kind
+// names: five programs to compile for the two buildings instead of ten.
+function floodlit(group, finishes, frame, kind) {
   for (const mesh of group.children) {
     const base = mesh.material;
     if (!finishes.has(base)) continue;
-    const mat = base.clone();
+    const mat = base.clone(),
+      key = 'floodlit:' + base.customProgramCacheKey(),
+      floodKind = { value: kind };
     mesh.material = mat;
-    mat.customProgramCacheKey = () => 'hozomon';
+    mat.customProgramCacheKey = () => key;
     mat.onBeforeCompile = (shader) => {
       base.onBeforeCompile(shader);
-      shader.uniforms.gateFrame = frameXZ;
-      shader.fragmentShader = 'uniform vec4 gateFrame;\n' + shader.fragmentShader.replace(
+      shader.uniforms.floodFrame = frame;
+      shader.uniforms.floodKind = floodKind;
+      shader.fragmentShader = 'uniform vec4 floodFrame;\nuniform float floodKind;\n' + shader.fragmentShader.replace(
         '#include <opaque_fragment>',
         `
-        if (lampPower > 0.) {
-          vec2 east = gateFrame.zw, south = vec2(-east.y, east.x);
-          vec2 offset = site.xz - gateFrame.xy;
+        if (lampPower > 0. && floodKind < .5) {
+          vec2 east = floodFrame.zw, south = vec2(-east.y, east.x);
+          vec2 offset = site.xz - floodFrame.xy;
           float x = abs(dot(offset, east)), z = dot(offset, south);
           float y = site.y;
           vec3 N = inverseTransformDirection(normal, viewMatrix);
@@ -47,6 +56,33 @@ function hozomon(x, z, yaw) {
           vec3 finish = diffuseColor.rgb + vec3(.026);
           vec3 flood = vec3(1., .62, .34) * wash * uplight;
           outgoingLight += finish * flood * lampPower * lampPower * .32;
+        }
+        if (lampPower > 0. && floodKind > .5) {
+          vec2 east = floodFrame.zw, south = vec2(-east.y, east.x);
+          vec2 delta = site.xz - floodFrame.xy;
+          float x = abs(dot(delta, east)), z = dot(delta, south), y = site.y;
+          vec3 N = inverseTransformDirection(normal, viewMatrix);
+          float front = dot(N.xz, south);
+
+          // Light the undersides of the brackets and the round faces of the
+          // pillars. Let the light fall away behind them at the recessed doors.
+          float exposed = smoothstep(18.9, 20.15, z);
+          float rake = max(0., .74 * front - .67 * N.y);
+          float bay = cos(1.5708 * x);
+          float columns = (.48 + .25 * bay) * smoothstep(.2, 3., y);
+          float wash = mix(columns, .94, smoothstep(7., 13., y));
+          wash *= (.08 + rake) * mix(.20, 1., exposed);
+          wash *= 1. - .6 * smoothstep(17., 30., x);
+          // Softer spill down the steps, clear of the lantern in the recess.
+          wash += .6 * (1. - smoothstep(0., 1.7, y)) * (1. - smoothstep(4., 16., x))
+            * smoothstep(20., 21., z) * max(0., front + .75 * N.y);
+
+          // Cooler grazing light along the rolls and the raised ridge cap.
+          float roof = smoothstep(14.4, 17., y) * smoothstep(-4., 0., z);
+          float crest = smoothstep(33., 34., y);
+          float tiles = (.12 + .18 * roof) * max(0., front + .12 * N.y);
+          vec3 light = mix(vec3(1., .61, .30) * wash, vec3(1., .87, .68) * (tiles + .84 * crest), roof);
+          outgoingLight += (diffuseColor.rgb + .028) * light * lampPower * lampPower * .43;
         }
         #include <opaque_fragment>`,
       );
