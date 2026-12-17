@@ -292,9 +292,8 @@ function bicycleTurn(g, from, o, d, a) {
 // colour, bars turned a little to the left; 1: a bright basket, a silver
 // chain case and a child seat on the carrier, bars turned right. steer:
 // whether the bars may turn.
-function bicycleModel(fine, variant, steer = true) {
+function bicycleModel(fine, variant, steer = true, parts = null, S = bicycleSize) {
   const g = vehicleGeo(),
-    S = bicycleSize,
     R = S.R,
     xf = S.base,
     xr = -S.base,
@@ -367,20 +366,26 @@ function bicycleModel(fine, variant, steer = true) {
     caseCell,
     caseTint,
   );
-  // Cranks and pedals, the right crank forward.
+  // Cranks and pedals, the right crank forward (ridden: the left one down).
+  let from = g.p.length / 3;
   for (const s of [-1, 1]) {
-    const a = s > 0 ? -0.5 : PI - 0.5,
+    const a = S.ridden ? (s * PI) / 2 : s > 0 ? -0.5 : PI - 0.5,
       e = [bx + S.crank * Math.cos(a), by + S.crank * Math.sin(a)],
       z = s > 0 ? 0.105 : -0.075;
     bicyclePath(g, [[bx, by, z], [e[0], e[1], z]], 0.009, fine ? 5 : 3, 'chrome', steel);
     vehicleBox(g, e[0] - 0.035, e[1] - 0.012, s > 0 ? z + 0.01 : z - 0.1, e[0] + 0.035, e[1] + 0.012, s > 0 ? z + 0.1 : z - 0.01, 'trim', black, true);
   }
+  if (parts) parts.push([from, g.p.length / 3, 3]);
   // Back wheel, its mudguard and reflector, the stand and the lock.
+  from = g.p.length / 3;
   bicycleWheel(g, xr, R, fine, false);
+  if (parts) parts.push([from, g.p.length / 3, 2]);
   bicycleGuard(g, xr, R, 0.35, 2.82, fine, variant ? 'chrome' : 'paint', variant ? steel : vehicleWhite);
   vehicleFace(g, xr - 0.345, -1, -0.022, 0.022, 0.4, 0.44, 'tailPlain');
-  for (const s of [-1, 1]) bicyclePath(g, [[xr, R, s * 0.072], [xr - 0.08, 0.04, s * 0.13], [xr - 0.09, 0.012, s * 0.13]], 0.008, fine ? 5 : 3, 'chrome', steel);
-  bicyclePath(g, [[xr - 0.09, 0.012, -0.13], [xr - 0.1, 0.012, 0], [xr - 0.09, 0.012, 0.13]], 0.008, fine ? 5 : 3, 'chrome', steel);
+  // The stand, down on the ground or (ridden) folded up behind the wheel.
+  const foot = S.ridden ? [xr - 0.3, R + 0.06] : [xr - 0.09, 0.012];
+  for (const s of [-1, 1]) bicyclePath(g, [[xr, R, s * 0.072], S.ridden ? [xr - 0.2, R + 0.04, s * 0.13] : [xr - 0.08, 0.04, s * 0.13], [foot[0], foot[1], s * 0.13]], 0.008, fine ? 5 : 3, 'chrome', steel);
+  bicyclePath(g, [[foot[0], foot[1], -0.13], [foot[0] - 0.01, foot[1], 0], [foot[0], foot[1], 0.13]], 0.008, fine ? 5 : 3, 'chrome', steel);
   vehicleBox(g, -0.41, 0.6, -0.045, -0.34, 0.645, 0.045, 'trim', vehicleTint(0x34363a), true);
   // The carrier over the back wheel, on struts to the axle.
   const cy0 = 0.75;
@@ -414,7 +419,9 @@ function bicycleModel(fine, variant, steer = true) {
   const first = g.p.length / 3;
   for (const s of [-1, 1]) bicyclePath(g, bicycleCurve([headLow[0], headLow[1] + 0.005, s * 0.024], [0.47, 0.44, s * 0.05], [xf, R, s * 0.05], fine ? 5 : 2), 0.012, fine ? 6 : 3, 'chrome', steel);
   if (fine) vehicleBox(g, headLow[0] - 0.03, headLow[1] - 0.02, -0.05, headLow[0] + 0.03, headLow[1] + 0.01, 0.05, 'chrome', steel, true);
+  from = g.p.length / 3;
   bicycleWheel(g, xf, R, fine, true);
+  if (parts) parts.push([from, g.p.length / 3, 1]);
   bicycleGuard(g, xf, R, 0.25, 2.5, fine, variant ? 'chrome' : 'paint', variant ? steel : vehicleWhite);
   if (fine) {
     vehicleBox(g, headLow[0] + 0.02, headLow[1] - 0.03, -0.035, headLow[0] + 0.06, headLow[1] + 0.005, 0.035, 'chrome', steel, true);
@@ -451,6 +458,50 @@ function bicycleModel(fine, variant, steer = true) {
     }
   }
   return g;
+}
+// The same bicycle for the crowd's riders, in the format of peopleBikeBody
+// (people-body.js): front +z, x to the rider's left, wheels and crank where
+// peopleBikeGeometry has them, parts 0 frame, 1 front wheel, 2 back wheel,
+// 3 crank, and colour zones 0 paint, 1 bright metal, 2 black, 3 basket,
+// 4 saddle, 5 lamp. people-crowd.js may draw it for peopleBikeBody(lod).
+function bicycleRidden(lod) {
+  const parts = [],
+    S = { ...bicycleSize, bb: [0.02, 0.28], saddle: [-0.25, 0.9], grip: [0.17, 1.0, 0.272], ridden: true },
+    g = bicycleModel(!lod, 0, false, parts, S),
+    zones = [['paint', 0], ['chrome', 1], ['trim', 2], ['tailPlain', 2], ['mesh', 3], ['cloth', 3], ['seat', 4], ['headPlain', 5]].map(([c, z]) => [vehicleUV(c), z]),
+    n = g.p.length / 3,
+    zone = new Uint8Array(n).fill(2),
+    part = new Uint8Array(n);
+  // Zones by the cell each triangle samples (its middle is inside it).
+  for (let t = 0; t < g.i.length; t += 3) {
+    let u = 0,
+      v = 0;
+    for (let k = 0; k < 3; k++) (u += g.u[g.i[t + k] * 2] / 3), (v += g.u[g.i[t + k] * 2 + 1] / 3);
+    const hit = zones.find(([[u0, v0, u1, v1]]) => (u - u0) * (u - u1) <= 0 && (v - v0) * (v - v1) <= 0);
+    if (hit) for (let k = 0; k < 3; k++) zone[g.i[t + k]] = hit[1];
+  }
+  for (const [a, b, k] of parts) part.fill(k, a, b);
+  // Turned to the crowd's frame, part and zone carried in the colour so
+  // that welding keeps them apart.
+  for (let i = 0; i < n; i++) {
+    const x = g.p[i * 3],
+      nx = g.n[i * 3];
+    g.p[i * 3] = -g.p[i * 3 + 2];
+    g.p[i * 3 + 2] = x;
+    g.n[i * 3] = -g.n[i * 3 + 2];
+    g.n[i * 3 + 2] = nx;
+    g.c[i * 3] = part[i];
+    g.c[i * 3 + 1] = zone[i];
+    g.c[i * 3 + 2] = 0;
+  }
+  const geo = vehicleGeometry(g),
+    c = geo.getAttribute('color'),
+    K = new Float32Array(c.count * 2);
+  for (let i = 0; i < c.count; i++) (K[i * 2] = c.getX(i)), (K[i * 2 + 1] = c.getY(i));
+  geo.deleteAttribute('uv');
+  geo.deleteAttribute('color');
+  geo.setAttribute('pBike', new T.BufferAttribute(K, 2));
+  return geo;
 }
 // Frame colours of city bicycles: white, silver and black above all, then
 // navy, cream, pale blue, green, maroon, pink, gunmetal. [hex, metal, weight]
