@@ -16,6 +16,13 @@
 // 2. The walker stands in a lane of a two-lane or main road: no vehicle reaches the
 //    walker, the first one stops and waits behind, and drives on once the
 //    walker steps back onto the pavement.
+// 2b. People on a zebra: first, someone near Kuramae really crosses at a
+//    zebra with what the traffic reads of them (people-places.js: state 2,
+//    cx.go, the line from cx.wx/wz to cx.fx/fz). Then, the crowd held still
+//    and set aside, a vehicle turns on green at a junction with signals into
+//    an arm with a zebra while two people walk over that zebra into its
+//    way: it must stop short of the stripes and wait at least 1 s, never come
+//    within 0.3 m of them, and drive on once they are across.
 // 3. Trains: over ten minutes of life time, every car drawn has both bogies
 //    on a mapped rail line, at rail height.
 // 4. With "Moving people and traffic" unticked, walking and turning for 8 s
@@ -35,7 +42,7 @@ const SPOTS = [
   ['Iriya', -1095, -1102],
   ['Kappabashi', -756, -9],
 ];
-const NAMES = ['traffic', 'trafficNet', 'trafficSignalPlan', 'trafficLight', 'trains', 'vehicleFleet', 'widths', 'lifeTime', 'lifeMovers', 'player', 'placeCamera', 'data', 'camera'];
+const NAMES = ['traffic', 'trafficNet', 'trafficSignalPlan', 'trafficLight', 'trains', 'vehicleFleet', 'widths', 'lifeTime', 'lifeMovers', 'player', 'placeCamera', 'data', 'camera', 'crowd', 'trafficMove', 'trafficPath', 'trafficTurn', 'trafficPlanArm', 'trafficCar', 'trafficLaneOffsets'];
 function instrument(html) {
   const tail = '</script></body></html>';
   const i = html.lastIndexOf(tail);
@@ -217,6 +224,118 @@ function walker() {
   return { car: car.name, waited, stoppedAt, closest, moved, problems };
 }
 
+// Runs inside the page: a vehicle turning across a zebra while a person
+// walks over it (2b above).
+function zebra() {
+  const tr = window.__tr,
+    T = tr.traffic,
+    dt = 1 / 15,
+    p = tr.player,
+    traffic = tr.lifeMovers.find((m) => m.move === tr.trafficMove);
+  if (!traffic) return { problems: ['The traffic mover is not among the life movers'] };
+  const run = (n, movers, each) => {
+    for (let i = 0; i < n; i++) {
+      tr.lifeTime.value += dt;
+      for (const m of movers) m.move(dt, tr.lifeTime.value);
+      if (each && each() === false) return false;
+    }
+    return true;
+  };
+  // Someone really crossing, as the traffic reads them.
+  let real = null;
+  run(15 * 300, tr.lifeMovers, () => {
+    real = tr.crowd.agents.find((a) => a.on && a.state === 2 && a.cx && a.cx.go && Number.isFinite(a.x + a.z + a.cx.wx + a.cx.wz + a.cx.fx + a.cx.fz)) || null;
+    return !real;
+  });
+  if (!real) return { problems: ['No one crossed at a zebra near the walker in five minutes, or crossing no longer reads as the traffic expects (state 2, cx.go, cx.wx/wz, cx.fx/fz)'] };
+  // A junction with signals near the walker: an arm with a zebra, and a lane
+  // that turns into it on green from an arm across it.
+  let pick = null;
+  for (const node of tr.trafficNet.nodes.values()) {
+    if (pick) break;
+    const sig = node.arms.length > 2 && Math.hypot(node.V[0] - p.x, node.V[1] - p.z) < 160 ? tr.trafficSignalPlan(node) : null;
+    if (!sig) continue;
+    for (const B of node.arms) {
+      const plan = B.link.drive && B.k >= 2 ? tr.trafficPlanArm(node, B) : null;
+      if (pick || !plan || !plan.cross) continue;
+      for (const A of node.arms) {
+        if (A === B || !A.link.drive || A.k < 2 || !sig.group.has(A) || Math.abs(A.dx * B.dx + A.dz * B.dz) > 0.5) continue;
+        const lanes = tr.trafficLaneOffsets[A.k].length,
+          out = tr.trafficLaneOffsets[B.k].length,
+          left = B.dx * -A.dz - B.dz * -A.dx > 0,
+          P = tr.trafficPath(A.link, -A.dir, left ? lanes - 1 : 0),
+          E = tr.trafficPath(B.link, B.dir, left ? out - 1 : 0);
+        if (P.endNode !== node || E.startNode !== node || P.len < 45 || E.len < 25) continue;
+        pick = { node, sig, A, B, P, E, plan, turn: tr.trafficTurn(P, E) };
+        break;
+      }
+    }
+  }
+  if (!pick) return { problems: ['No junction with signals and a zebra near the walker to test with'] };
+  const { node, sig, A, B, P, E, plan, turn } = pick;
+  // Green for the lane in, with time to spare.
+  run(15 * 200, [traffic], () => {
+    const [state, left] = tr.trafficLight(sig, sig.group.get(A), tr.lifeTime.value);
+    return !(state === 0 && left > 25);
+  });
+  // The way clear of other vehicles near the junction; the vehicle 32 m short of it.
+  for (const c of T.cars.filter((c) => Math.hypot(c.x - node.V[0], c.z - node.V[1]) < 90)) {
+    if (c.boxNode) c.boxNode.box.splice(c.boxNode.box.indexOf(c), 1);
+    T.cars.splice(T.cars.indexOf(c), 1);
+  }
+  let car = null;
+  for (let seed = 4711; !car || car.bike || car.big; seed++) car = tr.trafficCar(P, P.len - 32, seed, 6);
+  Object.assign(car, { exit: E, turn, after: null });
+  T.cars.push(car);
+  // The people: a pair on the zebra at the edge of the vehicle's way out (on
+  // the side of the centre line), setting out across it at 0.9 m/s when the
+  // vehicle's front is 10 m from where its lane meets the zebra.
+  const dc = (plan.cross[0] + plan.cross[1]) / 2,
+    wide = plan.cross[1] - plan.cross[0],
+    cx = node.V[0] + B.dx * dc,
+    cz = node.V[1] + B.dz * dc,
+    lx = B.dz,
+    lz = -B.dx,
+    start = E.off - car.hw - 1.5,
+    end = plan.h + 0.6,
+    meet = [cx + lx * E.off, cz + lz * E.off],
+    person = { on: true, state: 2, spread: 0.5, x: cx + lx * start, z: cz + lz * start, members: [], cx: { go: true, wx: cx + lx * start, wz: cz + lz * start, fx: cx + lx * end, fz: cz + lz * end, z: { wide } } };
+  const saved = tr.crowd.agents;
+  tr.crowd.agents = [];
+  const problems = [];
+  let held = 0, closest = Infinity, short = Infinity, placed = false, gone = false, drove = false;
+  try {
+    run(15 * 60, [traffic], () => {
+      if (!T.cars.includes(car)) return false;
+      if (!placed && Math.hypot(car.x + (car.hx * car.len) / 2 - meet[0], car.z + (car.hz * car.len) / 2 - meet[1]) < 10) (placed = true), (tr.crowd.agents = [person]);
+      if (tr.crowd.agents.length && !gone) {
+        // Walking over; off the zebra at the far side.
+        const ux = person.cx.fx - person.x, uz = person.cx.fz - person.z, d = Math.hypot(ux, uz);
+        if (d < 0.1) (gone = true), (tr.crowd.agents = []);
+        else (person.x += (ux / d) * Math.min(d, 0.9 * dt)), (person.z += (uz / d) * Math.min(d, 0.9 * dt));
+        const dx = person.x - car.x, dz = person.z - car.z, along = dx * car.hx + dz * car.hz, side = -dx * car.hz + dz * car.hx;
+        closest = Math.min(closest, Math.hypot(Math.max(0, Math.abs(along) - car.len / 2), Math.max(0, Math.abs(side) - car.wid / 2)) - 0.8);
+        if (car.v < 0.1 && car.zebra) {
+          held += dt;
+          // The front's distance outside the stripes (negative: on them).
+          const fx = car.x + (car.hx * car.len) / 2 - cx, fz = car.z + (car.hz * car.len) / 2 - cz;
+          short = Math.min(short, Math.abs(fx * B.dx + fz * B.dz) - wide / 2);
+        }
+      }
+      if (gone && car.path === E && car.s > 8) return !(drove = true);
+    });
+  } finally {
+    tr.crowd.agents = saved;
+  }
+  if (closest < 0.3) problems.push(`The ${car.name} came within ${Math.max(0, closest).toFixed(2)} m of the people on the zebra`);
+  if (held < 1) problems.push(`The ${car.name} turning into the arm with the zebra did not stop and wait for the people crossing (held ${held.toFixed(1)} s)`);
+  else if (short < 0) problems.push(`The ${car.name} waited ${(-short).toFixed(1)} m onto the stripes`);
+  if (!placed) problems.push(`The ${car.name} never came near the zebra`);
+  else if (!gone) problems.push('The people never got across');
+  else if (!drove) problems.push(`The ${car.name} did not drive on once the people were across`);
+  return { car: car.name, held, closest, short, drove, problems };
+}
+
 // Runs inside the page: trains over ten minutes, bogies on the rails.
 function rails() {
   const tr = window.__tr,
@@ -322,6 +441,13 @@ async function walkAround(page) {
     const w = await page.evaluate(walker);
     if (w.car) console.log(`Walker in the lane: the ${w.car} stopped ${w.stoppedAt.toFixed(1)} m short and waited ${w.waited.toFixed(1)} s (closest any vehicle came: ${w.closest.toFixed(2)} m); ${w.moved ? 'drove on' : 'stayed'} once the walker stepped away`);
     for (const p of w.problems) console.log('  ' + p), problems.push(p);
+    // 2b: people on a zebra.
+    await context.close();
+    ({ context, page } = await launch(browser, network, problems, true));
+    await go(page, -269, 738, 0);
+    const zb = await page.evaluate(zebra);
+    if (zb.car) console.log(`People on a zebra: the ${zb.car} turning across it waited ${zb.held.toFixed(1)} s, its front ${zb.short.toFixed(1)} m short of the stripes (closest it came to them: ${zb.closest.toFixed(2)} m); ${zb.drove ? 'drove on' : 'stayed'} once they were across`);
+    for (const p of zb.problems) console.log('  ' + p), problems.push(p);
     // 3: trains.
     await context.close();
     ({ context, page } = await launch(browser, network, problems, true));
@@ -359,7 +485,7 @@ async function walkAround(page) {
     console.error([...new Set(problems)].join('\n'));
     process.exit(1);
   }
-  console.log('OK traffic keeps left on the carriageways, keeps apart, stops at red and for the walker; trains stay on the rails; unticked, nothing moves');
+  console.log('OK traffic keeps left on the carriageways, keeps apart, stops at red, for the walker and for people on a zebra; trains stay on the rails; unticked, nothing moves');
 })().catch((e) => {
   console.error(e);
   process.exit(1);

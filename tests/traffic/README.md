@@ -22,27 +22,36 @@ keeps the software renderer's memory down.
 2. The walker stands in a lane of a two-lane or main road 34 m ahead of a
    vehicle: none may come within 0.3 m, the first must wait at least 10 s,
    and it must drive on once the walker steps back onto the pavement.
+   People on a zebra (near Kuramae): first someone must really cross at a
+   zebra with what the traffic reads of them (`people-places.js`: state 2,
+   `cx.go`, the line from `cx.wx`/`cx.wz` to `cx.fx`/`cx.fz`). Then, with the
+   crowd held still and set aside, a car turns on green at a junction with
+   signals into an arm with a zebra while two people walk over it into the
+   car's way at 0.9 m/s: the car must stop short of the stripes and wait at
+   least 1 s, never come within 0.3 m of them, and drive on once they are
+   across. The round 5 build fails this (the car drives into them).
 3. Ten minutes of trains: both bogies of every car drawn lie within 0.05 m of
    a mapped rail line, at rail height.
 4. With "Moving people and traffic" unticked, walking, turning and travelling
    move nothing (life time, vehicles and trains stay as they were); ticked,
    the same walk moves them.
 
-Any HTTP or WebSocket attempt fails the test. It takes about 4.5 minutes and is
+Any HTTP or WebSocket attempt fails the test. It takes about 5 minutes and is
 not part of CI.
 
 ## Result, 17 December 2026
 
 ```
-Asakusabashi: 102 vehicles on average (...); 5937 vehicle-steps held at red; OK
-Kuramae: 78 vehicles on average (...); 7573 vehicle-steps held at red; OK
-Iriya: 153 vehicles on average (...); 16273 vehicle-steps held at red; OK
-Kappabashi: 166 vehicles on average (...); 13649 vehicle-steps held at red; OK
+Asakusabashi: 103 vehicles on average (...); 6406 vehicle-steps held at red; OK
+Kuramae: 78 vehicles on average (...); 7797 vehicle-steps held at red; OK
+Iriya: 155 vehicles on average (...); 16593 vehicle-steps held at red; OK
+Kappabashi: 170 vehicles on average (...); 14993 vehicle-steps held at red; OK
 Walker in the lane: the keiBox stopped 4.7 m short and waited 23.0 s (closest any vehicle came: 1.50 m); drove on once the walker stepped away
-Trains: 251 car positions checked, bogies at most 0.000 m from a mapped rail line
+People on a zebra: the taxi turning across it waited 1.7 s, its front 2.1 m short of the stripes (closest it came to them: 2.91 m); drove on once they were across
+Trains: 835 car positions checked, bogies at most 0.000 m from a mapped rail line
 Ticked: walking for 8 s moved life on
 Unticked: walking and travelling moved nothing (life time 0)
-OK traffic keeps left on the carriageways, keeps apart, stops at red and for the walker; trains stay on the rails; unticked, nothing moves
+OK traffic keeps left on the carriageways, keeps apart, stops at red, for the walker and for people on a zebra; trains stay on the rails; unticked, nothing moves
 ```
 
 Before the last fix, five vehicles a run crossed a stop line on red, all of
