@@ -103,7 +103,7 @@ function peopleSkull(y) {
 // pushed out by `out`, for the hair and the cap.
 // The hairline's height round the head, from the front (s = 1) over the
 // ears (0) to the nape (-1); the shader paints the scalp up to it.
-const peopleHairline = (s) => (s > 0 ? 1.603 + 0.045 * s ** 1.3 : 1.603 - 0.078 * (-s) ** 1.6);
+const peopleHairline = (s) => (s > 0 ? 1.603 + 0.045 * s ** 1.3 : 1.603 - 0.078 * (-s) ** 0.75);
 function peopleHeadAt(y, a, out) {
   const [w, f, b, cz] = peopleSkull(clamp(y, peopleHead[0][0], peopleHead[peopleHead.length - 1][0])),
     c = Math.cos(a),
@@ -1054,38 +1054,68 @@ function peopleBody(level) {
   return g;
 }
 
-// The hair's strand sheet, made once: red is coverage (strands overlap fully
-// toward the roots and end at their own lengths), green each strand's shade.
-// u runs across the strands (repeating), v from the roots down to the ends.
+// The hair's strand sheet, made once: red is coverage, green each strand's
+// shade. u runs across the strands (repeating), v from the roots down to
+// the ends. Strands lie in locks: a lock's strands gather toward its middle
+// and its tip, those at its sides end sooner, so its end is a point and
+// each lock ends at its own length; a lock is lighter along its middle and
+// darker at its sides, so hair reads as clumps rather than paint, and its
+// ends break into points instead of fading out. A few stray strands cross
+// the locks.
 function peopleStrandTexture() {
   if (peopleStrandTexture.tex) return peopleStrandTexture.tex;
   const W = 128,
     H = 128,
     px = new Uint8Array(W * H * 4),
     r = random(5113);
-  for (let k = 0; k < 560; k++) {
-    const x0 = r() * W,
-      w = 0.55 + r() * 1.0,
-      len = 0.5 + 0.5 * r() ** 0.7,
-      shade = 0.45 + 0.55 * r(),
-      wave = (r() - 0.5) * 2.4,
-      ph = r() * 6.28;
+  const strand = (x0, len, w, shade, at) => {
     for (let y = 0; y < H * len; y++) {
       const v = y / H,
-        cx = x0 + Math.sin(v * 5 + ph) * wave + v * wave * 1.5,
-        taper = 1 - peopleSmooth(len - 0.12, len, v) * 0.6;
+        cx = at(v),
+        taper = 1 - peopleSmooth(len - 0.1, len, v) * 0.65;
       for (let dx = -2; dx <= 2; dx++) {
         const p = Math.floor(cx) + dx,
           cover = clamp(w * taper - Math.abs(p + 0.5 - cx) + 0.5, 0, 1);
         if (cover <= 0) continue;
         const i = ((((p % W) + W) % W) + y * W) * 4;
         px[i] = Math.max(px[i], Math.round(cover * 255));
-        if (cover > 0.5) px[i + 1] = Math.round(shade * 255);
+        if (cover > 0.5) px[i + 1] = Math.round(clamp(shade, 0, 1) * 255);
       }
     }
+  };
+  // Locks side by side round the head, 6 to 15 texels wide (3 to 9 mm on a
+  // short cut), overlapping a little at the roots.
+  for (let x = 0; x < W; ) {
+    const w = 6 + r() * 9,
+      cx = x + w / 2,
+      len = 0.52 + 0.48 * r() ** 0.6,
+      base = 0.5 + 0.5 * r(),
+      sway = (r() - 0.5) * 5,
+      bend = (r() - 0.5) * 3,
+      ph = r() * 6.28;
+    for (let k = 0, n = Math.round(w * 3.4); k < n; k++) {
+      const off = (r() - 0.5) * w,
+        e = Math.abs(off) / (w / 2),
+        sl = len * (1 - 0.42 * e * e * (0.5 + 0.5 * r())),
+        sh = base * (0.78 + 0.3 * r()) * (1 - 0.38 * e * e),
+        wv = (r() - 0.5) * 1.2;
+      strand(cx + off, sl, 0.45 + 0.6 * r(), sh, (v) => cx + off * (1 - 0.8 * peopleSmooth(0.15, 1, v / sl)) + sway * v + bend * v * v + Math.sin(v * 7 + ph) * wv);
+    }
+    x += w * (0.8 + 0.25 * r());
   }
+  // Stray strands across the locks, long and thin.
+  for (let k = 0; k < 70; k++) {
+    const x0 = r() * W,
+      len = 0.6 + 0.4 * r(),
+      drift = (r() - 0.5) * 14,
+      ph = r() * 6.28;
+    strand(x0, len, 0.4 + 0.3 * r(), 0.6 + 0.5 * r(), (v) => x0 + drift * v + Math.sin(v * 5 + ph) * 1.5);
+  }
+  // Toward the roots the locks close up: no gaps to the scalp.
   for (let i = 0; i < W * H; i++) {
-    if (!px[i * 4 + 1]) px[i * 4 + 1] = 150;
+    const v = Math.floor(i / W) / H;
+    px[i * 4] = Math.max(px[i * 4], Math.round(255 * (1 - peopleSmooth(0.22, 0.4, v))));
+    if (!px[i * 4 + 1]) px[i * 4 + 1] = 110;
     px[i * 4 + 3] = 255;
   }
   const tex = new T.DataTexture(px, W, H, T.RGBAFormat);
@@ -1818,7 +1848,7 @@ flat varying vec4 vPX;
 uniform vec4 peopleLod;
 uniform sampler2D peopleStrands;
 const float pFloor = 0.;
-float pSkinW = 0., pHairW = 0., pHairS = 1., pSheen = 0., pSpec = 1., pF90 = 1.;
+float pSkinW = 0., pHairW = 0., pHairS = 1., pHairThin = 0., pSheen = 0., pSpec = 1., pF90 = 1.;
 vec3 pHairT = vec3(0., 1., 0.);
 // A soft value noise, for cloth's mottle and wear.
 float pNoise(vec3 p) {
@@ -1877,10 +1907,14 @@ if (pZ == 0) {
     // hairline, with a sideburn before each ear.
     vec2 hp = vec2(r.x / .074, r.z / (r.z > 0. ? .09 : .097));
     float hs = hp.y / max(length(hp), 1e-4);
-    float hl = hs > 0. ? 1.603 + .045 * pow(hs, 1.3) : 1.603 - .078 * pow(-hs, 1.6);
+    float hl = hs > 0. ? 1.603 + .045 * pow(hs, 1.3) : 1.603 - .078 * pow(-hs, .75);
     hl -= .034 * smoothstep(.05, .12, hs) * smoothstep(.34, .24, hs) * step(.05, abs(r.x));
-    float hn = sin(r.x * 1300. + r.z * 700.) * sin(r.z * 1100. - r.y * 900.);
-    float scalp = smoothstep(hl - .008, hl + .002, r.y + .0025 * hn);
+    // Short hairs thicken over the first few centimetres above the line,
+    // so the ends of the locks show skin between them rather than a hard
+    // painted edge; finer than a pixel they soften into their average.
+    float hn = pNoise(vec3(r.x * 900., r.y * 180., r.z * 900.)) - .5;
+    hn *= 1. - smoothstep(.4, 1.2, fwidth(r.x * 900.) + fwidth(r.z * 900.));
+    float scalp = clamp(smoothstep(hl - .004, hl + .03, r.y) + 1.2 * hn * smoothstep(hl - .006, hl + .004, r.y) * smoothstep(hl + .045, hl + .012, r.y), 0., 1.);
     float thin = (1. - step(.5, pFem)) * smoothstep(.1, .2, vPColB.g) * step(fract(vPX.x * .618), .6) * smoothstep(1.655, 1.69, r.y);
     pCol = mix(pCol, vPColB * .78, scalp * .9 * (1. - .7 * thin));
     pSkinW *= 1. - scalp;
@@ -2010,7 +2044,6 @@ if (pZ == 0) {
   float outer = step(.5, vPX.z);
   vec2 sk = vec2(1. + .7 * outer, 1.);
   vec4 st = textureGrad(peopleStrands, vPHair * sk + vec2(.37 * outer, 0.), pHst0 * sk, pHst1 * sk);
-  float gw = clamp(max(length(pHst0), length(pHst1)) * 128. * sk.x, .5, 3.) * .5;
   float cover = outer > .5 ? st.r * smoothstep(.5, .6, st.g) : st.r;
   float need = outer > .5 ? .45 + .5 * smoothstep(.1, 1., hv) : pZ == 9 ? -1. : pZ == 6 ? smoothstep(.62, 1., hv) * .95 : smoothstep(.8, 1., hv) * .9;
   // Bob and long hair thin out toward their open edges.
@@ -2019,7 +2052,11 @@ if (pZ == 0) {
   // Grey hair thins on the crown of some men, the scalp showing through.
   float thin = pZ == 6 ? (1. - step(.5, pFem)) * smoothstep(.1, .2, vPColA.g) * step(fract(vPX.x * .618), .6) : 0.;
   need = max(need, thin * smoothstep(.55, .05, hv) * (outer > .5 ? .62 : .5));
-  pAlpha = clamp((cover - need) / gw + .5, 0., 1.);
+  // Hair shows where its strands' coverage beats what this place needs,
+  // with an edge a pixel wide: locks end in points and part in gaps
+  // instead of fading into a dithered band.
+  float cn = cover - need;
+  pAlpha = clamp(cn / max(fwidth(cn) * 1.2, .02) + .5, 0., 1.);
   // Grey hair is salt and pepper: its strands differ more.
   float grey = smoothstep(.12, .25, pCol.g) * (1. - smoothstep(.02, .06, pCol.r - pCol.b));
   pCol *= mix(.6 + .75 * st.g, .3 + 1.15 * st.g, grey);
@@ -2027,6 +2064,9 @@ if (pZ == 0) {
   // a little more of the light, the gaps between locks stay dark.
   pCol += vec3(.012, .011, .011) * smoothstep(.55, 1., st.g) * (1. - grey) * smoothstep(.2, .02, dot(pCol, vec3(.333)));
   pHairS = .25 + .9 * st.g * st.g;
+  // How thin the hair is here, for the light through it: its ends, the
+  // loose outer layer, a fringe, where it breaks into strands.
+  pHairThin = clamp(smoothstep(.35, .95, hv) * (pZ == 9 ? 0. : 1.) + .6 * outer + .5 * (1. - pAlpha), 0., 1.);
 #else
   pCol *= .92 + .08 * sin(vPHair.x * 37.7 + hv * 5.);
 #endif
@@ -2474,6 +2514,10 @@ const peopleLights = () =>
 		float pS1 = pow( max( 1. - pa * pa, 0. ), 90. ), pS2 = pow( max( 1. - pb * pb, 0. ), 26. );
 		reflectedLight.directSpecular += directLight.color * pHairW * pHairS * smoothstep( -.2, .4, pNL ) * ( .055 * pS1 + .2 * pS2 * ( material.diffuseColor * 1.6 + .012 ) );
 		pIrr = mix( pIrr, directLight.color * clamp( pNL * .62 + .38, 0., 1. ) * smoothstep( -.4, .1, pNL ), pHairW * .55 );
+		// Light through thin hair with the light behind it: a warm glow
+		// tinted by the hair, strongest straight into the light.
+		float pTr = pow( saturate( dot( - geometryViewDir, directLight.direction ) ), 3. ) * pHairThin;
+		reflectedLight.directDiffuse += directLight.color * pHairW * pTr * ( material.diffuseColor * 2.2 + vec3( .02, .011, .005 ) );
 	}
 #endif
 #ifndef PEOPLE_FAR
