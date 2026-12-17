@@ -1,13 +1,14 @@
 // Volumetric clouds.
 //
-// Fair-weather cumulus stand in a layer from 1.45 km to 4.4 km as a field of
-// density that is marched along each view. A weather map made once at load
-// (20 km a side, tiled) says where clouds stand, how tall each grows and where
-// thinner layers drift; tileable 3D noise drawn on the GPU at load shapes them.
-// Each cumulus is a dome over its footprint with a flat base at the
-// condensation level, carved into rounded heaps by Worley cells (finer for
-// smaller clouds) with still smaller billows on the heaps and ragged wisps
-// along the base, and crisp edges. The march takes coarse steps until it
+// Cumulus stand in a layer from 1.45 km to 4.4 km as a field of density that
+// is marched along each view. A weather map made once at load for the day's
+// kind of sky (CLOUD_DAYS: fair cumulus, altocumulus and cirrus, broken
+// stratocumulus or cirrus) and tiled every 20 km says where clouds stand, how
+// tall each grows and where thinner layers drift; tileable 3D noise drawn on
+// the GPU at load shapes them. Each cumulus is a dome over its footprint with
+// a flat base at the condensation level, carved into rounded heaps by Worley
+// cells (finer for smaller clouds) with smaller billows on their skin where
+// they span a few pixels, and crisp edges. The march takes coarse steps until it
 // meets a cloud's heaps, then short steps of about the same size on screen at
 // any distance. Every step is lit by the sun, dimmed by the cloud on the way
 // to it (Beer-Lambert; the first steps toward the sun see the billows, so
@@ -35,7 +36,9 @@
 // and the thin layer of altocumulus.
 const CLOUD_BASE = 1450,
   CLOUD_TOP = 4400,
-  CLOUD_MID = 5600;
+  CLOUD_MID = 5600,
+  // The side of the weather map's tile.
+  CLOUD_WEATHER = 20480;
 // Extra frames a resting view may draw while the clouds settle.
 const CLOUD_SETTLE = 24;
 const cloudUniforms = {
@@ -43,8 +46,8 @@ const cloudUniforms = {
   cloudDetail: { value: null },
   cloudWeather: { value: null },
   // Drift of the whole field with the wind, in metres. It starts where the
-  // stops most often photographed stand in sunshine by day and at golden
-  // hour, with cloud shadows on other streets.
+  // stops stand in sunshine by day and at golden hour, with cloud shadows on
+  // other streets (cloudPlace).
   cloudOffset: { value: new T.Vector3(6400, 0, 16640) },
   // Sunlight on the clouds, and the haze per metre at the ground for their
   // aerial perspective.
@@ -60,6 +63,8 @@ const cloudUniforms = {
   // Steps along the view and toward the sun, for the direct march in the sky
   // shader (reflections and the environment).
   cloudSteps: { value: new T.Vector4(16, 3, 0, 0) },
+  // The angle a pixel of the march spans, in radians (0 keeps every detail).
+  cloudPixel: { value: 0 },
   // The settled clouds at half resolution, and one over the size of the view
   // being drawn, for the sky pass to find its pixel in them.
   cloudImage: { value: null },
@@ -92,6 +97,8 @@ const cloudState = {
   // back, and when the last frame asked.
   wanted: 0,
   pace: 0,
+  // The angle a pixel of the settled image spans.
+  pixel: 0,
   asked: 0,
   drawn: 0,
   viewport: new T.Vector4(),
@@ -111,6 +118,7 @@ uniform highp sampler3D cloudShape, cloudDetail;
 uniform sampler2D cloudWeather;
 uniform vec3 cloudOffset;
 uniform vec4 cloudSun, cloudSky, cloudGround, cloudLook;
+uniform float cloudPixel;
 #define CLOUD_RE 6371000.
 #define CLOUD_BASE ${CLOUD_BASE}.
 #define CLOUD_TOP ${CLOUD_TOP}.
@@ -120,7 +128,7 @@ uniform vec4 cloudSun, cloudSky, cloudGround, cloudLook;
 // Tiles per metre: the body noise, the erosion noise and the weather map.
 #define CLOUD_SHAPE ${1 / 2400}
 #define CLOUD_DETAIL ${1 / 680}
-#define CLOUD_MAP ${1 / 20480}
+#define CLOUD_MAP ${1 / CLOUD_WEATHER}
 // Distance along a view from height h to altitude H over the curved earth:
 // the altitude at distance t is h + dy t + k t².
 float cloudReach(float H, float h, float dy, float k) {
@@ -142,34 +150,48 @@ vec4 cloudMap(vec2 xz) {
 float cloudTall(vec4 w) {
   return (120. + 2800. * w.g) * sqrt(w.r);
 }
-// Density of cumulus at q (east, altitude, south in metres) in weather w,
-// 0 to 1. Each cloud is a dome over its footprint with a flat base at the
-// condensation level, drawn in toward its crown (taller clouds keep their
-// width higher, as towers). Heaps of 300 and 150 m are carved out of it where
-// Worley cells are weak, so its outline is a pile of rounded heaps, and a
-// slow Perlin-Worley swell keeps the domes from looking alike. fine adds the
-// smallest billows (170 to 40 m) on top of the heaps, which near the base
-// turn into ragged wisps where the cloud is still forming. The density rises
-// steeply inside the outline: cumulus have crisp edges. bulk asks instead
-// for the cloud's bulk, soft at the edges, for the long steps toward the sun:
-// a long step that point-sampled a crisp edge would light the cloud in
-// contours.
-float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
+// The cumulus at q (east, altitude, south in metres) in weather w, before it
+// is made crisp: above 0 inside the cloud, below 0 outside. Each cloud is a
+// dome over its footprint with a flat base at the condensation level that
+// narrows toward its crown, where only its core reaches (taller clouds keep
+// their width higher, as towers).
+// Heaps are carved out of it where Worley cells are weak, so its outline is
+// a pile of rounded heaps, and a slow Perlin-Worley swell keeps the domes
+// from looking alike. Smaller clouds take finer heaps (a cumulus's heaps are
+// about a quarter of its size): the finer Worley octaves weigh more there.
+// Scaling the noise by the cloud's size instead would comb it into streaks
+// wherever the clouds' heights change.
+float cloudCore(vec3 q, vec4 w, float tall) {
   float y = q.y - CLOUD_BASE, hf = y / tall;
-  if (hf <= 0. || hf >= 1.) return 0.;
-  float env = w.r * cloudLook.y * (1. - pow(hf, 2.2 + 1.5 * w.g)) * smoothstep(0., 45., y);
-  if (env < .02) return 0.;
-  // Smaller clouds take finer heaps: a cumulus's heaps are about a quarter
-  // of its size, whatever its size.
-  vec3 at = q * mix(2.1, 1., sqrt(w.g));
-  vec4 n = textureLod(cloudShape, at * CLOUD_SHAPE, 0.);
-  float heaps = n.b * .6 + n.a * .4;
-  float c = env + (n.r - .5) * .3 - (1. - heaps) * .6;
+  if (hf <= 0. || hf >= 1.) return -1.;
+  float env = (w.r * cloudLook.y - .75 * pow(hf, 1.8 + .9 * w.g)) * smoothstep(0., 45., y);
+  if (env < .02) return -1.;
+  vec4 n = textureLod(cloudShape, q * CLOUD_SHAPE, 0.);
+  float heaps = mix(n.a, n.b * .6 + n.a * .4, sqrt(w.g));
+  return env + (n.r - .5) * .3 - (1. - heaps) * .6;
+}
+// The footprint of a pixel in metres where the fine march samples (set by
+// cloudTrace), for the level of detail of the smallest billows.
+float cloudFoot = 0.;
+// Density of cumulus at q in weather w, 0 to 1. fine adds the smallest
+// billows (170 to 40 m) on the outer skin of the heaps, each scale only
+// where it spans a few pixels: finer ones would stipple the cloud. The
+// density rises steeply inside the outline: cumulus have crisp edges. bulk
+// asks instead for the cloud's bulk, soft at the edges, for the long steps
+// toward the sun: a long step that point-sampled a crisp edge would light the
+// cloud in contours.
+float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
+  float c = cloudCore(q, w, tall);
   if (c <= 0.) return 0.;
-  float sharp = 12. * mix(.35, 1., smoothstep(0., .25, hf));
+  float hf = (q.y - CLOUD_BASE) / tall, sharp = 12. * mix(.35, 1., smoothstep(0., .25, hf));
   if (!fine) return clamp(c * (bulk ? 2.5 : sharp), 0., 1.);
-  float detail = textureLod(cloudDetail, at * CLOUD_DETAIL, 0.).r;
-  c -= mix(detail, 1. - detail, smoothstep(0., .18, hf)) * .4;
+  vec3 keep = 1. - smoothstep(vec3(28., 14., 7.), vec3(56., 28., 14.), vec3(cloudFoot));
+  if (keep.x > 0.) {
+    vec4 d = textureLod(cloudDetail, q * CLOUD_DETAIL, 0.);
+    float billow = dot(mix(vec3(.5), d.gba, keep), vec3(.55, .3, .15));
+    // Only the skin is carved, and the flat base less.
+    c -= (1. - billow) * .6 * mix(.5, 1., smoothstep(0., .15, hf)) * (1. - smoothstep(0., .35, c));
+  }
   return clamp(c * sharp, 0., 1.);
 }
 // Optical depth toward the sun from q, in up to six steps that lengthen as
@@ -236,13 +258,17 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
   // A view that enters a cloud through its flat base walks in from the base
   // with short steps at once: the first coarse step could pass right through
   // the corner of a base seen almost edge-on, and the clouds' lower outlines
-  // would come and go from frame to frame.
+  // would come and go from frame to frame. Views that pass just beside a
+  // cloud walk in too, so the two ways of marching meet outside the cloud,
+  // where they cannot draw its contours across the base.
   float tb = t0 + 40. / max(d.y, .03);
   vec3 qb = vec3(eye.x + d.x * tb, h + (d.y + k * tb) * tb, eye.z + d.z * tb) + cloudOffset;
   vec4 wb = cloudMap(qb.xz);
-  if (wb.r > .01 && cloudDensity(qb, wb, cloudTall(wb), false, false) > 0.) {
+  if (wb.r > .01 && cloudCore(qb, wb, cloudTall(wb)) > -.2) {
     fine = true;
-    t = t0;
+    // Shifted like every other step: steps at the same heights in every
+    // frame would lay the cloud in terraces.
+    t = t0 - jitter * clamp(t0 * .0115, 16., coarse);
     clear = tb + coarse;
   }
   vec3 L = vec3(0.);
@@ -269,6 +295,7 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
       } else t += coarse;
       continue;
     }
+    cloudFoot = t * cloudPixel;
     float dl = clamp(t * .0115, 16., coarse), dens = inside ? cloudDensity(q, w, tall, true, false) : 0.;
     if (dens > .002) {
       // Deeper samples, mostly hidden already, take a shorter march.
@@ -313,7 +340,10 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
         // Cells of a few hundred metres, which far off blur into a veil
         // rather than speckle.
         vec4 cell = textureLod(cloudDetail, vec3(xz.x, 140., xz.y) * (CLOUD_DETAIL * .45), 0.);
-        float body = clamp((cell.g * .75 + cell.b * .25 - 1. + sheet) * 2.2, 0., 1.);
+        // Cells packed into a sheet with gaps where the patch is thick,
+        // thinning to scattered cells toward its edge: lone flecks all over
+        // would read as popcorn.
+        float body = smoothstep(-.06, .45, cell.g * .7 + cell.b * .3 - .62 + .5 * sheet);
         body = mix(body, sheet * .45, smoothstep(5000., 30000., tm));
         float thick = body * sheet * 1.6 / max(d.y + .03, .03);
         float hide = 1. - exp(-thick);
@@ -416,12 +446,47 @@ function cloudNoise(size, kind) {
   return target.texture;
 }
 
+// Kinds of day. One is picked for each date (in Tokyo), so a place looks the
+// same all day and the sky changes from one day to the next: fair-weather
+// cumulus most often, else fewer cumulus under altocumulus and cirrus, a
+// broken sheet of stratocumulus, or a veil of cirrus over a few small
+// cumulus. Each sets the share of days it takes, the cover of cumulus and
+// the range and spread of their radii (texels of 40 m; the slope of a power
+// law), the cover of the stratocumulus sheet, and where the altocumulus
+// patches and the cirrus begin (lower takes more of the sky).
+const CLOUD_DAYS = [
+  { name: 'fair', share: 0.5, cover: 0.2, r0: 6.5, r1: 40, slope: 1.3, sheet: 0, alto: 0.6, cirrus: 0.42 },
+  { name: 'alto', share: 0.2, cover: 0.09, r0: 6, r1: 26, slope: 1.4, sheet: 0, alto: 0.44, cirrus: 0.3 },
+  { name: 'strato', share: 0.15, cover: 0.06, r0: 6, r1: 20, slope: 1.5, sheet: 0.6, alto: 0.8, cirrus: 0.62 },
+  { name: 'cirrus', share: 0.15, cover: 0.04, r0: 5.5, r1: 16, slope: 1.6, sheet: 0, alto: 0.7, cirrus: 0.2 },
+];
+// Today's sky: the day number (in Tokyo), its kind and the seed of its
+// weather map. ?sky=<day number or kind> in the address picks another day,
+// for comparing pictures.
+const cloudDay = (() => {
+  let day = Math.floor((Date.now() / 3600000 + 9) / 24),
+    kind = null;
+  const asked = /[?&]sky=(\w+)/.exec(typeof location === 'object' ? location.search : '');
+  if (asked && /^\d+$/.test(asked[1])) day = +asked[1];
+  else if (asked) kind = CLOUD_DAYS.find((k) => k.name === asked[1]) || null;
+  let h = Math.imul(day ^ 0x9e3779b9, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  h = (h ^ (h >>> 16)) >>> 0;
+  if (!kind) {
+    let pick = h / 4294967296;
+    kind = CLOUD_DAYS.find((k) => (pick -= k.share) < 0) || CLOUD_DAYS[0];
+  }
+  return { day, kind, seed: h };
+})();
+
 // The weather map, made once at load: one tile of 512 texels, 20 km on a side.
 // Red is the cover of cumulus (a soft footprint per cloud, full over its
 // core), green how tall the cloud there grows, blue patches of altocumulus
-// and alpha the cirrus, which the sky shader lays out on a larger tile.
-function cloudWeatherMap(N = 512) {
-  const rand = random(61423),
+// and alpha the cirrus, which the sky shader lays out on a larger tile. The
+// map's red and green are kept for placing the field (cloudPlace).
+function cloudWeatherMap(N = 512, day = cloudDay) {
+  const kind = day.kind,
+    rand = random(day.seed),
     L = 256,
     lattice = new Float32Array(L * L);
   for (let i = 0; i < L * L; i++) lattice[i] = rand();
@@ -471,14 +536,13 @@ function cloudWeatherMap(N = 512) {
     return 0.6 * fbm(u + 0.1 * w, v + 0.3 * w, 2, 8, 3, 13) + 0.4 * fbm(u, v, 4, 4, 2, 19);
   };
   // Sizes from a power law: many small cumulus, fewer middling ones and a few
-  // large, which keep apart; the small ones fall anywhere their crowd allows.
-  // Radii in texels of 40 m.
-  const R0 = 4.5,
-    R1 = 34,
-    slope = 1.1,
+  // large, which keep apart; the small ones fall anywhere their crowd allows,
+  // but not right beside a larger cloud, where they would read as pieces
+  // broken off it.
+  const { r0: R0, r1: R1, slope } = kind,
     clouds = [];
   let cover = 0;
-  for (let k = 0; k < 6000 && cover < 0.26 * N * N; k++) {
+  for (let k = 0; k < 6000 && cover < kind.cover * N * N; k++) {
     const x = rand() * N,
       y = rand() * N,
       R = R0 * Math.pow(1 - rand() * (1 - Math.pow(R0 / R1, slope)), -1 / slope),
@@ -486,16 +550,16 @@ function cloudWeatherMap(N = 512) {
       c = crowd(x / N, y / N);
     if (rand() > smooth(0.42 + 0.1 * big, 0.58 + 0.1 * big, c)) continue;
     let near = false;
-    if (R > 6)
-      for (const o of clouds) {
-        if (o.R < 6) continue;
-        const dx = ((x - o.x + 1.5 * N) % N) - 0.5 * N,
-          dy = ((y - o.y + 1.5 * N) % N) - 0.5 * N;
-        if (dx * dx + dy * dy < (0.9 * (R + o.R)) ** 2) {
-          near = true;
-          break;
-        }
+    for (const o of clouds) {
+      if (R < 9 && o.R < 9) continue;
+      const dx = ((x - o.x + 1.5 * N) % N) - 0.5 * N,
+        dy = ((y - o.y + 1.5 * N) % N) - 0.5 * N,
+        gap = R > 9 && o.R > 9 ? 0.9 : 1.25;
+      if (dx * dx + dy * dy < (gap * (R + o.R)) ** 2) {
+        near = true;
+        break;
       }
+    }
     if (near) continue;
     clouds.push({ x, y, R, big });
     cover += 2.2 * R * R;
@@ -504,12 +568,16 @@ function cloudWeatherMap(N = 512) {
     weight = new Float32Array(N * N),
     tall = new Float32Array(N * N);
   for (const { x: cx, y: cy, R, big } of clouds) {
-    // Height: low heaps when small, about as tall as wide when large, and a
-    // few large ones grown into towers.
+    // Height: flat heaps when small (a third to half as tall as wide, not
+    // round puffs), about as tall as wide when large, and a few large ones
+    // grown into towers.
     let top = (R * 40 * (0.55 + 0.6 * rand()) * (0.8 + 1.2 * Math.sqrt(big))) / 2800;
-    if (R > 18 && rand() < 0.35) top = 0.8 + 0.2 * rand();
-    top = clamp(top, 0.04, 1);
-    // A footprint drawn out a little along the streets, full over its core.
+    top *= 0.45 + 0.55 * smooth(0, 0.3, big);
+    if (R > 18 && rand() < 0.2) top = 0.75 + 0.25 * rand();
+    top = clamp(top, 0.012, 1);
+    // A footprint drawn out a little along the streets, full over most of
+    // its core and falling off over its outer third: a long faint fringe
+    // would let heaps stand alone around the cloud.
     const stretch = 1 + 0.45 * rand(),
       turn = (rand() - 0.5) * 0.8,
       ca = Math.cos(turn),
@@ -524,7 +592,7 @@ function cloudWeatherMap(N = 512) {
           d = Math.sqrt(u * u + v * v) / R;
         if (d >= 1) continue;
         const i = (y & (N - 1)) * N + (x & (N - 1)),
-          f = smooth(1, 0.05, d);
+          f = smooth(1, 0.3, d);
         foot[i] = Math.max(foot[i], f);
         // Where footprints overlap, the height eases from one to the other.
         weight[i] += f;
@@ -569,12 +637,25 @@ function cloudWeatherMap(N = 512) {
         w = fbm(u, v, 4, 4, 2, 29) - 0.5,
         fibre = fbm(u + 0.08 * w, v + 0.35 * w, 4, 16, 4, 41),
         spread = fbm(u, v, 2, 2, 2, 53),
-        // Altocumulus in a few broad patches.
-        mid = smooth(0.6, 0.74, fbm(u, v, 4, 4, 3, 83));
-      out[4 * i] = Math.round(255 * clamp(sample(foot, wx, wy, N, 1, 0), 0, 1));
-      out[4 * i + 1] = Math.round(255 * clamp(sample(tall, wx, wy, N, 1, 0), 0, 1));
+        // Altocumulus in broad patches.
+        mid = smooth(kind.alto, kind.alto + 0.14, fbm(u, v, 4, 4, 3, 83));
+      let cu = sample(foot, wx, wy, N, 1, 0),
+        top = sample(tall, wx, wy, N, 1, 0);
+      if (kind.sheet > 0) {
+        // Stratocumulus: a sheet a few hundred metres thick in rolls drawn
+        // out east to west, broken into cells and gaps, over broad patches.
+        const roll = fbm(u + 0.04 * w, v + 0.12 * w, 16, 32, 4, 71),
+          patch = smooth(0.32, 0.46, fbm(u, v, 2, 2, 3, 77)),
+          sheet = smooth(0.5 - 0.12 * kind.sheet, 0.62 - 0.12 * kind.sheet, roll) * patch * 0.92;
+        if (sheet > cu) {
+          top = top * (cu / sheet) + (0.06 + 0.07 * fbm(u, v, 8, 8, 2, 89)) * (1 - cu / sheet);
+          cu = sheet;
+        }
+      }
+      out[4 * i] = Math.round(255 * clamp(cu, 0, 1));
+      out[4 * i + 1] = Math.round(255 * clamp(top, 0, 1));
       out[4 * i + 2] = Math.round(255 * mid);
-      out[4 * i + 3] = Math.round(255 * clamp((fibre - 0.5) * 4, 0, 1) * clamp((spread - 0.42) * 5, 0, 1));
+      out[4 * i + 3] = Math.round(255 * clamp((fibre - 0.5) * 4, 0, 1) * clamp((spread - kind.cirrus) * 5, 0, 1));
     }
   const map = new T.DataTexture(out, N, N, T.RGBAFormat, T.UnsignedByteType);
   map.wrapS = map.wrapT = T.RepeatWrapping;
@@ -584,15 +665,127 @@ function cloudWeatherMap(N = 512) {
   map.needsUpdate = true;
   return map;
 }
+// Where the field starts drifting from: the place on the weather map that
+// leaves the most stops in sunshine (by day first, then at golden hour), from
+// a grid of candidates, and of those the one that shades about the map's own
+// share of the other streets by day. A stop is in sunshine when its ray
+// toward the sun, followed a texel at a time up through the layer, clears
+// every cumulus by a texel; a street is shaded when its ray meets a core.
+function cloudPlace(map) {
+  const N = map.image.width,
+    bytes = map.image.data,
+    M = N - 1,
+    texel = CLOUD_WEATHER / N,
+    cover = new Float32Array(N * N),
+    tall = new Float32Array(N * N),
+    near = new Float32Array(N * N),
+    nearTall = new Float32Array(N * N);
+  let top = 0;
+  for (let i = 0; i < N * N; i++) {
+    cover[i] = bytes[4 * i] / 255;
+    tall[i] = bytes[4 * i + 1] / 255;
+    if (cover[i] > 0.02) top = Math.max(top, (120 + 2800 * tall[i]) * Math.sqrt(cover[i]));
+  }
+  for (let i = 0; i < N; i++)
+    for (let j = 0; j < N; j++) {
+      let c = 0,
+        t = 0;
+      for (let di = -1; di <= 1; di++)
+        for (let dj = -1; dj <= 1; dj++) {
+          const k = ((i + di) & M) * N + ((j + dj) & M);
+          c = Math.max(c, cover[k]);
+          t = Math.max(t, tall[k]);
+        }
+      near[i * N + j] = c;
+      nearTall[i * N + j] = t;
+    }
+  // How solid a cumulus of this cover and height is at h above the base: its
+  // dome less the taper toward its crown, as in cloudCore.
+  const body = (c, t, h) => {
+    const rise = (120 + 2800 * t) * Math.sqrt(c);
+    return h < rise ? c - 0.75 * Math.pow(h / rise, 1.8 + 0.9 * t) : 0;
+  };
+  // The texels (column, row) and heights a ray from (x, z) toward the sun
+  // passes through, a texel apart, up to the height `to`.
+  const rays = [0, 1].map((n) => {
+      const [x, y, z] = skyModes[n].sun;
+      return [x / y, z / y];
+    }),
+    path = (x, z, [sx, sz], to) => {
+      const out = [],
+        dh = texel / Math.hypot(sx, sz);
+      for (let h = 0; h <= to; h += dh)
+        out.push(Math.floor((x + sx * (CLOUD_BASE + h)) / texel), Math.floor((z + sz * (CLOUD_BASE + h)) / texel), h);
+      return out;
+    },
+    // With the field at candidate (a, b), in texels: whether the path clears
+    // every cumulus, and whether it meets a core.
+    clear = (p, a, b) => {
+      for (let k = 0; k < p.length; k += 3) {
+        const at = ((p[k + 1] + b) & M) * N + ((p[k] + a) & M);
+        if (near[at] > 0.02 && body(near[at], nearTall[at], p[k + 2]) > 0.02) return false;
+      }
+      return true;
+    },
+    dense = (p, a, b) => {
+      for (let k = 0; k < p.length; k += 3) {
+        const at = ((p[k + 1] + b) & M) * N + ((p[k] + a) & M);
+        if (cover[at] > 0.35 && body(cover[at], tall[at], p[k + 2]) > 0.35) return true;
+      }
+      return false;
+    },
+    places = typeof stops === 'object' && Array.isArray(stops) ? stops.map((s) => [s[2], s[3]]) : [[0, 0]],
+    lit = places.map(([x, z]) => rays.map((ray) => path(x, z, ray, top)));
+  // A grid of streets over the stops' extent, inside the ward, and how many
+  // of them the cumulus would shade on the map at large.
+  const xs = places.map((p) => p[0]),
+    zs = places.map((p) => p[1]),
+    x0 = Math.min(...xs),
+    z0 = Math.min(...zs),
+    wx = Math.max(...xs) - x0,
+    wz = Math.max(...zs) - z0,
+    ward = typeof data === 'object' && data && data.border ? (x, z) => inside(x, z, data.border) : () => true,
+    streets = [];
+  for (let i = 0.5; i < 24; i++)
+    for (let k = 0.5; k < 24; k++) {
+      const x = x0 + (wx * i) / 24,
+        z = z0 + (wz * k) / 24;
+      if (ward(x, z)) streets.push(path(x, z, rays[0], 1200));
+    }
+  let cores = 0;
+  for (let i = 0; i < 64; i++) for (let k = 0; k < 64; k++) if (dense(path(i * 320, k * 320, rays[0], 1200), 0, 0)) cores++;
+  const want = (streets.length * cores) / 4096,
+    step = N / 32,
+    sunny = [];
+  for (let a = step / 2; a < N; a += step)
+    for (let b = step / 2; b < N; b += step) {
+      let score = 0;
+      for (const [day, golden] of lit) score += (clear(day, a, b) ? 2 : 0) + (clear(golden, a, b) ? 1 : 0);
+      sunny.push([score, a, b]);
+    }
+  const most = Math.max(...sunny.map((c) => c[0]));
+  let best = Infinity,
+    at = [0, 0];
+  for (const [score, a, b] of sunny) {
+    if (score < most) continue;
+    let shade = 0;
+    for (const p of streets) if (dense(p, a, b)) shade++;
+    if (Math.abs(shade - want) < best) {
+      best = Math.abs(shade - want);
+      at = [a * texel, b * texel];
+    }
+  }
+  cloudUniforms.cloudOffset.value.set(at[0], 0, at[1]);
+}
 
 // Cloud shadows on the city. Each cumulus shades the ground where it stands
 // between the ground and the sun: a map of the sunlight that gets through
 // the cloud layer, 512 texels over 16 km around the walker, is marched on the
-// GPU when the light changes (or after a long walk) and read back once into
-// a texture that every lit material shares (cloudShadeChunks). A point of
-// the city finds its texel where its ray toward the sun crosses the cloud
-// base, so tall buildings are shaded at their own height, and the map moves
-// with the drifting clouds.
+// GPU when the light changes (or after a long walk) and copied on the GPU,
+// with no wait to read it back, into a texture that every lit material
+// shares (cloudShadeChunks). A point of the city finds its texel where its
+// ray toward the sun crosses the cloud base, so tall buildings are shaded at
+// their own height, and the map moves with the drifting clouds.
 const cloudShade = {
   // Shared by reference with every lit material: the map, the sun's slope
   // per metre of height (x, z), the cloud base and the strength of the
@@ -665,7 +858,7 @@ void main() {
 }`;
 }
 // Marches the shadow map around the walker's place on the cloud field and
-// reads it into the shared texture.
+// copies it into the shared texture, all on the GPU.
 function cloudShadeMake(eye) {
   const c = cloudShade,
     sun = skyHaze.sun,
@@ -702,9 +895,8 @@ function cloudShadeMake(eye) {
   s.screen.material = c.pass;
   renderer.setRenderTarget(c.target);
   renderer.render(s.scene, s.camera);
-  renderer.readRenderTargetPixels(c.target, 0, 0, c.res, c.res, c.texture.image.data);
+  renderer.copyFramebufferToTexture(c.texture);
   renderer.setRenderTarget(before);
-  c.texture.needsUpdate = true;
   cloudShadeFollow();
 }
 // The map's corner less the drift, so the shadows move with the clouds.
@@ -854,6 +1046,7 @@ function cloudSetup() {
   gl.finish();
   s.pace = performance.now() - drawing > 30 ? 100 : 0;
   cloudUniforms.cloudWeather.value = cloudWeatherMap();
+  cloudPlace(cloudUniforms.cloudWeather.value);
   cloudShadeChunks();
   // Light values above 1 need float targets; without them the march stores a
   // quarter of its light.
@@ -986,6 +1179,9 @@ function cloudPass(view) {
   // refine it, so it takes half again as many steps.
   m.cloudPass.value.x = full ? 33 : 22;
   m.cloudPass.value.z = s.scale;
+  // The angle a pixel of the settled image spans, for the level of detail.
+  s.pixel = (2 * Math.tan((view.fov * Math.PI) / 360)) / s.history[0].height;
+  cloudUniforms.cloudPixel.value = s.pixel;
   s.screen.material = s.marchPass;
   renderer.setRenderTarget(march);
   renderer.render(s.scene, s.camera);
@@ -1021,6 +1217,8 @@ function cloudBeforeRender(r, view, target) {
   if (view !== camera) {
     skyDome.material = skyDirect;
     cloudUniforms.cloudSteps.value.set(12, 2, 0, 0);
+    // The reflection is drawn smaller and rippled: its pixels span more.
+    cloudUniforms.cloudPixel.value = 2 * s.pixel;
     // The reflection is captured before the main view draws: the last
     // settled image still fits unless the eye has since jumped.
     cloudUniforms.cloudReuse.value.set(s.valid && camera.position.distanceTo(s.eye) < 60 ? 1 : 0, 1 / s.scale, 0, 0);
