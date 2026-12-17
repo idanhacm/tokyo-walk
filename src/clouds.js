@@ -247,7 +247,7 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
   }
   vec3 L = vec3(0.);
   for (int i = 0; i < 200; i++) {
-    if (float(i) >= steps + 40. || t > t1 || T < .07) break;
+    if (float(i) >= steps + 40. || t > t1 || T < .1) break;
     vec3 q = vec3(eye.x + d.x * t, h + (d.y + k * t) * t, eye.z + d.z * t) + cloudOffset;
     vec4 w = cloudMap(q.xz);
     float tall = cloudTall(w);
@@ -284,9 +284,9 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
     } else if (t > clear) fine = false;
     t += dl;
   }
-  // A view that gave up behind the last few hundredths of the light lets
-  // what it saw stand for the rest.
-  if (T < .07) {
+  // A view that gave up behind the last tenth of the light lets what it saw
+  // stand for the rest.
+  if (T < .1) {
     L /= 1. - T;
     T = 0.;
   }
@@ -877,7 +877,7 @@ function cloudSetup() {
       cloudInverse: { value: new T.Matrix4() },
       cloudEye: { value: new T.Vector4() },
       cloudJitter: { value: new T.Vector4() },
-      cloudPass: { value: new T.Vector4(24, 3, 0, 0) },
+      cloudPass: { value: new T.Vector4(22, 3, 0, 0) },
       cloudGrid: { value: s.grid },
       cloudStride: s.stride,
     },
@@ -984,7 +984,7 @@ function cloudPass(view) {
   m.cloudEye.value.set(view.position.x, view.position.y, view.position.z, n);
   // The first frame after a jump is all there is until the next frames
   // refine it, so it takes half again as many steps.
-  m.cloudPass.value.x = full ? 36 : 24;
+  m.cloudPass.value.x = full ? 33 : 22;
   m.cloudPass.value.z = s.scale;
   s.screen.material = s.marchPass;
   renderer.setRenderTarget(march);
