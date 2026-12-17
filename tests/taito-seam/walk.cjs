@@ -50,6 +50,12 @@ async function face(page, at, deg) {
 // Walk toward `goal`. The page itself presses and releases W each animation
 // frame, so a slow software-rendered frame cannot carry the player past it.
 // Returns where the player stopped and whether it arrived.
+// The game moves the player at most a quarter second's walk (0.66 m) a frame,
+// and frames that slow are common on CI. Samples that far apart can straddle
+// the waypoint (0.33 m before it, then 0.33 m past), so a fixed arrival radius
+// smaller than half a step missed it on both sides and every retry walked
+// back and forth past it ("blocked at 161.2,5.0" on d57ebe0). The radius grows
+// with the longest step seen, up to just inside REACHED.
 async function runTo(page, goal, stopShort = true) {
   let at = await where(page);
   const tries = []; // how each try ended, for the log when a waypoint is missed
@@ -57,7 +63,7 @@ async function runTo(page, goal, stopShort = true) {
     if (stopShort && dist(at, goal) < REACHED) return { at, reached: true, tries };
     await face(page, at, heading(at, goal));
     const now = await page.evaluate(
-      ([goal, near, stopShort]) =>
+      ([goal, near, most, stopShort]) =>
         new Promise((resolve) => {
           const key = Object.keys(localStorage).find((k) => /^tokyo-walk:\d+$/.test(k));
           const pos = () => (dispatchEvent(new Event('pagehide')), JSON.parse(localStorage.getItem(key)));
@@ -65,15 +71,20 @@ async function runTo(page, goal, stopShort = true) {
           const send = (type) => dispatchEvent(new KeyboardEvent(type, { code: 'KeyW', key: 'w' }));
           let last = pos(),
             still = 0,
-            frames = 0;
+            frames = 0,
+            stride = 0; // the longest move between two frames so far
           send('keydown');
           const step = () => {
             const p = pos();
             frames++;
-            still = Math.hypot(p.x - last.x, p.z - last.z) < 0.005 ? still + 1 : 0;
+            const moved = Math.hypot(p.x - last.x, p.z - last.z);
+            stride = Math.max(stride, moved);
+            still = moved < 0.005 ? still + 1 : 0;
+            // Some sample lands within half a stride of the closest point.
+            const radius = Math.min(most, Math.max(near, 0.6 * stride));
             const why = !stopShort
               ? still >= 8 && 'stopped'
-              : d(p) < near
+              : d(p) < radius
                 ? 'arrived'
                 : d(p) > d(last) + 0.01 && d(p) < 2
                   ? 'passed'
@@ -82,14 +93,14 @@ async function runTo(page, goal, stopShort = true) {
             last = p;
             if (!done) return requestAnimationFrame(step);
             send('keyup');
-            resolve([p.x, p.z, why || 'frames', frames]);
+            resolve([p.x, p.z, why || 'frames', frames, stride]);
           };
           requestAnimationFrame(step);
         }),
-      [goal, REACHED / 3, stopShort],
+      [goal, REACHED / 3, REACHED * 0.9, stopShort],
     );
-    const [x, z, why, frames] = now;
-    tries.push(`${why} after ${frames} frames at ${x.toFixed(2)},${z.toFixed(2)}`);
+    const [x, z, why, frames, stride] = now;
+    tries.push(`${why} after ${frames} frames at ${x.toFixed(2)},${z.toFixed(2)} (longest step ${stride.toFixed(2)} m)`);
     if (!stopShort) return { at: [x, z], reached: false, tries };
     const progress = dist(at, goal) - dist([x, z], goal);
     at = [x, z];
