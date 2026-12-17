@@ -210,8 +210,10 @@ if (canyonLook.x > 0.) {
     // The sky's share of the ambient (the hemisphere's sky half and the
     // image light) dims by the sky the canyon hides; the ground's share by
     // how much of the floor around lies in shade.
-    float cVsky = (cUp * cSky.r + cSide * cSky.g) / max(cUp + cSide, 1e-3);
+    // A face turned down sees the floor where the image light has its
+    // ground: its light goes with the floor's.
     float cGround = mix(canyonLook.y, 1., cSky.b);
+    float cVsky = cUp * cSky.r + cSide * cSky.g + cDown * cGround;
     vec3 cSkyLight = iblIrradiance, cGroundLight = vec3(0.);
     #if NUM_HEMI_LIGHTS > 0
     float cW = .5 * dot(normal, hemisphereLights[0].direction) + .5;
