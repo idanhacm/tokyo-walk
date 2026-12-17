@@ -3,23 +3,26 @@
 // Cumulus stand in a layer from 1.45 km to 4.4 km as a field of density that
 // is marched along each view. A weather map made once at load for the day's
 // kind of sky (CLOUD_DAYS: fair cumulus, altocumulus and cirrus, broken
-// stratocumulus or cirrus) and tiled every 20 km says where clouds stand, how
-// tall each grows and where thinner layers drift; tileable 3D noise drawn on
-// the GPU at load shapes them. Each cumulus is a dome over its footprint with
-// a flat base at the condensation level, carved into rounded heaps by Worley
-// cells (finer for smaller clouds) with smaller billows on their skin where
-// they span a few pixels, and crisp edges. The march takes coarse steps until it
-// meets a cloud's heaps, then short steps of about the same size on screen at
-// any distance. Every step is lit by the sun, dimmed by the cloud on the way
-// to it (Beer-Lambert; the first steps toward the sun see the billows, so
-// each heap shades the next), scattered forward more than back (two
-// Henyey-Greenstein lobes, the silver lining toward the sun) and again in
-// weaker, broader octaves for light scattered many times, so a thick cloud
-// stays white inside instead of turning grey. The sky lights the clouds from
-// above, less under a heap or in a crevice, and the ground (the city at night)
-// from below, and the haze takes the distant ones into the horizon. A thin
-// layer of altocumulus floats higher up in patches. The clouds shade the city
-// too: see cloudShade.
+// stratocumulus or cirrus) and tiled every 20 km says where clouds stand (a
+// distance field of their footprints, gathered in streets along the wind),
+// how tall each turret grows and where thinner layers drift; tileable 3D
+// noise drawn on the GPU at load shapes them. Each cumulus stands on a flat
+// base at the condensation level with steep sides that round over into the
+// domed tops of its turrets, and balls of three sizes raise domes on domes
+// over its skin, with crevices between: a cauliflower, never a point. The
+// smallest billows come only where they span a few pixels, and the edges are
+// crisp. The march takes coarse steps until it meets a cloud, then short
+// steps of about the same size on screen at any distance. Every step is lit
+// by the sun, dimmed by the cloud on the way to it (Beer-Lambert; the first
+// steps toward the sun see the domes, so each shades the next), scattered
+// once with the droplets' forward peak (the silver lining of an edge between
+// the eye and the sun) and again in weaker, nearly even octaves for light
+// scattered many times, so a sunlit face is white and a cloud seen toward
+// the sun grey with a bright rim. The sky lights the clouds from above, less
+// on the sides and under a dome, and the ground (the city at night) from
+// below, and the haze takes the distant ones into the horizon. A thin layer
+// of altocumulus cells floats higher up in patches. The clouds shade the
+// city too: see cloudShade.
 // The clouds settle into an image at half resolution, made before the main
 // view: each frame marches one pixel of every block of two by two, in turn
 // and shifted a little each round, and the rest comes from the frames before.
@@ -57,9 +60,13 @@ const cloudUniforms = {
   // Light from the ground below (the city at night), and the share of the
   // altocumulus layer.
   cloudGround: { value: new T.Vector4() },
-  // Extinction per metre of the densest cloud, the cover, the strength of the
+  // Extinction per metre of the densest cloud, the cover (kept for the sky's
+  // table of lights; the weather map holds it now), the strength of the
   // light scattered many times, and of the powdery darkening at the edges.
   cloudLook: { value: new T.Vector4(0.1, 1, 1, 0.5) },
+  // How high the domes stand on the cumulus (lower on days of
+  // stratocumulus, whose cells spread flat).
+  cloudForm: { value: new T.Vector4(1, 0, 0, 0) },
   // Steps along the view and toward the sun, for the direct march in the sky
   // shader (reflections and the environment).
   cloudSteps: { value: new T.Vector4(16, 3, 0, 0) },
@@ -117,7 +124,7 @@ const cloudGlsl = `
 uniform highp sampler3D cloudShape, cloudDetail;
 uniform sampler2D cloudWeather;
 uniform vec3 cloudOffset;
-uniform vec4 cloudSun, cloudSky, cloudGround, cloudLook;
+uniform vec4 cloudSun, cloudSky, cloudGround, cloudLook, cloudForm;
 uniform float cloudPixel;
 #define CLOUD_RE 6371000.
 #define CLOUD_BASE ${CLOUD_BASE}.
@@ -140,59 +147,69 @@ float cloudPhase(float mu, float g) {
   float k = 1. + g * g - 2. * g * mu;
   return (1. - g * g) / (k * sqrt(k));
 }
-// The weather at a point: cover of cumulus (r), height of their tops (g),
-// altocumulus (b), cirrus (a).
+// The weather at a point: how far inside the footprint of a cumulus (r), the
+// height of its turrets (g), altocumulus (b), cirrus (a).
 vec4 cloudMap(vec2 xz) {
   return textureLod(cloudWeather, xz * CLOUD_MAP, 0.);
 }
-// How far a cumulus rises above the base where the weather is w: each cloud
-// is a dome, tallest over its core.
+// How far a cumulus rises above the base where the weather is w, in metres:
+// the tops of its turrets, highest over its towers.
 float cloudTall(vec4 w) {
-  return (120. + 2800. * w.g) * sqrt(w.r);
+  return w.g * w.g * 3200.;
 }
-// The cumulus at q (east, altitude, south in metres) in weather w, before it
-// is made crisp: above 0 inside the cloud, below 0 outside. Each cloud is a
-// dome over its footprint with a flat base at the condensation level that
-// narrows toward its crown, where only its core reaches (taller clouds keep
-// their width higher, as towers).
-// Heaps are carved out of it where Worley cells are weak, so its outline is
-// a pile of rounded heaps, and a slow Perlin-Worley swell keeps the domes
-// from looking alike. Smaller clouds take finer heaps (a cumulus's heaps are
-// about a quarter of its size): the finer Worley octaves weigh more there.
-// Scaling the noise by the cloud's size instead would comb it into streaks
-// wherever the clouds' heights change.
+// How far inside the footprint of a cumulus, in metres (below 0 outside).
+float cloudInside(vec4 w) {
+  return (w.r - .3) * 1000.;
+}
+// Whether q (height y above the base) may lie in or near a cumulus.
+bool cloudNear(vec4 w, float y, float tall) {
+  return w.r > .16 && y < tall + 150.;
+}
+// The larger of a and b, the corner where they meet rounded over k.
+float cloudSmax(float a, float b, float k) {
+  float h = max(k - abs(a - b), 0.) / k;
+  return max(a, b) + h * h * k * .25;
+}
+// The cumulus at q (east, altitude, south in metres) in weather w as a
+// distance to its surface in metres, below 0 inside. Each cloud stands on a
+// flat base at the condensation level, with steep sides along its footprint
+// that round over into the domed tops of its turrets. Balls of 300 metres
+// (on large clouds), 150 and 75 metres raise domes on that skin, higher up
+// more than near the base, so every turret is a pile of domes with smaller
+// domes on them and crevices between, and the sides bulge. The base is
+// ragged by a few metres.
 float cloudCore(vec3 q, vec4 w, float tall) {
-  float y = q.y - CLOUD_BASE, hf = y / tall;
-  if (hf <= 0. || hf >= 1.) return -1.;
-  float env = (w.r * cloudLook.y - .75 * pow(hf, 1.8 + .9 * w.g)) * smoothstep(0., 45., y);
-  if (env < .02) return -1.;
+  float y = q.y - CLOUD_BASE;
+  float d = cloudSmax(-cloudInside(w), y - tall, clamp(.7 * tall, 40., 500.)), big = smoothstep(300., 1100., tall);
+  if (d > 95. + 140. * big || y < -30.) return max(d, 30.);
   vec4 n = textureLod(cloudShape, q * CLOUD_SHAPE, 0.);
-  float heaps = mix(n.a, n.b * .6 + n.a * .4, sqrt(w.g));
-  return env + (n.r - .5) * .3 - (1. - heaps) * .6;
+  float lift = mix(.55, 1., smoothstep(0., min(.4 * tall, 300.), y));
+  d += lift * cloudForm.x * (big * (85. - 225. * n.g) + (40. - 112. * n.b) + .6 * (20. - 56. * n.a));
+  return cloudSmax(d, (n.r - .55) * 24. - y, 30.);
 }
 // The footprint of a pixel in metres where the fine march samples (set by
 // cloudTrace), for the level of detail of the smallest billows.
 float cloudFoot = 0.;
 // Density of cumulus at q in weather w, 0 to 1. fine adds the smallest
-// billows (170 to 40 m) on the outer skin of the heaps, each scale only
-// where it spans a few pixels: finer ones would stipple the cloud. The
-// density rises steeply inside the outline: cumulus have crisp edges. bulk
-// asks instead for the cloud's bulk, soft at the edges, for the long steps
-// toward the sun: a long step that point-sampled a crisp edge would light the
-// cloud in contours.
+// billows (85 and 42 m domes) on the skin, each scale only where it spans a
+// few pixels: finer ones would stipple the cloud. The density rises within
+// a few tens of metres of the surface: cumulus have crisp edges. bulk asks
+// instead for the cloud's bulk, soft at the edges, for the long steps toward
+// the sun: a long step that point-sampled a crisp edge would light the cloud
+// in contours.
 float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
-  float c = cloudCore(q, w, tall);
-  if (c <= 0.) return 0.;
-  float hf = (q.y - CLOUD_BASE) / tall, sharp = 12. * mix(.35, 1., smoothstep(0., .25, hf));
-  if (!fine) return clamp(c * (bulk ? 2.5 : sharp), 0., 1.);
-  vec3 keep = 1. - smoothstep(vec3(28., 14., 7.), vec3(56., 28., 14.), vec3(cloudFoot));
-  if (keep.x > 0.) {
-    vec4 d = textureLod(cloudDetail, q * CLOUD_DETAIL, 0.);
-    float billow = dot(mix(vec3(.5), d.gba, keep), vec3(.55, .3, .15));
-    // Only the skin is carved, and the flat base less.
-    c -= (1. - billow) * .6 * mix(.5, 1., smoothstep(0., .15, hf)) * (1. - smoothstep(0., .35, c));
+  float d = cloudCore(q, w, tall);
+  if (bulk) return clamp(.25 - d / 160., 0., 1.);
+  if (fine) {
+    if (d > 40.) return 0.;
+    vec2 keep = 1. - smoothstep(vec2(14., 7.), vec2(28., 14.), vec2(cloudFoot));
+    if (keep.x > 0. && d > -46.) {
+      vec4 b = textureLod(cloudDetail, q * CLOUD_DETAIL, 0.);
+      // Fewer on the flat base, which is smooth but for its rags.
+      d += (keep.x * (16. - 42. * b.b) + keep.y * (8. - 21. * b.a)) * mix(.25, 1., smoothstep(0., 150., q.y - CLOUD_BASE));
+    }
   }
-  return clamp(c * sharp, 0., 1.);
+  return clamp(-d / 22., 0., 1.);
 }
 // Optical depth toward the sun from q, in up to six steps that lengthen as
 // they go, so the far ones cover a cloud's whole bulk; the first two see the
@@ -208,7 +225,8 @@ float cloudSunDepth(vec3 q, vec4 wq, float steps, float jitter) {
     at += len[j];
     if (p.y > CLOUD_TOP) break;
     vec4 w = j == 0 ? wq : cloudMap(p.xz);
-    if (w.r > .01) od += cloudDensity(p, w, cloudTall(w), false, j > 1) * len[j];
+    float tall = cloudTall(w);
+    if (cloudNear(w, p.y - CLOUD_BASE, tall)) od += cloudDensity(p, w, tall, false, j > 1) * len[j];
   }
   return od * cloudLook.x;
 }
@@ -221,21 +239,26 @@ float cloudSkyDepth(vec3 q, vec4 w) {
 // cloud, in octaves that each scatter more evenly and fade less with depth
 // (light that has scattered many times), and the light of the sky above
 // (through up of cloud) and the ground below.
-// The phase of each octave toward the eye, for the view's angle to the sun.
+// The phase of each octave toward the eye, for the view's angle to the sun:
+// light scattered once keeps the droplets' strong forward peak (the silver
+// lining of an edge between the eye and the sun) and a faint glory back
+// toward the sun; light scattered many times has all but forgotten where it
+// came from.
 vec3 cloudPhases(float mu) {
-  return vec3(mix(cloudPhase(mu, .8), cloudPhase(mu, -.3), .3), mix(cloudPhase(mu, .44), cloudPhase(mu, -.165), .3),
-    mix(cloudPhase(mu, .242), cloudPhase(mu, -.091), .3));
+  return vec3(mix(cloudPhase(mu, .85), cloudPhase(mu, -.2), .18), mix(cloudPhase(mu, .3), 1., .5), 1.);
 }
 vec3 cloudLight(float od, float up, vec3 phase, float hf) {
   // Light scattered many times builds up only inside the cloud: at its very
-  // edge it is dimmer, which darkens creases facing the sun.
-  float built = 1. - cloudLook.w * exp(-1.5 * od), b = .6 * cloudLook.z;
-  float s = phase.x * exp(-od) + (b * phase.y * exp(-od * .2) + b * b * phase.z * exp(-od * .04)) * built;
+  // edge it is dimmer, which keeps a thin edge from glowing unless the sun
+  // shines through it toward the eye.
+  float built = 1. - cloudLook.w * exp(-1.5 * od), b = .8 * cloudLook.z;
+  float s = phase.x * exp(-od) + (b * phase.y * exp(-od * .25) + b * b * phase.z * exp(-od * .06)) * built;
   // With the sun low and red (golden hour) the light under the clouds runs
   // pink: the sun's red bounced up from the city and the warm haze.
   float dusk = smoothstep(1.6, 2.6, cloudSun.r / max(cloudSun.b, 1e-4));
   float open = exp(-up * .06);
-  vec3 sky = cloudSky.rgb * mix(.18, 1., open) * mix(.45, 1., hf);
+  // The open sky lights the tops; the sides and the base see less of it.
+  vec3 sky = cloudSky.rgb * mix(.15, 1., open) * mix(.3, 1., smoothstep(0., .8, hf));
   vec3 ground = cloudGround.rgb * (1. - hf) * mix(vec3(1.), CLOUD_DUSK, dusk);
   return cloudSun.rgb * s + sky + ground;
 }
@@ -264,7 +287,8 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
   float tb = t0 + 40. / max(d.y, .03);
   vec3 qb = vec3(eye.x + d.x * tb, h + (d.y + k * tb) * tb, eye.z + d.z * tb) + cloudOffset;
   vec4 wb = cloudMap(qb.xz);
-  if (wb.r > .01 && cloudCore(qb, wb, cloudTall(wb)) > -.2) {
+  float tallb = cloudTall(wb);
+  if (cloudNear(wb, qb.y - CLOUD_BASE, tallb) && cloudCore(qb, wb, tallb) < 60.) {
     fine = true;
     // Shifted like every other step: steps at the same heights in every
     // frame would lay the cloud in terraces.
@@ -277,9 +301,9 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
     vec3 q = vec3(eye.x + d.x * t, h + (d.y + k * t) * t, eye.z + d.z * t) + cloudOffset;
     vec4 w = cloudMap(q.xz);
     float tall = cloudTall(w);
-    bool inside = w.r > .01 && q.y < CLOUD_BASE + tall;
+    bool inside = cloudNear(w, q.y - CLOUD_BASE, tall);
     if (!fine) {
-      if (inside && cloudDensity(q, w, tall, false, false) > 0.) {
+      if (inside && cloudCore(q, w, tall) < 40.) {
         // Halve the step back twice to find where the heaps begin.
         fine = true;
         clear = t + coarse;
@@ -288,7 +312,8 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
           float mid = .5 * (lo + hi);
           vec3 m = vec3(eye.x + d.x * mid, h + (d.y + k * mid) * mid, eye.z + d.z * mid) + cloudOffset;
           vec4 wm = cloudMap(m.xz);
-          if (wm.r > .01 && cloudDensity(m, wm, cloudTall(wm), false, false) > 0.) hi = mid;
+          float tallm = cloudTall(wm);
+          if (cloudNear(wm, m.y - CLOUD_BASE, tallm) && cloudCore(m, wm, tallm) < 40.) hi = mid;
           else lo = mid;
         }
         t = max(lo, t0);
@@ -300,7 +325,7 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
     if (dens > .002) {
       // Deeper samples, mostly hidden already, take a shorter march.
       bool front = T > .45;
-      float hf = (q.y - CLOUD_BASE) / tall, od = cloudSunDepth(q, w, front ? lightSteps : lightSteps - 1., .35 + .3 * fract(jitter + float(i) * .618034));
+      float hf = clamp((q.y - CLOUD_BASE) / max(tall, 60.), 0., 1.), od = cloudSunDepth(q, w, front ? lightSteps : lightSteps - 1., .35 + .3 * fract(jitter + float(i) * .618034));
       float up = T > .7 && lightSteps > 2.5 ? cloudSkyDepth(q, w) : 20.;
       float pass = exp(-dens * cloudLook.x * dl), took = T * (1. - pass);
       L += took * cloudLight(od, up, phase, hf);
@@ -337,17 +362,23 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
       float sheet = cloudMap(xz).b * cloudGround.w;
       if (sheet > .01) {
         if (sky.r < 0.) sky = skyClear(d);
-        // Cells of a few hundred metres, which far off blur into a veil
-        // rather than speckle.
-        vec4 cell = textureLod(cloudDetail, vec3(xz.x, 140., xz.y) * (CLOUD_DETAIL * .45), 0.);
+        // Rounded cells of a few hundred metres and smaller ones between
+        // them, of every size between (the balls of the dome noise), which
+        // far off blur into a veil rather than speckle.
+        vec3 at = vec3(xz.x * .75, 140., xz.y) * (CLOUD_DETAIL * .45);
+        vec4 cell = textureLod(cloudDetail, at, 0.);
         // Cells packed into a sheet with gaps where the patch is thick,
-        // thinning to scattered cells toward its edge: lone flecks all over
-        // would read as popcorn.
-        float body = smoothstep(-.06, .45, cell.g * .7 + cell.b * .3 - .62 + .5 * sheet);
+        // thinning to scattered smaller cells toward its edge: lone flecks
+        // all over would read as popcorn.
+        float lumps = max(cell.g, cell.b * mix(.6, .95, cell.r)) * .75 + cell.r * .35, body = smoothstep(-.05, .65, lumps - .62 + 1.1 * sheet);
+        // The side of a cell toward the sun is lit, the far side shaded by
+        // the cell itself.
+        float toward = textureLod(cloudDetail, at + vec3(hazeSun.x, 0., hazeSun.z) * (.05 / max(length(hazeSun.xz), .1)), 0.).g;
+        float shade = .4 * smoothstep(0., .7, toward - cell.g);
         body = mix(body, sheet * .45, smoothstep(5000., 30000., tm));
-        float thick = body * sheet * 1.6 / max(d.y + .03, .03);
+        float thick = body * sheet * 1.8 / max(d.y + .03, .03);
         float hide = 1. - exp(-thick);
-        vec3 lit = cloudSun.rgb * (mix(cloudPhase(mu, .7), 1., .55) * exp(-body * 1.2)) + cloudSky.rgb * 1.1;
+        vec3 lit = cloudSun.rgb * (mix(cloudPhase(mu, .7), 1., .55) * exp(-body * 1.1 - shade * 1.2)) + cloudSky.rgb * 1.1;
         float air = exp(-cloudSun.w * tm * cloudSky.w / CLOUD_MID);
         L += T * hide * mix(sky, lit, air);
         T *= 1. - hide;
@@ -358,10 +389,10 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
 }`;
 
 // Tileable noise for the cloud field, drawn one slice at a time into 3D
-// textures on the GPU. The body texture holds billowed Perlin noise dilated
-// into Worley cells (Perlin-Worley) in red and three octaves of Worley noise
-// in green, blue and alpha; the erosion texture holds three finer Worley
-// octaves. Every lattice wraps at the tile, so the textures repeat seamlessly.
+// textures on the GPU. The body texture holds billowed Perlin noise in red
+// and domes of three sizes in green, blue and alpha; the detail texture
+// holds coarser billows and three finer sizes of domes. Every lattice wraps
+// at the tile, so the textures repeat seamlessly.
 const cloudNoiseShader = `
 uniform float layer, size, kind;
 vec3 noiseHash(vec3 p) {
@@ -379,42 +410,44 @@ float noiseGradient(vec3 x, float n) {
   }
   return mix(mix(mix(v[0], v[1], u.x), mix(v[2], v[3], u.x), u.y), mix(mix(v[4], v[5], u.x), mix(v[6], v[7], u.x), u.y), u.z);
 }
-// Worley noise with n cells across the tile: 1 at a feature point.
-float noiseWorley(vec3 x, float n) {
-  vec3 i = floor(x * n), f = fract(x * n);
-  float best = 1.;
-  for (int c = 0; c < 27; c++) {
-    vec3 o = vec3(c % 3, (c / 3) % 3, c / 9) - 1.;
-    vec3 r = o + noiseHash(mod(i + o, n)) - f;
-    best = min(best, dot(r, r));
+// Domes: a ball in every cell of n across the tile, three tenths to two
+// thirds of a cell in radius, and at x the half chord through the largest
+// ball it lies in (0 outside every ball, 1 at the centre of the largest).
+// Added to a cloud's surface it raises a round dome over each ball, and the
+// gaps between the balls stay as crevices: Worley noise would raise cones.
+// A ball's centre keeps .15 of a cell from its cell's sides, so only the
+// eight cells nearest x can hold a ball that reaches it.
+float noiseDomes(vec3 x, float n) {
+  vec3 i = floor(x * n), f = fract(x * n), near = floor(f - .5);
+  float best = 0.;
+  for (int c = 0; c < 8; c++) {
+    vec3 o = near + vec3(c & 1, (c >> 1) & 1, c >> 2);
+    vec3 h = noiseHash(mod(i + o, n) + 41.), r = o + .15 + .7 * h - f;
+    float rad = .3 + .35 * fract(h.x * 13.7 + h.y * 7.3 + h.z * 3.1);
+    best = max(best, rad * rad - dot(r, r));
   }
-  return 1. - sqrt(best);
+  return sqrt(max(best, 0.)) / .65;
+}
+// Billowed Perlin noise from 4 cells across, octaves of five.
+float noiseBillows(vec3 p, int octaves) {
+  float perlin = 0., amp = 1., total = 0., n = 4.;
+  for (int o = 0; o < 5; o++) {
+    if (o >= octaves) break;
+    perlin += amp * abs(noiseGradient(p * n, n));
+    total += amp;
+    amp *= .55;
+    n *= 2.;
+  }
+  return clamp(perlin / total * 2.6, 0., 1.);
 }
 void main() {
   vec3 p = vec3(gl_FragCoord.xy, layer + .5) / size;
-  if (kind < .5) {
-    // Four Worley octaves from 4 cells across, summed three ways.
-    float w4 = noiseWorley(p, 4.), w8 = noiseWorley(p, 8.), w16 = noiseWorley(p, 16.), w32 = noiseWorley(p, 32.);
-    vec3 cells = vec3(w4 * .625 + w8 * .25 + w16 * .125, w8 * .625 + w16 * .25 + w32 * .125, w16 * .625 + w32 * .375);
-    float perlin = 0., amp = 1., total = 0., n = 4.;
-    for (int o = 0; o < 5; o++) {
-      perlin += amp * noiseGradient(p * n, n);
-      total += amp;
-      amp *= .55;
-      n *= 2.;
-    }
-    // Billowed: the folds of the noise become rounded heaps, swollen into
-    // the Worley cells, then dilated by the Worley octaves and stretched over
-    // the whole range (it spans about .5 to .8 before).
-    float pw = cells.x + abs(perlin / total * 1.6) * (1. - cells.x);
-    float fbm = cells.x * .625 + cells.y * .25 + cells.z * .125;
-    float body = (pw - fbm + 1.) / (2. - fbm);
-    gl_FragColor = vec4(clamp((body - .5) / .3, 0., 1.), cells);
-  } else {
-    // Three finer Worley octaves, their sum stretched over the whole range.
-    vec3 w = vec3(noiseWorley(p, 4.), noiseWorley(p, 8.), noiseWorley(p, 16.));
-    gl_FragColor = vec4(clamp((dot(w, vec3(.625, .25, .125)) - .25) / .47, 0., 1.), w);
-  }
+  if (kind < .5)
+    // Billows for the ragged base, then domes of 300, 150 and 75 metres.
+    gl_FragColor = vec4(noiseBillows(p, 5), noiseDomes(p, 8.), noiseDomes(p, 16.), noiseDomes(p, 32.));
+  else
+    // Billows for the altocumulus, and domes of 170, 85 and 42 metres.
+    gl_FragColor = vec4(noiseBillows(p, 3), noiseDomes(p, 4.), noiseDomes(p, 8.), noiseDomes(p, 16.));
 }`;
 
 function cloudNoise(size, kind) {
@@ -452,13 +485,14 @@ function cloudNoise(size, kind) {
 // broken sheet of stratocumulus, or a veil of cirrus over a few small
 // cumulus. Each sets the share of days it takes, the cover of cumulus and
 // the range and spread of their radii (texels of 40 m; the slope of a power
-// law), the cover of the stratocumulus sheet, and where the altocumulus
-// patches and the cirrus begin (lower takes more of the sky).
+// law), the cover of the stratocumulus sheet, where the altocumulus
+// patches and the cirrus begin (lower takes more of the sky), and how high
+// the domes on the cumulus stand.
 const CLOUD_DAYS = [
-  { name: 'fair', share: 0.5, cover: 0.2, r0: 6.5, r1: 40, slope: 1.3, sheet: 0, alto: 0.6, cirrus: 0.42 },
-  { name: 'alto', share: 0.2, cover: 0.09, r0: 6, r1: 26, slope: 1.4, sheet: 0, alto: 0.44, cirrus: 0.3 },
-  { name: 'strato', share: 0.15, cover: 0.06, r0: 6, r1: 20, slope: 1.5, sheet: 0.6, alto: 0.8, cirrus: 0.62 },
-  { name: 'cirrus', share: 0.15, cover: 0.04, r0: 5.5, r1: 16, slope: 1.6, sheet: 0, alto: 0.7, cirrus: 0.2 },
+  { name: 'fair', share: 0.5, cover: 0.2, r0: 6.5, r1: 40, slope: 1.3, sheet: 0, alto: 0.6, cirrus: 0.42, dome: 1 },
+  { name: 'alto', share: 0.2, cover: 0.09, r0: 6, r1: 26, slope: 1.4, sheet: 0, alto: 0.44, cirrus: 0.3, dome: 1 },
+  { name: 'strato', share: 0.15, cover: 0.06, r0: 6, r1: 20, slope: 1.5, sheet: 0.6, alto: 0.8, cirrus: 0.62, dome: 0.5 },
+  { name: 'cirrus', share: 0.15, cover: 0.04, r0: 5.5, r1: 16, slope: 1.6, sheet: 0, alto: 0.7, cirrus: 0.2, dome: 1 },
 ];
 // Today's sky: the day number (in Tokyo), its kind and the seed of its
 // weather map. ?sky=<day number or kind> in the address picks another day,
@@ -529,11 +563,13 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
     const t = clamp((x - a) / (b - a), 0, 1);
     return t * t * (3 - 2 * t);
   };
-  // Where cumulus gather: broad patches drawn out east to west into loose
-  // streets, bent by a slow warp, with open sky between.
+  // Where cumulus gather: streets drawn out east to west along the wind a few
+  // kilometres apart, meandering with a slow warp and broken into stretches,
+  // with broad patches between and open sky around them.
   const crowd = (u, v) => {
-    const w = fbm(u, v, 2, 2, 2, 7) - 0.5;
-    return 0.6 * fbm(u + 0.1 * w, v + 0.3 * w, 2, 8, 3, 13) + 0.4 * fbm(u, v, 4, 4, 2, 19);
+    const w = fbm(u, v, 2, 2, 2, 7) - 0.5,
+      street = 0.5 + 0.5 * Math.cos(2 * Math.PI * (7 * (v + 0.2 * w) + fbm(u, v, 4, 2, 2, 11)));
+    return 0.4 * street ** 2 * fbm(u, v, 8, 2, 2, 13) * 1.8 + 0.6 * fbm(u + 0.1 * w, v + 0.3 * w, 2, 6, 3, 19);
   };
   // Sizes from a power law: many small cumulus, fewer middling ones and a few
   // large, which keep apart; the small ones fall anywhere their crowd allows,
@@ -548,7 +584,7 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
       R = R0 * Math.pow(1 - rand() * (1 - Math.pow(R0 / R1, slope)), -1 / slope),
       big = (R - R0) / (R1 - R0),
       c = crowd(x / N, y / N);
-    if (rand() > smooth(0.42 + 0.1 * big, 0.58 + 0.1 * big, c)) continue;
+    if (rand() > smooth(0.4 + 0.1 * big, 0.56 + 0.1 * big, c)) continue;
     let near = false;
     for (const o of clouds) {
       if (R < 9 && o.R < 9) continue;
@@ -564,25 +600,18 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
     clouds.push({ x, y, R, big });
     cover += 2.2 * R * R;
   }
-  const foot = new Float32Array(N * N),
-    weight = new Float32Array(N * N),
+  // Each cloud is a few lobes, each with its own turret: a main body and, the
+  // larger the cloud, more turrets round and on it, the tallest near its
+  // middle. A lobe's footprint is drawn out a little along the wind; inside
+  // holds how far in from its edge a texel lies, in metres (a distance field
+  // that blends smoothly between texels), and tall the height of the turret
+  // over it: a dome on a low cloud, a column with a domed cap about as tall
+  // as it is wide on a tower.
+  const inside = new Float32Array(N * N).fill(-300),
     tall = new Float32Array(N * N);
-  for (const { x: cx, y: cy, R, big } of clouds) {
-    // Height: flat heaps when small (a third to half as tall as wide, not
-    // round puffs), about as tall as wide when large, and a few large ones
-    // grown into towers.
-    let top = (R * 40 * (0.55 + 0.6 * rand()) * (0.8 + 1.2 * Math.sqrt(big))) / 2800;
-    top *= 0.45 + 0.55 * smooth(0, 0.3, big);
-    if (R > 18 && rand() < 0.2) top = 0.75 + 0.25 * rand();
-    top = clamp(top, 0.012, 1);
-    // A footprint drawn out a little along the streets, full over most of
-    // its core and falling off over its outer third: a long faint fringe
-    // would let heaps stand alone around the cloud.
-    const stretch = 1 + 0.45 * rand(),
-      turn = (rand() - 0.5) * 0.8,
-      ca = Math.cos(turn),
-      sa = Math.sin(turn),
-      reach = Math.ceil(R * stretch * 1.05);
+  const lobe = (cx, cy, R, top, stretch, ca, sa) => {
+    const reach = Math.ceil(R * stretch * 1.6),
+      cap = Math.min(top, 50 * R);
     for (let y = Math.floor(cy - reach); y <= Math.ceil(cy + reach); y++)
       for (let x = Math.floor(cx - reach); x <= Math.ceil(cx + reach); x++) {
         const dx = x - cx,
@@ -590,16 +619,33 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
           u = (dx * ca + dy * sa) / stretch,
           v = -dx * sa + dy * ca,
           d = Math.sqrt(u * u + v * v) / R;
-        if (d >= 1) continue;
-        const i = (y & (N - 1)) * N + (x & (N - 1)),
-          f = smooth(1, 0.3, d);
-        foot[i] = Math.max(foot[i], f);
-        // Where footprints overlap, the height eases from one to the other.
-        weight[i] += f;
-        tall[i] += f * top;
+        if (d >= 1.6) continue;
+        const i = (y & (N - 1)) * N + (x & (N - 1));
+        inside[i] = Math.max(inside[i], (1 - d) * R * 40);
+        if (d < 1) tall[i] = Math.max(tall[i], top - cap + cap * Math.sqrt(1 - d * d));
       }
+  };
+  for (const { x: cx, y: cy, R, big } of clouds) {
+    // Height: flat heaps when small (a third to half as tall as wide, not
+    // round puffs), about as tall as wide when large, and a few large ones
+    // grown into towers.
+    let top = R * 40 * (0.55 + 0.45 * rand()) * (0.55 + 1.5 * Math.sqrt(big));
+    if (R > 18 && rand() < 0.25) top = 1700 + 1100 * rand();
+    top = clamp(top, 90, 2900);
+    const stretch = 1 + 0.4 * rand(),
+      turn = (rand() - 0.5) * 0.8,
+      ca = Math.cos(turn),
+      sa = Math.sin(turn),
+      lobes = R < 9 ? (rand() < 0.6 ? 1 : 0) : 2 + Math.floor(rand() * (2 + 5 * big));
+    lobe(cx, cy, R * (lobes ? 0.85 : 1), top * (lobes ? 0.8 : 1), stretch, ca, sa);
+    for (let k = 0; k < lobes; k++) {
+      const a = rand() * 2 * Math.PI,
+        f = 0.2 + 0.5 * rand(),
+        r = R * (0.3 + 0.35 * rand()),
+        h = top * (0.55 + 0.45 * (1 - f) * rand() + 0.25 * (1 - f));
+      lobe(cx + Math.cos(a) * f * R * stretch, cy + Math.sin(a) * f * R, r, Math.min(h, 2900), stretch, ca, sa);
+    }
   }
-  for (let i = 0; i < N * N; i++) if (weight[i] > 0) tall[i] /= weight[i];
   // Bend the whole field by a slow warp and a quicker one, so no outline
   // stays an ellipse: offsets on a grid of 4 texels, eased between.
   const G = N / 4,
@@ -633,29 +679,34 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
         v = y / N,
         wx = x + sample(warp, x / 4, y / 4, G, 2, 0),
         wy = y + sample(warp, x / 4, y / 4, G, 2, 1),
-        // Cirrus: long fibres bent by a slow warp, over part of the sky.
+        // Cirrus: long trails bent by a slow warp, over part of the sky,
+        // combed into fine fibres that a quicker warp kinks into hooks.
         w = fbm(u, v, 4, 4, 2, 29) - 0.5,
+        hook = fbm(u, v, 16, 16, 2, 67) - 0.5,
         fibre = fbm(u + 0.08 * w, v + 0.35 * w, 4, 16, 4, 41),
+        comb = fbm(u + 0.08 * w, v + 0.35 * w + 0.035 * hook, 8, 128, 2, 61),
         spread = fbm(u, v, 2, 2, 2, 53),
         // Altocumulus in broad patches.
         mid = smooth(kind.alto, kind.alto + 0.14, fbm(u, v, 4, 4, 3, 83));
-      let cu = sample(foot, wx, wy, N, 1, 0),
+      let e = sample(inside, wx, wy, N, 1, 0),
         top = sample(tall, wx, wy, N, 1, 0);
       if (kind.sheet > 0) {
         // Stratocumulus: a sheet a few hundred metres thick in rolls drawn
         // out east to west, broken into cells and gaps, over broad patches.
         const roll = fbm(u + 0.04 * w, v + 0.12 * w, 16, 32, 4, 71),
-          patch = smooth(0.32, 0.46, fbm(u, v, 2, 2, 3, 77)),
-          sheet = smooth(0.5 - 0.12 * kind.sheet, 0.62 - 0.12 * kind.sheet, roll) * patch * 0.92;
-        if (sheet > cu) {
-          top = top * (cu / sheet) + (0.06 + 0.07 * fbm(u, v, 8, 8, 2, 89)) * (1 - cu / sheet);
-          cu = sheet;
+          patch = fbm(u, v, 2, 2, 3, 77),
+          sheet = (roll - 0.56 + 0.12 * kind.sheet) * 900 - smooth(0.46, 0.32, patch) * 500;
+        if (sheet > -150) {
+          e = Math.max(e, sheet);
+          top = Math.max(top, 170 + 260 * fbm(u, v, 8, 8, 2, 89));
         }
       }
-      out[4 * i] = Math.round(255 * clamp(cu, 0, 1));
-      out[4 * i + 1] = Math.round(255 * clamp(top, 0, 1));
+      out[4 * i] = Math.round(255 * clamp(0.3 + e / 1000, 0, 1));
+      out[4 * i + 1] = Math.round(255 * clamp(Math.sqrt(top / 3200), 0, 1));
       out[4 * i + 2] = Math.round(255 * mid);
-      out[4 * i + 3] = Math.round(255 * clamp((fibre - 0.5) * 4, 0, 1) * clamp((spread - kind.cirrus) * 5, 0, 1));
+      out[4 * i + 3] = Math.round(
+        255 * clamp((fibre - 0.47) * 4, 0, 1) * (0.45 + 0.55 * clamp((comb - 0.4) * 3, 0, 1)) * clamp((spread - kind.cirrus) * 5, 0, 1),
+      );
     }
   const map = new T.DataTexture(out, N, N, T.RGBAFormat, T.UnsignedByteType);
   map.wrapS = map.wrapT = T.RepeatWrapping;
@@ -681,14 +732,15 @@ function cloudPlace(map) {
     near = new Float32Array(N * N),
     nearTall = new Float32Array(N * N);
   let top = 0;
+  // cover: how far inside a footprint (metres), tall: the turrets' height.
   for (let i = 0; i < N * N; i++) {
-    cover[i] = bytes[4 * i] / 255;
-    tall[i] = bytes[4 * i + 1] / 255;
-    if (cover[i] > 0.02) top = Math.max(top, (120 + 2800 * tall[i]) * Math.sqrt(cover[i]));
+    cover[i] = (bytes[4 * i] / 255 - 0.3) * 1000;
+    tall[i] = (bytes[4 * i + 1] / 255) ** 2 * 3200;
+    if (cover[i] > 0) top = Math.max(top, tall[i]);
   }
   for (let i = 0; i < N; i++)
     for (let j = 0; j < N; j++) {
-      let c = 0,
+      let c = -300,
         t = 0;
       for (let di = -1; di <= 1; di++)
         for (let dj = -1; dj <= 1; dj++) {
@@ -699,12 +751,9 @@ function cloudPlace(map) {
       near[i * N + j] = c;
       nearTall[i * N + j] = t;
     }
-  // How solid a cumulus of this cover and height is at h above the base: its
-  // dome less the taper toward its crown, as in cloudCore.
-  const body = (c, t, h) => {
-    const rise = (120 + 2800 * t) * Math.sqrt(c);
-    return h < rise ? c - 0.75 * Math.pow(h / rise, 1.8 + 0.9 * t) : 0;
-  };
+  // How deep inside a cumulus a point h above the base lies, in metres, where
+  // it is e inside the footprint under turrets t tall, as in cloudCore.
+  const body = (e, t, h) => Math.min(e, t - h);
   // The texels (column, row) and heights a ray from (x, z) toward the sun
   // passes through, a texel apart, up to the height `to`.
   const rays = [0, 1].map((n) => {
@@ -723,14 +772,14 @@ function cloudPlace(map) {
     clear = (p, a, b) => {
       for (let k = 0; k < p.length; k += 3) {
         const at = ((p[k + 1] + b) & M) * N + ((p[k] + a) & M);
-        if (near[at] > 0.02 && body(near[at], nearTall[at], p[k + 2]) > 0.02) return false;
+        if (body(near[at], nearTall[at], p[k + 2]) > -60) return false;
       }
       return true;
     },
     dense = (p, a, b) => {
       for (let k = 0; k < p.length; k += 3) {
         const at = ((p[k + 1] + b) & M) * N + ((p[k] + a) & M);
-        if (cover[at] > 0.35 && body(cover[at], tall[at], p[k + 2]) > 0.35) return true;
+        if (body(cover[at], tall[at], p[k + 2]) > 120) return true;
       }
       return false;
     },
@@ -852,7 +901,8 @@ void main() {
   for (int i = 0; i < 40; i++) {
     vec3 q = vec3(xz.x, CLOUD_BASE, xz.y) + hazeSun.xyz * ((float(i) + j) * dl);
     vec4 w = cloudMap(q.xz);
-    if (w.r > .01) od += cloudDensity(q, w, cloudTall(w), false, true) * dl;
+    float tall = cloudTall(w);
+    if (cloudNear(w, q.y - CLOUD_BASE, tall)) od += cloudDensity(q, w, tall, false, true) * dl;
   }
   gl_FragColor = vec4(vec3(exp(-od * cloudLook.x * .05)), 1.);
 }`;
@@ -1046,6 +1096,7 @@ function cloudSetup() {
   gl.finish();
   s.pace = performance.now() - drawing > 30 ? 100 : 0;
   cloudUniforms.cloudWeather.value = cloudWeatherMap();
+  cloudUniforms.cloudForm.value.x = cloudDay.kind.dome;
   cloudPlace(cloudUniforms.cloudWeather.value);
   cloudShadeChunks();
   // Light values above 1 need float targets; without them the march stores a
