@@ -610,9 +610,14 @@ function quad(a, b, c, d, tint, key = 'plain', u = 1, v = 1, ox = 0, oy = 0) {
   }
   const g = buf(key),
     n = g.p.length / 3,
-    col = color(tint);
-  g.p.push(...a, ...b, ...c, ...d);
-  for (let k = 0; k < 4; k++) g.c.push(col.r, col.g, col.b);
+    col = color(tint),
+    { r, g: G, b: B } = col;
+  // Corners are [x, y, z] arrays: pushed one by one, as spreading them costs
+  // more than the rest of the quad while a ward is built.
+  if (a.length === 3 && b.length === 3 && c.length === 3 && d.length === 3)
+    g.p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+  else g.p.push(...a, ...b, ...c, ...d);
+  g.c.push(r, G, B, r, G, B, r, G, B, r, G, B);
   g.u.push(ox, oy, u + ox, oy, u + ox, v + oy, ox, v + oy);
   g.i.push(n, n + 1, n + 2, n, n + 2, n + 3);
 }
