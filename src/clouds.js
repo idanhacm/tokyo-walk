@@ -1270,7 +1270,7 @@ function cloudSetup() {
       cloudInverse: { value: new T.Matrix4() },
       cloudEye: { value: new T.Vector4() },
       cloudJitter: { value: new T.Vector4() },
-      cloudPass: { value: new T.Vector4(22, 3, 0, 0) },
+      cloudPass: { value: new T.Vector4(18, 3, 0, 0) },
       cloudGrid: { value: s.grid },
       cloudStride: s.stride,
     },
@@ -1376,8 +1376,11 @@ function cloudPass(view) {
   m.cloudJitter.value.set(jx * s.grid.z, jy * s.grid.w, (k * 0.618034) % 1, k % 64);
   m.cloudEye.value.set(view.position.x, view.position.y, view.position.z, n);
   // The first frame after a jump is all there is until the next frames
-  // refine it, so it takes half again as many steps.
-  m.cloudPass.value.x = full ? 33 : 22;
+  // refine it, so it takes half again as many steps. The layer ends at the
+  // day's highest top (cloudWeather), so on a winter day of shallow heaps
+  // these steps are still shorter than ever they were through the whole
+  // layer up to CLOUD_TOP.
+  m.cloudPass.value.x = full ? 27 : 18;
   m.cloudPass.value.z = s.scale;
   // The angle a pixel of the settled image spans, for the level of detail.
   s.pixel = (2 * Math.tan((view.fov * Math.PI) / 360)) / s.history[0].height;
