@@ -407,8 +407,9 @@ function stall(k, nakamise = false) {
     }
     for (let j = 0; j < 3; j++) box(s * 2.29, 0.56 + j * 0.76, -2, 0.25, 0.044, 3.53, timber);
   }
-  // Cull fan displays per shop instead of drawing a whole 50 m block.
-  if (fans) combine(() => fanDisplay(k));
+  // Fan displays join the block's batches: about 3k triangles each, cheaper
+  // drawn with the block than as four draw calls of their own.
+  if (fans) fanDisplay(k);
   else if (bowls) bowlDisplay(k);
   else if (senbei) senbeiDisplay(k);
   else if (sweets) sweetDisplay(k);
