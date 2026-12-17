@@ -80,7 +80,10 @@ function reliefWindows(w, h, first, floors, f, front, clear, tint, base = false)
   if (base && typeof towerBaseCourse === 'function') towerBaseCourse(w, first + storey, clear);
   if (!front && floors < 5) return columns;
   if (cell >= 9) {
-    if (front && typeof towerRelief === 'function') towerRelief(w, h, first, floors, cell, clear, from, top, storey, lo, hi);
+    // Mansion balconies run up the whole front, open corridors along the back.
+    const deep = cell === facadeCell.balcony || cell === facadeCell.railing || cell === facadeCell.corridor;
+    if ((front || cell === facadeCell.corridor) && typeof towerRelief === 'function')
+      towerRelief(w, h, first, floors, cell, clear, front ? from : 0, deep ? floors - 1 : top, storey, lo, hi);
     return columns;
   }
   if (cell === facadeCell.curtain) {

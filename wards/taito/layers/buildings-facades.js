@@ -425,6 +425,14 @@ function facadeFace(w, h, first, floors, shop, look) {
   };
   // n storeys of the cell from y0 up to the parapet (or the terrace).
   const upper = (y0, n) => span(-w / 2, w / 2, y0, top, n, 0, oy);
+  // Mansion balconies and open corridors as seen from afar (towers-relief.js).
+  const deep = () => {
+    if (!(look.sector >= 0) || w <= 3 || typeof towerDeepFar !== 'function') return;
+    if (key === 'facadeMix' && cell === facadeCell.beige && w > 5) return beigeDeepFar(w, top, first, below, look);
+    if (!tower) return;
+    if (front ? cell === facadeCell.balcony || cell === facadeCell.railing : cell === facadeCell.corridor)
+      towerDeepFar(w, top, first, below, cell, base ? 1 : 0, look);
+  };
   // The recessed floors above the terrace, from V v0.
   const recessed = (v0) => {
     if (edge < 0) return;
@@ -437,12 +445,14 @@ function facadeFace(w, h, first, floors, shop, look) {
       lobby = facadeCell.lobby * 64;
     upper(first + storey, below - 2);
     recessed(oy + (below - 2) / 2);
+    deep();
     quad(pos(-w / 2, first, 0), pos(w / 2, first, 0), pos(w / 2, first + storey, 0), pos(-w / 2, first + storey, 0), look.base, key, ground, 0.5, lobby, oy + 0.5);
     if (!shop) quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, first, 0), pos(-w / 2, first, 0), look.base, key, ground, 0.5, lobby, oy + 2);
     return;
   }
   if (below > 1) upper(first, below - 1);
   recessed(oy + (below - 1) / 2);
+  deep();
   // A tower's street storey in stone and glass (look.foot), else its cell.
   const foot = tower && front && look.foot;
   if (!shop)

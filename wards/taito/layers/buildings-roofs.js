@@ -71,6 +71,10 @@ function parapetSpan(x0, x1, y, z, t, look) {
 }
 function buildingTop(b, look) {
   if (typeof massingCut === 'function') massingCut(b, look);
+  // For the far versions of the detail layer's relief (towerDeepFar).
+  look.outline = b.p;
+  look.seed = b.seed;
+  look.sector = typeof farSector === 'function' ? farSector(b.x, b.z) : -1;
   roofNear(b, look);
   if (!look.pitched) roofFar(look.cut ? roofRing(b, look) : b, look);
 }

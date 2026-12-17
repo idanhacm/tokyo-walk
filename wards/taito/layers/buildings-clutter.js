@@ -50,12 +50,13 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
     const b = reliefBuilding(seed),
       look = b && b.look,
       signs = !!keep;
-    const clear = (x0, x1, y0, y1) => {
+    // z: how far out from the wall the relief reaches (deep balconies).
+    const clear = (x0, x1, y0, y1, z) => {
       if (shop && x1 > -w * 0.42 - 0.3 && x0 < -w * 0.42 + 0.3 && y1 > 3.3 && y0 < 6.3) return false;
       if (signed(x0, x1, y0, y1)) return false;
       if (esc && x1 > esc.x0 - 0.3 && x0 < esc.x0 + esc.len + 0.3) return false;
       if (pipe && x1 > w / 2 - 0.3) return false;
-      return open(x0, x1, y0);
+      return open(x0, x1, y0, z);
     };
     columns = reliefWindows(w, h, first, floors, fc, front, clear, look ? look.wall : 0xd0ccc3, !!(look && look.base && front && look.tower));
     if (signs) tenantGlassSigns(w, b.height, first, b.floors, look, seed, (i) => reliefRect(fc, i));
