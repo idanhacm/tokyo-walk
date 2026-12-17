@@ -222,7 +222,28 @@ async function fullRoute(page, problems) {
 // screen, so taps skip Playwright's wait for the button to hold still over two
 // animation frames: a phone-sized software frame in CI can take a minute, and
 // a tap timed out after 120 s on ac73a57.
-const tapNow = (page, selector) => page.locator(selector).tap({ force: true });
+//
+// A tap sent while the game draws frame after frame reaches the page about 14
+// frames later (11 for Playwright's touch events, 3 more for the click), so a
+// tap right after walking, while the last walking and settling frames are
+// still drawn, missed a 90 s wait on b512e8c in CI. Each tap first waits for
+// the page's own animation frames to come back to back, which they do once
+// the game has stopped drawing (the frame log is set up in check()).
+async function quiet(page) {
+  return page
+    .waitForFunction(() => window.__smokeGaps.length >= 10 && window.__smokeGaps.slice(-10).every((g) => g < 100), null, {
+      timeout: 240000,
+      polling: 200,
+    })
+    .then(
+      () => true,
+      () => false,
+    );
+}
+async function tapNow(page, selector) {
+  await quiet(page);
+  return page.locator(selector).tap({ force: true });
+}
 async function touchRoute(page, problems) {
   const names = await stopNames(page);
   const target = Math.min(1, names.length - 1);
@@ -242,7 +263,10 @@ async function touchRoute(page, problems) {
     if (!moved) problems.push('The touch stick did not move the player');
   }
   if (!(await switchLight(page, () => tapNow(page, '#lightBtn'), 'Golden hour')))
-    problems.push('Tapping the light button did not change the light');
+    problems.push(
+      `Tapping the light button did not change the light (hint "${await page.locator('#hint').textContent()}", ` +
+        `last frame gaps ${await page.evaluate(() => window.__smokeGaps.map(Math.round).join(' '))} ms)`,
+    );
   // A phone-sized photo is rendered and PNG-encoded at device scale 3, which
   // takes minutes in CI's software renderer.
   const [photo] = await Promise.all([
@@ -260,6 +284,16 @@ async function check(browser, file, route, context = {}) {
     const pad = { mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false })) };
     window.__smokePad = pad;
     navigator.getGamepads = () => [pad];
+    // The gaps between the page's last 30 animation frames, for quiet().
+    window.__smokeGaps = [];
+    let last = 0;
+    const log = (t) => {
+      if (last) window.__smokeGaps.push(t - last);
+      if (window.__smokeGaps.length > 30) window.__smokeGaps.shift();
+      last = t;
+      requestAnimationFrame(log);
+    };
+    requestAnimationFrame(log);
   });
   const page = await ctx.newPage();
   page.setDefaultTimeout(120000);
