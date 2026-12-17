@@ -127,7 +127,7 @@ const hold = (page, code, ms, watch, arrive = false) =>
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tea-doorway-'));
   const copy = path.join(dir, 'doorway.html');
   fs.writeFileSync(copy, instrument(fs.readFileSync(file, 'utf8')));
-  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   const problems = [],
     log = [];
   try {

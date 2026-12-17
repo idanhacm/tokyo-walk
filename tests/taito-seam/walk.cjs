@@ -114,7 +114,7 @@ async function runTo(page, goal, stopShort = true) {
     console.error('Usage: node tests/taito-seam/walk.cjs preview.html');
     process.exit(2);
   }
-  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
   page.setDefaultTimeout(240000);
   const problems = [];

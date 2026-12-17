@@ -18,7 +18,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let relay = startRelay({ port: 0 });
   const port = await relay.ready;
   const url = `ws://127.0.0.1:${port}`;
-  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   const problems = [];
   fs.mkdirSync(out, { recursive: true });
 

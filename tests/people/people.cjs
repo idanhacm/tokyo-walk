@@ -175,7 +175,7 @@ const copy = path.join(dir, 'people.html');
 fs.writeFileSync(copy, html);
 
 (async () => {
-  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
   page.setDefaultTimeout(300000);
   const errors = [];

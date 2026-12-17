@@ -71,7 +71,7 @@ async function open(browser) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   const { page, errors } = await open(browser);
   const keysNear = {};
   for (const [stop, name] of [[12, 'Iriya'], [0, 'Kaminarimon']]) {

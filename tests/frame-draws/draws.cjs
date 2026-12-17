@@ -128,7 +128,7 @@ async function hold(page, key, ms) {
     console.error('Usage: node tests/frame-draws/draws.cjs preview.html [--phone]');
     process.exit(2);
   }
-  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   const { defaultBrowserType, ...iphone } = devices['iPhone 13'];
   const ctx = await browser.newContext(phone ? iphone : { viewport: { width: 960, height: 540 } });
   await ctx.addInitScript(counter);

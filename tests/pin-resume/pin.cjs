@@ -257,7 +257,7 @@ async function touch(browser, problems, log) {
     console.error('--only takes desktop, saves, blocked and touch');
     process.exit(2);
   }
-  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   const problems = [],
     log = [];
   const started = Date.now();
