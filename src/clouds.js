@@ -483,7 +483,7 @@ const cloudDay = (() => {
 // Red is the cover of cumulus (a soft footprint per cloud, full over its
 // core), green how tall the cloud there grows, blue patches of altocumulus
 // and alpha the cirrus, which the sky shader lays out on a larger tile. The
-// map's red is kept for placing the field (cloudPlace).
+// map's red and green are kept for placing the field (cloudPlace).
 function cloudWeatherMap(N = 512, day = cloudDay) {
   const kind = day.kind,
     rand = random(day.seed),
@@ -666,44 +666,115 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
   return map;
 }
 // Where the field starts drifting from: the place on the weather map that
-// leaves the most stops in sunshine by day and at golden hour (cumulus
-// shadows then fall on other streets), from a grid of candidates. A stop is
-// in sunshine when its ray toward the sun misses every footprint through the
-// cumulus layer.
+// leaves the most stops in sunshine (by day first, then at golden hour), from
+// a grid of candidates, and of those the one that shades about the map's own
+// share of the other streets by day. A stop is in sunshine when its ray
+// toward the sun, followed a texel at a time up through the layer, clears
+// every cumulus by a texel; a street is shaded when its ray meets a core.
 function cloudPlace(map) {
   const N = map.image.width,
-    data = map.image.data,
-    size = CLOUD_WEATHER,
-    cu = (x, z) => {
-      const i = ((Math.floor(z / size * N) % N) + N) % N,
-        j = ((Math.floor(x / size * N) % N) + N) % N;
-      return data[4 * (i * N + j)];
-    },
-    places = typeof stops === 'object' && Array.isArray(stops) ? stops.map((s) => [s[2], s[3]]) : [[0, 0]],
-    rays = [0, 1].map((n) => {
+    bytes = map.image.data,
+    M = N - 1,
+    texel = CLOUD_WEATHER / N,
+    cover = new Float32Array(N * N),
+    tall = new Float32Array(N * N),
+    near = new Float32Array(N * N),
+    nearTall = new Float32Array(N * N);
+  let top = 0;
+  for (let i = 0; i < N * N; i++) {
+    cover[i] = bytes[4 * i] / 255;
+    tall[i] = bytes[4 * i + 1] / 255;
+    if (cover[i] > 0.02) top = Math.max(top, (120 + 2800 * tall[i]) * Math.sqrt(cover[i]));
+  }
+  for (let i = 0; i < N; i++)
+    for (let j = 0; j < N; j++) {
+      let c = 0,
+        t = 0;
+      for (let di = -1; di <= 1; di++)
+        for (let dj = -1; dj <= 1; dj++) {
+          const k = ((i + di) & M) * N + ((j + dj) & M);
+          c = Math.max(c, cover[k]);
+          t = Math.max(t, tall[k]);
+        }
+      near[i * N + j] = c;
+      nearTall[i * N + j] = t;
+    }
+  // How solid a cumulus of this cover and height is at h above the base: its
+  // dome less the taper toward its crown, as in cloudCore.
+  const body = (c, t, h) => {
+    const rise = (120 + 2800 * t) * Math.sqrt(c);
+    return h < rise ? c - 0.75 * Math.pow(h / rise, 1.8 + 0.9 * t) : 0;
+  };
+  // The texels (column, row) and heights a ray from (x, z) toward the sun
+  // passes through, a texel apart, up to the height `to`.
+  const rays = [0, 1].map((n) => {
       const [x, y, z] = skyModes[n].sun;
       return [x / y, z / y];
-    });
-  let best = -1,
-    at = [0, 0];
-  for (let a = 0; a < 32; a++)
-    for (let b = 0; b < 32; b++) {
-      const ox = (a + 0.5) * (size / 32),
-        oz = (b + 0.5) * (size / 32);
-      let sunny = 0;
-      for (const [x, z] of places)
-        for (const [sx, sz] of rays) {
-          let clear = true;
-          for (const h of [CLOUD_BASE, CLOUD_BASE + 700, CLOUD_BASE + 1500])
-            for (const [dx, dz] of [[0, 0], [90, 0], [-90, 0], [0, 90], [0, -90]])
-              if (cu(x + sx * h + ox + dx, z + sz * h + oz + dz) > 8) clear = false;
-          if (clear) sunny++;
-        }
-      if (sunny > best) {
-        best = sunny;
-        at = [ox, oz];
+    }),
+    path = (x, z, [sx, sz], to) => {
+      const out = [],
+        dh = texel / Math.hypot(sx, sz);
+      for (let h = 0; h <= to; h += dh)
+        out.push(Math.floor((x + sx * (CLOUD_BASE + h)) / texel), Math.floor((z + sz * (CLOUD_BASE + h)) / texel), h);
+      return out;
+    },
+    // With the field at candidate (a, b), in texels: whether the path clears
+    // every cumulus, and whether it meets a core.
+    clear = (p, a, b) => {
+      for (let k = 0; k < p.length; k += 3) {
+        const at = ((p[k + 1] + b) & M) * N + ((p[k] + a) & M);
+        if (near[at] > 0.02 && body(near[at], nearTall[at], p[k + 2]) > 0.02) return false;
       }
+      return true;
+    },
+    dense = (p, a, b) => {
+      for (let k = 0; k < p.length; k += 3) {
+        const at = ((p[k + 1] + b) & M) * N + ((p[k] + a) & M);
+        if (cover[at] > 0.35 && body(cover[at], tall[at], p[k + 2]) > 0.35) return true;
+      }
+      return false;
+    },
+    places = typeof stops === 'object' && Array.isArray(stops) ? stops.map((s) => [s[2], s[3]]) : [[0, 0]],
+    lit = places.map(([x, z]) => rays.map((ray) => path(x, z, ray, top)));
+  // A grid of streets over the stops' extent, inside the ward, and how many
+  // of them the cumulus would shade on the map at large.
+  const xs = places.map((p) => p[0]),
+    zs = places.map((p) => p[1]),
+    x0 = Math.min(...xs),
+    z0 = Math.min(...zs),
+    wx = Math.max(...xs) - x0,
+    wz = Math.max(...zs) - z0,
+    ward = typeof data === 'object' && data && data.border ? (x, z) => inside(x, z, data.border) : () => true,
+    streets = [];
+  for (let i = 0.5; i < 24; i++)
+    for (let k = 0.5; k < 24; k++) {
+      const x = x0 + (wx * i) / 24,
+        z = z0 + (wz * k) / 24;
+      if (ward(x, z)) streets.push(path(x, z, rays[0], 1200));
     }
+  let cores = 0;
+  for (let i = 0; i < 64; i++) for (let k = 0; k < 64; k++) if (dense(path(i * 320, k * 320, rays[0], 1200), 0, 0)) cores++;
+  const want = (streets.length * cores) / 4096,
+    step = N / 32,
+    sunny = [];
+  for (let a = step / 2; a < N; a += step)
+    for (let b = step / 2; b < N; b += step) {
+      let score = 0;
+      for (const [day, golden] of lit) score += (clear(day, a, b) ? 2 : 0) + (clear(golden, a, b) ? 1 : 0);
+      sunny.push([score, a, b]);
+    }
+  const most = Math.max(...sunny.map((c) => c[0]));
+  let best = Infinity,
+    at = [0, 0];
+  for (const [score, a, b] of sunny) {
+    if (score < most) continue;
+    let shade = 0;
+    for (const p of streets) if (dense(p, a, b)) shade++;
+    if (Math.abs(shade - want) < best) {
+      best = Math.abs(shade - want);
+      at = [a * texel, b * texel];
+    }
+  }
   cloudUniforms.cloudOffset.value.set(at[0], 0, at[1]);
 }
 
