@@ -3,8 +3,9 @@
 // (the intelligent driver model: smooth starts, gaps that grow with speed,
 // firm but not sudden braking), slow for the turn ahead and take it on a
 // curve, stop at red lights and at the stop markings of minor roads, give
-// way across a junction box to whoever is in it, ease out round parked cars
-// and wait for anyone standing in their path. Main roads within TRAFFIC_R m
+// way across a junction box to whoever is in it, ease out round parked cars,
+// wait short of a zebra while people crossing on it are in or coming into
+// their way (people-places.js), and wait for anyone standing in their path. Main roads within TRAFFIC_R m
 // of the walker carry steady traffic, lanes within TRAFFIC_LANE m now and
 // then a car or scooter; vehicles appear and leave out of sight at the edge.
 // The models and paint sheet are the parked fleet's (vehicles-models.js),
@@ -187,7 +188,7 @@ function trafficCar(path, s, seed, v = null) {
     id: traffic.next++, m, name, len: model.len, wid: model.wid, hw: model.wid / 2, big: model.big, bike: model.bike,
     path, s, v: v === null ? v0 * 0.85 : v, a: 0, v0, prev: null, turn: null, exit: null,
     tint: vehicleTint(hex), finish: [metal, clamp((work ? 0.4 : 0.1) + rnd() * 0.5, 0, 1)],
-    wait: 0, stopped: 0, committed: false, boxNode: null, boxTurn: null, brake: 0, lat: 0, seen: false,
+    wait: 0, stopped: 0, committed: false, boxNode: null, boxTurn: null, brake: 0, braking: 0, zebra: false, lat: 0, seen: false,
     x: 0, z: 0, hx: 1, hz: 0, rnd: random(seed * 31 + 7), roll: rnd() * 6.28, R: model.R,
     steer: 0, aim: 0, signal: 0, blink: 0, phase: rnd() * 0.7,
   };
@@ -383,6 +384,60 @@ function trafficWalker(c, ahead) {
   }
   return Infinity;
 }
+// People walking across at the zebras (people-places.js): each group's
+// place and size, and the line it walks along from the kerb where it waited
+// to the far side, with the zebra's width. Read only; anything not as
+// expected counts as no one crossing.
+function trafficCrossers() {
+  const out = traffic.crossers || (traffic.crossers = []);
+  out.length = 0;
+  if (typeof crowd !== 'object' || !crowd || !Array.isArray(crowd.agents)) return out;
+  for (const a of crowd.agents) {
+    const C = a && a.on && a.state === 2 ? a.cx : null;
+    if (!C || !C.go || !Number.isFinite(a.x + a.z + C.wx + C.wz + C.fx + C.fz)) continue;
+    const ux = C.fx - C.wx,
+      uz = C.fz - C.wz,
+      len = Math.hypot(ux, uz);
+    if (len < 1) continue;
+    out.push({ x: a.x, z: a.z, r: 0.3 + (a.spread || 0), wx: C.wx, wz: C.wz, ux: ux / len, uz: uz / len, len, half: Math.max(1.5, (C.z?.wide || 4) / 2) });
+  }
+  return out;
+}
+// How far ahead (from the front bumper) the car must stop for people on a
+// zebra in its way: short of the stripes while anyone on them is in the
+// car's way or will walk into it before the car is across. Already on the
+// stripes, it waits only for someone right in its way, else drives clear.
+function trafficCrossing(c, ahead, list) {
+  const near = traffic.crossNear || (traffic.crossNear = []);
+  near.length = 0;
+  for (const p of list) if ((p.x - c.x) ** 2 + (p.z - c.z) ** 2 < (ahead + c.len + 12) ** 2) near.push(p);
+  if (!near.length) return Infinity;
+  const q = traffic.r;
+  let P = c.path,
+    s = c.s + c.len / 2,
+    d = 0;
+  for (let n = 0; n < 3 && P && d < ahead; n++) {
+    for (; s <= P.len && d < ahead; s += 0.8, d += 0.8) {
+      trafficAt(P, s, q);
+      for (const p of near) {
+        // The sample along the person's line (from where they set out) and off it.
+        const rx = q[0] - p.wx,
+          rz = q[1] - p.wz,
+          u = rx * p.ux + rz * p.uz,
+          off = rx * p.uz - rz * p.ux;
+        if (Math.abs(off) > p.half + c.hw + 0.6 || u < -1 || u > p.len + 1) continue;
+        // How far the person is short of (negative) or past the car's line.
+        const rel = (p.x - p.wx) * p.ux + (p.z - p.wz) * p.uz - u,
+          clear = c.hw + 0.9 + p.r;
+        if (Math.abs(rel) < clear) return d;
+        if (d > 0 && rel < 0 && (-rel - clear) / 1.5 < (d + 2 * p.half + 2 * c.hw + c.len) / Math.max(c.v, 2) + 1) return d;
+      }
+    }
+    s -= P.len;
+    P = P === c.path ? (P.turn ? c.exit : c.turn) : P === c.turn ? c.exit : null;
+  }
+  return Infinity;
+}
 // Easing out round parked cars on narrow roads: the car's offset from its
 // lane centre at s (negative: towards the centre line) and the zone ahead
 // that takes it over the centre line, if any.
@@ -485,7 +540,8 @@ function trafficYield(c, P, front) {
 function trafficStep(dt, time) {
   traffic.frame++;
   trafficSort();
-  const cars = traffic.cars;
+  const cars = traffic.cars,
+    crossers = trafficCrossers();
   // Cars near the end of their lane, for the junctions to see.
   for (const c of cars) {
     const P = c.path;
@@ -576,18 +632,23 @@ function trafficStep(dt, time) {
           if (toLine < 1.2 && c.v < 0.3) c.stopped += dt;
         }
       }
+      // Into the box only with the way on clear, also past parked cars just
+      // beyond it that take the way on over the centre line. Where a zebra
+      // lies between the stop line and the box, short of the line it waits
+      // there, off the zebra; over the line, at the edge of the box.
+      if (P.zebra === undefined) P.zebra = !!(sig && node.arms.length > 2 && trafficPlanArm(node, P.endArm)?.cross);
+      const atLine = P.zebra && toLine > Math.max(0.3, (c.v * c.v) / 10),
+        to = atLine ? toLine : toEnd;
       if (!c.turn) limit(Math.max(toEnd, 0.05), 0);
       else if (
         !hold &&
-        toEnd < Math.max(6, (c.v * c.v) / 3 + 3) &&
-        // Into the box only with the way on clear, also past parked cars
-        // just beyond it that take the way on over the centre line.
+        to < Math.max(6, (c.v * c.v) / 3 + 3) &&
         (!trafficMayEnter(c, time) ||
           trafficRedAhead(c, P, front, time) ||
           (c.exit && trafficYield(c, c.exit, front - P.len - c.turn.len) < Infinity) ||
           (c.after && trafficYield(c, c.after.exit, front - P.len - c.turn.len - c.exit.len - c.after.turn.len) < Infinity))
       )
-        limit(Math.max(toEnd, 0.05), 0);
+        limit(Math.max(to, 0.05), 0);
       // Parked cars: wait for the other way to clear before easing out.
       const y = trafficYield(c, P, front);
       if (y < Infinity) limit(Math.max(y, 0.05), 0);
@@ -596,6 +657,11 @@ function trafficStep(dt, time) {
     const ahead = 6 + (c.v * c.v) / 3;
     const w = trafficWalker(c, ahead + 4);
     if (w < Infinity) limit(Math.max(w - 1.4, 0.05), 0);
+    // People crossing at a zebra.
+    const was = acc,
+      zc = crossers.length ? trafficCrossing(c, ahead + 4, crossers) : Infinity;
+    if (zc < Infinity) limit(Math.max(zc + 1.2, 0.05), 0);
+    c.zebra = acc < was;
     c.a = clamp(acc, -8, 3);
     const v = Math.max(0, c.v + c.a * dt);
     let ds = (c.v + v) * 0.5 * dt;
@@ -605,7 +671,10 @@ function trafficStep(dt, time) {
     if (ds <= 0 && c.v < 0.05) c.v = 0;
     c.s += ds;
     c.roll = (c.roll + ds / c.R) % (2 * PI);
-    c.brake = c.a < -0.6 || c.v < 0.4 ? 1 : 0;
+    // Brake lamps: on while slowing firmly or standing, held a moment so
+    // they do not flicker.
+    c.braking = c.a < -0.45 || c.v < 0.4 ? 0.4 : Math.max(0, c.braking - dt);
+    c.brake = c.braking > 0 ? 1 : 0;
     c.wait = c.v < 0.3 ? c.wait + dt : 0;
     if (!c.path.turn && c.turn && c.s + c.len / 2 > c.path.len - 0.3) trafficEnter(c);
     while (c.s > c.path.len && (c.path.turn ? c.exit : c.turn)) trafficAdvance(c);
