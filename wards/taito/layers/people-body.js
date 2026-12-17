@@ -103,7 +103,7 @@ function peopleSkull(y) {
 // pushed out by `out`, for the hair and the cap.
 // The hairline's height round the head, from the front (s = 1) over the
 // ears (0) to the nape (-1); the shader paints the scalp up to it.
-const peopleHairline = (s) => (s > 0 ? 1.603 + 0.045 * s ** 1.3 : 1.603 - 0.078 * (-s) ** 1.6);
+const peopleHairline = (s) => (s > 0 ? 1.603 + 0.045 * s ** 1.3 : 1.603 - 0.078 * (-s) ** 0.75);
 function peopleHeadAt(y, a, out) {
   const [w, f, b, cz] = peopleSkull(clamp(y, peopleHead[0][0], peopleHead[peopleHead.length - 1][0])),
     c = Math.cos(a),
@@ -149,15 +149,21 @@ function peopleFace(x, y) {
     chin = -0.0024 * g(y, 1.4995, 0.0042) * g(x, 0, 0.022) + 0.0064 * g(y, 1.4845, 0.0085) * g(x, 0, 0.0185);
   return [brow + socket + nose + cheek + lips + chin, nose + chin * 0.8 + brow * 0.5 + cheek * 0.3, brow * 0.7];
 }
-// The figure at one level of detail: 0 near, 1 mid, 2 far.
-function peopleBody(lod) {
-  const P = [],
+// The figure at one level of detail (PEOPLE_LEVELS): 0 close, 1 near, 2 mid,
+// 3 far. The near figure is the close one made lighter (lite): the same
+// rings, but the head, hair, skirt, scarf and things carried in fewer
+// columns and the fingers together, as a few metres off they are too small
+// to see; lod is the build below (0 close and near, 1 mid, 2 far).
+function peopleBody(level) {
+  const lod = Math.max(0, level - 1),
+    lite = level === 1,
+    P = [],
     K = [],
     AU = [],
     I = [],
     B = PEOPLE_BONES,
     Z = PEOPLE_ZONES,
-    n3 = (a, b, c) => [a, b, c][lod];
+    n3 = (a, b, c, l = a) => (lite ? l : [a, b, c][lod]);
   // A vertex: position, [bone, parent share, zone, occlusion], strand
   // coordinates (hair) and the face's three morph weights, packed in one
   // attribute (pAux): hair has no face and the face no strands, so the
@@ -286,10 +292,10 @@ function peopleBody(lod) {
     const hx = sx / 2,
       hy = sy / 2,
       hz = sz / 2,
-      k = lod ? [[-1, 0.7], [-0.9, 1], [0.9, 1], [1, 0.7]] : [[-1, 0.62], [-0.975, 0.88], [-0.9, 1], [0.9, 1], [0.975, 0.88], [1, 0.62]];
+      k = [[-1, 0.7], [-0.9, 1], [0.9, 1], [1, 0.7]];
     loft(
       k.map(([t, s]) => [cy + t * hy, hx * s, hz * s, hz * s, cx, cz]),
-      n3(16, 10, 4),
+      n3(12, 6, 4, 10),
       (y) => [bone, w, zone, y < cy - hy * 0.8 ? ao * 0.85 : ao],
       { sq: 4.5, bottom: true, top: cy + hy + 0.002 },
     );
@@ -340,10 +346,11 @@ function peopleBody(lod) {
       [1.48, 0.05, 0.047, 0.05, 0, -0.014, 1],
       [1.512, 0.046, 0.044, 0.046, 0, -0.012, 2],
     ],
-    n3(20, 10, 6),
+    n3(20, 10, 6, 16),
     (y, x, z) => {
+      // The front of the neck is shaded most under the jaw.
       const crotch = y < 0.83 ? 0.6 + 0.4 * smooth(0.77, 0.86, y) : 1,
-        chin = y > 1.44 && z > 0 ? 0.72 : 1;
+        chin = y > 1.435 ? 1 - 0.2 * smooth(1.43, 1.5, y) * smooth(-0.01, 0.03, z) : 1;
       if (y >= 1.43) return [B.head, y > 1.5 ? 0.35 : y > 1.46 ? 0.6 : 0.88, Z.skin, chin];
       if (y < 0.95) return [B.pelvis, 0, Z.torso, crotch];
       if (y < 1.1) return [B.chest, smooth(1.1, 0.95, y), Z.torso, 1];
@@ -373,7 +380,7 @@ function peopleBody(lod) {
         [1.39, 0.036, 0.038, 0.036, ax - s * 0.014, -0.01, 1],
         [1.402, 0.022, 0.024, 0.022, ax - s * 0.026, -0.01, 2],
       ],
-      n3(10, 6, 4),
+      n3(10, 6, 4, 8),
       (y, x) => {
         const inner = s * (x - ax) < 0 && y > 1.2 ? 0.8 + 0.2 * smooth(1.28, 1.36, y) : 1;
         if (y > 1.365) return [upper, 0.85 * smooth(1.345, 1.41, y), Z.arm, inner];
@@ -382,7 +389,7 @@ function peopleBody(lod) {
         return [fore, 0, Z.arm, 1];
       },
     );
-    if (lod === 0) {
+    if (lod === 0 && !lite) {
       // The hand: a palm from the wrist to the knuckles, four fingers
       // hanging slightly curled toward the palm (which faces the thigh)
       // and a thumb in front.
@@ -426,17 +433,17 @@ function peopleBody(lod) {
       loft(
         [
           [0.645, 0.008, 0.016, 0.016, ax - s * 0.004, 0.004, 2],
-          [0.668, 0.014, 0.03, 0.028, ax - s * 0.004, 0.004, 1],
+          [0.668, 0.014, 0.03, 0.028, ax - s * 0.004, 0.004, 0],
           [0.705, 0.016, 0.036, 0.032, ax - s * 0.004, 0.004, 1],
-          [0.75, 0.019, 0.039, 0.035, ax - s * 0.004, 0.004, 1],
+          [0.75, 0.019, 0.039, 0.035, ax - s * 0.004, 0.004, 0],
           [0.8, 0.02, 0.037, 0.033, ax - s * 0.004, 0.002, 2],
           [0.838, 0.02, 0.028, 0.026, ax, -0.006, 1],
         ],
-        n3(6, 5, 4),
+        n3(6, 4, 4, 6),
         () => [fore, 0, Z.hand, 1],
         { bottom: true },
       );
-      if (lod === 1)
+      if (lite)
         loft(
           [
             [0.742, 0.008, 0.009, 0.009, ax - s * 0.013, 0.04],
@@ -465,7 +472,7 @@ function peopleBody(lod) {
         [0.86, 0.084, 0.085, 0.086, lx, 0, 0],
         [0.915, 0.08, 0.08, 0.085, lx, 0, 2],
       ],
-      n3(12, 7, 5),
+      n3(12, 7, 5, 10),
       (y, x) => {
         const inner = s * (x - lx) < -0.02 && y > 0.7 ? 0.7 : 1;
         if (y > 0.84) return [thigh, 0.8 * smooth(0.84, 0.91, y), Z.leg, inner];
@@ -488,7 +495,7 @@ function peopleBody(lod) {
         [0.188, 0.04, 0.036, 2],
         [0.208, 0.022, 0.024, 1],
       ],
-      n3(10, 6, 4),
+      n3(10, 6, 4, 8),
       (x, y) => [foot, y > 0.06 ? 0.55 * smooth(0.06, 0.092, y) : 0, Z.shoe, y < 0.012 ? 0.8 : 1],
     );
     // Wide yukata sleeves, hanging behind the forearm.
@@ -500,7 +507,7 @@ function peopleBody(lod) {
         [1.3, 0.062, 0.09, 0.14, ax, -0.01, 1],
         [1.39, 0.058, 0.06, 0.07, ax, -0.01, 2],
       ],
-      n3(8, 6, 4),
+      n3(8, 5, 4, 6),
       (y) => (y > 1.12 ? [upper, 0, Z.sleeve, 1] : [fore, y > 1.0 ? 0.5 : 0, Z.sleeve, y < 0.9 ? 0.8 : 1]),
       { bottom: true },
     );
@@ -511,14 +518,15 @@ function peopleBody(lod) {
     // with a person's prominence, jaw width and softness.
     // A column runs down the middle of the face and the back of the head,
     // so the profile keeps the nose's ridge, the lips and the chin.
-    const n = lod ? 16 : 40,
+    const n = lod ? 12 : lite ? 26 : 40,
       ys = lod
-        ? [1.452, 1.47, 1.487, 1.503, 1.515, 1.525, 1.537, 1.549, 1.563, 1.579, 1.593, 1.607, 1.622, 1.645, 1.67, 1.69, 1.701]
+        ? [1.452, 1.475, 1.5, 1.52, 1.54, 1.56, 1.58, 1.6, 1.625, 1.655, 1.685, 1.701]
+        : lite
+        ? [1.452, 1.466, 1.477, 1.487, 1.497, 1.506, 1.514, 1.522, 1.53, 1.538, 1.546, 1.555, 1.565, 1.575, 1.585, 1.593, 1.601, 1.609, 1.618, 1.632, 1.654, 1.68, 1.701]
         : [1.452, 1.459, 1.466, 1.472, 1.477, 1.482, 1.487, 1.492, 1.497, 1.502, 1.506, 1.51, 1.514, 1.518, 1.522, 1.526, 1.53, 1.534, 1.538, 1.542, 1.546, 1.55, 1.555, 1.56, 1.565, 1.57, 1.575, 1.58, 1.585, 1.589, 1.593, 1.597, 1.601, 1.605, 1.609, 1.613, 1.618, 1.624, 1.632, 1.642, 1.654, 1.667, 1.68, 1.691, 1.701],
       e = 2 / 2.05,
       k0 = lod ? 0.55 : 0.3,
-      first = P.length / 3,
-      relief = (x, y) => peopleFace(x, y)[0];
+      first = P.length / 3;
     for (const y of ys) {
       const [hw, rf, rb, cz] = peopleSkull(y);
       for (let j = 0; j < n; j++) {
@@ -534,12 +542,11 @@ function peopleBody(lod) {
           [dz, mA, mC] = peopleFace(x, y),
           jaw = Math.sign(x) * 0.0045 * Math.exp(-(((y - 1.5) / 0.024) ** 2)) * Math.abs(c) ** 0.7;
         z += front * dz;
-        // Occlusion: the face's hollows (where its relief is concave, as in
-        // the sockets, round the nose's wings, under the nose, at the mouth
-        // and under the lip) and under the jaw.
-        const h = 0.007,
-          cav = (relief(x + h, y) + relief(x - h, y) + relief(x, y + h) + relief(x, y - h) - 4 * dz) / (h * h),
-          ao = (1 - 0.25 * smooth(1.478, 1.46, y) * smooth(-0.02, 0.03, z)) * clamp(1 - front * Math.max(cav, 0) * 0.04, 0.86, 1) * clamp(1 + front * Math.min(dz, 0) * 20, 0.8, 1);
+        // Occlusion under the jaw only. The face's hollows are shaded per
+        // pixel (peopleFragmentColor): taken from the relief's curvature at
+        // each vertex, they came out as rings round every cheekbone, wing and
+        // lip, sampled on this grid into patches that read as dirt.
+        const ao = 1 - 0.25 * smooth(1.478, 1.46, y) * smooth(-0.02, 0.03, z);
         vert(x, y, z, B.head, 0, Z.skin, ao, 0, 0, front * mA * 0.35, jaw, front * mC);
       }
     }
@@ -555,8 +562,8 @@ function peopleBody(lod) {
     // Ears: flattened shells, tilted back, their back edges standing off
     // the head, darker in the bowl and on the side toward the head.
     for (const s of [1, -1]) {
-      const rows = lod ? 4 : 6,
-        m = lod ? 6 : 8,
+      const rows = lod ? 3 : lite ? 4 : 6,
+        m = lod ? 5 : lite ? 6 : 8,
         tilt = 0.2,
         yaw = 0.38,
         U = [0, Math.cos(tilt), -Math.sin(tilt)],
@@ -612,7 +619,7 @@ function peopleBody(lod) {
   const hairline = (a) => peopleHairline(Math.sin(a));
   for (const layer of lod ? [0] : [0, 1]) {
     const n = n3(24, 12, 6),
-      us = [[1, 0.955, 0.9, 0.82, 0.72, 0.61, 0.49, 0.37, 0.25, 0.14, 0.05], [1, 0.85, 0.6, 0.3], [1, 0.5]][lod],
+      us = lite ? [1, 0.955, 0.82, 0.61, 0.37, 0.14, 0.05] : [[1, 0.955, 0.9, 0.82, 0.72, 0.61, 0.49, 0.37, 0.25, 0.14, 0.05], [1, 0.85, 0.6, 0.3], [1, 0.5]][lod],
       reps = n3(7, 4, 2),
       first = band(us.length, n, (i, f) => {
         const a = f * 2 * PI,
@@ -630,7 +637,7 @@ function peopleBody(lod) {
   // with an inner face.
   {
     const n = n3(17, 8, 5),
-      ys = [[1.475, 1.488, 1.505, 1.53, 1.565, 1.6, 1.635], [1.475, 1.55, 1.635], [1.475, 1.635]][lod],
+      ys = lite ? [1.475, 1.488, 1.53, 1.6, 1.635] : [[1.475, 1.488, 1.505, 1.53, 1.565, 1.6, 1.635], [1.475, 1.55, 1.635], [1.475, 1.635]][lod],
       arc = [PI / 2 + 0.95, PI / 2 + 2 * PI - 0.95],
       reps = n3(6, 3, 1);
     for (const inner of lod === 2 ? [0] : [0, 1])
@@ -650,7 +657,7 @@ function peopleBody(lod) {
   // Long hair down the back, with an inner face.
   {
     const n = n3(11, 6, 4),
-      ys = [[1.22, 1.27, 1.33, 1.39, 1.45, 1.51, 1.55, 1.58], [1.22, 1.38, 1.53, 1.58], [1.22, 1.45, 1.58]][lod],
+      ys = lite ? [1.22, 1.33, 1.45, 1.55, 1.58] : [[1.22, 1.27, 1.33, 1.39, 1.45, 1.51, 1.55, 1.58], [1.22, 1.38, 1.53, 1.58], [1.22, 1.45, 1.58]][lod],
       arc = [(3 * PI) / 2 - 1.2, (3 * PI) / 2 + 1.2],
       reps = n3(4, 2, 1);
     for (const inner of lod === 2 ? [0] : [0, 1])
@@ -666,8 +673,8 @@ function peopleBody(lod) {
   }
   if (lod < 2) {
     // Bun at the back of the crown, and a ponytail with its tie.
-    const nb = n3(10, 6, 0),
-      rows = lod ? 4 : 6;
+    const nb = n3(10, 6, 0, 8),
+      rows = lod || lite ? 4 : 6;
     band(rows + 1, nb, (i, f) => {
       const t = i / rows,
         y = 1.665 - 0.042 + 0.084 * t,
@@ -675,7 +682,7 @@ function peopleBody(lod) {
         a = f * 2 * PI;
       return [Math.cos(a) * r, y, -0.112 + Math.sin(a) * r, B.head, 0, Z.bun, 1, f * 2, 0.15 + 0.5 * t];
     });
-    const nt = n3(8, 4, 0),
+    const nt = n3(8, 4, 0, 6),
       tail = [
         [1.4, 0.008, -0.142],
         [1.44, 0.02, -0.142],
@@ -683,17 +690,17 @@ function peopleBody(lod) {
         [1.56, 0.032, -0.128],
         [1.6, 0.028, -0.118],
         [1.625, 0.022, -0.11],
-      ].filter((r, i) => lod === 0 || i % 2 === 0 || i === 5);
+      ].filter((r, i) => (lod === 0 && !lite) || i % 2 === 0 || i === 5);
     band(tail.length, nt, (i, f) => {
       const [y, r, cz] = tail[i],
         a = f * 2 * PI;
       return [Math.cos(a) * r, y, cz + Math.sin(a) * r, B.head, y > 1.55 ? 0 : 0.6, Z.tail, 1, f * 2, (1.625 - y) / 0.225];
     });
-    if (lod === 0) loft([[1.598, 0.03, 0.03, 0.03, 0, -0.12], [1.612, 0.027, 0.027, 0.027, 0, -0.116]], 8, () => [B.head, 0, Z.tail, 0.6, 0, 0.02]);
+    if (lod === 0 && !lite) loft([[1.598, 0.03, 0.03, 0.03, 0, -0.12], [1.612, 0.027, 0.027, 0.027, 0, -0.116]], 8, () => [B.head, 0, Z.tail, 0.6, 0, 0.02]);
   }
   // Cap with a visor.
   {
-    const n = n3(14, 8, 5),
+    const n = n3(14, 8, 5, 10),
       rings = [1.628, 1.66, 1.69, 1.712].map((y) => {
         const [x] = peopleHeadAt(Math.min(y, 1.69), 0, 0.022),
           [, , zf] = peopleHeadAt(Math.min(y, 1.69), PI / 2, 0.022),
@@ -727,7 +734,7 @@ function peopleBody(lod) {
   // the skirt a ring is) and flares it. Each side follows its thigh more
   // toward the hem.
   {
-    const us = [[1, 0.88, 0.75, 0.6, 0.4, 0.18, 0], [1, 0.6, 0.18, 0], [1, 0.4, 0]][lod];
+    const us = lite ? [1, 0.75, 0.4, 0.18, 0] : [[1, 0.88, 0.75, 0.6, 0.4, 0.18, 0], [1, 0.6, 0.18, 0], [1, 0.4, 0]][lod];
     loft(
       us.map((u) => {
         const y = 1.035 - u * (1.035 - 0.47),
@@ -751,17 +758,17 @@ function peopleBody(lod) {
   if (lod < 2) rbox(0.24, 0.968, 0.03, 0.014, 0.125, 0.262, B.pelvis, 0, Z.shoulderBag, 0.95);
   rbox(0, 1.17, -0.168, 0.28, 0.4, 0.13, B.chest, 0, Z.backpack);
   if (lod < 2) rbox(0, 1.065, -0.238, 0.21, 0.17, 0.036, B.chest, 0, Z.backpack, 0.9);
-  if (lod === 0) {
+  if (lod === 0 && !lite) {
     rod([-0.03, 1.37, -0.17], [0, 1.395, -0.17], 0.007, B.chest, 0, Z.backpack);
     rod([0, 1.395, -0.17], [0.03, 1.37, -0.17], 0.007, B.chest, 0, Z.backpack);
   }
   rbox(0.19, 0.53, 0.005, 0.07, 0.27, 0.32, B.foreL, 0, Z.handBag);
-  if (lod === 0)
+  if (lod === 0 && !lite)
     for (const z of [-0.06, 0.06]) {
       rod([0.19, 0.664, z - 0.035], [0.19, 0.735, z * 0.25], 0.0055, B.foreL, 0, Z.handBag);
       rod([0.19, 0.735, z * 0.25], [0.19, 0.664, z + 0.035], 0.0055, B.foreL, 0, Z.handBag);
     }
-  else if (lod === 1) for (const z of [-0.07, 0.07]) box(0.19, 0.7, z, 0.012, 0.06, 0.012, B.foreL, 0, Z.handBag, 0.8);
+  else if (lod === 1 || lite) for (const z of [-0.07, 0.07]) box(0.19, 0.7, z, 0.012, 0.06, 0.012, B.foreL, 0, Z.handBag, 0.8);
   if (lod < 2) box(-0.17, 0.735, 0.024, 0.068, 0.142, 0.009, B.foreR, 0, Z.phone);
   // Things in the hand (PEOPLE_F2 item; the figure's shader shows and poses
   // them): a paper shopping bag in the right hand, both handles gathered in
@@ -780,7 +787,7 @@ function peopleBody(lod) {
     const first = P.length / 3;
     loft(
       [[-0.05, 0.027, 0.027, 0.027], [0.048, 0.036, 0.036, 0.036], [0.051, 0.0395, 0.0395, 0.0395], [0.061, 0.039, 0.039, 0.039], [0.066, 0.031, 0.031, 0.031]],
-      n3(14, 7, 4),
+      n3(14, 5, 4, 10),
       (y) => [B.foreR, 0, Z.cup, 1, 0, (y + 0.05) / 0.116],
       { bottom: true, top: 0.067 },
     );
@@ -805,7 +812,7 @@ function peopleBody(lod) {
       R = 0.5,
       ribs = 8,
       n = n3(16, 8, 6),
-      rs = [[0.32, 0.65, 1], [0.55, 1], [1]][lod],
+      rs = lite ? [0.55, 1] : [[0.32, 0.65, 1], [0.55, 1], [1]][lod],
       top = 0.89,
       at = (r, a, under) => {
         const sag = n > ribs ? Math.sin(PI * ((((a / (2 * PI)) * ribs) % 1 + 1) % 1)) * r ** 3 : 0;
@@ -866,8 +873,8 @@ function peopleBody(lod) {
   // shoulders, lower in front (strand slot: the angle round and round the
   // roll, for its knit).
   {
-    const n = n3(20, 10, 6),
-      k = n3(8, 5, 4);
+    const n = n3(20, 8, 6, 14),
+      k = n3(8, 4, 4, 6);
     band(k + 1, n, (i, f) => {
       const a = f * 2 * PI - PI / 2,
         t = (i / k) * 2 * PI - PI / 2,
@@ -888,7 +895,7 @@ function peopleBody(lod) {
     // Its two ends hanging down the chest, flat, with a fringe.
     if (lod < 2)
       for (const s of [1, -1]) {
-        const ys = lod ? [1.03, 1.16, 1.3, 1.43] : [1.03, 1.09, 1.16, 1.23, 1.3, 1.37, 1.43],
+        const ys = lod || lite ? [1.03, 1.16, 1.3, 1.43] : [1.03, 1.09, 1.16, 1.23, 1.3, 1.37, 1.43],
           hw = 0.052,
           th = 0.006,
           first = P.length / 3;
@@ -910,7 +917,7 @@ function peopleBody(lod) {
   // A knit hat: a deep cuff turned up round the head, the crown slouching
   // a little above the hair; a bobble on top for some.
   {
-    const n = n3(24, 12, 6),
+    const n = n3(24, 10, 6, 16),
       rim = (a) => {
         const s = Math.sin(a);
         return s > 0 ? 1.612 + 0.02 * s ** 1.5 : 1.612 - 0.024 * (-s) ** 1.3;
@@ -919,7 +926,7 @@ function peopleBody(lod) {
         [[0, 0.021], [0.3, 0.024], [0.34, 0.019], [0.55, 0.021], [0.78, 0.023], [1, 0.024]],
         [[0, 0.021], [0.32, 0.024], [0.36, 0.019], [0.7, 0.022], [1, 0.024]],
         [[0, 0.021], [1, 0.024]],
-      ][lod],
+      ][lite ? 1 : lod],
       first = band(rows.length, n, (i, f) => {
         const a = f * 2 * PI - PI / 2,
           [t, out] = rows[i],
@@ -932,8 +939,8 @@ function peopleBody(lod) {
       pole = vert(0, 1.742, -0.006, B.head, 0, Z.beanie, 1, 6, 1.2);
     for (let j = 0; j < n; j++) I.push(pole, last + j + 1, last + j);
     if (lod < 2) {
-      const m = n3(8, 5, 0),
-        rows2 = lod ? 4 : 6;
+      const m = n3(8, 5, 0, 6),
+        rows2 = lod || lite ? 4 : 6;
       band(rows2, m, (i, f) => {
         const ph = -PI / 2 + ((i + 0.5) / rows2) * PI,
           a = f * 2 * PI,
@@ -952,11 +959,11 @@ function peopleBody(lod) {
       [1.41, 0.118, 0.118, 0.146],
       [1.452, 0.104, 0.104, 0.118],
       [1.47, 0.08, 0.08, 0.086],
-    ].filter((r, i) => lod === 0 || i % 2 === 0);
+    ].filter((r, i) => (lod === 0 && !lite) || i % 2 === 0);
     for (const inner of [0, 1])
       loft(
         hood.map(([y, rs, rf, rb]) => [y, rs - inner * 0.006, rf - inner * 0.006, rb - inner * 0.007, 0, -0.012]),
-        n3(11, 6, 0),
+        n3(11, 6, 0, 8),
         (y) => [B.chest, 0, Z.hood, (inner ? 0.55 : 1) * (y < 1.33 ? 0.85 : 1), 0, (1.47 - y) / 0.17],
         { arc: [PI - 0.35, 2 * PI + 0.35], flip: !!inner },
       );
@@ -964,7 +971,7 @@ function peopleBody(lod) {
     for (const inner of [0, 1])
       loft(
         collar.map(([y, rs, rf, rb]) => [y, rs - inner * 0.005, rf - inner * 0.005, rb - inner * 0.005, 0, -0.012]),
-        n3(14, 8, 0),
+        n3(14, 8, 0, 10),
         (y) => [B.chest, y > 1.44 ? 0.3 : 0, Z.collar, (inner ? 0.6 : 1) * (y < 1.42 ? 0.85 : 1), 0, (y - 1.405) / 0.082],
         { arc: [PI / 2 + 0.62, PI / 2 + 2 * PI - 0.62], flip: !!inner },
       );
@@ -973,8 +980,8 @@ function peopleBody(lod) {
   // between the hand and the tip on the ground: y is 0 at the tip and 1 at
   // the hand, then 2 to 4 round the crook; x and z are the ring's offsets.
   if (lod < 2) {
-    const n = n3(5, 4, 0),
-      rings = [[0, 0.0085], [0.5, 0.0095], [1, 0.0105], [2, 0.011], [3, 0.011], [4, 0.0105]].filter((r, i) => lod === 0 || i !== 1),
+    const n = n3(5, 4, 0, 4),
+      rings = [[0, 0.0085], [0.5, 0.0095], [1, 0.0105], [2, 0.011], [3, 0.011], [4, 0.0105]].filter((r, i) => (lod === 0 && !lite) || i !== 1),
       first = P.length / 3;
     for (const [t, r] of rings)
       for (let j = 0; j < n; j++) {
@@ -990,9 +997,9 @@ function peopleBody(lod) {
     // A folded umbrella hanging from the right hand by its handle.
     loft(
       [[0.075, 0.002, 0.002, 0.002], [0.1, 0.005, 0.005, 0.005], [0.2, 0.013, 0.013, 0.013], [0.35, 0.019, 0.02, 0.02], [0.48, 0.02, 0.021, 0.021], [0.6, 0.012, 0.013, 0.013], [0.64, 0.006, 0.006, 0.006], [0.79, 0.008, 0.008, 0.008]]
-        .filter((r, i) => lod === 0 || i % 2 === 1 || i === 7)
+        .filter((r, i) => (lod === 0 && !lite) || i % 2 === 1 || i === 7)
         .map(([y, rx, rf, rb]) => [y, rx, rf, rb, -0.178, 0.012]),
-      n3(6, 4, 0),
+      n3(6, 4, 0, 5),
       (y) => [B.foreR, 0, Z.folded, y < 0.64 ? 0.9 : 1, 0, y],
       { bottom: true, top: 0.795 },
     );
@@ -1009,9 +1016,9 @@ function peopleBody(lod) {
       w = [0, -0.735, 0.678];
     obox(at(0.3, 0.13), u, a, w, [0.19, 0.27, 0.12], B.root, Z.suitcase);
     if (lod < 2) {
-      for (const x of [-0.08, 0.08]) rod(at(0.56, 0.012, x), at(0.98, 0.012, x), 0.006, B.root, 0, Z.suitcase, lod ? 3 : 4);
-      rod(at(0.985, 0.012, -0.1), at(0.985, 0.012, 0.1), 0.012, B.root, 0, Z.suitcase, lod ? 3 : 5);
-      for (const x of [-0.165, 0.165]) rod(at(0, 0, x - 0.014), at(0, 0, x + 0.014), 0.035, B.root, 0, Z.suitcase, lod ? 5 : 8);
+      for (const x of [-0.08, 0.08]) rod(at(0.56, 0.012, x), at(0.98, 0.012, x), 0.006, B.root, 0, Z.suitcase, lod || lite ? 3 : 4);
+      rod(at(0.985, 0.012, -0.1), at(0.985, 0.012, 0.1), 0.012, B.root, 0, Z.suitcase, lod || lite ? 3 : 5);
+      for (const x of [-0.165, 0.165]) rod(at(0, 0, x - 0.014), at(0, 0, x + 0.014), 0.035, B.root, 0, Z.suitcase, lod || lite ? 5 : 8);
     }
   }
   // A shopping walker pushed in front with both hands: a bag on a light
@@ -1021,19 +1028,19 @@ function peopleBody(lod) {
     obox([0, 0.5, 0.58], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0.18, 0.15, 0.16], B.root, Z.walker);
     if (lod < 2) {
       obox([0, 0.665, 0.58], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0.195, 0.015, 0.175], B.root, Z.walker, 0.9);
-      rod([-0.21, bar[1], bar[2]], [0.21, bar[1], bar[2]], 0.014, B.root, 0, Z.walker, lod ? 4 : 6);
+      rod([-0.21, bar[1], bar[2]], [0.21, bar[1], bar[2]], 0.014, B.root, 0, Z.walker, lod || lite ? 4 : 6);
       for (const s of [-1, 1]) {
         rod([s * 0.2, bar[1], bar[2]], [s * 0.2, 0.07, 0.78], 0.01, B.root, 0, Z.walker, 4);
         rod([s * 0.2, 0.62, 0.36], [s * 0.2, 0.07, 0.4], 0.01, B.root, 0, Z.walker, 4);
-        for (const z of [0.4, 0.78]) rod([s * 0.2 - 0.014, 0.06, z], [s * 0.2 + 0.014, 0.06, z], 0.06, B.root, 0, Z.walker, lod ? 5 : 8);
+        for (const z of [0.4, 0.78]) rod([s * 0.2 - 0.014, 0.06, z], [s * 0.2 + 0.014, 0.06, z], 0.06, B.root, 0, Z.walker, lod || lite ? 5 : 8);
       }
     }
   }
   // A camera hanging on the chest from its strap.
   if (lod < 2) {
     obox([0.03, 1.19, 0.122], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0.06, 0.038, 0.028], B.chest, Z.camera);
-    rod([0.045, 1.186, 0.14], [0.045, 1.186, 0.2], 0.025, B.chest, 0, Z.camera, lod ? 5 : 8);
-    if (lod === 0) {
+    rod([0.045, 1.186, 0.14], [0.045, 1.186, 0.2], 0.025, B.chest, 0, Z.camera, lod || lite ? 5 : 8);
+    if (lod === 0 && !lite) {
       rod([-0.025, 1.226, 0.115], [-0.068, 1.43, 0.035], 0.004, B.chest, 0, Z.camera, 3);
       rod([0.085, 1.226, 0.115], [0.075, 1.43, 0.035], 0.004, B.chest, 0, Z.camera, 3);
     }
@@ -1047,38 +1054,68 @@ function peopleBody(lod) {
   return g;
 }
 
-// The hair's strand sheet, made once: red is coverage (strands overlap fully
-// toward the roots and end at their own lengths), green each strand's shade.
-// u runs across the strands (repeating), v from the roots down to the ends.
+// The hair's strand sheet, made once: red is coverage, green each strand's
+// shade. u runs across the strands (repeating), v from the roots down to
+// the ends. Strands lie in locks: a lock's strands gather toward its middle
+// and its tip, those at its sides end sooner, so its end is a point and
+// each lock ends at its own length; a lock is lighter along its middle and
+// darker at its sides, so hair reads as clumps rather than paint, and its
+// ends break into points instead of fading out. A few stray strands cross
+// the locks.
 function peopleStrandTexture() {
   if (peopleStrandTexture.tex) return peopleStrandTexture.tex;
   const W = 128,
     H = 128,
     px = new Uint8Array(W * H * 4),
     r = random(5113);
-  for (let k = 0; k < 560; k++) {
-    const x0 = r() * W,
-      w = 0.55 + r() * 1.0,
-      len = 0.5 + 0.5 * r() ** 0.7,
-      shade = 0.45 + 0.55 * r(),
-      wave = (r() - 0.5) * 2.4,
-      ph = r() * 6.28;
+  const strand = (x0, len, w, shade, at) => {
     for (let y = 0; y < H * len; y++) {
       const v = y / H,
-        cx = x0 + Math.sin(v * 5 + ph) * wave + v * wave * 1.5,
-        taper = 1 - peopleSmooth(len - 0.12, len, v) * 0.6;
+        cx = at(v),
+        taper = 1 - peopleSmooth(len - 0.1, len, v) * 0.65;
       for (let dx = -2; dx <= 2; dx++) {
         const p = Math.floor(cx) + dx,
           cover = clamp(w * taper - Math.abs(p + 0.5 - cx) + 0.5, 0, 1);
         if (cover <= 0) continue;
         const i = ((((p % W) + W) % W) + y * W) * 4;
         px[i] = Math.max(px[i], Math.round(cover * 255));
-        if (cover > 0.5) px[i + 1] = Math.round(shade * 255);
+        if (cover > 0.5) px[i + 1] = Math.round(clamp(shade, 0, 1) * 255);
       }
     }
+  };
+  // Locks side by side round the head, 6 to 15 texels wide (3 to 9 mm on a
+  // short cut), overlapping a little at the roots.
+  for (let x = 0; x < W; ) {
+    const w = 6 + r() * 9,
+      cx = x + w / 2,
+      len = 0.52 + 0.48 * r() ** 0.6,
+      base = 0.5 + 0.5 * r(),
+      sway = (r() - 0.5) * 5,
+      bend = (r() - 0.5) * 3,
+      ph = r() * 6.28;
+    for (let k = 0, n = Math.round(w * 3.4); k < n; k++) {
+      const off = (r() - 0.5) * w,
+        e = Math.abs(off) / (w / 2),
+        sl = len * (1 - 0.42 * e * e * (0.5 + 0.5 * r())),
+        sh = base * (0.78 + 0.3 * r()) * (1 - 0.38 * e * e),
+        wv = (r() - 0.5) * 1.2;
+      strand(cx + off, sl, 0.45 + 0.6 * r(), sh, (v) => cx + off * (1 - 0.8 * peopleSmooth(0.15, 1, v / sl)) + sway * v + bend * v * v + Math.sin(v * 7 + ph) * wv);
+    }
+    x += w * (0.8 + 0.25 * r());
   }
+  // Stray strands across the locks, long and thin.
+  for (let k = 0; k < 70; k++) {
+    const x0 = r() * W,
+      len = 0.6 + 0.4 * r(),
+      drift = (r() - 0.5) * 14,
+      ph = r() * 6.28;
+    strand(x0, len, 0.4 + 0.3 * r(), 0.6 + 0.5 * r(), (v) => x0 + drift * v + Math.sin(v * 5 + ph) * 1.5);
+  }
+  // Toward the roots the locks close up: no gaps to the scalp.
   for (let i = 0; i < W * H; i++) {
-    if (!px[i * 4 + 1]) px[i * 4 + 1] = 150;
+    const v = Math.floor(i / W) / H;
+    px[i * 4] = Math.max(px[i * 4], Math.round(255 * (1 - peopleSmooth(0.22, 0.4, v))));
+    if (!px[i * 4 + 1]) px[i * 4 + 1] = 110;
     px[i * 4 + 3] = 255;
   }
   const tex = new T.DataTexture(px, W, H, T.RGBAFormat);
@@ -1286,10 +1323,11 @@ if (pCull(pMove.xyz, 1.3 * pHs + (pCycle ? .7 : pSit ? .5 : 0.) + (pCase || pCar
 int pZone = int(pSkin.z + .5);
 if (pZone >= 7 && pZone != 16 && pZone < 31 && (((pZone < 20 ? pFlags >> uint(pZone) : pF3 >> uint(pZone - 8)) & 1u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
 // What the right hand carries (PEOPLE_F2 item: 1 a shopping bag, 2 a cup),
-// not on a seat or a bicycle; goods in the left hand of one who browses a
-// stall with that hand up (no tote in it).
+// not on a bicycle; on a seat the bag stands beside the hips and the cup
+// stays in the hand unless it holds a phone. Goods in the left hand of one
+// who browses a stall with that hand up (no tote in it).
 uint pItem = (uint(pExtra.x + .5) >> ${PEOPLE_F2.item}u) & 3u;
-if (pZone >= 31 && (pSit || pCycle || (pZone == 33 ? abs(pParam - 2.) > .5 || pGait.y > .235 || ((pFlags >> 15u) & 1u) == 1u : pItem != uint(pZone - 30)))) { gl_Position = vec4(0., 0., -2., 1.); return; }
+if (pZone >= 31 && (pCycle || (pSit && (pZone == 33 || (pZone == 32 && abs(pParam - 1.) < .5))) || (pZone == 33 ? abs(pParam - 2.) > .5 || pGait.y > .235 || ((pFlags >> 15u) & 1u) == 1u : pItem != uint(pZone - 30)))) { gl_Position = vec4(0., 0., -2., 1.); return; }
 // A phone shows while it is held (reading one, or on a seat), unless the
 // hand holds something else.
 if (pZone == 16 && !((pPhone || (pSit && abs(pParam - 1.) < .5)) && ((pFlags >> 17u) & 1u) == 0u && ((pF3 >> 16u) & 15u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
@@ -1601,7 +1639,11 @@ if (pZone == 24) {
   if (t < 1.5) { pLocal = mix(tip, hand, t) + vec3(position.x, 0., position.z); pNl = normalize(vec3(position.x, 0., position.z)); }
   else { pLocal = hand + (t < 2.5 ? vec3(0., .03, -.012) : t < 3.5 ? vec3(0., .048, .03) : vec3(0., .034, .078)) + vec3(position.x, position.z, 0.); pNl = normalize(vec3(position.x, position.z, 0.)); }
 }
-if (pZone == 31) {
+if (pZone == 31 && pSit) {
+  // Set down on the seat against the right hip, upright, its handles up.
+  pLocal = v + vec3(-.04, pExtra.w / pHs - .32, -.44 / pHs);
+  pNl = normal;
+} else if (pZone == 31) {
   // The shopping bag hangs from the grip, upright with the hips, and swings
   // a little behind the arm, its foot clear of the leg.
   vec3 G = vec3(-.168, .712, 0.);
@@ -1811,7 +1853,7 @@ flat varying vec4 vPX;
 uniform vec4 peopleLod;
 uniform sampler2D peopleStrands;
 const float pFloor = 0.;
-float pSkinW = 0., pHairW = 0., pHairS = 1., pSheen = 0., pSpec = 1., pF90 = 1.;
+float pSkinW = 0., pHairW = 0., pHairS = 1., pHairThin = 0., pSheen = 0., pSpec = 1., pF90 = 1.;
 vec3 pHairT = vec3(0., 1., 0.);
 // A soft value noise, for cloth's mottle and wear.
 float pNoise(vec3 p) {
@@ -1870,10 +1912,14 @@ if (pZ == 0) {
     // hairline, with a sideburn before each ear.
     vec2 hp = vec2(r.x / .074, r.z / (r.z > 0. ? .09 : .097));
     float hs = hp.y / max(length(hp), 1e-4);
-    float hl = hs > 0. ? 1.603 + .045 * pow(hs, 1.3) : 1.603 - .078 * pow(-hs, 1.6);
+    float hl = hs > 0. ? 1.603 + .045 * pow(hs, 1.3) : 1.603 - .078 * pow(-hs, .75);
     hl -= .034 * smoothstep(.05, .12, hs) * smoothstep(.34, .24, hs) * step(.05, abs(r.x));
-    float hn = sin(r.x * 1300. + r.z * 700.) * sin(r.z * 1100. - r.y * 900.);
-    float scalp = smoothstep(hl - .008, hl + .002, r.y + .0025 * hn);
+    // Short hairs thicken over the first few centimetres above the line,
+    // so the ends of the locks show skin between them rather than a hard
+    // painted edge; finer than a pixel they soften into their average.
+    float hn = pNoise(vec3(r.x * 900., r.y * 180., r.z * 900.)) - .5;
+    hn *= 1. - smoothstep(.4, 1.2, fwidth(r.x * 900.) + fwidth(r.z * 900.));
+    float scalp = clamp(smoothstep(hl - .004, hl + .03, r.y) + 1.2 * hn * smoothstep(hl - .006, hl + .004, r.y) * smoothstep(hl + .045, hl + .012, r.y), 0., 1.);
     float thin = (1. - step(.5, pFem)) * smoothstep(.1, .2, vPColB.g) * step(fract(vPX.x * .618), .6) * smoothstep(1.655, 1.69, r.y);
     pCol = mix(pCol, vPColB * .78, scalp * .9 * (1. - .7 * thin));
     pSkinW *= 1. - scalp;
@@ -1888,6 +1934,17 @@ if (pZ == 0) {
     float ax = abs(r.x);
     pCol *= 1. + .07 * exp(-pow((ax - .045) / .016, 2.) - pow((r.y - 1.566) / .016, 2.)) * vec3(1., .32, .26);
 #ifndef PEOPLE_FAR
+    // The face's hollows, as soft broad shade: the eye sockets, deepest at
+    // the inner corners under the brow, beside the nose's bridge, under the
+    // nose, the folds from the nose's wings to the mouth's corners, under the
+    // lower lip. Cheeks, brow and chin stay evenly lit.
+    float ox = ax - .021 - .29 * (1.545 - r.y);
+    pAo *= 1. - .1 * exp(-pow((ax - .019) / .008, 2.) - pow((r.y - 1.5935) / .007, 2.))
+      - .05 * exp(-pow((ax - .032) / .014, 2.) - pow((r.y - 1.5975) / .0065, 2.))
+      - .04 * exp(-pow((ax - .0155) / .0055, 2.) - pow((r.y - 1.567) / .012, 2.))
+      - .07 * exp(-pow(r.x / .011, 2.) - pow((r.y - 1.5395) / .0035, 2.))
+      - .035 * exp(-pow(ox / .0045, 2.)) * smoothstep(1.508, 1.52, r.y) * smoothstep(1.552, 1.54, r.y)
+      - .05 * exp(-pow(r.x / .016, 2.) - pow((r.y - 1.5015) / .0045, 2.));
     pRough -= .15 * clamp(smoothstep(1.62, 1.655, r.y) + exp(-pow(r.x / .011, 2.)) * smoothstep(1.536, 1.552, r.y) * (1. - smoothstep(1.596, 1.61, r.y)), 0., 1.);
     float fwf = max(fwidth(r.y), 1e-5), aa = max(.00035, fwf * .7), detail = smoothstep(.0032, .0012, fwf);
     // The nose's tip and the skin under the eyes.
@@ -1992,7 +2049,6 @@ if (pZ == 0) {
   float outer = step(.5, vPX.z);
   vec2 sk = vec2(1. + .7 * outer, 1.);
   vec4 st = textureGrad(peopleStrands, vPHair * sk + vec2(.37 * outer, 0.), pHst0 * sk, pHst1 * sk);
-  float gw = clamp(max(length(pHst0), length(pHst1)) * 128. * sk.x, .5, 3.) * .5;
   float cover = outer > .5 ? st.r * smoothstep(.5, .6, st.g) : st.r;
   float need = outer > .5 ? .45 + .5 * smoothstep(.1, 1., hv) : pZ == 9 ? -1. : pZ == 6 ? smoothstep(.62, 1., hv) * .95 : smoothstep(.8, 1., hv) * .9;
   // Bob and long hair thin out toward their open edges.
@@ -2001,7 +2057,11 @@ if (pZ == 0) {
   // Grey hair thins on the crown of some men, the scalp showing through.
   float thin = pZ == 6 ? (1. - step(.5, pFem)) * smoothstep(.1, .2, vPColA.g) * step(fract(vPX.x * .618), .6) : 0.;
   need = max(need, thin * smoothstep(.55, .05, hv) * (outer > .5 ? .62 : .5));
-  pAlpha = clamp((cover - need) / gw + .5, 0., 1.);
+  // Hair shows where its strands' coverage beats what this place needs,
+  // with an edge a pixel wide: locks end in points and part in gaps
+  // instead of fading into a dithered band.
+  float cn = cover - need;
+  pAlpha = clamp(cn / max(fwidth(cn) * 1.2, .02) + .5, 0., 1.);
   // Grey hair is salt and pepper: its strands differ more.
   float grey = smoothstep(.12, .25, pCol.g) * (1. - smoothstep(.02, .06, pCol.r - pCol.b));
   pCol *= mix(.6 + .75 * st.g, .3 + 1.15 * st.g, grey);
@@ -2009,6 +2069,9 @@ if (pZ == 0) {
   // a little more of the light, the gaps between locks stay dark.
   pCol += vec3(.012, .011, .011) * smoothstep(.55, 1., st.g) * (1. - grey) * smoothstep(.2, .02, dot(pCol, vec3(.333)));
   pHairS = .25 + .9 * st.g * st.g;
+  // How thin the hair is here, for the light through it: its ends, the
+  // loose outer layer, a fringe, where it breaks into strands.
+  pHairThin = clamp(smoothstep(.35, .95, hv) * (pZ == 9 ? 0. : 1.) + .6 * outer + .5 * (1. - pAlpha), 0., 1.);
 #else
   pCol *= .92 + .08 * sin(vPHair.x * 37.7 + hv * 5.);
 #endif
@@ -2456,6 +2519,10 @@ const peopleLights = () =>
 		float pS1 = pow( max( 1. - pa * pa, 0. ), 90. ), pS2 = pow( max( 1. - pb * pb, 0. ), 26. );
 		reflectedLight.directSpecular += directLight.color * pHairW * pHairS * smoothstep( -.2, .4, pNL ) * ( .055 * pS1 + .2 * pS2 * ( material.diffuseColor * 1.6 + .012 ) );
 		pIrr = mix( pIrr, directLight.color * clamp( pNL * .62 + .38, 0., 1. ) * smoothstep( -.4, .1, pNL ), pHairW * .55 );
+		// Light through thin hair with the light behind it: a warm glow
+		// tinted by the hair, strongest straight into the light.
+		float pTr = pow( saturate( dot( - geometryViewDir, directLight.direction ) ), 3. ) * pHairThin;
+		reflectedLight.directDiffuse += directLight.color * pHairW * pTr * ( material.diffuseColor * 2.2 + vec3( .02, .011, .005 ) );
 	}
 #endif
 #ifndef PEOPLE_FAR
@@ -2504,30 +2571,59 @@ const peopleSkyGlint = `
 }
 #endif
 `;
+// The figure's levels of detail, near to far: [name, the program's level].
+// One program draws them all and takes its level from a uniform (so load
+// compiles one): the close and near levels cut hair into strands with alpha
+// to coverage and add cloth's relief and the hair's highlight; the far one
+// leaves out the face's details, cloth's sheen, hair locks and folds.
+const PEOPLE_LEVELS = ['close', 'near', 'mid', 'far'];
+// The people shaders' level blocks (#ifdef PEOPLE_NEAR, #ifndef PEOPLE_FAR
+// and their #else and #endif) as branches on that uniform; other
+// conditionals stay as they are.
+function peopleBranches(src) {
+  const stack = [];
+  return src
+    .split('\n')
+    .map((line) => {
+      const t = line.trim(),
+        m = t.match(/^#if(n?)def (PEOPLE_NEAR|PEOPLE_FAR)$/);
+      if (m) {
+        stack.push(true);
+        return `if (${m[1] ? '!' : ''}${m[2] === 'PEOPLE_NEAR' ? 'pNearL' : 'pFarL'}) {`;
+      }
+      if (/^#if/.test(t)) stack.push(false);
+      else if (t === '#else' && stack[stack.length - 1]) return '} else {';
+      else if (t === '#endif' && stack.pop()) return '}';
+      return line;
+    })
+    .join('\n');
+}
+const peopleLevelGlsl = 'uniform float peopleLevel;\n#define pNearL (peopleLevel < 1.5)\n#define pFarL (peopleLevel > 2.5)\n';
 // The material of one level of the figure. Lit like the street (sun
-// shadows, haze, the light field), never into the shadow map. The near one
-// cuts its hair into strands with alpha to coverage.
-function peopleMaterial(lod = 1) {
+// shadows, haze, the light field), never into the shadow map.
+function peopleMaterial(level = 2) {
   const m = new T.MeshStandardMaterial({ roughness: 0.82, metalness: 0 }),
-    lit = typeof localLighting === 'object',
-    near = lod === 0,
-    far = lod === 2;
-  m.alphaToCoverage = near;
+    lit = typeof localLighting === 'object';
+  // On at every level, so all share one program; where alpha stays 1 it
+  // covers fully.
+  m.alphaToCoverage = true;
   m.userData.lod = { value: new T.Vector4(0, 1e9, 0, 1e4) };
+  m.userData.level = { value: level };
   m.onBeforeCompile = (shader) => {
     shader.uniforms.peopleTime = lifeTime;
     shader.uniforms.peopleLod = m.userData.lod;
+    shader.uniforms.peopleLevel = m.userData.level;
     shader.uniforms.peopleStrands = { value: peopleStrandTexture() };
     if (lit) {
       shader.uniforms.streetCenter = localLighting.center;
       shader.uniforms.lampPower = localLighting.amount;
       shader.uniforms.streetField = localLighting.field;
     }
-    shader.vertexShader = (peopleGlsl + peopleVertexFunctions + shader.vertexShader)
-      .replace('#include <beginnormal_vertex>', peopleVertex)
+    shader.vertexShader = (peopleGlsl + peopleLevelGlsl + peopleVertexFunctions + shader.vertexShader)
+      .replace('#include <beginnormal_vertex>', peopleBranches(peopleVertex))
       .replace('#include <begin_vertex>', 'vec3 transformed = pWorld;');
     shader.fragmentShader =
-      (near ? '#define PEOPLE_NEAR\n' : far ? '#define PEOPLE_FAR\n' : '') +
+      peopleLevelGlsl +
       (lit ? '#define PEOPLE_FIELD\nuniform vec2 streetCenter;\nuniform float lampPower;\nuniform sampler2D streetField;\n' : '') +
       peopleFragmentHead +
       shader.fragmentShader
@@ -2542,16 +2638,16 @@ function peopleMaterial(lod = 1) {
     if (pFadeOut(vPInfo.w, pD)) discard;
   }`,
         )
-        .replace('#include <color_fragment>', peopleFragmentColor.replace('PEOPLE_WEAR', peopleWear).replace('PEOPLE_FABRIC', peopleFabric))
+        .replace('#include <color_fragment>', peopleBranches(peopleFragmentColor.replace('PEOPLE_WEAR', peopleWear).replace('PEOPLE_FABRIC', peopleFabric)))
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(pRough, .2, 1.);')
-        .replace('#include <normal_fragment_maps>', peopleFragmentNormal)
-        .replace('#include <lights_physical_pars_fragment>', peopleLights())
+        .replace('#include <normal_fragment_maps>', peopleBranches(peopleFragmentNormal))
+        .replace('#include <lights_physical_pars_fragment>', peopleBranches(peopleLights()))
         .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= pSpec;\nmaterial.specularF90 = pF90;')
         .replace('#include <lights_fragment_end>', peopleSkyGlint + '#include <lights_fragment_end>')
         .replace('#include <opaque_fragment>', peopleFragmentLight + '#include <opaque_fragment>');
     if (typeof canyonShader === 'function') canyonShader(shader, 'vPSite');
   };
-  m.customProgramCacheKey = () => 'people' + (lit ? 1 : 0) + (near ? 'n' : far ? 'f' : 'm');
+  m.customProgramCacheKey = () => 'people' + (lit ? 1 : 0);
   return m;
 }
 // The bicycles' material: frame paint per bicycle, wheels and cranks turned

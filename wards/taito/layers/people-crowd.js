@@ -7,16 +7,21 @@
 // Some ride city bicycles. How many walk where depends on the place and the
 // light. Everyone within PEOPLE_RANGE of the walker is simulated on the CPU
 // (cheap: positions, headings, phases) and drawn by people-body.js on the
-// GPU, near, mid and far versions chosen per person by distance. The crowd
-// at a place is made from seeds, so arriving there twice gives the same
-// first view. Nobody blocks the walker: people are not obstacles. The far
-// version takes over at 30 m, where a figure stands some 55 pixels tall on a
-// 1080p screen and it looks the same as the mid one: most of a busy view's
-// people are beyond it, at a sixth of the mid one's triangles.
+// GPU, close, near, mid and far versions chosen per person by distance.
+// The crowd at a place is made from seeds, so arriving there twice gives the
+// same first view. Nobody blocks the walker: people are not obstacles. The
+// close version, with fingers and the finest face and hair, is drawn within
+// 4.5 m; the near one, with half its triangles, to 15 m. The far version
+// takes over at 30 m, where a figure stands some 55 pixels tall on a 1080p
+// screen and it looks the same as the mid one: most of a busy view's people
+// are beyond it, at a sixth of the mid one's triangles.
 const PEOPLE_RANGE = 165,
+  PEOPLE_CLOSE = 4.5,
   PEOPLE_NEAR = 15,
   PEOPLE_MID = 30,
-  PEOPLE_MARGIN = 4,
+  // How far past its band (and the band's fade) a level's list reaches: a
+  // list is remade whenever life moves and each half metre the eye moves.
+  PEOPLE_MARGIN = 2,
   PEOPLE_AGENTS = 280,
   PEOPLE_CAP = 470,
   PEOPLE_BIKES = 48;
@@ -613,7 +618,7 @@ function crowdKindOf(rnd, place, n, x, z) {
 const crowdStride = (H, v, kimono) => H * (0.5 + 0.26 * v) * (kimono ? 0.66 : 1);
 const crowdStrideK = (look) => 0.93 + 0.14 * ((look * 13.7) % 1);
 
-// Meshes: three levels of the figure, two of the bicycle, and the shade
+// Meshes: four levels of the figure, two of the bicycle, and the shade
 // under everyone, each instanced from its own list.
 function crowdReady() {
   if (crowd.ready) return true;
@@ -625,8 +630,8 @@ function crowdReady() {
     console.warn('people: no walk graph', e);
     return false;
   }
-  const bands = [[0, PEOPLE_NEAR], [PEOPLE_NEAR, PEOPLE_MID], [PEOPLE_MID, PEOPLE_RANGE]];
-  crowd.lods = bands.map(([a, b], lod) => crowdMesh(peopleBody(lod), peopleMaterial(lod), a, b, PEOPLE_CAP, 40, [
+  crowd.bands = [[0, PEOPLE_CLOSE], [PEOPLE_CLOSE, PEOPLE_NEAR], [PEOPLE_NEAR, PEOPLE_MID], [PEOPLE_MID, PEOPLE_RANGE]];
+  crowd.lods = crowd.bands.map(([a, b], level) => crowdMesh(peopleBody(level), peopleMaterial(level), a, b, PEOPLE_CAP, 40, [
     ['pMove', 0], ['pGait', 4], ['pBody', 8], ['pStyle', 12], ['pLook', 16], ['pColA', 20], ['pColB', 24], ['pExtra', 28], ['pWear', 32], ['pAct', 36],
   ]));
   crowd.bikeLods = [[0, 42], [42, PEOPLE_RANGE]].map(([a, b], lod) =>
@@ -659,7 +664,7 @@ function crowdReady() {
     if (view !== camera || !crowd.local) return;
     if (typeof shadowAim === 'function') crowd.sun.material.userData.sun.value.set(...shadowAim()).normalize();
     if (crowd.mode !== mode) peopleStream(true);
-    else if (Math.hypot(view.position.x - crowd.listAt[0], view.position.z - crowd.listAt[1]) > 2) crowdLists();
+    else if (Math.hypot(view.position.x - crowd.listAt[0], view.position.z - crowd.listAt[1]) > 0.5) crowdLists();
   };
   for (let i = 0; i < PEOPLE_AGENTS; i++) crowd.agents.push({ on: false, members: [] });
   for (let i = 0; i < PEOPLE_CAP; i++) crowd.members.push({ on: false, data: new Float32Array(28), agent: null, hold: null, talk: false, hy: 0 });
@@ -1458,9 +1463,8 @@ function crowdWrite(L, values) {
 }
 function crowdLists() {
   const c = camera.position,
-    L0 = crowd.lods[0].userData,
-    L1 = crowd.lods[1].userData,
-    L2 = crowd.lods[2].userData,
+    L = crowd.lods.map((m) => m.userData),
+    bands = crowd.bands,
     B0 = crowd.bikeLods[0].userData,
     B1 = crowd.bikeLods[1].userData,
     sh = crowd.shadow.userData,
@@ -1469,7 +1473,8 @@ function crowdLists() {
     bike = crowdBikeRow,
     shade = crowdShadeRow,
     dark = [0.6, 0.5, 0.36][mode];
-  L0.count = L1.count = L2.count = B0.count = B1.count = sh.count = 0;
+  for (const l of L) l.count = 0;
+  B0.count = B1.count = sh.count = 0;
   for (const m of crowd.members) {
     if (!m.on) continue;
     const a = m.agent,
@@ -1489,9 +1494,7 @@ function crowdLists() {
     row.set(m.data, 8);
     row[36] = m.hy;
     crowdHold(m, a, row);
-    if (d < PEOPLE_NEAR + PEOPLE_MARGIN) write(L0, row);
-    if (d > PEOPLE_NEAR - PEOPLE_MARGIN && d < PEOPLE_MID + PEOPLE_MARGIN) write(L1, row);
-    if (d > PEOPLE_MID - PEOPLE_MARGIN) write(L2, row);
+    for (let i = 0; i < L.length; i++) if (d > bands[i][0] - PEOPLE_MARGIN && d < bands[i][1] + PEOPLE_MARGIN) write(L[i], row);
     // A sitter's shade lies under the seat, behind the feet.
     const back = a.state === 3 ? 0.28 : 0;
     shade[0] = m.x - Math.sin(m.h) * back;
