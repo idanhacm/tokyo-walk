@@ -54,39 +54,41 @@ function vehicleSheet() {
     ctx.fillStyle = style;
     for (let i = 0; i < n; i++) ctx.fillRect(x + rnd() * w, y + rnd() * h, size * (0.5 + rnd()), size * (0.5 + rnd()));
   };
-  // Body paint: a clear coat, with road grime thrown up from below.
+  // Body paint: a clear coat, with road grime thrown up from below: a film
+  // that fades out by half a metre up, fine spatter over it, and faint
+  // drips under the window corners.
   {
     const [x, y, w, h] = cell('paint', '#f4f4f2', 0.24, 0, 1);
-    const g = grime.createLinearGradient(0, y, 0, y + h * 0.42);
-    g.addColorStop(0, 'rgb(205,205,205)');
-    g.addColorStop(0.16, 'rgb(120,120,120)');
-    g.addColorStop(0.5, 'rgb(28,28,28)');
+    const g = grime.createLinearGradient(0, y, 0, y + h * 0.26);
+    g.addColorStop(0, 'rgb(215,215,215)');
+    g.addColorStop(0.12, 'rgb(150,150,150)');
+    g.addColorStop(0.45, 'rgb(48,48,48)');
     g.addColorStop(1, 'rgb(0,0,0)');
     grime.fillStyle = g;
-    grime.fillRect(x, y, w, h * 0.42);
-    for (let i = 0; i < 2600; i++) {
-      const py = y + h * 0.35 * rnd() ** 1.8,
-        a = 0.18 + 0.5 * rnd();
-      grime.fillStyle = 'rgba(255,255,255,' + a * (1 - (py - y) / (h * 0.35)) + ')';
-      grime.fillRect(x + rnd() * w, py, 1 + rnd() * 2.5, 1 + rnd() * 5);
+    grime.fillRect(x, y, w, h * 0.26);
+    for (let i = 0; i < 5200; i++) {
+      const py = y + h * 0.24 * rnd() ** 2.2,
+        a = 0.12 + 0.4 * rnd();
+      grime.fillStyle = 'rgba(255,255,255,' + a * (1 - (py - y) / (h * 0.24)) + ')';
+      grime.fillRect(x + rnd() * w, py, 1 + rnd(), 1 + rnd() * 2);
     }
-    // Faint drips below window corners and along the sills.
-    for (let i = 0; i < 70; i++) {
-      grime.fillStyle = 'rgba(255,255,255,0.09)';
+    for (let i = 0; i < 50; i++) {
+      grime.fillStyle = 'rgba(255,255,255,0.06)';
       const px = x + rnd() * w,
-        py = y + h * (0.3 + rnd() * 0.25);
-      grime.fillRect(px, py - 60 * rnd(), 1.5, 30 + 50 * rnd());
+        py = y + h * (0.3 + rnd() * 0.22);
+      grime.fillRect(px, py - 40 * rnd(), 1.5, 20 + 40 * rnd());
     }
-    dots(alb, x, y, w, h, 9000, 1, 'rgba(0,0,0,0.035)');
-    dots(rough, x, y, w, h, 5000, 2, 'rgba(255,255,255,0.08)');
+    dots(alb, x, y, w, h, 9000, 1, 'rgba(0,0,0,0.025)');
   }
   // Tinted glass: a dark mirror for the sky and the street.
   cell('glass', '#99a2aa', 0.03, 0.88);
   cell('trim', '#1b1c1e', 0.6, 0.0);
   cell('chrome', '#dfe2e5', 0.12, 1);
   cell('under', '#0c0c0d', 0.95, 0);
-  cell('amber', '#d27a18', 0.1, 0.2);
-  cell('headPlain', '#7d878f', 0.06, 0.7);
+  cell('amber', '#c86a12', 0.08, 0.1);
+  // The clear lens where a head lamp wraps round the corner, over a dark
+  // housing and a bright reflector.
+  cell('headPlain', '#4d565d', 0.04, 0.85);
   cell('tailPlain', '#8e1414', 0.1, 0.2);
   // Headlamp: a dark housing behind a clear lens, a projector, a lamp
   // strip along the top and the indicator at the outer end.
@@ -310,7 +312,9 @@ function vehicleSheet() {
 // The shared material. Each instance carries its paint colour and a finish
 // (metalness of the paint, how dirty). The street's light field adds contact
 // shade and lamp light as on every other surface (materials.js lightShader).
-function vehicleMaterial(map, surface, far) {
+// Paint and glass are shaded in vehicles-shading.js: near versions (near)
+// trace the cabin and mirror the street, driven ones (driver) seat a driver.
+function vehicleMaterial(map, surface, far, { near = !far, driver = false } = {}) {
   const m = new T.MeshStandardMaterial({
     vertexColors: true,
     map,
@@ -321,7 +325,8 @@ function vehicleMaterial(map, surface, far) {
   });
   const lod = { value: new T.Vector2(far ? VEHICLE_NEAR ** 2 : 0, far ? VEHICLE_FAR ** 2 : VEHICLE_NEAR ** 2) };
   m.userData.lod = lod;
-  const lit = typeof localLighting === 'object';
+  const lit = typeof localLighting === 'object',
+    shaded = typeof vehicleShadingHead === 'function';
   m.onBeforeCompile = (shader) => {
     shader.uniforms.vehicleLod = lod;
     if (lit) {
@@ -329,40 +334,56 @@ function vehicleMaterial(map, surface, far) {
       shader.uniforms.lampPower = localLighting.amount;
       shader.uniforms.streetField = localLighting.field;
     }
+    if (shaded && near) Object.assign(shader.uniforms, vehicleCabinUniforms);
+    const cabin = shaded && near;
     shader.vertexShader =
       'attribute vec3 vehicleTint;\nattribute vec2 vehicleFinish;\nvarying vec3 vVehicleTint;\nvarying vec2 vVehicleFinish;\nvarying vec3 vVehicleSite;\nuniform vec2 vehicleLod;\n' +
+      (cabin ? 'attribute float vehicleKind;\nvarying float vVehicleKind;\nvarying vec3 vVehicleLocal;\nvarying vec3 vVehicleEye;\n' : '') +
       shader.vertexShader.replace(
         '#include <project_vertex>',
         `#include <project_vertex>
   vVehicleTint = vehicleTint;
   vVehicleFinish = vehicleFinish;
   #ifdef USE_INSTANCING
-  vVehicleSite = (modelMatrix * instanceMatrix * vec4(transformed, 1.)).xyz;
-  vec2 vehicleAway = (modelMatrix * instanceMatrix[3]).xz - cameraPosition.xz;
+  mat4 vehicleW = modelMatrix * instanceMatrix;
+  vec2 vehicleAway = vehicleW[3].xz - cameraPosition.xz;
   float vehicleD = dot(vehicleAway, vehicleAway);
   if (vehicleD < vehicleLod.x || vehicleD >= vehicleLod.y) gl_Position = vec4(0., 0., -2., 1.);
   #else
-  vVehicleSite = (modelMatrix * vec4(transformed, 1.)).xyz;
-  #endif`,
+  mat4 vehicleW = modelMatrix;
+  #endif
+  vVehicleSite = (vehicleW * vec4(transformed, 1.)).xyz;` +
+          (cabin
+            ? `
+  vVehicleKind = vehicleKind;
+  vVehicleLocal = position;
+  vVehicleEye = transpose(mat3(vehicleW)) * (cameraPosition - vehicleW[3].xyz);`
+            : ''),
       );
+    const body = shaded ? vehicleShadingBody(near, driver) : '';
     shader.fragmentShader =
       'varying vec3 vVehicleTint;\nvarying vec2 vVehicleFinish;\nvarying vec3 vVehicleSite;\n' +
       (lit ? 'uniform vec2 streetCenter;\nuniform float lampPower;\nuniform sampler2D streetField;\n' : '') +
       shader.fragmentShader
+        .replace('void main() {', (shaded ? vehicleShadingHead(near) : '') + '\nvoid main() {')
         .replace(
           '#include <metalnessmap_fragment>',
           `#include <metalnessmap_fragment>
   float vehiclePaint = texelRoughness.a;
   float vehicleGrime = texelRoughness.r * vVehicleFinish.y;
+  // The glass cell, sampled at one point (vehicleCells.glass).
+  float vehicleGlass = step(abs(vMapUv.x - .5625) + abs(vMapUv.y - .0625), .004);
   diffuseColor.rgb *= mix(vec3(1.), vVehicleTint, vehiclePaint);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.2, .18, .155) * (.7 + .3 * diffuseColor.rgb), vehicleGrime * .85);
   metalnessFactor = mix(metalnessFactor, vVehicleFinish.x, vehiclePaint * (1. - vehicleGrime));
-  roughnessFactor = clamp(roughnessFactor + vehicleGrime * .5, .04, 1.);`,
+  roughnessFactor = clamp(roughnessFactor + vehicleGrime * .5, .04, 1.);
+  ${shaded ? 'diffuseColor.rgb *= 1. - vehicleGlass;\n  metalnessFactor *= 1. - vehicleGlass;\n  roughnessFactor = mix(roughnessFactor, .05, vehicleGlass);' : ''}`,
         )
         .replace(
           '#include <opaque_fragment>',
           lit
-            ? `vec2 vehicleUV = (vVehicleSite.xz - streetCenter) / 96. + .5;
+            ? `${body}
+  vec2 vehicleUV = (vVehicleSite.xz - streetCenter) / 96. + .5;
   vec3 vehicleField = texture2D(streetField, clamp(vehicleUV, 0., 1.)).rgb;
   float vehicleNearField = 1. - smoothstep(24., 35., distance(vVehicleSite.xz, cameraPosition.xz));
   float vehicleLow = 1. - .32 * exp(-max(vVehicleSite.y, 0.) * 3.2);
@@ -370,11 +391,12 @@ function vehicleMaterial(map, surface, far) {
   float vehicleLamp = lampPower * .88 * vehicleNearField * vehicleField.g * exp(-abs(vVehicleSite.y - 2.5) * .38);
   outgoingLight = outgoingLight * mix(.26, 1., vehicleAO) + diffuseColor.rgb * (1. - metalnessFactor) * vec3(1., .49, .18) * vehicleLamp;
   #include <opaque_fragment>`
-            : `outgoingLight *= 1. - .3 * exp(-max(vVehicleSite.y, 0.) * 3.2);
+            : `${body}
+  outgoingLight *= 1. - .3 * exp(-max(vVehicleSite.y, 0.) * 3.2);
   #include <opaque_fragment>`,
         );
   };
-  m.customProgramCacheKey = () => 'vehicle' + (lit ? 1 : 0);
+  m.customProgramCacheKey = () => 'vehicle' + (lit ? 1 : 0) + (near ? 'n' : 'f') + (driver ? 'd' : '');
   return m;
 }
 function vehicleInstanced(geo, material, cap, far) {
@@ -413,7 +435,9 @@ function vehicleReady() {
   vehicleFleet.near = vehicleMaterial(map, surface, false);
   vehicleFleet.far = vehicleMaterial(map, surface, true);
   vehicleFleet.models = vehicleBuild();
+  if (typeof vehicleShadowMesh === 'function') vehicleFleet.shadow = vehicleShadowMesh(480);
   for (const m of vehicleFleet.models) {
+    if (typeof vehicleKindOf === 'function') vehicleKindOf(m.high, m.name);
     m.nearMesh = vehicleInstanced(m.high, vehicleFleet.near, m.spec.bike ? 96 : 48, false);
     m.farMesh = vehicleInstanced(m.low, vehicleFleet.far, m.spec.bike ? 320 : 256, true);
   }
@@ -474,7 +498,16 @@ function vehicleStream() {
     if (d < VEHICLE_NEAR + 14) lists[car.model][0].push([d, car]);
     lists[car.model][1].push([d, car]);
   }
+  const shade = vehicleFleet.shadow;
+  let shaded = 0;
   vehicleFleet.models.forEach((m, i) => {
+    // Contact shadows under the near ones.
+    if (shade)
+      for (const [d, car] of lists[i][0]) {
+        if (d > VEHICLE_NEAR) continue;
+        if (shaded >= shade.instanceMatrix.count) break;
+        vehicleShadowSet(shade, shaded++, car.matrix, 0, m.len, m.wid, vehicleHeights[m.name] || 1.5, 0);
+      }
     for (const [mesh, list] of [
       [m.nearMesh, lists[i][0]],
       [m.farMesh, lists[i][1]],
@@ -496,6 +529,7 @@ function vehicleStream() {
       if (n) mesh.computeBoundingSphere();
     }
   });
+  if (shade) vehicleShadowDone(shade, shaded);
   vehicleFleet.moved = false;
   vehicleFleet.at = [x, z];
   dirty = true;

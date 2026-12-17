@@ -170,7 +170,7 @@ function vehicleFace(g, x, dir, z0, z1, y0, y1, cell, col = vehicleWhite) {
 // Wheels: a tyre with rounded shoulders and a dished face showing the rim.
 function vehicleWheel(g, x, z, R, tw, side, rim, fine, both = false) {
   // Moving vehicles turn their wheels about the hub (traffic-cars.js).
-  (g.wheels || (g.wheels = [])).push([g.p.length / 3, x, R]);
+  (g.wheels || (g.wheels = [])).push([g.p.length / 3, x, R, z]);
   const n = fine ? 18 : 8,
     ring = (r, dz, j) => {
       const a = (j * 2 * PI) / n;
@@ -295,11 +295,18 @@ function vehicleLoft(g, s, fine) {
     return y;
   };
   const green = (x) => x < s.xc && x > s.xt;
+  // Wheel arches flare out a little over the tyres.
+  const flareOut = (x) => {
+    let f = 0;
+    for (const a of axles) f = Math.max(f, Math.exp(-(((x - a) / (Ra * 1.25)) ** 2)));
+    return f * (s.flare ?? 0.022);
+  };
   const prof = (x) => {
     const w = halfW(x),
       t = line(s.top, x),
-      sl = sill(x);
-    const b = green(x) ? Math.min(line(s.belt, x), t) : t - 0.035;
+      sl = sill(x),
+      fo = flareOut(x);
+    const b = green(x) ? Math.min(line(s.belt, x), t) : t - 0.05;
     const gh = clamp((t - b - 0.03) / 0.2, 0, 1);
     let wr = s.roofW * W2;
     if (x > s.xf) wr = lerp(wr, w - 0.1, clamp((x - s.xf) / (s.xc - s.xf), 0, 1));
@@ -312,14 +319,15 @@ function vehicleLoft(g, s, fine) {
       [wr * 0.55, t - 0.004],
       [0, t],
     ];
-    const flat = [0.9, 0.72, 0.52, 0.28, 0].map((f) => [(w - 0.06) * f, t - (t - b) * f * f]);
+    // Over the bonnet and boot: a crowned panel from shoulder to shoulder.
+    const flat = [0.9, 0.72, 0.52, 0.28, 0].map((f) => [(w - 0.07) * f, t - (t - b) * f ** 1.6]);
     return [
-      [w - 0.075, sl],
-      [w - 0.02, sl + 0.045],
-      [w, sl + (b - sl) * 0.3],
-      [w, sl + (b - sl) * 0.62],
-      [w - 0.022, b - 0.04],
-      [w - 0.05, b],
+      [w - 0.08 + fo * 0.6, sl],
+      [w - 0.022 + fo, sl + 0.04],
+      [w - 0.004 + fo, sl + (b - sl) * 0.28],
+      [w + fo * 0.5, sl + (b - sl) * 0.6],
+      [w - 0.026, b - 0.045],
+      [w - 0.058, b],
       ...glass.map((p, i) => [lerp(flat[i][0], p[0], gh), lerp(flat[i][1], p[1], gh)]),
     ];
   };
@@ -328,17 +336,27 @@ function vehicleLoft(g, s, fine) {
   const corner = (x0, r, dir, steps) => {
     for (let i = 0; i <= steps; i++) xs.push(x0 + dir * r * (1 - Math.sin((i / steps) * PI * 0.5)));
   };
-  corner(xF - cf, cf, 1, fine ? 4 : 2);
-  corner(xB + cb, cb, -1, fine ? 4 : 2);
+  corner(xF - cf, cf, 1, fine ? 6 : 2);
+  corner(xB + cb, cb, -1, fine ? 6 : 2);
+  // The ends round over: the last few centimetres of each end draw in
+  // towards the middle of its face, so no edge of the face is sharp.
+  const filF = fine ? (s.filletF ?? 0.07) : 0,
+    filB = fine ? (s.filletB ?? 0.06) : 0;
+  for (let i = 1; i <= 3; i++) {
+    if (filF) xs.push(xF - filF * (1 - Math.sin((i / 3) * PI * 0.5)));
+    if (filB) xs.push(xB + filB * (1 - Math.sin((i / 3) * PI * 0.5)));
+  }
+  if (filF) xs.push(xF - filF);
+  if (filB) xs.push(xB + filB);
   for (const a of axles) {
     xs.push(a - Ra - flare, a + Ra + flare, a - Ra + 0.001, a + Ra - 0.001);
-    const steps = fine ? 8 : 4;
+    const steps = fine ? 10 : 4;
     for (let i = 1; i < steps; i++) xs.push(a + Ra * Math.cos((i / steps) * PI));
   }
   for (const x of [s.xc, s.xf, s.xr, s.xt, ...s.top.map((p) => p[0]), ...(s.glass || []).flat(), ...(s.pillars || []).flat()])
     if (x > xB && x < xF) xs.push(x);
   xs.sort((a, b) => b - a);
-  const step = fine ? 0.3 : 0.75;
+  const step = fine ? 0.22 : 0.75;
   for (let i = 0; i < xs.length - 1; i++)
     if (xs[i] - xs[i + 1] > step) xs.splice(i + 1, 0, xs[i] - Math.min(step, (xs[i] - xs[i + 1]) / 2));
   const st = xs.filter((x, i) => x <= xF && x >= xB && (i === 0 || xs[i - 1] - x > (fine ? 0.0005 : 0.06)));
@@ -347,8 +365,21 @@ function vehicleLoft(g, s, fine) {
     ? ['rocker', 'side', 'side', 'lamp', 'lamp', 'seal', 'glass', 'frame', 'top', 'top']
     : ['side', 'lamp', 'side', 'glass', 'frame', 'top'];
   const grid = st.map((x) => {
-    const p = prof(x);
-    return rows.map((r) => [x, p[r][1], p[r][0]]);
+    const p = prof(x),
+      // How far into an end's rounding (0 to 1), and the face's middle height.
+      inF = filF && x > xF - filF ? (x - (xF - filF)) / filF : 0,
+      inB = filB && x < xB + filB ? (xB + filB - x) / filB : 0,
+      pull = inF ? filF * (1 - Math.cos(Math.asin(Math.min(1, inF)))) : inB ? filB * (1 - Math.cos(Math.asin(Math.min(1, inB)))) : 0;
+    if (!pull) return rows.map((r) => [x, p[r][1], p[r][0]]);
+    const ys = rows.map((r) => p[r][1]),
+      yc = (Math.min(...ys) + Math.max(...ys)) / 2;
+    return rows.map((r) => {
+      const [z, y] = p[r],
+        dz = z,
+        dy = (y - yc) * 1.6,
+        l = Math.hypot(dz, dy) || 1;
+      return [x, y - (dy / l) * pull, Math.max(0, z - (dz / l) * pull)];
+    });
   });
   const zone = (x) => (x > s.xc ? 'front' : x > s.xf ? 'shield' : x > s.xr ? 'roof' : x > s.xt ? 'back' : 'rear');
   const within = (list, x) => (list || []).some(([a, b]) => x < Math.max(a, b) && x > Math.min(a, b));
@@ -496,7 +527,7 @@ function vehicleLoft(g, s, fine) {
       vehicleQuadN(g, q, [nx, nx, nx, nx], q.map(paintUV), vehicleWhite);
     }
   }
-  return { prof, halfW, line, sill, xF, xB, st, zi };
+  return { prof, halfW, line, sill, xF, xB, st, zi, filF, filB };
 }
 // A thin dark line across the body at x, between two rows of the section.
 function vehicleSeam(g, body, x, r0, r1, wide = 0.009) {
@@ -542,7 +573,7 @@ function vehicleMirror(g, x, y, z, paintCell = 'paint') {
 function vehicleEnd(g, body, s, end, dir) {
   const x = dir > 0 ? body.xF : body.xB,
     o = (d) => x + dir * d,
-    hw = body.halfW(x) - 0.012,
+    hw = body.halfW(x) - 0.012 - ((dir > 0 ? body.filF : body.filB) || 0),
     lift = (y0, y1) => (end.bumper && end.bumper[3] !== 'paint' && y0 < end.bumper[1] && y1 > end.bumper[0] ? 0.03 : 0);
   if (end.lamp) {
     const [y0, y1, z0] = end.lamp,
@@ -551,6 +582,12 @@ function vehicleEnd(g, body, s, end, dir) {
     for (const k of [-1, 1]) {
       vehicleFace(g, o(d + 0.004), dir, k * z0, k * z1, y0 - 0.01, y1 + 0.006, 'trim');
       vehicleFace(g, o(d + 0.008), dir, k * (z0 + 0.008), k * (z1 - 0.006), y0, y1, dir > 0 ? 'head' : 'tail');
+      // The indicator: an amber lens under the outer end of the head lamp,
+      // the lower part of the rear lamp.
+      if (!end.amber && !end.noSignal) {
+        if (dir > 0) vehicleFace(g, o(d + 0.008), dir, k * (z0 + (z1 - z0) * 0.55), k * (z1 - 0.006), y0 - 0.052, y0 - 0.014, 'amber');
+        else vehicleFace(g, o(d + 0.011), dir, k * (z0 + 0.008), k * (z1 - 0.006), y0, y0 + (y1 - y0) * 0.3, 'amber');
+      }
     }
   }
   if (end.amber) {
@@ -588,6 +625,14 @@ function vehicleEnd(g, body, s, end, dir) {
     vehicleFace(g, px, dir, -w / 2, w / 2, y - w / 4, y + w / 4, 'plate', vehicleTint(tint));
   }
 }
+// A small amber side repeater on each front wing, just behind the arch.
+function vehicleRepeater(g, body, s) {
+  const x = s.axles[0] - s.R - 0.16;
+  if (x < body.xB + 0.3 || x > body.xF - 0.1) return;
+  const p = body.prof(x),
+    [z, y] = p[3];
+  for (const k of [-1, 1]) vehicleQuad(g, [x - 0.04, y - 0.012, k * (z + 0.004)], [x + 0.04, y - 0.012, k * (z + 0.004)], [x + 0.03, y + 0.018, k * (z + 0.004)], [x - 0.04, y + 0.018, k * (z + 0.004)], 'amber', vehicleWhite, [0, 0, k]);
+}
 function vehicleWipers(g, body, s) {
   const x = s.xc - 0.06,
     y = body.line(s.top, x) + 0.012;
@@ -622,6 +667,7 @@ function vehicleCarModel(s, fine) {
     if (s.mirror) vehicleMirror(g, s.mirror[0], s.mirror[1], body.halfW(s.mirror[0]) - 0.02, s.mirrorCell);
     for (const sm of s.seams || []) vehicleSeam(g, body, sm[0], sm[1], sm[2]);
     if (s.handles) vehicleHandles(g, body, s.handles, s.handleCell);
+    vehicleRepeater(g, body, s);
   } else {
     // Lamps and plates still read from afar.
     vehicleEnd(g, body, s, { lamp: s.front.lamp, plate: s.front.plate }, 1);
@@ -1048,10 +1094,10 @@ function vehicleGeometry(g) {
     const [a, b, d] = [remap[g.i[i]], remap[g.i[i + 1]], remap[g.i[i + 2]]];
     if (a !== b && b !== d && a !== d) index.push(a, b, d);
   }
-  // Wheel hubs (x, y, 1) of the corners on a wheel, for moving vehicles.
-  const hubs = new Float32Array(p.length);
-  for (const [first, x, R, last] of g.wheels || [])
-    for (let i = first; i < last; i++) hubs.set([x, R, 1], remap[i] * 3);
+  // Wheel hubs (x, y, z, 1) of the corners on a wheel, for moving vehicles.
+  const hubs = new Float32Array((p.length / 3) * 4);
+  for (const [first, x, R, zc, last] of g.wheels || [])
+    for (let i = first; i < last; i++) hubs.set([x, R, zc, 1], remap[i] * 4);
   const geo = new T.BufferGeometry();
   geo.userData.wheels = hubs;
   geo.setAttribute('position', new T.Float32BufferAttribute(p, 3));
@@ -1210,5 +1256,6 @@ function vehicleMoving() {
     { name: 'scooter', len: 1.8, wid: 0.66, high: vehicleGeometry(scoot(true)), low: vehicleGeometry(scoot(false)), spec: { bike: true } },
     { name: 'motorbike', len: 2.05, wid: 0.8, high: vehicleGeometry(bike(true)), low: vehicleGeometry(bike(false)), spec: { bike: true } },
   ];
+  if (typeof vehicleKindOf === 'function') for (const m of vehicleMoving.list) vehicleKindOf(m.high, m.name);
   return vehicleMoving.list;
 }
