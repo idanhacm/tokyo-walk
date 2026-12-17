@@ -199,6 +199,37 @@ function vehicleSheet() {
   }
   cell('stop', '#8e1414', 0.1, 0.2);
   cell('roofLamp', '#e9dfc2', 0.25, 0);
+  cell('cloth', '#d6d6d6', 0.72, 0);
+  // The destination display: a route number and a generic place name
+  // ("station front") in amber LED dots on black.
+  {
+    const [x, y, w, h] = cell('dest', '#060606', 0.3, 0);
+    const dw = 96,
+      dh = 16,
+      c = document.createElement('canvas');
+    c.width = dw;
+    c.height = dh;
+    const t = c.getContext('2d');
+    t.fillStyle = '#000';
+    t.fillRect(0, 0, dw, dh);
+    t.fillStyle = '#fff';
+    t.textBaseline = 'middle';
+    t.font = 'bold 15px sans-serif';
+    t.fillText('21', 2, dh / 2 + 1);
+    t.font = 'bold 14px sans-serif';
+    t.fillText('駅前', 34, dh / 2 + 1, 58);
+    const px = t.getImageData(0, 0, dw, dh).data,
+      sx = w / dw,
+      sy = h / dh;
+    for (let j = 0; j < dh; j++)
+      for (let i = 0; i < dw; i++) {
+        const on = px[(j * dw + i) * 4] > 110;
+        alb.fillStyle = on ? '#ffa62e' : '#1a1410';
+        alb.beginPath();
+        alb.arc(x + (i + 0.5) * sx, y + (j + 0.5) * sy, Math.min(sx, sy) * (on ? 0.48 : 0.3), 0, 2 * PI);
+        alb.fill();
+      }
+  }
   {
     const [x, y, w, h] = cell('engine', '#3a3c40', 0.45, 0.6);
     for (let i = 3; i < h; i += 7) {
@@ -266,9 +297,38 @@ function vehicleSheet() {
     alb.stroke();
     disc(rough, R * rim, grey(name === 'van' ? 0.45 : 0.3));
     disc(metal, R * rim, grey(name === 'van' ? 0.3 : 0.9));
+    // Raised marks round the sidewall (unreadable), the bead line.
+    if (name !== 'spoke')
+      for (let i = 0; i < 40; i++) {
+        const a = (i / 40) * 2 * PI;
+        if (i % 10 > 6) continue;
+        alb.save();
+        alb.translate(cx + Math.cos(a) * R * 0.85, cy + Math.sin(a) * R * 0.85);
+        alb.rotate(a + PI / 2);
+        alb.fillStyle = i % 2 ? '#2f2f31' : '#29292b';
+        alb.fillRect(-R * 0.035, -R * 0.03, R * 0.07, R * 0.06);
+        alb.restore();
+      }
     if (name === 'alloy' || name === 'spoke') {
       disc(alb, R * rim, '#b9bec3');
       disc(alb, R * rim * 0.9, '#2a2c2f');
+      if (name === 'alloy') {
+        // The brake disc behind the spokes: a ground iron ring on its hat,
+        // and the caliper over it.
+        const g = alb.createRadialGradient(cx, cy, R * 0.18, cx, cy, R * rim * 0.84);
+        g.addColorStop(0, '#3a3c3f');
+        g.addColorStop(0.35, '#5e6266');
+        g.addColorStop(0.7, '#7c8085');
+        g.addColorStop(1, '#55585c');
+        disc(alb, R * rim * 0.84, g);
+        disc(alb, R * 0.3, '#2c2e31');
+        disc(rough, R * rim * 0.84, grey(0.42));
+        alb.fillStyle = '#1d1e20';
+        alb.beginPath();
+        alb.arc(cx, cy, R * rim * 0.86, -2.2, -1.2);
+        alb.arc(cx, cy, R * rim * 0.55, -1.2, -2.2, true);
+        alb.fill();
+      }
       const spokes = name === 'alloy' ? 5 : 3;
       alb.fillStyle = '#c3c8cd';
       for (let i = 0; i < spokes; i++) {
@@ -493,7 +553,7 @@ const vehiclePalettes = {
 function vehiclePaint(model, rnd) {
   const name = vehicleFleet.models[model].name,
     list = vehiclePalettes[
-      name === 'taxi' ? 'taxi' : name === 'scooter' || name === 'motorbike' ? 'bike' : ['keiVan', 'van', 'keiTruck', 'boxTruck'].includes(name) ? 'work' : name === 'keiBox' ? 'kei' : 'car'
+      name === 'taxi' ? 'taxi' : name === 'scooter' || name === 'scooterBox' || name === 'motorbike' ? 'bike' : ['keiVan', 'van', 'keiTruck', 'boxTruck'].includes(name) ? 'work' : name === 'keiBox' ? 'kei' : 'car'
     ];
   let pick = rnd() * list.reduce((s, c) => s + c[2], 0);
   for (const [hex, metal, weight] of list) if ((pick -= weight) <= 0) return [hex, metal];
@@ -565,6 +625,7 @@ function vehicleStream() {
   vehicleFleet.moved = false;
   vehicleFleet.at = [x, z];
   dirty = true;
+  if (typeof bicycleStream === 'function') bicycleStream();
 }
 
 // car(x, z, k, kind): kind names a model; without it (coin parking and the
@@ -595,7 +656,7 @@ function vehicleCar(x, z, k, kind) {
 // registers one for a whole row.
 function vehicleBike(x, z, yaw, seed, motor) {
   if (!vehicleReady() || vehicleFleet.planning) return;
-  at(x, z, yaw, () => vehiclePlace(vehicleIndex(motor ? 'motorbike' : 'scooter'), seed));
+  at(x, z, yaw, () => vehiclePlace(vehicleIndex(motor ? 'motorbike' : seed % 3 === 1 ? 'scooterBox' : 'scooter'), seed));
 }
 // A scooter of the street furniture plan (streets-furniture.js), drawn as
 // the detailed model. Returns true when drawn.

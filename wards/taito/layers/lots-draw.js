@@ -661,6 +661,7 @@ function lotsRod(x, y, z, w, h, d, tint) {
 function lotsBike(x, z, r) {
   const paint = [0xd9d6cf, 0x2a2c30, 0x9fb4c6, 0xb5332b, 0xe9dcc0, 0x5f7a5a, 0xc9b98a][Math.floor(r() * 7)];
   at(x, z, PI / 2 + (r() - 0.5) * 0.12, () => {
+    if (typeof bicycleAt === 'function' && bicycleAt(0, 0, 0)) return;
     for (const p of [-0.52, 0.52]) at(p, 0, 0, () => lotsFace(-0.33, 0.02, 0.33, 0.68, 0, 'wheel'));
     lotsRod(-0.18, 0.33, 0, 0.72, 0.03, 0.03, paint);
     lotsRod(0.02, 0.62, 0, 0.62, 0.03, 0.03, paint);

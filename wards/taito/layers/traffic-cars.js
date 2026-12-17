@@ -18,9 +18,9 @@ const TRAFFIC_R = 180,
 const trafficSpeed = [0, 4.7, 9.4, 12.2, 13.6],
   trafficDensity = [0, 1 / 320, 1 / 46, 1 / 33, 1 / 34];
 const trafficMix = {
-  main: [['taxi', 21], ['sedan', 15], ['minivan', 12], ['hatch', 8], ['keiBox', 7], ['van', 10], ['keiVan', 4], ['boxTruck', 10], ['keiTruck', 2], ['bus', 4], ['scooter', 4], ['motorbike', 3]],
-  two: [['taxi', 13], ['sedan', 11], ['minivan', 10], ['hatch', 10], ['keiBox', 15], ['van', 10], ['keiVan', 9], ['boxTruck', 5], ['keiTruck', 5], ['scooter', 8], ['motorbike', 4]],
-  lane: [['keiBox', 30], ['keiVan', 18], ['scooter', 24], ['hatch', 8], ['keiTruck', 12], ['motorbike', 5]],
+  main: [['taxi', 21], ['sedan', 15], ['minivan', 12], ['hatch', 8], ['keiBox', 7], ['van', 10], ['keiVan', 4], ['boxTruck', 10], ['keiTruck', 2], ['bus', 4], ['scooter', 2.5], ['scooterBox', 1.5], ['motorbike', 3]],
+  two: [['taxi', 13], ['sedan', 11], ['minivan', 10], ['hatch', 10], ['keiBox', 15], ['van', 10], ['keiVan', 9], ['boxTruck', 5], ['keiTruck', 5], ['scooter', 5], ['scooterBox', 3], ['motorbike', 4]],
+  lane: [['keiBox', 30], ['keiVan', 18], ['scooter', 15], ['scooterBox', 9], ['hatch', 8], ['keiTruck', 12], ['motorbike', 5]],
 };
 const traffic = {
   ready: false,
@@ -154,11 +154,13 @@ function trafficMaterial(map, surface, near) {
     inTail = step(.75, lampUV.x) * step(lampUV.x, .875) * lampRow + step(.9375, lampUV.x) * lampTop,
     inAmber = step(abs(lampUV.x - .84375) + abs(lampUV.y - .03125), .004),
     inStop = step(abs(lampUV.x - .90625) + abs(lampUV.y - .53125), .004),
-    inRoof = step(abs(lampUV.x - .96875) + abs(lampUV.y - .53125), .004);
+    inRoof = step(abs(lampUV.x - .96875) + abs(lampUV.y - .53125), .004),
+    inDest = step(.75, lampUV.x) * step(.625, lampUV.y) * step(lampUV.y, .6875) * smoothstep(.25, .6, diffuseColor.r);
   outgoingLight += vec3(1., .92, .78) * inHead * vTrafficLamps.x * (1.2 + 7. * trafficNight)
     + vec3(1., .05, .025) * inTail * (vTrafficLamps.y * (.6 + 1.8 * trafficNight) + vTrafficLamps.z * (2.6 + 3.4 * trafficNight))
     + vec3(1., .05, .025) * inStop * vTrafficLamps.z * (3. + 3.4 * trafficNight)
     + vec3(1., .8, .46) * inRoof * (.3 + 2.6 * trafficNight)
+    + vec3(1., .52, .1) * inDest * (.8 + 2.4 * trafficNight)
     + vec3(1., .36, .03) * inAmber * vTrafficBlink * (2.2 + 4. * trafficNight);
   #endif
   #include <opaque_fragment>`,
