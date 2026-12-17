@@ -295,7 +295,7 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
     sway.free1 = limbFree;
     if (detail) tube(limb, kind.leader ? 5 : 6);
     // A distant tree that has lost leaves shows its limbs through the twigs.
-    else if (share < 0.7) tube(limb, 3);
+    else if (share < 0.7) tube([limb[0], limb[2]], 3);
     // The axis of this limb's share of the crown, in the crown's unit sphere.
     const w = norm([(end[0] - C[0]) / A, (end[1] - C[1]) / B, (end[2] - C[2]) / A]),
       b1 = norm(cross(w, Math.abs(w[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0])),
@@ -325,15 +325,16 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
         bend[1] += 0.06 * Math.hypot(P[0] - from[0], P[2] - from[2]);
         sway.free = 0.03 + (limbFree - 0.03) * g;
         sway.free1 = freedom(P) * 0.9;
-        tube([[...from, rb], [...bend, rb * 0.6], [...tip, rb * (share < 1 ? 0.2 : 0.3)]], 3);
-        // Off a bare branch, two thinner shoots fork towards the light:
-        // steeply up in a zelkova's vase, out and level in a cherry.
+        // A bare branch runs straight, and off it one or two thinner shoots
+        // fork towards the light: steeply up in a zelkova's vase, out and
+        // level in a cherry, and one stiff one in a ginkgo.
+        tube(share < 1 ? [[...from, rb], [...tip, rb * 0.2]] : [[...from, rb], [...bend, rb * 0.6], [...tip, rb * 0.3]], 3);
         if (share < 1) {
           const f0 = sway.free,
             f1 = sway.free1;
-          for (let f = 0; f < 2; f++) {
+          for (let f = 0, n = kind.leader || S() < 0.5 ? 1 : 2; f < n; f++) {
             const t = 0.25 + 0.4 * S(),
-              at = mix(bend, tip, t),
+              at = mix(from, tip, 0.45 + 0.55 * t),
               a = S() * 2 * PI,
               rise = kind.droop ? 0.25 : kind.leader ? 0.55 : 1,
               end2 = [at[0] + (tip[0] - bend[0]) * 0.5 + Math.cos(a) * size * 0.9, at[1] + size * (0.4 + rise * (0.5 + 0.6 * S())), at[2] + (tip[2] - bend[2]) * 0.5 + Math.sin(a) * size * 0.9];
