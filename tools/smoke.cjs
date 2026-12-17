@@ -1,6 +1,6 @@
 // Load built wards in headless Chromium, walk a route and fail on script errors,
 // network use or broken controls. Needs Playwright with its Chromium:
-//   npm install --no-save playwright && npx playwright install chromium
+//   npm install --no-save playwright@1.63.0 && npx playwright install chromium
 //
 // Usage:
 //   node tools/smoke.cjs taito.html [more.html ...]   short check for each ward
