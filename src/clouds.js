@@ -611,11 +611,11 @@ function cloudWeatherMap(N = 512) {
 // Cloud shadows on the city. Each cumulus shades the ground where it stands
 // between the ground and the sun: a map of the sunlight that gets through
 // the cloud layer, 512 texels over 16 km around the walker, is marched on the
-// GPU when the light changes (or after a long walk) and read back once into
-// a texture that every lit material shares (cloudShadeChunks). A point of
-// the city finds its texel where its ray toward the sun crosses the cloud
-// base, so tall buildings are shaded at their own height, and the map moves
-// with the drifting clouds.
+// GPU when the light changes (or after a long walk) and copied on the GPU,
+// with no wait to read it back, into a texture that every lit material
+// shares (cloudShadeChunks). A point of the city finds its texel where its
+// ray toward the sun crosses the cloud base, so tall buildings are shaded at
+// their own height, and the map moves with the drifting clouds.
 const cloudShade = {
   // Shared by reference with every lit material: the map, the sun's slope
   // per metre of height (x, z), the cloud base and the strength of the
@@ -688,7 +688,7 @@ void main() {
 }`;
 }
 // Marches the shadow map around the walker's place on the cloud field and
-// reads it into the shared texture.
+// copies it into the shared texture, all on the GPU.
 function cloudShadeMake(eye) {
   const c = cloudShade,
     sun = skyHaze.sun,
@@ -725,9 +725,8 @@ function cloudShadeMake(eye) {
   s.screen.material = c.pass;
   renderer.setRenderTarget(c.target);
   renderer.render(s.scene, s.camera);
-  renderer.readRenderTargetPixels(c.target, 0, 0, c.res, c.res, c.texture.image.data);
+  renderer.copyFramebufferToTexture(c.texture);
   renderer.setRenderTarget(before);
-  c.texture.needsUpdate = true;
   cloudShadeFollow();
 }
 // The map's corner less the drift, so the shadows move with the clouds.
