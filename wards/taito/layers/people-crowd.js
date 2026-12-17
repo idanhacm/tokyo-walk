@@ -14,8 +14,8 @@ const PEOPLE_RANGE = 165,
   PEOPLE_NEAR = 15,
   PEOPLE_MID = 42,
   PEOPLE_MARGIN = 4,
-  PEOPLE_AGENTS = 250,
-  PEOPLE_CAP = 420,
+  PEOPLE_AGENTS = 280,
+  PEOPLE_CAP = 470,
   PEOPLE_BIKES = 48;
 const crowd = {
   ready: false,
@@ -91,7 +91,7 @@ function crowdKind(e) {
 function crowdDensity(e) {
   const x = e.mx,
     z = e.mz;
-  let d = [e.k >= 3 ? 0.12 : 0.07, 0.02, z > -300 ? 1.6 : 0.7, 0.3, 2.4][e.kind];
+  let d = [e.k >= 3 ? 0.12 : 0.07, 0.02, z > -300 ? 2 : 0.7, 0.3, 2.8][e.kind];
   if ((e.kind === CROWD_STREET || e.kind === CROWD_LANE) && shoppingArea(x, z)) d *= 2;
   for (const [bx, bz, r, f] of crowdBusy) if (Math.hypot(x - bx, z - bz) < r) d *= f;
   return d;
@@ -1008,7 +1008,8 @@ function crowdWalk(a, dt, E, cells) {
           if (a.v0 > b.v + 0.15) shift += (lat > 0 ? 1 : -1) * 0.5;
         } else shift += (b.state === 0 && same < -0.3 ? 1 : lat > 0 ? 1 : -1) * 0.6 * (1 - along / 3);
       }
-  // The walker: give way, step aside and slow down.
+  // The walker: give way, step aside and slow down; the walker comes first
+  // (others nearby only nudge the way out).
   {
     const rx = player.x - a.x,
       rz = player.z - a.z,
@@ -1016,10 +1017,24 @@ function crowdWalk(a, dt, E, cells) {
       lat = rz * hx - rx * hz,
       room = width / 2 + 0.55;
     if (along > -0.3 && along < 6 && Math.abs(lat) < room) {
-      shift += (lat > 0 ? 1 : -1) * 1.2;
+      const away = lat > 0 ? 1 : -1;
+      shift = away * 1.2 + 0.25 * shift;
       if (along < 2.4) vt = Math.min(vt, a.v0 * (0.35 + 0.25 * along));
       // Close ahead: fall into single file and get out of the way sooner.
       if (along < 4) a.squeeze = 0.8;
+      // Right in front: a quick step to the side.
+      if (along < 1.6 && Math.abs(lat) < 0.75 && dt > 0) {
+        const side = Math.min(dt, 0.75 - Math.abs(lat)),
+          nx = a.x + hz * away * side,
+          nz = a.z - hx * away * side;
+        if (crowdOpen(nx, nz, 0.3 + a.spread)) {
+          a.x = nx;
+          a.z = nz;
+          a.o += away * side;
+          a.ot = a.o + away * 0.2;
+        }
+        vt = Math.min(vt, a.v0 * 0.2);
+      }
     }
   }
   if (shift) {
