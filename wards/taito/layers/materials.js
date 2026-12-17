@@ -104,6 +104,7 @@ function lightShader(mat, key) {
     if (typeof roomShader === 'function') roomShader(shader, key);
     if (key === 'paving') pavingShader(shader);
     if (asphalt) reflectionShader(shader, key === 'water');
+    if (typeof canyonShader === 'function') canyonShader(shader);
     closedFaceCull(shader);
   };
   const own = asphalt || (typeof surfaceKey === 'function' && surfaceKey(key)),
@@ -547,6 +548,7 @@ function lightNeighborhood(x, z) {
   }
   fadeMode = mode;
   tex.needsUpdate = true;
+  if (typeof canyonField === 'function') canyonField(x, z);
 }
 
 function templeSurfaces() {
