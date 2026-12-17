@@ -8,10 +8,10 @@ node tests/pond-reflection/fade.cjs preview.html
 ```
 
 Every animation frame is stamped with whether WebGL drew to the screen or into
-a render target. The test unticks "Rich effects": with them on, every frame
-draws the view into a target first (src/post.js), so a draw into a target no
-longer marks a reflection refresh. The reflection itself works the same either
-way. The test checks the following:
+the reflection's 512 × 320 render target. The test unticks "Rich effects":
+with them on, every frame draws the view into a target first (src/post.js).
+The reflection itself works the same either way. The test checks the
+following:
 
 - **Fade while still.** A key is held only until one frame refreshes the
   reflection, then released. Frames must keep drawing until the 220 ms fade
@@ -63,3 +63,11 @@ now holds the game's animation frames at least 60 ms apart, as on a slow
 device, so the reflection always takes the 62 cm steps and the fade this test
 covers. Frame stamps and the release poll still run on every display frame.
 The benchmark rows therefore report intervals of 60 ms or more.
+
+CI failed all three fades on 46713d2 (refreshing frame 17 ms, no fade frames,
+and every drawn frame counted as a reflection update). The volumetric clouds
+(src/clouds.js) march into half-resolution targets on every frame, Rich
+effects or not, so the first frame after the key went down already looked
+like a refresh and the key came up before the reflection had moved. Only
+draws into the reflection's own 512 × 320 target now count as a refresh;
+shadow map and cloud passes do not.

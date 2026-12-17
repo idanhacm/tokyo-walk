@@ -16,7 +16,10 @@ const POND = 'Shinobazu Pond';
 const FADE_MS = 220; // the reflection cross-fade in wards/taito/layers/reflections.js
 
 // Stamp every animation frame with what WebGL drew in it: to the screen, into
-// a render target (the reflection or shadow map), and framebuffers created.
+// the reflection's render target, and framebuffers created. The reflection
+// captures into a 512 × 320 target (wards/taito/layers/reflections.js); draws
+// into other targets, such as the clouds' half-resolution passes that run on
+// every frame (src/clouds.js) or the sun's shadow map, are not a refresh.
 function recorder() {
   const b = (window.__frames = { t: [], main: [], off: [], made: 0 });
   // Stamps and the test's own polling use every display frame, before
@@ -24,15 +27,21 @@ function recorder() {
   const raf = (window.__raf = window.requestAnimationFrame.bind(window));
   let main = false,
     off = false,
-    target = null;
+    target = null,
+    size = '';
   for (const C of [window.WebGL2RenderingContext, window.WebGLRenderingContext]) {
     if (!C) continue;
     const p = C.prototype,
       bind = p.bindFramebuffer,
-      make = p.createFramebuffer;
+      make = p.createFramebuffer,
+      viewport = p.viewport;
     p.bindFramebuffer = function (kind, fb) {
       if (kind !== this.READ_FRAMEBUFFER) target = fb;
       return bind.call(this, kind, fb);
+    };
+    p.viewport = function (x, y, w, h) {
+      size = w + 'x' + h;
+      return viewport.call(this, x, y, w, h);
     };
     p.createFramebuffer = function () {
       b.made++;
@@ -41,7 +50,8 @@ function recorder() {
     for (const name of ['drawElements', 'drawArrays']) {
       const f = p[name];
       p[name] = function (...a) {
-        target ? (off = true) : (main = true);
+        if (!target) main = true;
+        else if (size === '512x320') off = true;
         return f.apply(this, a);
       };
     }
