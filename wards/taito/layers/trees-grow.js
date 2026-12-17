@@ -18,7 +18,7 @@ const treeKinds = {
   },
   ginkgo: {
     cell: 1, scale: 1.25, fork: 0.14, limbs: 13, aim: [0.45, 0.85], reach: [0.7, 1], crown: [0.56, 0.21, 0.42],
-    clump: 0.07, clumps: 44, cards: 3, twigCards: 1, cone: 0.7, leader: true, bark: 0xaea293, tint: 0xf2f4e2,
+    clump: 0.07, clumps: 44, cards: 3, twigCards: 2, cone: 0.7, leader: true, bark: 0xaea293, tint: 0xf2f4e2,
   },
   cherry: {
     cell: 2, scale: 0.95, fork: 0.2, limbs: 6, aim: [-0.1, 0.45], reach: [0.55, 0.72], crown: [0.6, 0.64, 0.28],
@@ -327,6 +327,24 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
     }
     groups.push(group);
   }
+  // A bare limb's twigs as one broom from its middle out past its end: at a
+  // distance the fine twigs of a whole limb read as a haze round it.
+  const broom = (group) => {
+    const P = [0, 0, 0];
+    for (const [q] of group) for (let k = 0; k < 3; k++) P[k] += q[k] / group.length;
+    let extent = 0;
+    for (const [q, s] of group) extent = Math.max(extent, Math.hypot(q[0] - P[0], q[1] - P[1], q[2] - P[2]) + s);
+    const o = norm([P[0] - C[0], 0, P[2] - C[2]]),
+      across = [-o[2], 0, o[0]],
+      from = mix(kind.leader ? mix(fork, top, 0.3) : fork, P, kind.leader ? 0.45 : 0.35),
+      len = Math.hypot(P[0] - from[0], P[1] - from[1], P[2] - from[2]) + extent * 0.75,
+      dir = norm([P[0] - from[0], P[1] - from[1] + len * (kind.droop ? 0.1 : 0.45), P[2] - from[2]]),
+      twig = color(kind.bark),
+      hue = [twig.r / kit.tint.r, twig.g / kit.tint.g, twig.b / kit.tint.b];
+    card(from, dir, across, len, Math.min(extent * 2.1, len * 1.25), twigCells.broom, () => [norm([o[0], 0.6, o[2]]), 0.85, hue]);
+  };
+  if (detail && share < 1)
+    for (const group of groups) if (group.length && S() > share) broom(group);
   if (!detail) {
     // One card per limb across its clumps, and a crossed pair through the
     // middle, tinted from the shared clump to this species' leaves.
@@ -345,20 +363,17 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
       const o = norm([P[0] - C[0], 0, P[2] - C[2]]),
         across = [-o[2], 0, o[0]],
         size = Math.min(extent * 2, Math.max(A, B) * 1.6);
-      if (share >= 1 || S() < share) card([P[0], P[1] - size * 0.5, P[2]], [0, 1, 0], across, size, size, leafCells.crown, shadeAt(P, size * 0.5));
+      if (share >= 1) card([P[0], P[1] - size * 0.5, P[2]], [0, 1, 0], across, size, size, leafCells.crown, shadeAt(P, size * 0.5));
       else {
-        // Bare: the limb's twigs as one broom from its middle out past its end.
-        const from = mix(fork, P, 0.35),
-          len = Math.hypot(P[0] - from[0], P[1] - from[1], P[2] - from[2]) + extent * 0.75,
-          dir = norm([P[0] - from[0], P[1] - from[1] + len * (kind.droop ? 0.1 : 0.45), P[2] - from[2]]),
-          twig = color(kind.bark),
-          hue = [twig.r / kit.tint.r, twig.g / kit.tint.g, twig.b / kit.tint.b];
-        card(from, dir, across, len, Math.min(extent * 2.1, len * 1.25), twigCells.broom, () => [norm([o[0], 0.6, o[2]]), 0.85, hue]);
+        // Thinning: the limb's twigs, and over some of them the species'
+        // sprays as painted today, as sparse as the near tree's.
+        broom(group);
+        if (S() < share) card([P[0], P[1] - size * 0.45, P[2]], norm([o[0] * 0.3, 1, o[2] * 0.3]), across, size * 0.9, size * 0.9, kind.cell, shadeAt(P, size * 0.5));
       }
     }
     sway.limb = sway.tree;
     sway.free = 0.25;
-    for (let i = 0; i < 2 && share > 0.5; i++) {
+    for (let i = 0; i < 2 && share >= 1; i++) {
       const a = phase + (i * PI) / 2,
         across = [Math.cos(a), 0, Math.sin(a)];
       card([C[0], C[1] - B * 0.95, C[2]], [0, 1, 0], across, B * 1.9, A * 1.8, leafCells.crown, shadeAt(C, Math.max(A, B)));

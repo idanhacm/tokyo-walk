@@ -912,6 +912,9 @@ function foliageMaterial() {
     float span = length(across);
     float edgeOn = span > 0. ? abs(dot(across / span, normalize(vViewPosition))) : 1.;
     diffuseColor.a *= smoothstep(.16, .5, edgeOn);
+    // A bare limb's broom stands for its twigs only from afar; close by, the
+    // twig sprays and branches show instead.
+    if (leafLit < .5 && vMapUv.x > 1.75) diffuseColor.a *= smoothstep(9., 22., length(vViewPosition));
     }
     #include <alphatest_fragment>`,
       )

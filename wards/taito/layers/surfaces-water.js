@@ -127,16 +127,29 @@ function waterShader(shader, head) {
     roughnessFactor = sqrt(roughnessFactor * roughnessFactor + min(4. * (dot(rippleDx, rippleDx) + dot(rippleDy, rippleDy)), .35));`,
     );
 }
-// Atlas: two floating pad clusters (top), one raised leaf and one flower (bottom).
+// Atlas: two floating pad clusters (top), one raised leaf and one flower
+// (bottom). The lotus follows the season (seasonLotus in trees-season.js):
+// green from June, browning from September; from late autumn to spring the
+// cells hold the dead field instead: rotting pads (top left), a clump of
+// broken stalks (top right), a stalk bent over under its dry, folded leaf
+// (bottom left) and a seed pod on its stalk (bottom right).
+function lotusSeason() {
+  return typeof seasonLotus === 'object' ? seasonLotus : { grow: 1, leaf: 1, bloom: 0, brown: 0, dead: 0 };
+}
 function lotusSheet() {
-  const rnd = random(3301);
+  const rnd = random(3301),
+    season = lotusSeason(),
+    // Green turns olive, then tan, as the leaves die back.
+    shift = season.brown,
+    hueOf = (h) => h + (34 - h) * shift,
+    lightOf = (l) => l - 4 * shift;
   const leaf = (c, x, y, r, hue, light, notch) => {
     const n = 40,
       wob = rnd() * 6;
     c.beginPath();
     for (let i = 0; i <= n; i++) {
       const a = (i / n) * 2 * PI,
-        rr = r * (1 + 0.04 * Math.sin(a * 5 + wob) + 0.03 * Math.sin(a * 9 + wob * 2));
+        rr = r * (1 + 0.04 * Math.sin(a * 5 + wob) + 0.03 * Math.sin(a * 9 + wob * 2)) * (1 - shift * 0.25 * Math.max(0, Math.sin(a * 7 + wob)));
       if (notch && Math.abs(((a - notch + PI) % (2 * PI)) - PI) < 0.09) c.lineTo(x, y);
       else c.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
     }
@@ -160,25 +173,30 @@ function lotusSheet() {
     c.arc(x, y, r * 0.07, 0, 2 * PI);
     c.fill();
   };
+  if (season.dead >= 0.5) return paint(512, 512, (c) => lotusDead(c, rnd));
   return paint(512, 512, (c) => {
     for (const cx of [0, 256]) {
       for (let j = 0; j < 9; j++) {
         const r = 26 + rnd() * 36,
           x = cx + r + rnd() * (256 - 2 * r),
           y = r + rnd() * (256 - 2 * r);
-        leaf(c, x, y, r, 88 + rnd() * 18, 24 + rnd() * 10, rnd() * 2 * PI);
+        leaf(c, x, y, r, hueOf(88 + rnd() * 18), lightOf(24 + rnd() * 10), rnd() * 2 * PI);
       }
     }
     // A raised leaf: waxy, blue-green and slightly cupped.
-    leaf(c, 128, 384, 120, 100, 34, 0);
+    leaf(c, 128, 384, 120, hueOf(100), lightOf(34), 0);
     const sheen = c.createRadialGradient(108, 364, 4, 128, 384, 120);
     sheen.addColorStop(0, '#e8f2df55');
     sheen.addColorStop(1, '#e8f2df00');
     c.fillStyle = sheen;
     c.fillRect(8, 264, 240, 240);
-    // A flower on its stalk, seen from the side.
-    c.fillStyle = '#4b5a2b';
+    // A flower on its stalk, seen from the side; once the petals drop, a seed pod.
+    c.fillStyle = shift > 0.5 ? '#5a4a2e' : '#4b5a2b';
     c.fillRect(381, 330, 6, 182);
+    if (shift > 0.5) {
+      lotusPod(c, 384, 336, 1.1);
+      return;
+    }
     for (let i = 0; i < 7; i++) {
       const a = ((i - 3) / 3) * 0.95,
         g = c.createLinearGradient(384, 340, 384 + Math.sin(a) * 70, 340 - Math.cos(a) * 90);
@@ -196,13 +214,134 @@ function lotusSheet() {
     }
   });
 }
+// A seed pod: an inverted cone with a flat, holed top, dark brown, its
+// stalk's top at (x, y).
+function lotusPod(c, x, y, k) {
+  c.fillStyle = '#3e3022';
+  c.beginPath();
+  c.moveTo(x - 4 * k, y + 6 * k);
+  c.lineTo(x - 30 * k, y - 26 * k);
+  c.quadraticCurveTo(x, y - 36 * k, x + 30 * k, y - 26 * k);
+  c.lineTo(x + 4 * k, y + 6 * k);
+  c.closePath();
+  c.fill();
+  c.fillStyle = '#5c4a34';
+  c.beginPath();
+  c.ellipse(x, y - 27 * k, 29 * k, 7 * k, 0, 0, 2 * PI);
+  c.fill();
+  c.fillStyle = '#1e1812';
+  for (let i = 0; i < 9; i++) {
+    const a = i * 2.4;
+    c.beginPath();
+    c.ellipse(x + Math.cos(a) * 17 * k * ((i % 3) / 2 + 0.2), y - 27 * k + Math.sin(a) * 3.6 * k, 3 * k, 1.6 * k, 0, 0, 2 * PI);
+    c.fill();
+  }
+}
+// The dead field's cells, drawn tan to dark brown, standing ones rising from
+// the foot of their cell (the water line).
+function lotusDead(c, rnd) {
+  const stalk = (points, w, tone) => {
+    c.strokeStyle = tone;
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    c.lineWidth = w;
+    c.beginPath();
+    c.moveTo(...points[0]);
+    for (const p of points.slice(1)) c.lineTo(...p);
+    c.stroke();
+    // Light down one side of each stalk.
+    c.strokeStyle = 'rgba(214,190,150,0.35)';
+    c.lineWidth = w * 0.35;
+    c.beginPath();
+    c.moveTo(points[0][0] - w * 0.2, points[0][1]);
+    for (const p of points.slice(1)) c.lineTo(p[0] - w * 0.2, p[1]);
+    c.stroke();
+  };
+  // A dry leaf folded down like a shut umbrella, crumpled, hanging from (x, y).
+  const folded = (x, y, len, wide, lean) => {
+    const tip = [x + lean * len, y + len];
+    for (let k = 0; k < 5; k++) {
+      const f = (k - 2) / 2,
+        tone = ['#6f5a40', '#8a7252', '#a08660', '#7d664a', '#5e4c36'][k];
+      c.fillStyle = tone;
+      c.beginPath();
+      c.moveTo(x, y);
+      c.quadraticCurveTo(x + f * wide * 0.7 + lean * len * 0.4, y + len * 0.45, tip[0] + f * wide * 0.5 + (rnd() - 0.5) * 6, tip[1] - rnd() * 10);
+      c.lineTo(tip[0] + (f + 0.5) * wide * 0.45, tip[1] - 4 - rnd() * 12);
+      c.closePath();
+      c.fill();
+    }
+    c.strokeStyle = 'rgba(40,30,20,0.5)';
+    c.lineWidth = 1;
+    for (let k = 0; k < 6; k++) {
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(tip[0] + ((k - 2.5) / 2.5) * wide * 0.5, tip[1] - 6 - rnd() * 8);
+      c.stroke();
+    }
+  };
+  // Top left: rotting pads, flat on the water, dark and broken.
+  for (let j = 0; j < 12; j++) {
+    const r = 16 + rnd() * 30,
+      x = r + rnd() * (256 - 2 * r),
+      y = r + rnd() * (256 - 2 * r);
+    c.fillStyle = `hsl(${26 + rnd() * 12} ${22 + rnd() * 14}% ${10 + rnd() * 9}%)`;
+    c.beginPath();
+    for (let i = 0; i <= 24; i++) {
+      const a = (i / 24) * 2 * PI,
+        rr = r * (0.55 + 0.45 * Math.abs(Math.sin(a * 3 + j))) * (0.8 + 0.25 * rnd());
+      c.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+    }
+    c.fill();
+  }
+  // Top right: a clump of broken stalks, several snapped and folded over.
+  for (let j = 0; j < 6; j++) {
+    const x = 300 + rnd() * 168,
+      h = 120 + rnd() * 120,
+      kink = 252 - h * (0.55 + 0.35 * rnd()),
+      fall = (rnd() < 0.5 ? -1 : 1) * (0.5 + rnd() * 1.6),
+      l = 30 + rnd() * 60;
+    stalk([[x, 254], [x + (rnd() - 0.5) * 8, kink], [x + Math.sin(fall) * l, kink - Math.cos(fall) * l]], 3.2, ['#6e5c46', '#8a7558', '#5a4a38'][j % 3]);
+  }
+  // Thin stalks, standing, leaning or snapped, behind what each cell shows.
+  const stalks = (x0, x1, n) => {
+    for (let j = 0; j < n; j++) {
+      const x = x0 + rnd() * (x1 - x0),
+        h = 70 + rnd() * 170,
+        kink = 510 - h,
+        fall = (rnd() - 0.5) * (rnd() < 0.5 ? 4 : 0.8),
+        l = 20 + rnd() * 50;
+      stalk([[x, 512], [x + (rnd() - 0.5) * 14, kink], [x + Math.sin(fall) * l, kink - Math.cos(fall) * l]], 2.2 + rnd() * 1.4, ['#6e5c46', '#8a7558', '#5a4a38', '#77664e'][j % 4]);
+    }
+  };
+  stalks(12, 244, 7);
+  stalks(268, 500, 6);
+  // Bottom left: stalks bent over at the top, their dead leaves hanging.
+  stalk([[132, 510], [128, 360], [116, 336]], 4.2, '#6a563e');
+  folded(114, 334, 92, 52, -0.22);
+  stalk([[60, 510], [64, 420], [44, 398]], 3.4, '#7a6448');
+  folded(42, 396, 64, 36, 0.15);
+  stalk([[196, 510], [190, 300], [214, 286]], 3.4, '#665240');
+  folded(214, 286, 70, 40, 0.3);
+  // Bottom right: a seed pod held up on its stalk, and a bare one leaning.
+  stalk([[384, 510], [382, 400], [386, 338]], 4.6, '#5e4c36');
+  lotusPod(c, 386, 340, 0.8);
+  stalk([[440, 510], [452, 420], [470, 360]], 3, '#7c6648');
+  stalk([[310, 510], [306, 380], [300, 326]], 3.6, '#5e4c36');
+  lotusPod(c, 300, 328, 0.6);
+}
 function lotusBeds() {
   const pond = data.water.find(([outer]) => inside(-2300, 0, outer));
   if (!pond) return;
   const [outer, ...holes] = pond,
     rnd = random(1907),
+    season = lotusSeason(),
     open = (x, z) => inside(x, z, outer) && !holes.some((h) => inside(x, z, h));
   const tints = [0xffffff, 0xe9f2da, 0xf6ffe8, 0xd8e6c6, 0xfff6dc];
+  // The dead field thins towards spring as the stalks rot and fall.
+  const dead = season.dead >= 0.5,
+    keep = dead ? (typeof seasonDate === 'object' && seasonDate.doy < 180 ? 0.55 : 1) : 1,
+    flowers = 0.04 + 0.07 * season.bloom;
   for (let n = 0; n < 15000; n++) {
     const x = -2470 + rnd() * 290,
       z = -112 + rnd() * 222,
@@ -210,20 +349,42 @@ function lotusBeds() {
     if (z < edge + rnd() * 10 || !open(x, z) || !open(x + 3, z + 1) || !open(x - 3, z - 1)) continue;
     const kind = rnd(),
       tint = tints[Math.floor(rnd() * tints.length)];
+    if (dead) {
+      if (rnd() > keep) continue;
+      at(x, z, rnd() * 2 * PI, () => {
+        if (kind < 0.24) {
+          const s = 0.9 + rnd() * 1.3;
+          quad(pos(-s / 2, 0.015, s / 2), pos(s / 2, 0.015, s / 2), pos(s / 2, 0.015, -s / 2), pos(-s / 2, 0.015, -s / 2), tint, 'lotus', 0.5, 0.5, 0, 0.5);
+          return;
+        }
+        // Standing remains: a crossed pair, a cell each.
+        const [ox, oy, h] = kind < 0.62 ? [0, 0, 0.8 + rnd() * 0.9] : kind < 0.86 ? [0.5, 0.5, 0.7 + rnd() * 0.8] : [0.5, 0, 0.9 + rnd() * 0.7],
+          w = h * (0.8 + 0.3 * rnd()),
+          flip = rnd() < 0.5;
+        for (const a of [0, PI / 2])
+          at(0, 0, a, () =>
+            flip
+              ? quad(pos(w / 2, -0.04, 0), pos(-w / 2, -0.04, 0), pos(-w / 2, h, 0), pos(w / 2, h, 0), tint, 'lotus', 0.5, 0.5, ox, oy)
+              : quad(pos(-w / 2, -0.04, 0), pos(w / 2, -0.04, 0), pos(w / 2, h, 0), pos(-w / 2, h, 0), tint, 'lotus', 0.5, 0.5, ox, oy),
+          );
+      });
+      continue;
+    }
+    // Young pads first float; the raised leaves stand up as summer comes.
     at(x, z, rnd() * 2 * PI, () => {
-      if (kind < 0.5) {
+      if (kind < 0.5 + 0.46 * (1 - season.grow)) {
         const s = 1.5 + rnd() * 1.7,
           y = 0.02 + rnd() * 0.05,
           ox = rnd() < 0.5 ? 0 : 0.5;
         quad(pos(-s / 2, y, s / 2), pos(s / 2, y, s / 2), pos(s / 2, y, -s / 2), pos(-s / 2, y, -s / 2), tint, 'lotus', 0.5, 0.5, ox, 0.5);
-      } else if (kind < 0.96) {
+      } else if (kind < 1 - flowers) {
         const s = 0.55 + rnd() * 0.75,
           h = 0.3 + rnd() * 1.05,
           tilt = (rnd() - 0.5) * 0.9,
           t = (Math.sin(tilt) * s) / 2,
           q = (Math.cos(tilt) * s) / 2;
         quad(pos(-s / 2, h - t, q), pos(s / 2, h - t, q), pos(s / 2, h + t, -q), pos(-s / 2, h + t, -q), tint, 'lotus', 0.5, 0.5, 0, 0);
-        wall(0, 0, 0, 0.035, h, 0x55663a);
+        wall(0, 0, 0, 0.035, h, season.brown > 0.5 ? 0x6a5a3a : 0x55663a);
       } else {
         const h = 0.9 + rnd() * 0.6;
         for (const a of [0, PI / 2])

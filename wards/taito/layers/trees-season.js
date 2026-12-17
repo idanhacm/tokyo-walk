@@ -160,12 +160,15 @@ function fallenLeaves(X, Z, name, season, A, girth, planted) {
   };
   if (!leaves.n) leaves.n = [];
   const kerb = planted ? seasonKerb(X, Z, 6) : null,
-    // Pavements under street trees are swept; park ground keeps more.
-    under = Math.round(amount * (kerb ? 4 : 9) * Math.min(2, A / 3));
+    // Leaves spread as far again as the crown, more of them downwind (the
+    // breeze is from the south-south-east, wind.js); pavements under street
+    // trees are swept, park ground keeps more.
+    reach = Math.max(3, A * 1.5),
+    under = Math.round(amount * (kerb ? 7 : 14) * Math.min(2.2, reach / 3));
   for (let i = 0; i < under; i++) {
     const a = S() * 2 * PI,
-      d = A * Math.sqrt(S()) * 1.1;
-    lay(X + Math.cos(a) * d, Z + Math.sin(a) * d, 0.7 + 0.5 * S(), scatter);
+      d = reach * Math.sqrt(S());
+    lay(X + Math.cos(a) * d - 0.12 * d, Z + Math.sin(a) * d - 0.33 * d, 0.7 + 0.6 * S(), scatter);
   }
   // Round the trunk, in the pit or on the grass at its foot.
   for (let i = 0, n = Math.round(1 + 2.5 * amount); i < n; i++) {
