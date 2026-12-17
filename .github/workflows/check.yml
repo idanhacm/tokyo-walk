@@ -68,6 +68,7 @@ jobs:
               node tests/river-approach/fixtures.cjs build/taito.html
               node tests/river-south/fixtures.cjs build/taito.html
               node tests/walk-in/enter.cjs build/taito.html
+              node tests/people/people.cjs build/taito.html
           # The seam walk took 17 of that job's 35 minutes on 0d3cba6, near the
           # 40 minute limit, so it runs on its own.
           - name: Walk from the Sumida River stop to the recorded water edge and back
