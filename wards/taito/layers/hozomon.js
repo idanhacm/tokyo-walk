@@ -14,23 +14,37 @@ function hozomon(x, z, yaw) {
 // light their finishes in their own frame. A finish of either takes one
 // program, which holds both lights and draws the one its material's kind
 // names: five programs to compile for the two buildings instead of ten.
+// Where the street finishes share programs (programs-shared.js), every
+// street finish carries the floodlights, with kind 2 (none) unless it is
+// floodlit, and the floodlit finishes share their programs.
 function floodlit(group, finishes, frame, kind) {
   for (const mesh of group.children) {
     const base = mesh.material;
     if (!finishes.has(base)) continue;
+    // The finish's own shader patches as they are now, before programs are
+    // shared (sharePrograms() in programs-shared.js wraps them later).
     const mat = base.clone(),
       key = 'floodlit:' + base.customProgramCacheKey(),
+      compile = base.onBeforeCompile,
       floodKind = { value: kind };
     mesh.material = mat;
     mat.customProgramCacheKey = () => key;
     mat.onBeforeCompile = (shader) => {
-      base.onBeforeCompile(shader);
-      shader.uniforms.floodFrame = frame;
-      shader.uniforms.floodKind = floodKind;
-      shader.fragmentShader = 'uniform vec4 floodFrame;\nuniform float floodKind;\n' + shader.fragmentShader.replace(
+      compile(shader);
+      floodShader(shader, frame, floodKind);
+    };
+  }
+}
+// The floodlights in a lit shader, in the frame frame (x, z, cos, sin of the
+// building's bearing), for kind 0 (Hōzōmon), 1 (the main hall) or 2 (none).
+function floodShader(shader, frame, kind) {
+  shader.uniforms.floodFrame = frame;
+  shader.uniforms.floodKind = kind;
+  if (shader.fragmentShader.includes('uniform float floodKind;')) return;
+  shader.fragmentShader = 'uniform vec4 floodFrame;\nuniform float floodKind;\n' + shader.fragmentShader.replace(
         '#include <opaque_fragment>',
         `
-        if (lampPower > 0. && floodKind < .5) {
+        if (lampPower > 0. && abs(floodKind) < .5) {
           vec2 east = floodFrame.zw, south = vec2(-east.y, east.x);
           vec2 offset = site.xz - floodFrame.xy;
           float x = abs(dot(offset, east)), z = dot(offset, south);
@@ -57,7 +71,7 @@ function floodlit(group, finishes, frame, kind) {
           vec3 flood = vec3(1., .62, .34) * wash * uplight;
           outgoingLight += finish * flood * lampPower * lampPower * .32;
         }
-        if (lampPower > 0. && floodKind > .5) {
+        if (lampPower > 0. && abs(floodKind - 1.) < .5) {
           vec2 east = floodFrame.zw, south = vec2(-east.y, east.x);
           vec2 delta = site.xz - floodFrame.xy;
           float x = abs(dot(delta, east)), z = dot(delta, south), y = site.y;
@@ -86,6 +100,4 @@ function floodlit(group, finishes, frame, kind) {
         }
         #include <opaque_fragment>`,
       );
-    };
-  }
 }

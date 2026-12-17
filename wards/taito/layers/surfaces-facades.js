@@ -238,7 +238,9 @@ function facadeMixGlsl() {
     // as a pixel.
     float facadeFine=1.-smoothstep(.25,.6,fwidth(facadeBay.x)*30.);
     vec2 facadeAA=fwidth(facadeWin)+1e-4;
-    {
+    // The cover, shine and dust of a pane: none on the wall and the frames,
+    // where every use of them is weighed by facadeGlass.
+    if(facadeGlass>0.){
       float k=fract(sin(dot(facadeId,vec2(17.13,91.71)))*24634.63),k2=fract(k*31.7+facadeH*7.3);
       float wx=facadeWin.x,wy=facadeWin.y,fine=facadeFine;
       vec2 aa=facadeAA;
