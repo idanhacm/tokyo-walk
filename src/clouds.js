@@ -1,13 +1,14 @@
 // Volumetric clouds.
 //
-// Fair-weather cumulus stand in a layer from 1.45 km to 4.4 km as a field of
-// density that is marched along each view. A weather map made once at load
-// (20 km a side, tiled) says where clouds stand, how tall each grows and where
-// thinner layers drift; tileable 3D noise drawn on the GPU at load shapes them.
-// Each cumulus is a dome over its footprint with a flat base at the
-// condensation level, carved into rounded heaps by Worley cells (finer for
-// smaller clouds) with still smaller billows on the heaps and ragged wisps
-// along the base, and crisp edges. The march takes coarse steps until it
+// Cumulus stand in a layer from 1.45 km to 4.4 km as a field of density that
+// is marched along each view. A weather map made once at load for the day's
+// kind of sky (CLOUD_DAYS: fair cumulus, altocumulus and cirrus, broken
+// stratocumulus or cirrus) and tiled every 20 km says where clouds stand, how
+// tall each grows and where thinner layers drift; tileable 3D noise drawn on
+// the GPU at load shapes them. Each cumulus is a dome over its footprint with
+// a flat base at the condensation level, carved into rounded heaps by Worley
+// cells (finer for smaller clouds) with smaller billows on their skin where
+// they span a few pixels, and crisp edges. The march takes coarse steps until it
 // meets a cloud's heaps, then short steps of about the same size on screen at
 // any distance. Every step is lit by the sun, dimmed by the cloud on the way
 // to it (Beer-Lambert; the first steps toward the sun see the billows, so
@@ -45,8 +46,8 @@ const cloudUniforms = {
   cloudDetail: { value: null },
   cloudWeather: { value: null },
   // Drift of the whole field with the wind, in metres. It starts where the
-  // stops most often photographed stand in sunshine by day and at golden
-  // hour, with cloud shadows on other streets.
+  // stops stand in sunshine by day and at golden hour, with cloud shadows on
+  // other streets (cloudPlace).
   cloudOffset: { value: new T.Vector3(6400, 0, 16640) },
   // Sunlight on the clouds, and the haze per metre at the ground for their
   // aerial perspective.
@@ -151,8 +152,9 @@ float cloudTall(vec4 w) {
 }
 // The cumulus at q (east, altitude, south in metres) in weather w, before it
 // is made crisp: above 0 inside the cloud, below 0 outside. Each cloud is a
-// dome over its footprint with a flat base at the condensation level, drawn
-// in toward its crown (taller clouds keep their width higher, as towers).
+// dome over its footprint with a flat base at the condensation level that
+// narrows toward its crown, where only its core reaches (taller clouds keep
+// their width higher, as towers).
 // Heaps are carved out of it where Worley cells are weak, so its outline is
 // a pile of rounded heaps, and a slow Perlin-Worley swell keeps the domes
 // from looking alike. Smaller clouds take finer heaps (a cumulus's heaps are
@@ -162,7 +164,7 @@ float cloudTall(vec4 w) {
 float cloudCore(vec3 q, vec4 w, float tall) {
   float y = q.y - CLOUD_BASE, hf = y / tall;
   if (hf <= 0. || hf >= 1.) return -1.;
-  float env = w.r * cloudLook.y * (1. - pow(hf, 2.2 + .7 * w.g)) * smoothstep(0., 45., y);
+  float env = (w.r * cloudLook.y - .75 * pow(hf, 1.8 + .9 * w.g)) * smoothstep(0., 45., y);
   if (env < .02) return -1.;
   vec4 n = textureLod(cloudShape, q * CLOUD_SHAPE, 0.);
   float heaps = mix(n.a, n.b * .6 + n.a * .4, sqrt(w.g));
