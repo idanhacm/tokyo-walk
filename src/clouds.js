@@ -60,6 +60,8 @@ const cloudUniforms = {
   // Steps along the view and toward the sun, for the direct march in the sky
   // shader (reflections and the environment).
   cloudSteps: { value: new T.Vector4(16, 3, 0, 0) },
+  // The angle a pixel of the march spans, in radians (0 keeps every detail).
+  cloudPixel: { value: 0 },
   // The settled clouds at half resolution, and one over the size of the view
   // being drawn, for the sky pass to find its pixel in them.
   cloudImage: { value: null },
@@ -92,6 +94,8 @@ const cloudState = {
   // back, and when the last frame asked.
   wanted: 0,
   pace: 0,
+  // The angle a pixel of the settled image spans.
+  pixel: 0,
   asked: 0,
   drawn: 0,
   viewport: new T.Vector4(),
@@ -111,6 +115,7 @@ uniform highp sampler3D cloudShape, cloudDetail;
 uniform sampler2D cloudWeather;
 uniform vec3 cloudOffset;
 uniform vec4 cloudSun, cloudSky, cloudGround, cloudLook;
+uniform float cloudPixel;
 #define CLOUD_RE 6371000.
 #define CLOUD_BASE ${CLOUD_BASE}.
 #define CLOUD_TOP ${CLOUD_TOP}.
@@ -142,34 +147,47 @@ vec4 cloudMap(vec2 xz) {
 float cloudTall(vec4 w) {
   return (120. + 2800. * w.g) * sqrt(w.r);
 }
-// Density of cumulus at q (east, altitude, south in metres) in weather w,
-// 0 to 1. Each cloud is a dome over its footprint with a flat base at the
-// condensation level, drawn in toward its crown (taller clouds keep their
-// width higher, as towers). Heaps of 300 and 150 m are carved out of it where
-// Worley cells are weak, so its outline is a pile of rounded heaps, and a
-// slow Perlin-Worley swell keeps the domes from looking alike. fine adds the
-// smallest billows (170 to 40 m) on top of the heaps, which near the base
-// turn into ragged wisps where the cloud is still forming. The density rises
-// steeply inside the outline: cumulus have crisp edges. bulk asks instead
-// for the cloud's bulk, soft at the edges, for the long steps toward the sun:
-// a long step that point-sampled a crisp edge would light the cloud in
-// contours.
-float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
+// The cumulus at q (east, altitude, south in metres) in weather w, before it
+// is made crisp: above 0 inside the cloud, below 0 outside. Each cloud is a
+// dome over its footprint with a flat base at the condensation level, drawn
+// in toward its crown (taller clouds keep their width higher, as towers).
+// Heaps are carved out of it where Worley cells are weak, so its outline is
+// a pile of rounded heaps, and a slow Perlin-Worley swell keeps the domes
+// from looking alike. Smaller clouds take finer heaps (a cumulus's heaps are
+// about a quarter of its size): the finer Worley octaves weigh more there.
+// Scaling the noise by the cloud's size instead would comb it into streaks
+// wherever the clouds' heights change.
+float cloudCore(vec3 q, vec4 w, float tall) {
   float y = q.y - CLOUD_BASE, hf = y / tall;
-  if (hf <= 0. || hf >= 1.) return 0.;
+  if (hf <= 0. || hf >= 1.) return -1.;
   float env = w.r * cloudLook.y * (1. - pow(hf, 2.2 + 1.5 * w.g)) * smoothstep(0., 45., y);
-  if (env < .02) return 0.;
-  // Smaller clouds take finer heaps: a cumulus's heaps are about a quarter
-  // of its size, whatever its size.
-  vec3 at = q * mix(2.1, 1., sqrt(w.g));
-  vec4 n = textureLod(cloudShape, at * CLOUD_SHAPE, 0.);
-  float heaps = n.b * .6 + n.a * .4;
-  float c = env + (n.r - .5) * .3 - (1. - heaps) * .6;
+  if (env < .02) return -1.;
+  vec4 n = textureLod(cloudShape, q * CLOUD_SHAPE, 0.);
+  float heaps = mix(n.a, n.b * .6 + n.a * .4, sqrt(w.g));
+  return env + (n.r - .5) * .3 - (1. - heaps) * .6;
+}
+// The footprint of a pixel in metres where the fine march samples (set by
+// cloudTrace), for the level of detail of the smallest billows.
+float cloudFoot = 0.;
+// Density of cumulus at q in weather w, 0 to 1. fine adds the smallest
+// billows (170 to 40 m) on the outer skin of the heaps, each scale only
+// where it spans a few pixels: finer ones would stipple the cloud. The
+// density rises steeply inside the outline: cumulus have crisp edges. bulk
+// asks instead for the cloud's bulk, soft at the edges, for the long steps
+// toward the sun: a long step that point-sampled a crisp edge would light the
+// cloud in contours.
+float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
+  float c = cloudCore(q, w, tall);
   if (c <= 0.) return 0.;
-  float sharp = 12. * mix(.35, 1., smoothstep(0., .25, hf));
+  float hf = (q.y - CLOUD_BASE) / tall, sharp = 12. * mix(.35, 1., smoothstep(0., .25, hf));
   if (!fine) return clamp(c * (bulk ? 2.5 : sharp), 0., 1.);
-  float detail = textureLod(cloudDetail, at * CLOUD_DETAIL, 0.).r;
-  c -= mix(detail, 1. - detail, smoothstep(0., .18, hf)) * .4;
+  vec3 keep = 1. - smoothstep(vec3(28., 14., 7.), vec3(56., 28., 14.), vec3(cloudFoot));
+  if (keep.x > 0.) {
+    vec4 d = textureLod(cloudDetail, q * CLOUD_DETAIL, 0.);
+    float billow = dot(mix(vec3(.5), d.gba, keep), vec3(.55, .3, .15));
+    // Only the skin is carved, and the flat base less.
+    c -= (1. - billow) * .4 * mix(.5, 1., smoothstep(0., .15, hf)) * (1. - smoothstep(0., .3, c));
+  }
   return clamp(c * sharp, 0., 1.);
 }
 // Optical depth toward the sun from q, in up to six steps that lengthen as
@@ -236,13 +254,17 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
   // A view that enters a cloud through its flat base walks in from the base
   // with short steps at once: the first coarse step could pass right through
   // the corner of a base seen almost edge-on, and the clouds' lower outlines
-  // would come and go from frame to frame.
+  // would come and go from frame to frame. Views that pass just beside a
+  // cloud walk in too, so the two ways of marching meet outside the cloud,
+  // where they cannot draw its contours across the base.
   float tb = t0 + 40. / max(d.y, .03);
   vec3 qb = vec3(eye.x + d.x * tb, h + (d.y + k * tb) * tb, eye.z + d.z * tb) + cloudOffset;
   vec4 wb = cloudMap(qb.xz);
-  if (wb.r > .01 && cloudDensity(qb, wb, cloudTall(wb), false, false) > 0.) {
+  if (wb.r > .01 && cloudCore(qb, wb, cloudTall(wb)) > -.2) {
     fine = true;
-    t = t0;
+    // Shifted like every other step: steps at the same heights in every
+    // frame would lay the cloud in terraces.
+    t = t0 - jitter * clamp(t0 * .0115, 16., coarse);
     clear = tb + coarse;
   }
   vec3 L = vec3(0.);
@@ -269,6 +291,7 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
       } else t += coarse;
       continue;
     }
+    cloudFoot = t * cloudPixel;
     float dl = clamp(t * .0115, 16., coarse), dens = inside ? cloudDensity(q, w, tall, true, false) : 0.;
     if (dens > .002) {
       // Deeper samples, mostly hidden already, take a shorter march.
@@ -986,6 +1009,9 @@ function cloudPass(view) {
   // refine it, so it takes half again as many steps.
   m.cloudPass.value.x = full ? 33 : 22;
   m.cloudPass.value.z = s.scale;
+  // The angle a pixel of the settled image spans, for the level of detail.
+  s.pixel = (2 * Math.tan((view.fov * Math.PI) / 360)) / s.history[0].height;
+  cloudUniforms.cloudPixel.value = s.pixel;
   s.screen.material = s.marchPass;
   renderer.setRenderTarget(march);
   renderer.render(s.scene, s.camera);
@@ -1021,6 +1047,8 @@ function cloudBeforeRender(r, view, target) {
   if (view !== camera) {
     skyDome.material = skyDirect;
     cloudUniforms.cloudSteps.value.set(12, 2, 0, 0);
+    // The reflection is drawn smaller and rippled: its pixels span more.
+    cloudUniforms.cloudPixel.value = 2 * s.pixel;
     // The reflection is captured before the main view draws: the last
     // settled image still fits unless the eye has since jumped.
     cloudUniforms.cloudReuse.value.set(s.valid && camera.position.distanceTo(s.eye) < 60 ? 1 : 0, 1 / s.scale, 0, 0);
