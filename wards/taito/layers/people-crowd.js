@@ -175,23 +175,43 @@ const crowdColours = {
   obi: [['#c53b2e', 5], ['#e0b84a', 5], ['#f0ece0', 3], ['#2a2a40', 3], ['#d77a9a', 3]],
   bright: [['#d4442f', 2], ['#2f6fd0', 2], ['#e8c43a', 1], ['#3fa36a', 1], ['#e2e2e2', 1], ['#ff7a3c', 1]],
   parasol: [['#151517', 4], ['#f0eee8', 3], ['#c8b896', 2], ['#3b4a6a', 1]],
+  // Winter: wool coats, overcoats over suits, down jackets, elders' quilted
+  // jackets and coats, children's puffers; knits and shirts beneath;
+  // scarves, knit hats, children's hats and mittens; trolleys, suitcases.
+  wool: [['#1c1c1e', 12], ['#23283a', 9], ['#3a3b3f', 6], ['#5e5f62', 4], ['#8a8e92', 2], ['#b6926a', 6], ['#c8b28e', 5], ['#9b7b5a', 3], ['#594233', 3], ['#4c4e3a', 3], ['#e6e0d4', 2], ['#6e2e33', 1.5], ['#2e3b33', 1.5]],
+  overcoat: [['#1c1c1e', 10], ['#23283a', 8], ['#3a3b3f', 6], ['#5e5f62', 3], ['#b6926a', 2], ['#594233', 1.5]],
+  down: [['#141416', 18], ['#1f2537', 8], ['#3b3c3e', 4], ['#5c5a45', 3], ['#c4b493', 3], ['#e9e6de', 2], ['#7a1f24', 1], ['#c9a13a', 0.6], ['#2a4a7a', 1], ['#40513f', 1.5], ['#8a8e92', 1]],
+  elder: [['#6e655c', 3], ['#a29482', 3], ['#3f4652', 3], ['#5c4a3e', 3], ['#8a6e7a', 2], ['#4a5a4e', 2], ['#c4b8a4', 2], ['#2a2b30', 2], ['#7a5a6a', 1]],
+  child: [['#c8392e', 3], ['#2c5fae', 3], ['#e6b52e', 2], ['#e47fa0', 3], ['#3f8a5a', 2], ['#1d2a4a', 3], ['#ece9e2', 1], ['#7b5ea8', 1.5], ['#e07a3a', 1]],
+  knit: [['#e9e4d8', 6], ['#c9b79a', 4], ['#7d7f84', 4], ['#2b2c30', 5], ['#5b4636', 3], ['#7a2c30', 2], ['#2e4a3c', 2], ['#3f4a66', 3], ['#d8c9a6', 3], ['#a9a39a', 2]],
+  shirt: [['#f2f2ef', 10], ['#dfe8f2', 5], ['#e9e7e0', 3], ['#c9d6e6', 1]],
+  scarf: [['#1c1c1e', 5], ['#5e5f62', 4], ['#9a9a96', 3], ['#e5e0d5', 3], ['#7a2a2e', 3], ['#2a3350', 3], ['#b8946a', 3], ['#c9b48a', 2], ['#3c5a46', 2], ['#c44a3a', 1], ['#d9a73a', 1], ['#8a6e8a', 1]],
+  hat: [['#1c1c1e', 6], ['#5e5f62', 3], ['#e5e0d5', 3], ['#7a2a2e', 2], ['#2a3350', 3], ['#b8946a', 2], ['#3c5a46', 2], ['#c9b48a', 2]],
+  childHat: [['#e5e0d5', 3], ['#c8392e', 2], ['#e47fa0', 2], ['#2c5fae', 2], ['#e6b52e', 2], ['#1d2a4a', 2], ['#7a8a96', 1]],
+  trolley: [['#2a2b30', 3], ['#4a3a4e', 2], ['#3f4652', 2], ['#6e2e33', 2], ['#5c4a3e', 2], ['#2e3b33', 1]],
+  suitcase: [['#1a1a1c', 5], ['#3a3d42', 3], ['#b9bcc0', 3], ['#1f2a44', 2], ['#7a2a2e', 1], ['#c9b48a', 1], ['#2f6a8a', 1], ['#d8d4cc', 1]],
   frame: [['#e9e8e3', 6], ['#c9cbcd', 5], ['#18191b', 5], ['#2a3a5c', 3], ['#7a2a2a', 2], ['#b9d4c8', 2], ['#e8d9a8', 1], ['#d9b8bd', 1], ['#5d6b4a', 1]],
 };
 const crowdHex = (h) => parseInt(h.slice(1), 16);
-function crowdPick(rnd, list) {
+function crowdPickIndex(rnd, list) {
   let total = 0;
   for (const c of list) total += c[1];
   let r = rnd() * total;
-  for (const c of list) if ((r -= c[1]) <= 0) return crowdHex(c[0]);
-  return crowdHex(list[0][0]);
+  for (let i = 0; i < list.length; i++) if ((r -= list[i][1]) <= 0) return i;
+  return 0;
 }
+const crowdPick = (rnd, list) => crowdHex(list[crowdPickIndex(rnd, list)][0]);
 const crowdGauss = (rnd) => (rnd() + rnd() + rnd() - 1.5) * 1.41;
 const Z_BIT = (z) => 1 << z;
-// One person's looks: 20 floats (body, style, look, colours A and B) and
-// the speed they like to walk. kind: 'adult', 'child', 'elder', 'student',
-// 'worker', 'commuter', 'tourist', 'jogger', 'rider'.
+// One person's looks: 28 floats (body, style, look, colours A and B, extra,
+// winter wear) and the speed they like to walk. kind: 'adult', 'child',
+// 'elder', 'student', 'worker', 'commuter', 'tourist', 'jogger', 'rider'.
+// December in Tokyo: coats and down jackets, mostly dark, scarves, knit
+// hats, gloves; at night (n 2, the streets wet) umbrellas, many of them
+// clear vinyl.
 function crowdLook(rnd, kind, place, n, out, at) {
-  const Z = PEOPLE_ZONES;
+  const Z = PEOPLE_ZONES,
+    F3 = PEOPLE_F3;
   const fem = kind === 'worker' ? rnd() < 0.15 : kind === 'jogger' ? rnd() < 0.4 : rnd() < 0.52;
   let H = fem ? 1.585 + 0.055 * crowdGauss(rnd) : 1.71 + 0.06 * crowdGauss(rnd),
     build = 1 + 0.07 * crowdGauss(rnd),
@@ -221,7 +241,7 @@ function crowdLook(rnd, kind, place, n, out, at) {
   let flags = 0,
     skirtHem = 0.47,
     legHem = 0.07,
-    sleeve = rnd() < (n === 2 ? 0.75 : 0.58) ? 0.84 : rnd() < 0.8 ? 1.22 : 0.98,
+    sleeve = 0.84,
     topHem = rnd() < 0.5 ? 0.9 : 0.98,
     flare = 0.3;
   const C = crowdColours;
@@ -232,22 +252,49 @@ function crowdLook(rnd, kind, place, n, out, at) {
     shoes = crowdPick(rnd, C.shoes),
     bag = crowdPick(rnd, C.bag),
     accent = crowdPick(rnd, C.bag),
-    legwear = skin;
-  // A skirt takes the accent colour; the legs under it are bare (maybe
-  // with socks) or in tights.
+    legwear = skin,
+    inner = crowdPick(rnd, C.knit),
+    scarf = crowdPick(rnd, C.scarf),
+    hat = crowdPick(rnd, C.hat);
+  // Winter wear (PEOPLE_F3): the outer layer and its front, a tie, gloves,
+  // boots, a check, hands in pockets, fur on a hood, and the things worn
+  // or carried (bits of zones 20 and up).
+  let outer = 0,
+    front = 0,
+    f3 = 0,
+    tk = -1;
+  const wear = (z) => (f3 |= 1 << (z - 8));
+  // A skirt takes the accent colour; the legs under it are in tights (most,
+  // in winter) or bare with socks.
   const skirt = (hem, f, colour) => {
     flags |= Z_BIT(Z.skirt);
     skirtHem = hem;
     flare = f;
     accent = colour ?? crowdPick(rnd, C.skirt);
-    if (rnd() < 0.35) {
-      bottom = legwear = crowdHex(rnd() < 0.6 ? '#1b1b1d' : '#b89c84');
+    if (rnd() < 0.7) {
+      bottom = legwear = crowdHex(rnd() < 0.7 ? '#1b1b1d' : rnd() < 0.5 ? '#3a3330' : '#b89c84');
       legHem = 0.95;
     } else {
       bottom = skin;
       legHem = 0.1;
       legwear = rnd() < 0.5 ? skin : crowdHex(rnd() < 0.6 ? '#e9e7e2' : '#1b1b1d');
     }
+  };
+  // A coat long enough to need its own skirt (to the knee or below): over a
+  // skirt it hides it, the tights showing below.
+  const longCoat = (hem) => {
+    if (flags & Z_BIT(Z.skirt) && skirtHem > 0) {
+      if (legHem < 0.9) (bottom = legwear = crowdHex('#1b1b1d')), (legHem = 0.95);
+    }
+    flags |= Z_BIT(Z.skirt);
+    skirtHem = -hem;
+    flare = 0.16 + rnd() * 0.1;
+    topHem = 0.8;
+  };
+  const coat = (kindOf, list) => {
+    outer = kindOf;
+    top = crowdPick(rnd, list);
+    topHem = skirtHem < 0 ? 0.8 : 0.86 + rnd() * 0.04;
   };
   // Hair.
   if (fem && kind !== 'jogger') {
@@ -260,74 +307,189 @@ function crowdLook(rnd, kind, place, n, out, at) {
   else if (rnd() < (kind === 'elder' ? 0.05 : 0.3)) flags |= 4;
   // Clothes by kind.
   if (kind === 'commuter') {
-    top = bottom = crowdPick(rnd, C.suit);
+    // A dark suit, white or pale blue shirt and a tie; over it an overcoat
+    // (most), a down jacket, or nothing.
+    const suit = crowdPick(rnd, C.suit),
+      r = rnd();
+    top = bottom = suit;
     topHem = 0.84;
-    sleeve = 0.84;
+    tk = 3;
+    inner = crowdPick(rnd, C.shirt);
     shoes = crowdHex(rnd() < 0.8 ? '#141414' : '#2d2118');
-    if (fem && rnd() < 0.45) skirt(0.45, 0.12, top);
-    if (rnd() < 0.45) flags |= Z_BIT(Z.handBag), (bag = crowdHex(rnd() < 0.7 ? '#141416' : '#3b2a20'));
+    if (fem && rnd() < 0.45) skirt(0.45, 0.12, suit);
+    if (r < 0.62) {
+      coat(1, C.overcoat);
+      if (rnd() < 0.75) longCoat(0.48 + rnd() * 0.1);
+      front = 1;
+      if (!fem) wear(Z.collar);
+    } else if (r < 0.8) {
+      coat(2, C.down);
+      front = 3;
+      topHem = 0.84;
+    } else {
+      outer = 3;
+      front = 1;
+    }
+    if (!fem && front === 1 && rnd() < 0.85) f3 |= (1 << F3.tie) | (Math.floor(rnd() * 4) << F3.tieColour);
+    if (rnd() < 0.4) wear(Z.scarf);
+    if (rnd() < 0.15) f3 |= 1 << F3.gloves;
+    if (fem && rnd() < 0.3) f3 |= 1 << F3.boots;
+    if (rnd() < 0.5) flags |= Z_BIT(Z.handBag), (bag = crowdHex(rnd() < 0.7 ? '#141416' : '#3b2a20'));
     else if (rnd() < 0.6) flags |= Z_BIT(Z.shoulderBag) | (1 << 22), (bag = crowdHex('#151517'));
   } else if (kind === 'student') {
-    top = crowdHex(rnd() < 0.7 ? '#1e2233' : '#22201f');
+    // A school uniform: a navy or black blazer over a shirt with a tie or
+    // ribbon, grey or check skirt or trousers, loafers; a duffle or a dark
+    // coat over it, a scarf.
+    const blazer = crowdHex(rnd() < 0.7 ? '#1e2233' : '#22201f');
+    top = blazer;
     bottom = crowdHex(rnd() < 0.6 ? '#3f4249' : '#24283a');
     topHem = 0.86;
-    sleeve = 0.84;
+    tk = 3;
+    inner = crowdHex('#eeeeea');
+    outer = 3;
+    front = 1;
+    f3 |= (1 << F3.tie) | ((rnd() < 0.5 ? 0 : 1) << F3.tieColour);
     shoes = crowdHex(rnd() < 0.7 ? '#1b1512' : '#3a2a1e');
     if (fem) {
-      skirt(0.55, 0.42, crowdHex(rnd() < 0.6 ? '#3f4249' : '#24283a'));
-      bottom = skin;
-      legwear = crowdHex(rnd() < 0.5 ? '#1f2333' : '#e9e7e2');
-      legHem = 0.42;
+      skirt(0.55, 0.42, crowdHex(rnd() < 0.5 ? '#3f4249' : rnd() < 0.5 ? '#24283a' : '#4a3f3a'));
+      if (legHem < 0.9) (bottom = skin), (legwear = crowdHex(rnd() < 0.7 ? '#1f2333' : '#e9e7e2')), (legHem = 0.42);
     }
+    if (rnd() < 0.6) {
+      // Winter: a navy duffle or dark coat, or a black down jacket.
+      if (rnd() < 0.65) {
+        coat(1, [['#1d2236', 6], ['#1c1c1e', 3], ['#5a4a3a', 1], ['#c8b28e', 1]]);
+        front = rnd() < 0.6 ? 0 : 2;
+        inner = blazer;
+        if (rnd() < 0.5) wear(Z.hood);
+      } else {
+        coat(2, [['#141416', 6], ['#1f2537', 2], ['#3b3c3e', 1]]);
+        front = 3;
+      }
+      topHem = 0.84;
+    }
+    if (rnd() < 0.7) {
+      wear(Z.scarf);
+      if (rnd() < 0.5) wear(Z.scarfEnds);
+      if (fem && rnd() < 0.45) f3 |= 1 << F3.check;
+    }
+    if (rnd() < 0.2) f3 |= 1 << F3.gloves;
     if (rnd() < 0.6) flags |= Z_BIT(Z.shoulderBag) | (1 << 22), (bag = crowdHex('#1c1f2b'));
     else flags |= Z_BIT(Z.backpack) | (1 << 23), (bag = crowdHex('#1a1a1c'));
   } else if (kind === 'worker') {
+    // A padded work jacket over the uniform, a cap.
     const uniform = crowdHex(['#4b5a4a', '#273047', '#5d6670', '#3b3f45'][Math.floor(rnd() * 4)]);
     top = bottom = uniform;
     topHem = 0.9;
     accent = uniform;
     flags |= Z_BIT(Z.cap);
     shoes = crowdHex('#1c1c1c');
+    tk = rnd() < 0.6 ? 2 : 0;
+    if (rnd() < 0.7) (outer = 2), (front = 3), (top = rnd() < 0.5 ? uniform : crowdHex('#1c1d22'));
+    if (rnd() < 0.5) f3 |= 1 << F3.gloves;
   } else if (kind === 'jogger') {
     top = crowdPick(rnd, rnd() < 0.5 ? C.bright : C.top);
     bottom = crowdHex('#151517');
-    legHem = rnd() < 0.5 ? 0.07 : 0.55;
-    legwear = rnd() < 0.5 ? crowdHex('#151517') : skin;
-    sleeve = rnd() < 0.6 ? 1.22 : 0.84;
+    legHem = 0.07;
+    legwear = crowdHex('#151517');
     shoes = crowdPick(rnd, [['#ebeae5', 4], ['#2a2a2c', 2], ['#3b6fd0', 1], ['#d84a32', 1]]);
     topHem = 0.92;
+    tk = 2;
+    if (rnd() < 0.3) wear(Z.beanie);
+    if (rnd() < 0.3) f3 |= 1 << F3.gloves;
   } else if (kind === 'child') {
-    top = crowdPick(rnd, rnd() < 0.4 ? C.bright : C.top);
+    // A bright puffer zipped up (or a duffle), a knit hat with a bobble,
+    // mittens; schoolchildren with a randoseru.
+    top = crowdPick(rnd, C.child);
     bottom = crowdPick(rnd, C.bottom);
-    if (fem && rnd() < 0.5) skirt(0.58, 0.45, crowdPick(rnd, C.skirt));
-    else if (rnd() < 0.35) legHem = 0.5;
-    shoes = crowdPick(rnd, [['#ebeae5', 3], ['#e05a4a', 1], ['#2d5fb0', 1], ['#1c1c1c', 1]]);
-    if (n === 0 && rnd() < 0.3 && !(flags & Z_BIT(Z.skirt))) flags |= Z_BIT(Z.cap), (accent = crowdHex('#efc11c'));
-    if (rnd() < 0.45) flags |= Z_BIT(Z.backpack) | (1 << 23), (bag = crowdPick(rnd, [['#1a1a1c', 3], ['#9b2423', 3], ['#5a3a2a', 2], ['#c99aa6', 1], ['#2b4a7a', 1]]));
+    inner = crowdPick(rnd, C.knit);
+    if (fem && rnd() < 0.35) skirt(0.58, 0.45, crowdPick(rnd, C.skirt));
+    shoes = crowdPick(rnd, [['#ebeae5', 3], ['#e05a4a', 1], ['#2d5fb0', 1], ['#1c1c1c', 1], ['#e891a8', 1]]);
+    if (rnd() < 0.78) {
+      outer = 2;
+      front = 3;
+      topHem = 0.84;
+      if (rnd() < 0.4) wear(Z.hood), rnd() < 0.4 && (f3 |= 1 << F3.fur);
+    } else {
+      outer = 1;
+      front = 0;
+      top = crowdPick(rnd, [['#1d2236', 3], ['#b6926a', 2], ['#8a2a2e', 2], ['#c8b28e', 1]]);
+      topHem = 0.84;
+      wear(Z.hood);
+    }
+    hat = crowdPick(rnd, C.childHat);
+    if (rnd() < 0.5) {
+      wear(Z.beanie);
+      if (rnd() < 0.7) wear(Z.bobble);
+    }
+    if (rnd() < 0.45) f3 |= 1 << F3.gloves;
+    if (rnd() < 0.25) wear(Z.scarf);
+    if (rnd() < 0.3) f3 |= 1 << F3.boots;
+    if (H > 1.18 && rnd() < 0.4) flags |= Z_BIT(Z.backpack) | (1 << 23), (bag = crowdPick(rnd, [['#1a1a1c', 3], ['#9b2423', 3], ['#5a3a2a', 2], ['#c99aa6', 1], ['#2b4a7a', 1]]));
   } else {
-    // Adults, elders and visitors: everyday clothes.
+    // Adults, elders and visitors.
     const r = rnd();
-    if (fem && r < 0.3) skirt([0.62, 0.47, 0.32, 0.17][Math.floor(rnd() * 4)], 0.18 + rnd() * 0.3, crowdPick(rnd, C.skirt));
-    else if (fem && r < 0.4) {
+    if (fem && r < 0.3) skirt([0.32, 0.25, 0.17, 0.47][Math.floor(rnd() * 4)], 0.18 + rnd() * 0.3, crowdPick(rnd, C.skirt));
+    else if (fem && r < 0.36) {
       // A dress: the skirt takes the top's colour.
       skirt([0.5, 0.36, 0.2][Math.floor(rnd() * 3)], 0.2 + rnd() * 0.25);
       skirtHem = -skirtHem;
       topHem = 0.6;
-    } else if (rnd() < (kind === 'elder' ? 0.3 : 0.16)) {
-      // A light coat over trousers or a skirt.
-      top = crowdPick(rnd, C.coat);
-      flags |= Z_BIT(Z.skirt);
-      skirtHem = -(0.5 + rnd() * 0.1);
-      flare = 0.22;
-      sleeve = 0.84;
-      topHem = 0.8;
-    } else if (rnd() < 0.12) legHem = rnd() < 0.5 ? 0.16 : 0.55;
-    if (kind === 'elder') {
-      top = crowdPick(rnd, [['#8a8178', 3], ['#b9aa94', 3], ['#5c5a58', 3], ['#c9b8b0', 2], ['#3f4652', 2], ['#6b5646', 2], ['#d8d2c4', 2]]);
-      if (rnd() < 0.3) flags |= Z_BIT(Z.cap), (accent = crowdPick(rnd, [['#c8b896', 2], ['#5a5752', 2], ['#2b2d33', 1], ['#e8e4da', 1]]));
     }
+    const dress = skirtHem < 0;
+    // The layer under the coat.
+    const ri = rnd();
+    tk = ri < 0.5 ? 1 : ri < 0.75 ? 3 : 0;
+    inner = tk === 3 ? crowdPick(rnd, C.shirt) : crowdPick(rnd, C.knit);
+    if (kind === 'elder') {
+      // Quilted jackets and wool coats in muted colours; a flat cap or a
+      // knit hat.
+      if (rnd() < 0.55) coat(2, C.elder), (front = rnd() < 0.8 ? 3 : 2);
+      else {
+        coat(1, C.elder);
+        front = rnd() < 0.6 ? 0 : 2;
+        if (fem && !dress && rnd() < 0.4) longCoat(0.45 + rnd() * 0.1);
+        if (rnd() < 0.5) wear(Z.collar);
+      }
+      if (!fem && rnd() < 0.35) flags |= Z_BIT(Z.cap), (accent = crowdPick(rnd, [['#c8b896', 2], ['#5a5752', 2], ['#2b2d33', 1], ['#e8e4da', 1], ['#6b5646', 1]]));
+      else if (rnd() < 0.3) wear(Z.beanie);
+      if (rnd() < 0.4) wear(Z.scarf);
+      if (rnd() < 0.2) f3 |= 1 << F3.gloves;
+    } else if (rnd() < 0.92) {
+      const ro = rnd();
+      if (ro < 0.42) {
+        // A wool coat: open over a knit, closed, or with its lapels.
+        coat(1, C.wool);
+        front = rnd() < 0.45 ? 0 : rnd() < 0.7 ? 2 : 1;
+        if (!dress && rnd() < (fem ? 0.65 : 0.45)) longCoat(0.42 + rnd() * 0.18);
+        if (rnd() < 0.4) wear(Z.collar);
+      } else if (ro < 0.85) {
+        // A down jacket, long on many women.
+        coat(2, C.down);
+        front = rnd() < 0.82 ? 3 : 2;
+        if (fem && !dress && rnd() < 0.35) longCoat(0.36 + rnd() * 0.16);
+        if (rnd() < 0.35) wear(Z.hood), rnd() < 0.45 && (f3 |= 1 << F3.fur);
+      } else {
+        // A jacket: tailored, or a blouson zipped up.
+        if (rnd() < 0.5) (outer = 3), (front = 2), (top = crowdPick(rnd, C.wool));
+        else (tk = 2), (top = crowdPick(rnd, C.down)), (inner = top);
+      }
+    } else top = inner;
+    if (kind !== 'elder') {
+      if (rnd() < 0.45) {
+        wear(Z.scarf);
+        if (rnd() < 0.4) wear(Z.scarfEnds);
+        if (rnd() < 0.25) f3 |= 1 << F3.check;
+      }
+      if (rnd() < (kind === 'tourist' ? 0.25 : 0.12)) {
+        wear(Z.beanie);
+        if (rnd() < 0.2) wear(Z.bobble);
+      }
+      if (rnd() < 0.12) f3 |= 1 << F3.gloves;
+    }
+    if (fem && rnd() < 0.4) (f3 |= 1 << F3.boots), (shoes = crowdHex(rnd() < 0.6 ? '#151515' : rnd() < 0.6 ? '#4a3325' : '#8a7158'));
+    else if (!fem && rnd() < 0.1) f3 |= 1 << F3.boots;
     if (place === CROWD_TEMPLE && kind === 'tourist' && n === 0 && rnd() < 0.1) {
-      // Rented kimono or yukata at the temple.
+      // Rented kimono at the temple, a shawl over it.
       top = crowdPick(rnd, C.kimono);
       accent = crowdPick(rnd, C.obi);
       flags |= Z_BIT(Z.skirt) | Z_BIT(Z.sleeve) | Z_BIT(Z.obi) | (1 << 21);
@@ -335,11 +497,13 @@ function crowdLook(rnd, kind, place, n, out, at) {
       if (fem) flags |= Z_BIT(Z.bun);
       skirtHem = -0.07;
       flare = 0.04;
-      sleeve = 0.84;
       topHem = 0.6;
       legHem = 0.95;
       shoes = crowdHex(rnd() < 0.5 ? '#b08a5a' : '#ece9e2');
       speed *= 0.85;
+      outer = front = 0;
+      f3 &= (1 << (Z.scarf - 8)) | (1 << F3.check);
+      tk = 0;
     }
     const bagRoll = rnd();
     if (!(flags & Z_BIT(Z.obi))) {
@@ -347,13 +511,33 @@ function crowdLook(rnd, kind, place, n, out, at) {
       else if (bagRoll < 0.45) flags |= Z_BIT(Z.shoulderBag) | (1 << 22) | (rnd() < 0.5 ? 1 << 20 : 0);
       else if (bagRoll < 0.62) flags |= Z_BIT(Z.handBag);
     }
-    if (n === 0 && fem && kind !== 'elder' && rnd() < 0.03 && !(flags & Z_BIT(Z.handBag))) {
-      flags |= Z_BIT(Z.umbrella);
-      accent = crowdPick(rnd, C.parasol);
+    // Things carried: a stick, a walker or a shopping trolley; a camera, a
+    // suitcase on the streets.
+    if (kind === 'elder') {
+      const rc = rnd();
+      if (rc < 0.12) wear(Z.stick), (speed *= 0.85);
+      else if (fem && rc < 0.28 && place !== CROWD_TEMPLE) wear(Z.walker), (flags &= ~Z_BIT(Z.handBag)), (bag = crowdPick(rnd, C.trolley)), (speed = 0.55 + rnd() * 0.2);
+      else if (rc < 0.4 && place !== CROWD_TEMPLE) {
+        wear(Z.suitcase);
+        bag = crowdPick(rnd, C.trolley);
+        if (rnd() < 0.6) f3 |= 1 << F3.check;
+        flags &= ~Z_BIT(Z.handBag);
+        speed *= 0.9;
+      }
+    }
+    if (kind === 'tourist') {
+      if (rnd() < 0.3) wear(Z.camera);
+      if ((place === CROWD_STREET || place === CROWD_LANE) && rnd() < 0.14) {
+        wear(Z.suitcase);
+        bag = crowdPick(rnd, C.suitcase);
+        flags &= ~Z_BIT(Z.handBag);
+        f3 &= ~(1 << F3.check);
+      }
     }
   }
-  if (kind === 'rider' && rnd() < 0.5) flags &= ~(Z_BIT(Z.handBag) | Z_BIT(Z.umbrella));
   if (kind === 'rider') flags &= ~(Z_BIT(Z.handBag) | Z_BIT(Z.umbrella));
+  // Hands in the coat's pockets, as a habit.
+  if (outer && kind !== 'child' && rnd() < 0.22) f3 |= 1 << F3.pockets;
   // Masks.
   if (kind !== 'jogger' && rnd() < (kind === 'elder' ? 0.3 : kind === 'commuter' ? 0.24 : kind === 'tourist' ? 0.07 : 0.16)) flags |= rnd() < 0.72 ? 1 : rnd() < 0.6 ? 3 : 2;
   const look = rnd();
@@ -363,29 +547,37 @@ function crowdLook(rnd, kind, place, n, out, at) {
   // colour, where the hair parts, eyelids, stubble, leather shoes, bare legs.
   const F = PEOPLE_F2,
     blue = ((bottom & 255) > ((bottom >> 16) & 255) + 18) && rnd() < 0.85;
-  let tk = 0,
-    bk = blue ? 1 : 0,
+  let bk = blue ? 1 : 0,
     f2 = 0;
-  if (kind === 'commuter') (tk = 3), (bk = 2);
-  else if (kind === 'student') (tk = 3), (bk = 2);
-  else if (kind === 'worker') (tk = rnd() < 0.6 ? 2 : 0), (bk = 3);
-  else if (kind === 'jogger') (tk = 2), (bk = 3);
-  else if (kind === 'child') tk = rnd() < 0.75 ? 0 : 1;
-  else {
-    const r = rnd();
-    tk = sleeve > 1 ? (r < 0.75 ? 0 : 3) : r < (kind === 'elder' ? 0.45 : 0.25) ? 1 : r < 0.62 ? 3 : r < 0.82 ? 2 : 0;
-    if (!blue && ((bottom >> 16) & 255) < 70 && rnd() < 0.4) bk = 2;
-  }
-  if (tk === 2 && rnd() < 0.3) f2 |= 1 << F.puffer;
+  if (kind === 'commuter' || kind === 'student') bk = 2;
+  else if (kind === 'worker' || kind === 'jogger') bk = 3;
+  else if (kind === 'child') tk = tk < 0 ? (rnd() < 0.6 ? 0 : 1) : tk;
+  else if (!blue && ((bottom >> 16) & 255) < 70 && rnd() < 0.4) bk = 2;
+  if (tk < 0) tk = rnd() < 0.5 ? 1 : 0;
   const part = rnd();
   f2 |= tk | (bk << F.bottom) | (part < 0.3 ? 1 << F.partMiddle : part < 0.62 ? 1 << F.partRight : 0);
   if (rnd() < 0.45) f2 |= 1 << F.lid;
   if (!fem && kind !== 'child' && kind !== 'student' && rnd() < 0.28) f2 |= 1 << F.stubble;
   const darkShoes = ((shoes >> 16) & 255) < 60;
-  if (kind === 'commuter' || (darkShoes && rnd() < (kind === 'student' ? 0.8 : kind === 'elder' ? 0.6 : 0.4))) f2 |= 1 << F.leather;
+  if (kind === 'commuter' || f3 & (1 << F3.boots) || (darkShoes && rnd() < (kind === 'student' ? 0.8 : kind === 'elder' ? 0.6 : 0.4))) f2 |= 1 << F.leather;
   if (legwear === skin) f2 |= 1 << F.bare;
+  // At night the streets are wet: many walk under umbrellas (a clear one
+  // from a convenience store, often), some carry one furled.
+  const busy = f3 & ((1 << (Z.walker - 8)) | (1 << (Z.suitcase - 8)) | (1 << (Z.stick - 8)));
+  if (n === 2 && kind !== 'rider' && kind !== 'child' && kind !== 'jogger' && !busy && !(flags & Z_BIT(Z.obi))) {
+    const ru = rnd();
+    if (ru < 0.32) {
+      flags |= Z_BIT(Z.umbrella);
+      f2 |= (1 + crowdPickIndex(rnd, PEOPLE_UMBRELLAS)) << F.umbrella;
+    } else if (ru < 0.42) wear(Z.folded), (accent = crowdPick(rnd, [['#151517', 4], ['#23283a', 2], ['#5a1f2a', 1], ['#3a3c40', 2]]));
+  } else if (n !== 2 && kind !== 'rider' && kind !== 'child' && kind !== 'jogger' && !busy && rnd() < 0.04) wear(Z.folded), (accent = crowdPick(rnd, [['#151517', 4], ['#23283a', 2], ['#5a1f2a', 1], ['#3a3c40', 2]]));
+  if (flags & Z_BIT(Z.umbrella)) f3 &= ~(1 << F3.pockets);
+  // A scarf wound up high leaves no room for a turned-up collar.
+  if (f3 & (1 << (Z.scarf - 8))) f3 &= ~(1 << (Z.collar - 8));
+  if (!outer) f3 &= ~((1 << F3.pockets) | (1 << (Z.hood - 8)) | (1 << (Z.collar - 8)));
+  f3 |= outer | (front << F3.front);
   const morph = (k) => clamp(crowdGauss(rnd) * 0.55 * k, -1, 1);
-  out.set([H, build, fem ? 1 : kind === 'child' ? 0.15 : 0, head, flags, skirtHem, legHem, sleeve, topHem, flare, stoop, look, skin, hair, top, bottom, shoes, bag, accent, legwear, f2, kind === 'child' ? -0.6 : morph(1), morph(1), 0], at);
+  out.set([H, build, fem ? 1 : kind === 'child' ? 0.15 : 0, head, flags, skirtHem, legHem, sleeve, topHem, flare, stoop, look, skin, hair, top, bottom, shoes, bag, accent, legwear, f2, kind === 'child' ? -0.6 : morph(1), morph(1), 0, inner, scarf, hat, f3], at);
   return speed;
 }
 // Who walks here, by place and light.
@@ -400,8 +592,10 @@ function crowdKindOf(rnd, place, n, x, z) {
   return r < 0.42 ? 'adult' : r < (station ? 0.72 : 0.6) ? 'commuter' : r < 0.74 ? 'elder' : r < 0.86 ? 'student' : r < 0.92 ? 'worker' : 'tourist';
 }
 // The stride (both steps) for a person of height H at speed v, in metres,
-// as the figure's shader takes it.
+// as the figure's shader takes it; and each person's own longer or shorter
+// stride, from their look (pStrideK in people-body.js).
 const crowdStride = (H, v, kimono) => H * (0.5 + 0.26 * v) * (kimono ? 0.66 : 1);
+const crowdStrideK = (look) => 0.93 + 0.14 * ((look * 13.7) % 1);
 
 // Meshes: three levels of the figure, two of the bicycle, and the shade
 // under everyone, each instanced from its own list.
@@ -416,8 +610,8 @@ function crowdReady() {
     return false;
   }
   const bands = [[0, PEOPLE_NEAR], [PEOPLE_NEAR, PEOPLE_MID], [PEOPLE_MID, PEOPLE_RANGE]];
-  crowd.lods = bands.map(([a, b], lod) => crowdMesh(peopleBody(lod), peopleMaterial(lod), a, b, PEOPLE_CAP, 32, [
-    ['pMove', 0], ['pGait', 4], ['pBody', 8], ['pStyle', 12], ['pLook', 16], ['pColA', 20], ['pColB', 24], ['pExtra', 28],
+  crowd.lods = bands.map(([a, b], lod) => crowdMesh(peopleBody(lod), peopleMaterial(lod), a, b, PEOPLE_CAP, 40, [
+    ['pMove', 0], ['pGait', 4], ['pBody', 8], ['pStyle', 12], ['pLook', 16], ['pColA', 20], ['pColB', 24], ['pExtra', 28], ['pWear', 32], ['pAct', 36],
   ]));
   crowd.bikeLods = [[0, 42], [42, PEOPLE_RANGE]].map(([a, b], lod) =>
     crowdMesh(peopleBikeBody(lod), peopleBikeMaterial(), a, b, PEOPLE_BIKES, 8, [['bMove', 0], ['bGait', 4]]),
@@ -452,7 +646,7 @@ function crowdReady() {
     else if (Math.hypot(view.position.x - crowd.listAt[0], view.position.z - crowd.listAt[1]) > 2) crowdLists();
   };
   for (let i = 0; i < PEOPLE_AGENTS; i++) crowd.agents.push({ on: false, members: [] });
-  for (let i = 0; i < PEOPLE_CAP; i++) crowd.members.push({ on: false, data: new Float32Array(24), agent: null });
+  for (let i = 0; i < PEOPLE_CAP; i++) crowd.members.push({ on: false, data: new Float32Array(28), agent: null, hold: null, talk: false, hy: 0 });
   crowd.frustum = new T.Frustum();
   crowd.matrix = new T.Matrix4();
   crowd.ready = true;
@@ -562,15 +756,29 @@ function crowdSpawn(rnd, far) {
     let slowest = Infinity;
     for (let i = 0; i < size; i++) {
       const m = crowd.members.find((q) => !q.on),
-        kind = bike ? 'rider' : i === size - 1 && familyChild ? 'child' : crowdKindOf(rnd, place, mode, x, z),
+        kind = bike ? 'rider' : i === size - 1 && familyChild ? 'child' : familyChild ? (place === CROWD_TEMPLE && rnd() < 0.5 ? 'tourist' : 'adult') : crowdKindOf(rnd, place, mode, x, z),
         speed = crowdLook(rnd, kind, place, mode, m.data, 0);
       slowest = Math.min(slowest, speed);
       Object.assign(m, {
         on: true, agent, i, kind, phase: rnd(), speed: 0, x, z, h: agent.h, pose: 0, param: 0,
         lat: size === 1 ? 0 : size === 2 ? (i ? 0.3 : -0.3) : (i - 1) * 0.55, fore: size === 3 && i === 1 ? -0.25 : (rnd() - 0.5) * 0.2 * (size > 1), turn: 0,
-        kimono: !!(m.data[4] & (1 << PEOPLE_ZONES.obi)),
+        kimono: !!(m.data[4] & (1 << PEOPLE_ZONES.obi)), hold: null, talk: size > 1 && !bike && rnd() < 0.55, hy: 0,
       });
       agent.members.push(m);
+    }
+    if (familyChild) {
+      // A child walks beside a parent, hand in hand: on the parent's right
+      // unless that hand holds something.
+      const child = agent.members[size - 1],
+        parent = agent.members[size - 2],
+        busy = (parent.data[4] & (1 << PEOPLE_ZONES.umbrella)) || (parent.data[27] & (15 << 16)),
+        side = busy ? -1 : 1;
+      if (size === 2) (parent.lat = -0.37 * side), (child.lat = 0.37 * side);
+      else (agent.members[0].lat = -0.62 * side), (parent.lat = 0.02 * side), (child.lat = 0.76 * side), (agent.members[0].fore = -0.15);
+      parent.fore = child.fore = 0;
+      child.hold = parent;
+      parent.hold = child;
+      agent.spread = Math.max(agent.spread, size === 2 ? 0.4 : 0.62);
     }
     agent.v0 = bike ? (place === CROWD_STREET ? 2.2 + rnd() * 0.7 : 2.6 + rnd() * 1.1) : slowest * (size > 1 ? 0.92 : 1) * (place === CROWD_TEMPLE ? 0.88 : 1);
     if (bike) agent.members[0].phase = rnd();
@@ -630,7 +838,7 @@ function crowdStand(a, rnd, time) {
   } else a.face = a.h + (rnd() - 0.5) * 1.2;
   for (const m of a.members) {
     m.pose = a.stand === 3 ? 1 : 0;
-    m.param = a.stand === 1 ? (rnd() < 0.3 ? 2 : 1) : 0;
+    m.param = a.stand === 1 ? (rnd() < 0.3 ? 2 : 1) : a.stand === 2 ? 4 : 0;
   }
 }
 // Puts the members of a group around its point: side by side when walking,
@@ -848,6 +1056,7 @@ function crowdUpdate(dt) {
     c.push(a);
   }
   const tick = (crowd.tick = (crowd.tick || 0) + 1);
+  crowd.t = (crowd.t || 0) + dt;
   for (const a of crowd.agents) {
     if (!a.on) continue;
     const d = Math.hypot(a.x - wx, a.z - wz);
@@ -877,19 +1086,43 @@ function crowdUpdate(dt) {
       } else {
         const H = m.data[0];
         m.speed = a.state === 1 ? Math.max(0, m.speed - dt * 2) : a.v;
-        const S = crowdStride(H, m.speed, m.kimono),
+        const S = crowdStride(H, m.speed, m.kimono) * crowdStrideK(m.data[11]),
           walkW = clamp((m.speed - 0.05) / 0.37, 0.3, 1);
         m.phase = (m.phase + (m.speed / (S * walkW)) * dt) % 1;
+        if (dt > 0) crowdHead(a, m, dt);
       }
     }
   }
+}
+// Where each walker's head turns (pAct.x in people-body.js), eased: ahead
+// into a turn before the body follows, at the walker coming close in front
+// (some people), toward a friend now and then while talking, toward the
+// shop fronts now and then on a shopping street. Positive is to the left.
+function crowdHead(a, m, dt) {
+  let want = 0;
+  if (a.state === 0 || a.state === 2) {
+    want = -clamp((a.lead || 0) * 0.9, -0.7, 0.7);
+    const dx = player.x - m.x,
+      dz = player.z - m.z,
+      d = Math.hypot(dx, dz),
+      rel = crowdAngle(Math.atan2(dx, -dz) - m.h),
+      k = (a.seed >>> (m.i * 4)) & 15,
+      t = crowd.t + k * 1.7,
+      e = a.edge >= 0 ? crowd.edges[a.edge] : null;
+    if (e && e.shops === undefined) e.shops = e.kind === CROWD_MARKET || e.kind === CROWD_TEMPLE || (e.kind === CROWD_STREET && shoppingArea(e.mx, e.mz));
+    if (k < 5 && d > 2.2 && d < 7.5 && Math.abs(rel) < 1.2) want = -clamp(rel, -0.75, 0.75);
+    else if (m.talk && a.members.length > 1 && (m.sq ?? 1) > 0.85 && Math.sin(t * 0.37) > 0.1) want = a.members[m.i ? m.i - 1 : 1].lat > m.lat ? -0.55 : 0.55;
+    else if (a.state === 0 && e && e.shops && Math.sin(t * 0.45) > 0.8) want = (Math.sign(a.o) || 1) * 0.7;
+  }
+  m.hy += (want - m.hy) * Math.min(1, dt * 3);
 }
 function crowdDrop(a) {
   a.on = false;
   if (a.seat) a.seat.busy = null;
   a.seat = a.cx = a.zeb = a.zebNext = null;
-  for (const m of a.members) m.on = false;
+  for (const m of a.members) (m.on = false), (m.hold = null), (m.talk = false), (m.hy = 0);
   a.members.length = 0;
+  a.lead = 0;
 }
 // A standing group: the timer runs; the walker brushing past makes them
 // shift a little; when it runs out they walk on.
@@ -1112,6 +1345,8 @@ function crowdWalk(a, dt, E, cells) {
   a.h += turn;
   a.hs += crowdAngle(a.h - a.hs) * Math.min(1, dt * 1.2);
   a.turn = dt > 0 ? turn / dt : 0;
+  // How far the way ahead still turns from the heading: the head leads.
+  a.lead = crowdAngle(want - a.h);
   const step = a.v * dt,
     nx = a.x + Math.sin(a.h) * step,
     nz = a.z - Math.cos(a.h) * step;
@@ -1149,6 +1384,7 @@ function crowdPopulate(full) {
   if (full) {
     for (const a of crowd.agents) if (a.on) crowdDrop(a);
     crowd.mode = mode;
+    crowd.t = 0;
     const rnd = random(Math.abs(Math.floor(x / 9) * 7919 + Math.floor(z / 9) * 104729 + mode * 31337) + 1);
     // Some sit on benches and the fountain's rim; a few queue at shops.
     crowdSeatPeople(rnd, false);
@@ -1184,7 +1420,7 @@ function crowdPopulate(full) {
 }
 // Fills each level's list (with a margin so a list a few frames old still
 // covers everyone; the shaders pick each person's level by distance).
-const crowdRow = new Float32Array(32),
+const crowdRow = new Float32Array(40),
   crowdBikeRow = new Float32Array(8),
   crowdShadeRow = new Float32Array(8);
 function crowdWrite(L, values) {
@@ -1220,8 +1456,11 @@ function crowdLists() {
     row[4] = m.phase;
     row[5] = a.bike ? a.v : m.speed;
     row[6] = kind;
-    row[7] = a.bike ? a.lean : a.state === 1 || a.state === 3 ? m.param : 0;
+    // Walking friends talk now and then (4: gestures and nods).
+    row[7] = a.bike ? a.lean : a.state === 1 || a.state === 3 ? m.param : m.talk ? 4 : 0;
     row.set(m.data, 8);
+    row[36] = m.hy;
+    crowdHold(m, a, row);
     if (d < PEOPLE_NEAR + PEOPLE_MARGIN) write(L0, row);
     if (d > PEOPLE_NEAR - PEOPLE_MARGIN && d < PEOPLE_MID + PEOPLE_MARGIN) write(L1, row);
     if (d > PEOPLE_MID - PEOPLE_MARGIN) write(L2, row);
@@ -1264,6 +1503,30 @@ function crowdLists() {
   crowd.sun.visible = sh.count > 0 && mode !== 2;
   crowd.sun.material.userData.tint.value.set(...[[0.34, 0.38, 0.48, 1], [0.4, 0.4, 0.5, 0.95], [1, 1, 1, 0]][mode]);
   crowd.listAt = [c.x, c.z];
+}
+// Holding hands (a child and a parent): both hands go to one point between
+// them, a little toward the parent and ahead, at the height of the parent's
+// hanging hand; written as the target in each one's own body (pAct.yzw in
+// people-body.js), or zero, not holding, apart, in single file or a ring.
+function crowdHold(m, a, row) {
+  const p = m.hold;
+  row[37] = row[38] = row[39] = 0;
+  if (!p || !p.on || p.agent !== a || a.state === 3 || a.blend > 0.2 || (m.sq ?? 1) < 0.85 || (p.sq ?? 1) < 0.85) return;
+  const gap = Math.hypot(p.x - m.x, p.z - m.z);
+  if (gap > 1.1 || gap < 0.3) return;
+  const parent = m.kind === 'child' ? p : m,
+    child = parent === m ? p : m,
+    k = 0.04 / gap,
+    px = (m.x + p.x) / 2 + (parent.x - child.x) * k + Math.sin(parent.h) * 0.06,
+    pz = (m.z + p.z) / 2 + (parent.z - child.z) * k - Math.cos(parent.h) * 0.06,
+    hs = m.data[0] / 1.7,
+    c = Math.cos(m.h),
+    s = Math.sin(m.h),
+    dx = px - m.x,
+    dz = pz - m.z;
+  row[37] = (-c * dx - s * dz) / hs;
+  row[38] = (0.475 * parent.data[0]) / hs;
+  row[39] = (s * dx - c * dz) / hs;
 }
 // True when anyone near enough to matter is in the camera's view.
 function crowdInView() {

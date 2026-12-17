@@ -266,6 +266,8 @@ function crowdSitDown(rnd, S, far) {
     if (kind === 'jogger') kind = 'adult';
     crowdLook(rnd, kind, S.place, mode, m.data, 0);
     m.data[23] = p.y;
+    // Nobody sits under an open umbrella.
+    m.data[4] = m.data[4] & ~(1 << PEOPLE_ZONES.umbrella);
     Object.assign(m, {
       on: true, agent, i, kind, phase: rnd(), speed: 0, x: p.x, z: p.z, h: p.h, pose: 3, param: rnd() < 0.35 ? 1 : 0,
       lat: 0, fore: 0, turn: 0, kimono: !!(m.data[4] & (1 << PEOPLE_ZONES.obi)),
