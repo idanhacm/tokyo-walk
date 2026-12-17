@@ -5,8 +5,15 @@
 // band (no logos, no line names), one every two to three minutes, keeping
 // left where a parallel track lies beside it and easing for curves. Where
 // a train is follows from life time alone, so it is where it should be
-// from the first frame after any travel. Cars are 20 m long on two bogies,
-// every other one with a pantograph up to the contact wire; their windows
+// from the first frame after any travel. Each train starts standing at the
+// first end of its track (the ends lie at stations such as Ueno and
+// Uguisudani, or at the edge of the ward) and finishes standing at the
+// other, stops at Okachimachi and Asakusabashi on the way, and opens its
+// doors while it stands. It is shown at a start only once the walker has
+// not had it in view, and leaves an end the first time it is out of view,
+// so trains neither appear nor vanish before the walker's eyes. Cars are
+// 20 m long on two bogies, every other one with a pantograph up to the
+// contact wire; through the windows stand passengers, and the windows
 // light after dusk.
 const TRAIN_CAR = 20,
   TRAIN_PITCH = 20.5,
@@ -19,7 +26,14 @@ const trainBands = [
   [0.98, 0.78, 0.05],
   [0.96, 0.5, 0.12],
 ];
-const trains = { ready: false, tracks: [], meshes: null, lit: { value: 0 }, q: [0, 0, 0, 0], r: [0, 0, 0, 0], drawn: 0 };
+const trains = { ready: false, tracks: [], meshes: null, lit: { value: 0 }, q: [0, 0, 0, 0], r: [0, 0, 0, 0], drawn: 0, state: new Map() };
+// Stations on the way, where every train passing stops (x, z on the map).
+const trainStations = [
+  [-1964, 363],
+  [-1086, 1466],
+];
+const TRAIN_WAIT = 32,
+  TRAIN_STOP = 24;
 // Joins the mapped lines into tracks: [{ pts, cum, len }].
 function trainTracks() {
   const rails = data.rail,
@@ -128,55 +142,112 @@ function trainPlan(track, all) {
   }
   const seed = Math.abs(Math.round(pts[0] * 7 + pts[1] * 13 + len));
   track.dir = right > left ? 1 : left > right ? -1 : seed % 2 ? 1 : -1;
-  // Speed limit by curvature (0.75 m/s² sideways, 60 km/h at most), then
-  // smoothed to 0.6 m/s² of acceleration and braking, sampled every 5 m.
+  // Speed limit by curvature (0.75 m/s² sideways, 60 km/h at most), sampled
+  // every 5 m in the direction of running.
   const step = 5,
     n = Math.ceil(len / step) + 1,
     v = new Float32Array(n),
     p0 = [0, 0, 0, 0],
     p1 = [0, 0, 0, 0];
   for (let i = 0; i < n; i++) {
-    const s = Math.min(len, i * step);
-    trafficAt(track, Math.max(0, s - 15), p0);
-    trafficAt(track, Math.min(len, s + 15), p1);
+    const sr = Math.min(len, i * step),
+      st = track.dir > 0 ? sr : len - sr;
+    trafficAt(track, Math.max(0, st - 15), p0);
+    trafficAt(track, Math.min(len, st + 15), p1);
     const turn = Math.abs(Math.atan2(p0[2] * p1[3] - p0[3] * p1[2], p0[2] * p1[2] + p0[3] * p1[3])),
       R = turn > 1e-4 ? 30 / turn : 1e6;
     v[i] = Math.min(16.7, Math.max(6, Math.sqrt(0.75 * R)));
   }
+  // Where the front stands: at the start with the whole train on the track,
+  // at the end, and at each station with the train centred on it. A station
+  // less than 150 m from an end becomes that end.
+  const train = TRAIN_PITCH * TRAIN_CARS,
+    wait = new Float32Array(n);
+  let i0 = Math.ceil((train + 2) / step),
+    iE = Math.floor((len - 2) / step);
+  track.doors = new Int8Array(n);
+  const stops = [];
+  for (const [sx, sz] of trainStations) {
+    let best = Infinity,
+      at = 0;
+    for (let i = 0; i < n; i++) {
+      trafficAt(track, track.dir > 0 ? i * step : len - i * step, p0);
+      const d = Math.hypot(p0[0] - sx, p0[1] - sz);
+      if (d < best) (best = d), (at = i);
+    }
+    const j = at + Math.round(train / 2 / step);
+    if (best < 120 && j >= i0 && j <= iE) stops.push(j);
+  }
+  for (const j of stops)
+    if (j - i0 < 30) i0 = j;
+    else if (iE - j < 30) iE = j;
+  for (const j of stops)
+    if (j > i0 && j < iE) {
+      wait[j] = TRAIN_STOP;
+      trafficAt(track, track.dir > 0 ? j * step : len - j * step, p0);
+      track.doors[j] = roadsHash(Math.round(p0[0]), Math.round(p0[1]), 41) < 0.5 ? -1 : 1;
+    }
+  wait[i0] = TRAIN_WAIT;
+  wait[iE] = TRAIN_WAIT;
+  // Doors open on one side at the ends too.
+  for (const i of [i0, iE]) {
+    trafficAt(track, track.dir > 0 ? i * step : len - i * step, p0);
+    track.doors[i] = roadsHash(Math.round(p0[0]), Math.round(p0[1]), 43) < 0.5 ? -1 : 1;
+  }
+  for (let i = 0; i < n; i++) if (wait[i] || i <= i0 || i >= iE) v[i] = 0;
+  // Smoothed to 0.6 m/s² of acceleration and braking.
   for (let i = 1; i < n; i++) v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * 0.6 * step));
   for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * 0.6 * step));
-  // Time to reach each sample, running in the track's direction.
-  const t = new Float32Array(n);
-  const at = (i) => (track.dir > 0 ? v[i] : v[n - 1 - i]);
-  for (let i = 1; i < n; i++) t[i] = t[i - 1] + (2 * step) / (at(i - 1) + at(i));
-  track.step = step;
-  track.speeds = v;
-  track.times = t;
-  track.vEnd = at(n - 1);
-  track.vStart = at(0);
-  track.span = t[n - 1] + (TRAIN_PITCH * TRAIN_CARS + 40) / track.vEnd;
+  // When the front reaches each sample and leaves it again.
+  const arrive = new Float32Array(n),
+    leave = new Float32Array(n);
+  arrive[i0] = 0;
+  leave[i0] = wait[i0];
+  for (let i = i0 + 1; i <= iE; i++) {
+    arrive[i] = leave[i - 1] + (2 * step) / Math.max(0.05, v[i - 1] + v[i]);
+    leave[i] = arrive[i] + wait[i];
+  }
+  Object.assign(track, { step, speeds: v, arrive, leave, wait, i0, iE });
+  track.span = leave[iE];
   track.headway = 120 + (seed % 61);
   track.phase = (seed * 37) % track.headway;
+  // A train still in view at the end may stand on there until the next one
+  // comes within 30 m of its rear.
+  const back = Math.max(i0, iE - Math.ceil((train + 30) / step));
+  track.hold = Math.max(0, track.headway - wait[iE] - (arrive[iE] - arrive[back]) - 5);
   // One colour for the tracks of a line: the cell of the track's middle.
   track.band = trainBands[Math.floor(roadsHash(Math.round(q[0] / 400), Math.round(q[1] / 400), 31) * trainBands.length)];
   return track;
 }
-// Distance run (from the start of the track in its direction) τ seconds
-// after a train entered it; before and after, at the end speeds.
-function trainRun(track, tau) {
-  const T = track.times,
-    n = T.length;
-  if (tau <= 0) return tau * track.vStart;
-  if (tau >= T[n - 1]) return track.len + (tau - T[n - 1]) * track.vEnd;
-  let lo = 0,
-    hi = n - 1;
-  while (hi - lo > 1) {
-    const m = (lo + hi) >> 1;
-    if (T[m] <= tau) lo = m;
-    else hi = m;
+// Where the front of a train is τ seconds after it was due at the start
+// of its track, in metres from that start in its direction, and how it
+// stands: [run, standing (0 moving, 1 at the start, 2 at a station, 3 at
+// the end), doors (0 shut to 1 open, signed by the side), or null before
+// and after. Between samples it runs at constant acceleration.
+function trainRun(track, tau, out) {
+  const { arrive: A, leave: D, i0, iE, step, speeds: v } = track;
+  if (tau < 0 || tau > D[iE]) return null;
+  let lo = i0,
+    hi = iE;
+  while (hi > lo) {
+    const m = (lo + hi + 1) >> 1;
+    if (A[m] <= tau) lo = m;
+    else hi = m - 1;
   }
-  const f = (tau - T[lo]) / (T[hi] - T[lo] || 1);
-  return Math.min(track.len, (lo + f) * track.step);
+  out[2] = 0;
+  if (lo >= iE || (tau <= D[lo] && track.wait[lo] > 0)) {
+    out[0] = lo * step;
+    out[1] = lo === i0 ? 1 : lo >= iE ? 3 : 2;
+    const open = Math.min(clamp((tau - A[lo] - 2) / 2.5, 0, 1), clamp((D[lo] - tau - 2) / 2.5, 0, 1));
+    out[2] = open * (track.doors[lo] || 1);
+    return out;
+  }
+  const T = A[lo + 1] - D[lo],
+    t = tau - D[lo],
+    a = (v[lo + 1] - v[lo]) / (T || 1);
+  out[0] = lo * step + Math.min(step, v[lo] * t + 0.5 * a * t * t);
+  out[1] = 0;
+  return out;
 }
 function trainsStart() {
   if (trains.ready) return true;
@@ -190,6 +261,9 @@ function trainsStart() {
     const g = trainGeometry(kind),
       cap = kind === 'cab' ? 48 : 160;
     g.setAttribute('trainBand', new T.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(T.DynamicDrawUsage));
+    // Per car: a seed for its passengers, the doors open on its right and
+    // left (0 to 1), and how full it is.
+    g.setAttribute('trainInfo', new T.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(T.DynamicDrawUsage));
     const mesh = new T.InstancedMesh(g, material, cap);
     mesh.count = 0;
     mesh.visible = false;
@@ -324,27 +398,151 @@ function trainMaterial(map, mask) {
     shader.uniforms.trainMask = { value: mask };
     shader.uniforms.trainLit = trains.lit;
     shader.vertexShader =
-      'attribute vec3 trainBand;\nvarying vec3 vTrainBand;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vTrainBand = trainBand;');
+      'attribute vec3 trainBand;\nattribute vec4 trainInfo;\nvarying vec3 vTrainBand;\nvarying vec4 vTrainInfo;\nvarying vec3 vTrainLocal;\nvarying vec3 vTrainEye;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+  vTrainBand = trainBand;
+  vTrainInfo = trainInfo;
+  vTrainLocal = position;
+  mat4 trainW = modelMatrix * instanceMatrix;
+  vTrainEye = transpose(mat3(trainW)) * (cameraPosition - trainW[3].xyz);`,
+      );
     shader.fragmentShader =
-      'uniform sampler2D trainMask;\nuniform float trainLit;\nvarying vec3 vTrainBand;\n' +
+      'uniform sampler2D trainMask;\nuniform float trainLit;\nvarying vec3 vTrainBand;\nvarying vec4 vTrainInfo;\nvarying vec3 vTrainLocal;\nvarying vec3 vTrainEye;\n' +
       shader.fragmentShader
+        .replace('void main() {', vehicleShadingHead(false) + trainInsideGlsl + '\nvoid main() {')
         .replace(
           '#include <map_fragment>',
-          `#include <map_fragment>
-  vec4 trainM = texture2D(trainMask, vMapUv);
+          `// The doors slide apart into the body: the leaves are drawn shifted,
+  // the gap shows the inside.
+  vec2 trainUv = vMapUv;
+  float trainGap = 0.;
+  if (vMapUv.y > .5) {
+    float tx = vTrainLocal.x, dc = sign(tx) * (abs(tx) < 4.9 ? 2.45 : 7.35), dx = tx - dc;
+    float g = (vTrainLocal.z > 0. ? vTrainInfo.y : vTrainInfo.z) * .62;
+    if (g > 0. && abs(dx) < .66 && vTrainLocal.y > 1.1 && vTrainLocal.y < 3.02) {
+      if (abs(dx) < g && vTrainLocal.y > 1.2) trainGap = 1.;
+      else trainUv.x = (dc + sign(dx) * max(abs(dx) - g, 0.) + 9.9) / 19.8;
+    }
+  }
+  vec4 sampledDiffuseColor = textureGrad(map, trainUv, dFdx(vMapUv), dFdy(vMapUv));
+  diffuseColor *= sampledDiffuseColor;
+  vec4 trainM = textureGrad(trainMask, trainUv, dFdx(vMapUv), dFdy(vMapUv));
   diffuseColor.rgb = mix(diffuseColor.rgb, vTrainBand, trainM.g);`,
         )
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .08, trainM.r);')
         .replace(
-          '#include <emissivemap_fragment>',
-          `#include <emissivemap_fragment>
-  totalEmissiveRadiance += vec3(.9, .95, 1.) * trainM.r * trainLit;`,
-        )
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .08, trainM.r);');
+          '#include <opaque_fragment>',
+          `{
+    // Windows and open doorways: the lit inside with its passengers seen
+    // through tinted glass, with the sky mirrored over it.
+    float trainWin = max(step(.5, trainM.r) * step(.5, vMapUv.y), trainGap);
+    if (trainWin > 0.) {
+      vec3 trN = inverseTransformDirection(normal, viewMatrix);
+      vec3 trV = inverseTransformDirection(normalize(-vViewPosition), viewMatrix);
+      vec3 trAmb = (irradiance + iblIrradiance) * RECIPROCAL_PI;
+      vec3 trLamp = vec3(.95, .97, 1.) * trainLit;
+      float trDist = length(vViewPosition);
+      vec3 trIn = trAmb * .05 + trLamp * .3;
+      if (trDist < 260.) {
+        vec3 trRd = normalize(vTrainLocal - vTrainEye);
+        vec4 c = trainInside(vTrainLocal + trRd * .01, trRd, vTrainInfo, trAmb * .5 + trLamp * .32, trLamp);
+        vec3 trOut = trV.y < -.04 ? vec3(.07) * trAmb : vehicleSky(trV) * .8;
+        trIn = mix(mix(c.rgb, trOut, c.a), trIn, smoothstep(200., 260., trDist));
+      }
+      float trNV = clamp(-dot(trV, trN), 0., 1.);
+      float trF = (.04 + .96 * pow(1. - trNV, 5.)) * (1. - trainGap);
+      vec3 trM = vehicleMirror(reflect(trV, trN), vec3(0.), trN, trAmb, vec3(0.), 0.);
+      outgoingLight = mix(trIn * mix(vec3(.72, .8, .78), vec3(1.), trainGap), trM, trF) + reflectedLight.directSpecular * (1. - trainGap);
+    }
+  }
+  #include <opaque_fragment>`,
+        );
   };
-  m.customProgramCacheKey = () => 'train';
+  m.customProgramCacheKey = () => 'train2';
   return m;
 }
+// The inside of a car seen along rd from ro on its side (car space): long
+// seats under the windows, lamps along the ceiling, passengers standing in
+// two lines down the aisle and sitting on the seats. rgb is lit; a is 1
+// where the ray leaves through a window on the other side.
+const trainInsideGlsl = `
+float trainHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}
+vec4 trainInside(vec3 ro,vec3 rd,vec4 info,vec3 light,vec3 lamp){
+  vec3 inv=1./rd;
+  vec3 tA=(vec3(-9.75,1.2,-1.38)-ro)*inv,tB=(vec3(9.75,3.1,1.38)-ro)*inv,tF=max(tA,tB);
+  float t=min(min(tF.x,tF.y),tF.z);
+  vec3 p=ro+rd*t,alb=vec3(.6,.62,.64),n=vec3(0.,0.,-sign(rd.z));
+  float glow=0.,a=0.;
+  if(t==tF.y){
+    if(rd.y>0.){alb=vec3(.66,.68,.7);glow=step(abs(abs(p.z)-.55),.08);n=vec3(0.,-1.,0.);}
+    else{alb=vec3(.2,.21,.22);n=vec3(0.,1.,0.);}
+  }else if(t==tF.z){
+    float wx=abs(p.x),dd=abs(wx-(wx<4.9?2.45:7.35));
+    if(dd<.66){
+      a=step(.08,dd)*step(dd,.58)*step(2.,p.y)*step(p.y,2.82);
+      alb=vec3(.55,.58,.6);
+    }else{
+      a=float(wx<1.65||(wx>3.25&&wx<6.55)||(wx>8.05&&wx<9.55))*step(1.98,p.y)*step(p.y,2.86);
+      if(p.y<1.95&&p.y>1.5)alb=mix(vec3(.12,.22,.36),vec3(.38,.16,.14),step(.5,trainHash(vec2(info.x,3.))));
+    }
+  }else{
+    n=vec3(-sign(rd.x),0.,0.);
+    if(abs(p.z)<.45&&p.y<2.95)alb*=.55;
+  }
+  vec3 col=alb*(light*(.55+.45*max(n.y,0.)+.25*abs(n.z))+lamp*glow*2.);
+  col=mix(col,vec3(0.),a);
+  // Passengers: lines at z -.32 and .32 standing, -1.06 and 1.06 seated.
+  float best=t;
+  vec3 pc=vec3(0.);
+  float hit=0.;
+  for(int l=0;l<4;l++){
+    float zl=l==0?-.32:l==1?.32:l==2?-1.06:1.06,seat=float(l>1),sp=mix(.62,.52,seat);
+    float tl=(zl-ro.z)/rd.z;
+    if(tl<=0.||tl>best+.5)continue;
+    float s0=floor((ro.x+rd.x*tl)/sp+.5);
+    for(int k=-1;k<=1;k++){
+      float s=s0+float(k);
+      vec2 h=vec2(s,float(l)*7.1+info.x*131.);
+      float cx=s*sp+(trainHash(h+3.1)-.5)*.16;
+      float door=abs(abs(cx)-(abs(cx)<4.9?2.45:7.35));
+      if(trainHash(h)>info.w*mix(1.,1.25,seat)||abs(cx)>9.4||(seat>.5&&door<.95))continue;
+      float top=seat>.5?2.52+.08*trainHash(h+5.):2.68+.26*trainHash(h+7.3);
+      vec3 hc=vec3(cx,top-.11,zl);
+      // The head.
+      vec3 oc=ro-hc;
+      float b=dot(oc,rd),c=dot(oc,oc)-.0121,d=b*b-c;
+      if(d>0.){
+        float th=-b-sqrt(d);
+        if(th>0.&&th<best){
+          best=th;hit=1.;
+          vec3 q=ro+rd*th,nn=normalize(q-hc);
+          vec3 skin=mix(vec3(.62,.45,.34),vec3(.42,.29,.2),trainHash(h+9.));
+          vec3 hair=mix(vec3(.03,.025,.02),vec3(.16,.12,.08),trainHash(h+11.));
+          float back=seat>.5?step(0.,zl*ro.z):step(.5,trainHash(h+15.));
+          pc=mix(skin,hair,max(step(.3,nn.y),back*step(-.45,nn.y)))*(light*(.6+.4*nn.y)+lamp*.2);
+        }
+      }
+      // The body: shoulders to the floor or the seat.
+      vec2 o2=ro.xz-vec2(cx,zl);
+      float A=dot(rd.xz,rd.xz),B=dot(o2,rd.xz),C=dot(o2,o2)-.036,D=B*B-A*C;
+      if(D>0.){
+        float tb=(-B-sqrt(D))/A,y=ro.y+rd.y*tb;
+        if(tb>0.&&tb<best&&y<top-.24&&y>(seat>.5?1.6:1.2)){
+          best=tb;hit=1.;
+          vec3 nn=vec3(o2.x+rd.x*tb,0.,o2.y+rd.z*tb)/.19;
+          float pick=trainHash(h+13.);
+          vec3 cloth=pick<.3?vec3(.05,.06,.09):pick<.5?vec3(.2,.21,.23):pick<.65?vec3(.72,.72,.7):pick<.8?vec3(.34,.27,.2):vec3(.1,.16,.28);
+          if(y>top-.62&&pick>.55)cloth=vec3(.78,.8,.82);
+          pc=cloth*(light*(.7+.3*abs(nn.z))+lamp*.15);
+        }
+      }
+    }
+  }
+  return hit>0.?vec4(pc,0.):vec4(col,a);
+}
+`;
 // A car: origin at its middle on the rail top, length along x (front +x).
 function trainGeometry(kind) {
   const p = [],
@@ -409,6 +607,13 @@ function trainGeometry(kind) {
       box(L, 0.75, -0.12, L + 0.35, 0.95, 0.12, plain(640, 384));
     }
   }
+  // Rubber gangway bellows meeting the next car's in the 0.5 m between.
+  for (const e of [-1, 1]) {
+    if (kind === 'cab' && e > 0) continue;
+    const a = e * L,
+      b = e * (L + 0.245);
+    box(Math.min(a, b), 1.2, -0.62, Math.max(a, b), 3.08, 0.62, plain(640, 384), [0.55, 0.55, 0.55]);
+  }
   // Underframe equipment and the bogies.
   box(-5.2, 0.5, -1.25, 5.2, y0, 1.25, plain(640, 384));
   for (const bx of [-TRAIN_BOGIE, TRAIN_BOGIE]) {
@@ -460,18 +665,26 @@ function trainGeometry(kind) {
   return geo;
 }
 // Places every car of every train in reach. True when one in view moved.
+// A train is shown from its start only once it has stood there out of
+// view (one first met already on its way is shown at once), and it leaves
+// the end of its track the first time it is out of view.
 function trainsMove(dt, time) {
   if (!trainsStart()) return false;
   trafficFrustum();
   const { x, z } = player,
     q = trains.q,
     r = trains.r,
+    run = trains.run || (trains.run = [0, 0, 0]),
+    cars = trains.cars || (trains.cars = new Float32Array(TRAIN_CARS * 5)),
     counts = [0, 0, 0],
     M = trains.meshes.map((m) => m.instanceMatrix.array),
-    B = trains.meshes.map((m) => m.geometry.attributes.trainBand.array);
+    B = trains.meshes.map((m) => m.geometry.attributes.trainBand.array),
+    I = trains.meshes.map((m) => m.geometry.attributes.trainInfo.array),
+    was = trains.state,
+    now = new Map();
   trains.lit.value = mode === 2 ? 1.6 : mode === 1 ? 0.45 : 0;
   let busy = false;
-  for (const tr of trains.tracks) {
+  trains.tracks.forEach((tr, ti) => {
     // Skip tracks with no point within 520 m.
     if (tr.far === undefined || Math.abs(tr.far - time) > 5) {
       tr.far = time;
@@ -479,61 +692,98 @@ function trainsMove(dt, time) {
       for (let i = 0; i < tr.pts.length; i += 8) near = Math.min(near, Math.hypot(tr.pts[i] - x, tr.pts[i + 1] - z));
       tr.near = near;
     }
-    if (tr.near > 520) continue;
+    if (tr.near > 520) return;
     const clock = time + tr.phase,
-      first = Math.floor((clock - tr.span) / tr.headway),
+      first = Math.floor((clock - tr.span - tr.hold) / tr.headway),
       last = Math.floor(clock / tr.headway);
     for (let k = first; k <= last; k++) {
       const tau = clock - k * tr.headway,
-        run = trainRun(tr, tau);
+        key = ti * 1e6 + k;
+      let state = was.get(key);
+      if (state === 0 || !trainRun(tr, Math.min(tau, tr.span), run)) {
+        if (state === 0) now.set(key, 0);
+        continue;
+      }
+      // Where each car is, and whether any is in view.
+      let seen = false;
       for (let i = 0; i < TRAIN_CARS; i++) {
-        const sf = run - i * TRAIN_PITCH - (TRAIN_PITCH - TRAIN_CAR) / 2,
+        const sf = run[0] - i * TRAIN_PITCH - (TRAIN_PITCH - TRAIN_CAR) / 2,
           a = sf - (TRAIN_CAR / 2 - TRAIN_BOGIE),
-          b = sf - (TRAIN_CAR / 2 + TRAIN_BOGIE);
+          b = sf - (TRAIN_CAR / 2 + TRAIN_BOGIE),
+          o = i * 5;
+        cars[o + 4] = 0;
         if (b < 0 || a > tr.len) continue;
         // Along the track in its direction of running.
-        const sa = tr.dir > 0 ? a : tr.len - a,
-          sb = tr.dir > 0 ? b : tr.len - b;
-        trafficAt(tr, sa, q);
-        trafficAt(tr, sb, r);
+        trafficAt(tr, tr.dir > 0 ? a : tr.len - a, q);
+        trafficAt(tr, tr.dir > 0 ? b : tr.len - b, r);
         const cx = (q[0] + r[0]) / 2,
-          cz = (q[1] + r[1]) / 2;
-        let hx = q[0] - r[0],
-          hz = q[1] - r[1];
-        const hl = Math.hypot(hx, hz) || 1;
-        hx /= hl;
-        hz /= hl;
+          cz = (q[1] + r[1]) / 2,
+          hl = Math.hypot(q[0] - r[0], q[1] - r[1]) || 1;
+        cars[o] = cx;
+        cars[o + 1] = cz;
+        cars[o + 2] = (q[0] - r[0]) / hl;
+        cars[o + 3] = (q[1] - r[1]) / hl;
         if (Math.hypot(cx - x, cz - z) > 480 || !trafficInView(cx, cz, 12)) continue;
+        cars[o + 4] = 1;
+        seen = true;
+      }
+      // 1 shown, 2 waiting at its start to be shown, 0 never (again).
+      if (state === undefined) state = run[1] === 1 && seen ? 2 : 1;
+      if (state === 2) state = run[1] !== 1 ? 0 : seen ? 2 : 1;
+      if (state === 1 && tau > tr.span && (!seen || tau > tr.span + tr.hold)) {
+        state = 0;
+        if (seen) busy = true;
+      }
+      now.set(key, state);
+      if (state !== 1) continue;
+      const doors = run[2],
+        moving = run[1] === 0 || (Math.abs(doors) > 0 && Math.abs(doors) < 1),
+        crowd = 0.22 + 0.5 * roadsHash(ti, k, 47);
+      for (let i = 0; i < TRAIN_CARS; i++) {
+        const o = i * 5;
+        if (!cars[o + 4]) continue;
         const cab = i === 0 || i === TRAIN_CARS - 1,
           kind = cab ? 2 : i % 2 ? 1 : 0,
           j = counts[kind]++;
         if (j >= trains.meshes[kind].instanceMatrix.count) continue;
         // The rear cab faces backwards.
-        const fx = cab && i > 0 ? -hx : hx,
-          fz = cab && i > 0 ? -hz : hz,
+        const back = cab && i > 0,
+          fx = back ? -cars[o + 2] : cars[o + 2],
+          fz = back ? -cars[o + 3] : cars[o + 3],
           e = M[kind],
-          o = j * 16;
-        e[o] = fx;
-        e[o + 1] = 0;
-        e[o + 2] = fz;
-        e[o + 3] = 0;
-        e[o + 4] = 0;
-        e[o + 5] = 1;
-        e[o + 6] = 0;
-        e[o + 7] = 0;
-        e[o + 8] = -fz;
-        e[o + 9] = 0;
-        e[o + 10] = fx;
-        e[o + 11] = 0;
-        e[o + 12] = cx;
-        e[o + 13] = TRAIN_RAIL;
-        e[o + 14] = cz;
-        e[o + 15] = 1;
+          m = j * 16;
+        e[m] = fx;
+        e[m + 1] = 0;
+        e[m + 2] = fz;
+        e[m + 3] = 0;
+        e[m + 4] = 0;
+        e[m + 5] = 1;
+        e[m + 6] = 0;
+        e[m + 7] = 0;
+        e[m + 8] = -fz;
+        e[m + 9] = 0;
+        e[m + 10] = fx;
+        e[m + 11] = 0;
+        e[m + 12] = cars[o];
+        e[m + 13] = TRAIN_RAIL;
+        e[m + 14] = cars[o + 1];
+        e[m + 15] = 1;
         B[kind].set(tr.band, j * 3);
-        busy = true;
+        // Doors on the right of the running direction are on a car's +z
+        // side, unless it faces backwards.
+        const right = Math.max(0, back ? -doors : doors),
+          left = Math.max(0, back ? doors : -doors),
+          f = I[kind],
+          n = j * 4;
+        f[n] = roadsHash(ti * 31 + i, k, 53);
+        f[n + 1] = right;
+        f[n + 2] = left;
+        f[n + 3] = crowd;
+        if (moving) busy = true;
       }
     }
-  }
+  });
+  trains.state = now;
   trains.meshes.forEach((m, i) => {
     const n = Math.min(counts[i], m.instanceMatrix.count);
     if (!n && !m.count) return;
@@ -541,6 +791,7 @@ function trainsMove(dt, time) {
     m.visible = n > 0;
     m.instanceMatrix.needsUpdate = true;
     m.geometry.attributes.trainBand.needsUpdate = true;
+    m.geometry.attributes.trainInfo.needsUpdate = true;
   });
   trains.drawn = counts[0] + counts[1] + counts[2];
   return busy;
