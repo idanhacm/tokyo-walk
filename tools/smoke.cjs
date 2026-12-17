@@ -54,7 +54,7 @@ async function visit(page, problems, i, open) {
   }
   const button = page.locator('#destinations button').nth(i);
   const name = (await button.evaluate((b) => b.lastChild.firstChild.textContent)).trim();
-  await button.click();
+  await clickNow(page, button);
   if (!(await closed(page))) problems.push(`Choosing ${name} did not close the map`);
   if (!(await titled(page, name))) {
     problems.push(`Stop ${i + 1} "${name}" shows "${await title(page)}" after travel`);
@@ -147,7 +147,7 @@ async function fullRoute(page, problems) {
   await walkForward(page, problems);
   let visited = 0;
   for (let i = 0; i < names.length; i++) {
-    if (await visit(page, problems, i, () => page.locator('#mapBtn').click())) visited++;
+    if (await visit(page, problems, i, () => clickNow(page, '#mapBtn'))) visited++;
   }
   // Find a stop: filter the list by typing, then Enter travels to the first match.
   // Search the middle stop by name (accents folded) so the result differs from where we stand.
@@ -156,7 +156,7 @@ async function fullRoute(page, problems) {
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase();
-  await page.locator('#mapBtn').click();
+  await clickNow(page, '#mapBtn');
   await page.locator('#stopSearch').fill(query);
   const listed = await page.$$eval('#destinations button', (b) =>
     b.filter((x) => !x.hidden).map((x) => x.lastChild.firstChild.textContent.trim()),
@@ -169,46 +169,50 @@ async function fullRoute(page, problems) {
   await takePhoto(page, problems);
   // Guide me there on foot: a stop becomes a waypoint with a distance instead of a jump.
   const goal = names[0];
-  await page.locator('#mapBtn').click();
+  await clickNow(page, '#mapBtn');
+  await quiet(page);
   await page.locator('#guideMe').check();
-  await page.locator('#destinations button').first().click();
+  await clickNow(page, page.locator('#destinations button').first());
   if (!(await closed(page))) problems.push('Choosing a guided stop did not close the map');
   if (!(await until(page, (g) => new RegExp('^' + g + ' · [\\d.]+ k?m$').test(document.getElementById('street').textContent), goal)))
     problems.push(`Guiding to ${goal} shows "${await page.textContent('#street')}"`);
   if ((await title(page)) === goal) problems.push('Guide mode jumped to the stop instead of guiding');
-  await page.locator('#mapBtn').click();
+  await clickNow(page, '#mapBtn');
+  await quiet(page);
   await page.locator('#guideMe').uncheck();
   // Every stop has now been visited: the list ticks them all, the next-stop
   // button says so, and Help counts them.
   const ticked = await page.locator('#destinations button.visited').count();
   if (ticked !== names.length) problems.push(`The map ticks ${ticked} of ${names.length} visited stops`);
-  await page.locator('#nextStopBtn').click();
+  await clickNow(page, '#nextStopBtn');
   if (!(await until(page, () => /visited every stop/.test(document.getElementById('hint').textContent))))
     problems.push(`The next-stop button says "${await page.textContent('#hint')}" after every stop`);
-  await page.locator('#closeBtn').click();
-  await page.locator('#helpBtn').click();
+  await clickNow(page, '#closeBtn');
+  await clickNow(page, '#helpBtn');
   const counted = `${names.length} of ${names.length}`;
   if (!(await page.textContent('#walked')).includes(counted)) problems.push(`Help shows "${await page.textContent('#walked')}"`);
   // The optional frame time readout reports drawn frames while the light changes.
+  await quiet(page);
   await page.locator('#showStats').check();
-  await page.locator('#closeBtn').click();
+  await clickNow(page, '#closeBtn');
   for (const mode of ['Golden hour', 'Night', 'Daylight']) {
-    if (!(await switchLight(page, () => page.locator('#lightBtn').click(), mode)))
+    if (!(await switchLight(page, () => clickNow(page, '#lightBtn'), mode)))
       problems.push(`The light button did not switch to ${mode}`);
   }
   if (!(await until(page, () => /ms a frame|^Still/.test(document.getElementById('stats').textContent))))
     problems.push(`The frame time readout shows "${await page.textContent('#stats')}"`);
-  await page.locator('#helpBtn').click();
+  await clickNow(page, '#helpBtn');
+  await quiet(page);
   await page.locator('#showStats').uncheck();
-  await page.locator('#closeBtn').click();
+  await clickNow(page, '#closeBtn');
   if (!(await page.locator('#stats').isHidden())) problems.push('Unticking "Show frame time" left the readout visible');
   await page.locator('#view').focus();
   await page.keyboard.press('KeyR');
   if (!(await titled(page, names[0]))) problems.push('R did not return to spawn');
   const facingGate = await view(page);
-  await page.locator('#helpBtn').click();
+  await clickNow(page, '#helpBtn');
   if (!(await shown(page, 'help'))) problems.push('The help button did not open help');
-  await page.locator('#creditsBtn').click();
+  await clickNow(page, '#creditsBtn');
   if (!(await closed(page))) problems.push('The Hall of Fame button did not close help');
   if (!(await until(page, (before) => document.getElementById('mini').toDataURL() !== before, facingGate)))
     problems.push('The Hall of Fame button did not turn the player toward the wall');
@@ -257,6 +261,14 @@ async function tapNow(page, selector) {
       `${e.message.split('\n')[0]} (last frame gaps ${gaps} ms)\n${e.message}`;
     throw e;
   }
+}
+// Clicks wait the same way. Playwright's click first waits for the button to
+// hold still over two animation frames, and while the game draws after a
+// travel each frame can take tens of seconds in CI: a click in the desktop
+// route timed out at 120 s on 3f2c43d.
+async function clickNow(page, target) {
+  await quiet(page);
+  return (typeof target === 'string' ? page.locator(target) : target).click();
 }
 async function touchRoute(page, problems) {
   const names = await stopNames(page);
@@ -328,7 +340,19 @@ async function check(browser, file, route, context = {}) {
     await page.waitForSelector('#loading', { state: 'hidden', timeout: 240000 });
     summary = await route(page, problems);
   } catch (e) {
-    problems.push(`Route failed: ${e.message.split('\n')[0]}`);
+    // Name what the failed action waited for (Playwright's call log) and how
+    // the page's frames were spaced: "locator.click: Timeout 120000ms
+    // exceeded" alone on 3f2c43d did not say which of the route's clicks it was.
+    const lines = e.message.split('\n'),
+      waited = lines.find((l) => /waiting for /.test(l));
+    const gaps = await Promise.race([
+      page.evaluate(() => (window.__smokeGaps || []).map(Math.round).join(' ')),
+      new Promise((resolve) => setTimeout(() => resolve('unreadable: the page is busy'), 30000)),
+    ]).catch(() => 'unreadable');
+    problems.push(
+      `Route failed after ${((Date.now() - started) / 1000).toFixed(0)} s: ${lines[0]}` +
+        `${waited ? ` (${waited.trim().replace(/^- /, '')})` : ''}; last frame gaps ${gaps} ms`,
+    );
   }
   // Let late errors and requests surface before judging the run.
   await page.waitForTimeout(500);

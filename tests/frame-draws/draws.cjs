@@ -88,6 +88,21 @@ async function compare(page, label, rows, problems, retry = true) {
     if (+m[1] !== calls) found.push(`${label}: shows ${m[1]} draws, WebGL drew ${calls}`);
     if (Math.abs(+m[2] - f.tris / 1000) > 0.51) found.push(`${label}: shows ${m[2]}k triangles, WebGL drew ${f.tris}`);
   }
+  if (found.length) {
+    // The counter's last few frames and when the readout was last written,
+    // so a CI log shows which frame the readout described (on 3f2c43d it
+    // showed 294 draws twice while WebGL's last frame drew 173).
+    const recent = await page.evaluate(() => {
+      const b = window.__draws,
+        now = performance.now();
+      return { frames: b.frames.slice(-6).map((x) => ({ ...x, t: x.t - now })), readAt: b.readAt - now };
+    });
+    console.log(
+      `${label}: last frames ` +
+        recent.frames.map((x) => `${Math.round(x.t)} ms ${x.on}+${x.off} draws ${(x.tris / 1000).toFixed(1)}k`).join(', ') +
+        `; readout written ${Math.round(recent.readAt)} ms`,
+    );
+  }
   if (found.length && retry) {
     console.log(`${label}: ${found.join('; ')}; redrawing once`);
     await hold(page, 'ArrowLeft', 40);
