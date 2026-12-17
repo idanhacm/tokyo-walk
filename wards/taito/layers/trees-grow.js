@@ -192,6 +192,8 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
     // cards in leaf or flower; the rest carry bare twigs.
     season = typeof treeSeason === 'function' ? treeSeason(name, X, Z, planted) : null,
     share = season ? Math.min(1, season.cover / seasonSpecies[name].dens) : 1,
+    // A cherry in flower: blossom on bare twigs, with no green core.
+    blooming = season?.bloom > 0.3,
     S = season?.rand,
     H = Math.max(kind === treeKinds.pine ? 4.2 : 5, h * kind.scale * (0.88 + 0.24 * R())),
     // Keep the trunk inside the obstacle tree() registered for this height.
@@ -383,17 +385,18 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
       const o = norm([P[0] - C[0], 0, P[2] - C[2]]),
         across = [-o[2], 0, o[0]],
         size = Math.min(extent * 2, Math.max(A, B) * 1.6);
-      if (share >= 1) card([P[0], P[1] - size * 0.5, P[2]], [0, 1, 0], across, size, size, leafCells.crown, shadeAt(P, size * 0.5));
+      if (share >= 1 && !blooming) card([P[0], P[1] - size * 0.5, P[2]], [0, 1, 0], across, size, size, leafCells.crown, shadeAt(P, size * 0.5));
       else {
-        // Thinning: the limb's twigs, and over some of them the species'
-        // sprays as painted today, as sparse as the near tree's.
+        // Thinning or in flower: the limb's twigs, and over some of them the
+        // species' sprays as painted today, as sparse as the near tree's, in
+        // their own colours.
         broom(group);
-        if (S() < share) card([P[0], P[1] - size * 0.45, P[2]], norm([o[0] * 0.3, 1, o[2] * 0.3]), across, size * 0.9, size * 0.9, kind.cell, shadeAt(P, size * 0.5));
+        if (S() < share) card([P[0], P[1] - size * 0.45, P[2]], norm([o[0] * 0.3, 1, o[2] * 0.3]), across, size * 0.9, size * 0.9, kind.cell, crownShade(C, A, B, P, size * 0.5, treeTone, treeHue));
       }
     }
     sway.limb = sway.tree;
     sway.free = 0.25;
-    for (let i = 0; i < 2 && share >= 1; i++) {
+    for (let i = 0; i < 2 && share >= 1 && !blooming; i++) {
       const a = phase + (i * PI) / 2,
         across = [Math.cos(a), 0, Math.sin(a)];
       card([C[0], C[1] - B * 0.95, C[2]], [0, 1, 0], across, B * 1.9, A * 1.8, leafCells.crown, shadeAt(C, Math.max(A, B)));
@@ -405,7 +408,7 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
   // no broad card shows its plane.
   // A thinning crown has no dense core left, and one in autumn colour tints
   // the shared clump to its species' leaves as painted today.
-  const fill = share < 1 ? (share > 0.75 ? Math.round((kind.dense ? 9 : 5) * share * share) : 0) : kind.dense ? 9 : 5,
+  const fill = blooming ? 0 : share < 1 ? (share > 0.75 ? Math.round((kind.dense ? 9 : 5) * share * share) : 0) : kind.dense ? 9 : 5,
     turned = share < 1 || season?.turn > 0.02 || season?.fresh > 0.02,
     mean = turned && leafMeans[kind.cell],
     base = turned && leafMeans[leafCells.crown],
