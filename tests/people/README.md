@@ -34,6 +34,6 @@ drives the crowd's own life mover and the game's own `step()`:
 Page errors and any HTTP or WebSocket attempt fail the test.
 
 On 16 December 2026 (SwiftShader, 640 × 360) it counted 134 people within
-40 m of the walker at Nakamise (404 within 150 m), 100 at Sensō-ji, 34 at
+40 m of the walker at Nakamise (404 within 150 m), 100 at Sensō-ji, 63 at
 Ameyoko, 50 at Ueno Park and 16 at Kuramae; people coming the other way up
 Nakamise kept 0.58 m ahead of the walker.
