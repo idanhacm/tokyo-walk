@@ -405,12 +405,15 @@ function facadeRevealGlsl() {
       }
     }`;
 }
+// The lane's newer façade work, on (1) in the game; benches compare it with
+// the older look in one page by making it a uniform.
+const facadeNewGlsl = 'const float facadeNew=1.;\n';
 // Declarations for the atlas shader.
 function facadeMixHead() {
   const f = facadeCells.map(([name]) => facadeFinish[name] || [0.8, 0, 0]),
     n = facadeCells.length;
   return (
-    'const float facadeNew=1.;\n' +
+    facadeNewGlsl +
     `const vec3 facadeMeanColour[${n}]=vec3[${n}](` + facadeMeans.map(facadeVec3).join(',') + ');\n' +
     `const float facadeRecolor[${n}]=float[${n}](` + f.map((v) => v[1].toFixed(1)).join(',') + ');\n' +
     `const float facadeRough[${n}]=float[${n}](` + f.map((v) => v[0].toFixed(3)).join(',') + ');\n' +
@@ -534,6 +537,75 @@ vec3 facadeFinishAt(float m,vec2 p,float b,vec3 c,float fw,vec2 bay,vec4 rect,ve
   return mul;
 }
 `;
+// The photo walls' picture (two storeys of two bays) turned about and
+// started a storey up block by block, each building its own way, so that it
+// no longer stacks up a tower in step. The beige tile picture keeps its
+// windows' sides, where the relief layer sets sills and frames (reliefRect),
+// and its windows are set back in the wall: the glass shifts with the view
+// and the side of the reveal facing the eye shows, the head in shade. Each
+// gets its own cover in place of the lace that hangs in all of them: a
+// venetian blind, a roll screen part way down, drawn curtains, or none;
+// some keep the lace.
+function facadePhotoGlsl() {
+  return `#ifdef USE_MAP
+    if(facadeNew<.5)diffuseColor*=texture2D(map,vMapUv);
+    else{
+    vec2 photoBlock=floor(vMapUv),photoF=fract(vMapUv),photoDx=dFdx(vMapUv),photoDy=dFdy(vMapUv);
+    // How many blind slats (34 to a window 0.44 of a storey tall) a pixel spans.
+    float photoFw=length(vec2(photoDx.y,photoDy.y))*155.;
+    float photoBld=fract(dot(vColor.rgb,vec3(123.71,371.13,59.37)));
+    float photoH=fract(sin(dot(photoBlock,vec2(12.9898,78.233))+photoBld*91.7)*43758.5453);
+    vec3 photoWN=normalize(cross(dFdx(site),dFdy(site)));
+    if(dot(photoWN,cameraPosition-site)<0.)photoWN=-photoWN;
+    if(facadeKind>.5&&photoH<.5)photoF.x=1.-photoF.x;
+    if(fract(photoH*7.31)<.5)photoF.y=fract(photoF.y+.5);
+    vec2 photoPb=fract(vMapUv*2.),photoWid=floor(vMapUv*2.);
+    vec4 photoR=mod(photoWid.x,2.)>.5?vec4(.11,.21,.86,.72):vec4(.18,.21,.92,.72);
+    float photoJamb=0.,photoShade=1.;
+    if(facadeKind<.5&&photoPb.x>photoR.x&&photoPb.x<photoR.z&&photoPb.y>photoR.y&&photoPb.y<photoR.w&&distance(site,cameraPosition)<125.){
+      vec2 wt=normalize(vec2(photoWN.z,-photoWN.x)+1e-7);
+      vec3 v=normalize(site-cameraPosition);
+      vec2 dir=vec2(dot(v.xz,wt)*.2778,v.y*.3125)/max(-dot(v,photoWN),.06);
+      dir=vec2(dir.x<0.?min(dir.x,-1e-5):max(dir.x,1e-5),dir.y<0.?min(dir.y,-1e-5):max(dir.y,1e-5));
+      vec2 tq=(vec2(dir.x<0.?photoR.x:photoR.z,dir.y<0.?photoR.y:photoR.w)-photoPb)/dir;
+      float t=min(tq.x,tq.y),D=.09+.06*photoBld;
+      if(t<D){
+        photoJamb=1.;
+        photoShade=mix(.97,.74,t/D)*(tq.y<tq.x&&dir.y>0.?.62:1.);
+      }else{
+        photoF+=dir*D*.5;
+        photoPb+=dir*D;
+      }
+    }
+    if(photoJamb>.5)diffuseColor.rgb*=vec3(.6,.56,.49)*photoShade;
+    else diffuseColor*=textureGrad(map,photoBlock+photoF,photoDx,photoDy);
+    if(facadeKind<.5&&photoJamb<.5){
+      vec4 gr=photoR+vec4(.04,.035,-.04,-.035);
+      vec2 q=(photoPb-gr.xy)/(gr.zw-gr.xy);
+      if(min(q.x,q.y)>0.&&max(q.x,q.y)<1.){
+        float k=fract(sin(dot(photoWid,vec2(41.37,289.13))+photoBld*57.3)*43758.5453),
+          c2=fract(k*13.71),c3=fract(k*29.31);
+        vec3 c=diffuseColor.rgb;
+        if(k<.22){
+          // Slats about 4 cm apart, fading to their mean where finer than a pixel.
+          vec3 bc=c2<.4?vec3(.78,.76,.7):c2<.7?vec3(.62,.63,.62):c2<.85?vec3(.7,.62,.5):vec3(.5,.56,.6);
+          float s=fract(q.y*34.);
+          c=bc*mix(.8+.2*smoothstep(.15,.45,s)*smoothstep(.95,.7,s),.9,smoothstep(.3,.7,photoFw));
+        }else if(k<.38){
+          vec3 sc=c2<.5?vec3(.74,.71,.64):c2<.8?vec3(.55,.6,.62):vec3(.62,.5,.42);
+          if(q.y>.25+.6*c3)c=sc*(.92+.08*q.y);
+        }else if(k<.52){
+          vec3 dc=c2<.3?vec3(.62,.55,.44):c2<.5?vec3(.36,.42,.5):c2<.7?vec3(.55,.36,.34):c2<.85?vec3(.4,.47,.38):vec3(.7,.68,.62);
+          float open=step(.5,c3)*.3*(1.-abs(q.x*2.-1.));
+          c=mix(dc*(.82+.18*sin(q.x*55.+c3*6.)),c,step(abs(q.x-.5),open*.5));
+        }else if(k<.6)c=vec3(.045,.045,.05);
+        // The meeting rail of the two sashes.
+        diffuseColor.rgb=mix(c,vec3(.13,.11,.1),1.-smoothstep(.004,.012,abs(q.x-.5)));
+      }
+    }
+    }
+  #endif`;
+}
 // How a block of two bays by two storeys may be varied: 2 mirrored or with
 // its storeys swapped, 1 swapped only (the corridor's window is off centre),
 // 0 shown as painted (the lobby's storeys differ; utility parts are cut out).
@@ -665,9 +737,12 @@ function facadeSurfaceShader(shader, key) {
       frag = frag.replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' + facadeStreetGlsl());
   } else {
     // Photo walls share one program (customProgramCacheKey 'apartment'), so
-    // their differences are uniforms: facadeOffice and facadeMoss.
+    // their differences are uniforms: facadeOffice, facadeMoss and the
+    // picture's number, facadeKind.
     shader.uniforms.facadeMoss = { value: key === 'facade3' || key === 'facade5' ? 1 : 0 };
-    frag = 'uniform float facadeMoss;\n' + frag
+    shader.uniforms.facadeKind = { value: [0, 1, 2, 3, 0, 3][Number(key.slice(6))] || 0 };
+    frag = 'uniform float facadeMoss;uniform float facadeKind;\n' + facadeNewGlsl + frag
+      .replace('#include <map_fragment>', facadePhotoGlsl())
       .replace('#include <color_fragment>', '#include <color_fragment>' + facadeAgeGlsl('facadeMoss'))
       .replace(
         '#include <roughnessmap_fragment>',
