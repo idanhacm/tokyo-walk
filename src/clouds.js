@@ -3,23 +3,26 @@
 // Cumulus stand in a layer from 1.45 km to 4.4 km as a field of density that
 // is marched along each view. A weather map made once at load for the day's
 // kind of sky (CLOUD_DAYS: fair cumulus, altocumulus and cirrus, broken
-// stratocumulus or cirrus) and tiled every 20 km says where clouds stand, how
-// tall each grows and where thinner layers drift; tileable 3D noise drawn on
-// the GPU at load shapes them. Each cumulus is a dome over its footprint with
-// a flat base at the condensation level, carved into rounded heaps by Worley
-// cells (finer for smaller clouds) with smaller billows on their skin where
-// they span a few pixels, and crisp edges. The march takes coarse steps until it
-// meets a cloud's heaps, then short steps of about the same size on screen at
-// any distance. Every step is lit by the sun, dimmed by the cloud on the way
-// to it (Beer-Lambert; the first steps toward the sun see the billows, so
-// each heap shades the next), scattered forward more than back (two
-// Henyey-Greenstein lobes, the silver lining toward the sun) and again in
-// weaker, broader octaves for light scattered many times, so a thick cloud
-// stays white inside instead of turning grey. The sky lights the clouds from
-// above, less under a heap or in a crevice, and the ground (the city at night)
-// from below, and the haze takes the distant ones into the horizon. A thin
-// layer of altocumulus floats higher up in patches. The clouds shade the city
-// too: see cloudShade.
+// stratocumulus or cirrus) and tiled every 20 km says where clouds stand (a
+// distance field of their footprints, gathered in streets along the wind),
+// how tall each turret grows and where thinner layers drift; tileable 3D
+// noise drawn on the GPU at load shapes them. Each cumulus stands on a flat
+// base at the condensation level with steep sides that round over into the
+// domed tops of its turrets, and balls of three sizes raise domes on domes
+// over its skin, with crevices between: a cauliflower, never a point. The
+// smallest billows come only where they span a few pixels, and the edges are
+// crisp. The march takes coarse steps until it meets a cloud, then short
+// steps of about the same size on screen at any distance. Every step is lit
+// by the sun, dimmed by the cloud on the way to it (Beer-Lambert; the first
+// steps toward the sun see the domes, so each shades the next), scattered
+// once with the droplets' forward peak (the silver lining of an edge between
+// the eye and the sun) and again in weaker, nearly even octaves for light
+// scattered many times, so a sunlit face is white and a cloud seen toward
+// the sun grey with a bright rim. The sky lights the clouds from above, less
+// on the sides and under a dome, and the ground (the city at night) from
+// below, and the haze takes the distant ones into the horizon. A thin layer
+// of altocumulus cells floats higher up in patches. The clouds shade the
+// city too: see cloudShade.
 // The clouds settle into an image at half resolution, made before the main
 // view: each frame marches one pixel of every block of two by two, in turn
 // and shifted a little each round, and the rest comes from the frames before.
@@ -57,7 +60,8 @@ const cloudUniforms = {
   // Light from the ground below (the city at night), and the share of the
   // altocumulus layer.
   cloudGround: { value: new T.Vector4() },
-  // Extinction per metre of the densest cloud, the cover, the strength of the
+  // Extinction per metre of the densest cloud, the cover (kept for the sky's
+  // table of lights; the weather map holds it now), the strength of the
   // light scattered many times, and of the powdery darkening at the edges.
   cloudLook: { value: new T.Vector4(0.1, 1, 1, 0.5) },
   // How high the domes stand on the cumulus (lower on days of
@@ -385,10 +389,10 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
 }`;
 
 // Tileable noise for the cloud field, drawn one slice at a time into 3D
-// textures on the GPU. The body texture holds billowed Perlin noise dilated
-// into Worley cells (Perlin-Worley) in red and three octaves of Worley noise
-// in green, blue and alpha; the erosion texture holds three finer Worley
-// octaves. Every lattice wraps at the tile, so the textures repeat seamlessly.
+// textures on the GPU. The body texture holds billowed Perlin noise in red
+// and domes of three sizes in green, blue and alpha; the detail texture
+// holds coarser billows and three finer sizes of domes. Every lattice wraps
+// at the tile, so the textures repeat seamlessly.
 const cloudNoiseShader = `
 uniform float layer, size, kind;
 vec3 noiseHash(vec3 p) {
@@ -406,54 +410,44 @@ float noiseGradient(vec3 x, float n) {
   }
   return mix(mix(mix(v[0], v[1], u.x), mix(v[2], v[3], u.x), u.y), mix(mix(v[4], v[5], u.x), mix(v[6], v[7], u.x), u.y), u.z);
 }
-// Worley noise with n cells across the tile: 1 at a feature point.
-float noiseWorley(vec3 x, float n) {
-  vec3 i = floor(x * n), f = fract(x * n);
-  float best = 1.;
-  for (int c = 0; c < 27; c++) {
-    vec3 o = vec3(c % 3, (c / 3) % 3, c / 9) - 1.;
-    vec3 r = o + noiseHash(mod(i + o, n)) - f;
-    best = min(best, dot(r, r));
-  }
-  return 1. - sqrt(best);
-}
-// Domes: a ball in every cell of n across the tile, a third to three
-// quarters of a cell in radius, and at x the half chord through the largest
+// Domes: a ball in every cell of n across the tile, three tenths to two
+// thirds of a cell in radius, and at x the half chord through the largest
 // ball it lies in (0 outside every ball, 1 at the centre of the largest).
 // Added to a cloud's surface it raises a round dome over each ball, and the
 // gaps between the balls stay as crevices: Worley noise would raise cones.
+// A ball's centre keeps .15 of a cell from its cell's sides, so only the
+// eight cells nearest x can hold a ball that reaches it.
 float noiseDomes(vec3 x, float n) {
-  vec3 i = floor(x * n), f = fract(x * n);
+  vec3 i = floor(x * n), f = fract(x * n), near = floor(f - .5);
   float best = 0.;
-  for (int c = 0; c < 27; c++) {
-    vec3 o = vec3(c % 3, (c / 3) % 3, c / 9) - 1.;
-    vec3 h = noiseHash(mod(i + o, n) + 41.), r = o + .1 + .8 * h - f;
-    float rad = .34 + .41 * fract(h.x * 13.7 + h.y * 7.3 + h.z * 3.1);
+  for (int c = 0; c < 8; c++) {
+    vec3 o = near + vec3(c & 1, (c >> 1) & 1, c >> 2);
+    vec3 h = noiseHash(mod(i + o, n) + 41.), r = o + .15 + .7 * h - f;
+    float rad = .3 + .35 * fract(h.x * 13.7 + h.y * 7.3 + h.z * 3.1);
     best = max(best, rad * rad - dot(r, r));
   }
-  return sqrt(max(best, 0.)) / .75;
+  return sqrt(max(best, 0.)) / .65;
+}
+// Billowed Perlin noise from 4 cells across, octaves of five.
+float noiseBillows(vec3 p, int octaves) {
+  float perlin = 0., amp = 1., total = 0., n = 4.;
+  for (int o = 0; o < 5; o++) {
+    if (o >= octaves) break;
+    perlin += amp * abs(noiseGradient(p * n, n));
+    total += amp;
+    amp *= .55;
+    n *= 2.;
+  }
+  return clamp(perlin / total * 2.6, 0., 1.);
 }
 void main() {
   vec3 p = vec3(gl_FragCoord.xy, layer + .5) / size;
-  if (kind < .5) {
-    // Billowed Perlin-Worley for the ragged base and the sheets, then
-    // domes of 300, 150 and 75 metres.
-    float w4 = noiseWorley(p, 4.), w8 = noiseWorley(p, 8.), w16 = noiseWorley(p, 16.);
-    float cells = w4 * .625 + w8 * .25 + w16 * .125;
-    float perlin = 0., amp = 1., total = 0., n = 4.;
-    for (int o = 0; o < 5; o++) {
-      perlin += amp * noiseGradient(p * n, n);
-      total += amp;
-      amp *= .55;
-      n *= 2.;
-    }
-    float pw = cells + abs(perlin / total * 1.6) * (1. - cells);
-    gl_FragColor = vec4(clamp((pw - .5) / .4, 0., 1.), noiseDomes(p, 8.), noiseDomes(p, 16.), noiseDomes(p, 32.));
-  } else {
-    // Worley cells for the altocumulus, and domes of 170, 85 and 42 metres.
-    vec3 w = vec3(noiseWorley(p, 4.), noiseWorley(p, 8.), noiseWorley(p, 16.));
-    gl_FragColor = vec4(clamp((dot(w, vec3(.625, .25, .125)) - .25) / .47, 0., 1.), noiseDomes(p, 4.), noiseDomes(p, 8.), noiseDomes(p, 16.));
-  }
+  if (kind < .5)
+    // Billows for the ragged base, then domes of 300, 150 and 75 metres.
+    gl_FragColor = vec4(noiseBillows(p, 5), noiseDomes(p, 8.), noiseDomes(p, 16.), noiseDomes(p, 32.));
+  else
+    // Billows for the altocumulus, and domes of 170, 85 and 42 metres.
+    gl_FragColor = vec4(noiseBillows(p, 3), noiseDomes(p, 4.), noiseDomes(p, 8.), noiseDomes(p, 16.));
 }`;
 
 function cloudNoise(size, kind) {
