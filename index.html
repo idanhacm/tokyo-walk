@@ -317,10 +317,26 @@ function fit() {
   camera.updateProjectionMatrix();
   // At most 2.4 million pixels: on a very sharp screen more resolution is
   // hard to see through the multisampling, yet the GPU pays for it in every
-  // pass and every effect.
-  renderer.setPixelRatio(Math.min(2, devicePixelRatio, Math.sqrt(2400000 / innerWidth / innerHeight)));
+  // pass and every effect. Without a GPU every pixel is shaded on the CPU,
+  // where a phone's view at twice its size takes seconds a frame: there the
+  // view draws one pixel per CSS pixel at most (softwareRendered()).
+  renderer.setPixelRatio(
+    Math.min(softwareRendered() ? 1 : 2, devicePixelRatio, Math.sqrt(2400000 / innerWidth / innerHeight)),
+  );
   renderer.setSize(innerWidth, innerHeight, false);
   dirty = true;
+}
+// Whether WebGL runs on a software renderer (SwiftShader, as on headless test
+// runners and machines whose GPU is blocked, or Mesa's llvmpipe) rather than
+// a GPU. Asked once.
+let softwareGl;
+function softwareRendered() {
+  if (softwareGl === undefined) {
+    const gl = renderer.getContext(),
+      info = gl.getExtension('WEBGL_debug_renderer_info');
+    softwareGl = /swiftshader|llvmpipe|softpipe/i.test(String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+  }
+  return softwareGl;
 }
 // The loading card names each step and fills its bar by the step's share of
 // the whole load. Shares are the time each step took in a headless,
@@ -584,14 +600,32 @@ function shadowPlace(light, x, z, offset, reach, texel) {
   light.target.position.set(px, py, pz);
   light.position.set(px + a * reach, py + b * reach, pz + c * reach);
 }
+// A point light whose colour is black, as the street's bulbs are by day, or
+// that is out of reach of the point it would light, adds nothing to it: the
+// lit shaders skip such a light at one test instead of shading with it.
+function skipDarkPointLights(C) {
+  const begin = C.lights_fragment_begin,
+    from = begin.indexOf('#if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )'),
+    to = begin.indexOf('#pragma unroll_loop_end', from),
+    info = 'getPointLightInfo( pointLight, geometryPosition, directLight );',
+    direct = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );',
+    loop = from < 0 || to < 0 ? '' : begin.slice(from, to);
+  if (loop.split(info).length !== 2 || loop.split(direct).length !== 2 || loop.indexOf(info) > loop.indexOf(direct)) return;
+  C.lights_fragment_begin =
+    begin.slice(0, from) +
+    loop.replace(info, `if ( pointLight.color != vec3( 0.0 ) ) {\n\t\t${info}`).replace(direct, `if ( directLight.visible ) ${direct}\n\t\t}`) +
+    begin.slice(to);
+}
 // The sun's own shadow map fades into the far cascade towards its edges, and
 // the far cascade's light adds nothing, so its loop pass is skipped. With one
 // shadow-casting light (no far cascade) the chunks behave as three.js's own.
 function shadowCascadeChunks() {
-  const C = T.ShaderChunk,
-    start = C.lights_fragment_begin.indexOf('#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'),
+  const C = T.ShaderChunk;
+  if (C.shadowmap_pars_fragment.includes('shadowCascade')) return;
+  skipDarkPointLights(C);
+  const start = C.lights_fragment_begin.indexOf('#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'),
     end = C.lights_fragment_begin.indexOf('#pragma unroll_loop_end', start);
-  if (start < 0 || end < 0 || C.shadowmap_pars_fragment.includes('shadowCascade')) return;
+  if (start < 0 || end < 0) return;
   const call =
     'getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] )';
   C.lights_fragment_begin =
@@ -2846,14 +2880,14 @@ const skyModes = [
     density: 0.0007, height: 340, forward: 5, disc: [60, 55, 46, 0.99996],
     glow: [0.42, 0.38, 0.3, 14], aureole: [0.0026, 0.0023, 0.0018, 0.93],
     lit: [0.95, 0.92, 0.86], shade: [0.3, 0.36, 0.46], below: [0.1, 0.095, 0.09], haze: 0.4, cover: 1, mid: 0.45,
-    cirrus: [1.15, 1.15, 1.18, 0.55], stars: 0, env: 0.4,
+    cirrus: [1.15, 1.15, 1.18, 0.5], stars: 0, env: 0.4,
   },
   {
     sun: [82, 25, 46], zenith: [0.07, 0.1, 0.22], away: [0.5, 0.42, 0.44], toward: [1.6, 0.9, 0.45],
     density: 0.0009, height: 300, forward: 4, disc: [46, 22, 7, 0.99995],
     glow: [1.1, 0.55, 0.2, 9], aureole: [0.006, 0.0035, 0.0014, 0.9],
     lit: [2.0, 1.15, 0.66], shade: [0.2, 0.19, 0.28], below: [0.11, 0.075, 0.055], haze: 0.45, cover: 1, mid: 0.7,
-    cirrus: [1.9, 1.0, 0.62, 0.6], stars: 0, env: 0.3,
+    cirrus: [1.9, 1.0, 0.62, 0.5], stars: 0, env: 0.3,
   },
   {
     sun: [-60, 38, 86], zenith: [0.005, 0.0055, 0.008], away: [0.085, 0.058, 0.037], toward: [0.09, 0.062, 0.041],
@@ -3029,8 +3063,10 @@ vec4 skyClouds(vec2 uv) {
 }
 #endif
 // The cirrus, 9 km up, in tiles of the weather map per unit of horizontal
-// offset over height.
-#define SKY_HIGH .225
+// offset over height. Small tiles keep the trails fine and many: at a
+// larger scale each trail spans as much sky as a cumulus and reads as a
+// brush stroke rather than ice fibres far above.
+#define SKY_HIGH .6
 float skyHash(vec3 p) {
   p = fract(p * vec3(.1031, .103, .0973));
   p += dot(p, p.yxz + 33.33);
@@ -4045,23 +4081,26 @@ void main() {
 // Cumulus stand in a layer from 1.45 km to 4.4 km as a field of density that
 // is marched along each view. A weather map made once at load for the day's
 // kind of sky (CLOUD_DAYS: fair cumulus, altocumulus and cirrus, broken
-// stratocumulus or cirrus) and tiled every 20 km says where clouds stand, how
-// tall each grows and where thinner layers drift; tileable 3D noise drawn on
-// the GPU at load shapes them. Each cumulus is a dome over its footprint with
-// a flat base at the condensation level, carved into rounded heaps by Worley
-// cells (finer for smaller clouds) with smaller billows on their skin where
-// they span a few pixels, and crisp edges. The march takes coarse steps until it
-// meets a cloud's heaps, then short steps of about the same size on screen at
-// any distance. Every step is lit by the sun, dimmed by the cloud on the way
-// to it (Beer-Lambert; the first steps toward the sun see the billows, so
-// each heap shades the next), scattered forward more than back (two
-// Henyey-Greenstein lobes, the silver lining toward the sun) and again in
-// weaker, broader octaves for light scattered many times, so a thick cloud
-// stays white inside instead of turning grey. The sky lights the clouds from
-// above, less under a heap or in a crevice, and the ground (the city at night)
-// from below, and the haze takes the distant ones into the horizon. A thin
-// layer of altocumulus floats higher up in patches. The clouds shade the city
-// too: see cloudShade.
+// stratocumulus or cirrus) and tiled every 20 km says where clouds stand (a
+// distance field of their footprints, gathered in streets along the wind),
+// how tall each turret grows and where thinner layers drift; tileable 3D
+// noise drawn on the GPU at load shapes them. Each cumulus stands on a flat
+// base at the condensation level with steep sides that round over into the
+// domed tops of its turrets, and balls of three sizes raise domes on domes
+// over its skin, with crevices between: a cauliflower, never a point. The
+// smallest billows come only where they span a few pixels, and the edges are
+// crisp. The march takes coarse steps until it meets a cloud, then short
+// steps of about the same size on screen at any distance. Every step is lit
+// by the sun, dimmed by the cloud on the way to it (Beer-Lambert; the first
+// steps toward the sun see the domes, so each shades the next), scattered
+// once with the droplets' forward peak (the silver lining of an edge between
+// the eye and the sun) and again in weaker, nearly even octaves for light
+// scattered many times, so a sunlit face is white and a cloud seen toward
+// the sun grey with a bright rim. The sky lights the clouds from above, less
+// on the sides and under a dome, and the ground (the city at night) from
+// below, and the haze takes the distant ones into the horizon. A thin layer
+// of altocumulus cells floats higher up in patches. The clouds shade the
+// city too: see cloudShade.
 // The clouds settle into an image at half resolution, made before the main
 // view: each frame marches one pixel of every block of two by two, in turn
 // and shifted a little each round, and the rest comes from the frames before.
@@ -4099,9 +4138,13 @@ const cloudUniforms = {
   // Light from the ground below (the city at night), and the share of the
   // altocumulus layer.
   cloudGround: { value: new T.Vector4() },
-  // Extinction per metre of the densest cloud, the cover, the strength of the
+  // Extinction per metre of the densest cloud, the cover (kept for the sky's
+  // table of lights; the weather map holds it now), the strength of the
   // light scattered many times, and of the powdery darkening at the edges.
   cloudLook: { value: new T.Vector4(0.1, 1, 1, 0.5) },
+  // How high the domes stand on the cumulus (lower on days of
+  // stratocumulus, whose cells spread flat).
+  cloudForm: { value: new T.Vector4(1, 0, 0, 0) },
   // Steps along the view and toward the sun, for the direct march in the sky
   // shader (reflections and the environment).
   cloudSteps: { value: new T.Vector4(16, 3, 0, 0) },
@@ -4159,7 +4202,7 @@ const cloudGlsl = `
 uniform highp sampler3D cloudShape, cloudDetail;
 uniform sampler2D cloudWeather;
 uniform vec3 cloudOffset;
-uniform vec4 cloudSun, cloudSky, cloudGround, cloudLook;
+uniform vec4 cloudSun, cloudSky, cloudGround, cloudLook, cloudForm;
 uniform float cloudPixel;
 #define CLOUD_RE 6371000.
 #define CLOUD_BASE ${CLOUD_BASE}.
@@ -4182,59 +4225,69 @@ float cloudPhase(float mu, float g) {
   float k = 1. + g * g - 2. * g * mu;
   return (1. - g * g) / (k * sqrt(k));
 }
-// The weather at a point: cover of cumulus (r), height of their tops (g),
-// altocumulus (b), cirrus (a).
+// The weather at a point: how far inside the footprint of a cumulus (r), the
+// height of its turrets (g), altocumulus (b), cirrus (a).
 vec4 cloudMap(vec2 xz) {
   return textureLod(cloudWeather, xz * CLOUD_MAP, 0.);
 }
-// How far a cumulus rises above the base where the weather is w: each cloud
-// is a dome, tallest over its core.
+// How far a cumulus rises above the base where the weather is w, in metres:
+// the tops of its turrets, highest over its towers.
 float cloudTall(vec4 w) {
-  return (120. + 2800. * w.g) * sqrt(w.r);
+  return w.g * w.g * 3200.;
 }
-// The cumulus at q (east, altitude, south in metres) in weather w, before it
-// is made crisp: above 0 inside the cloud, below 0 outside. Each cloud is a
-// dome over its footprint with a flat base at the condensation level that
-// narrows toward its crown, where only its core reaches (taller clouds keep
-// their width higher, as towers).
-// Heaps are carved out of it where Worley cells are weak, so its outline is
-// a pile of rounded heaps, and a slow Perlin-Worley swell keeps the domes
-// from looking alike. Smaller clouds take finer heaps (a cumulus's heaps are
-// about a quarter of its size): the finer Worley octaves weigh more there.
-// Scaling the noise by the cloud's size instead would comb it into streaks
-// wherever the clouds' heights change.
+// How far inside the footprint of a cumulus, in metres (below 0 outside).
+float cloudInside(vec4 w) {
+  return (w.r - .3) * 1000.;
+}
+// Whether q (height y above the base) may lie in or near a cumulus.
+bool cloudNear(vec4 w, float y, float tall) {
+  return w.r > .16 && y < tall + 150.;
+}
+// The larger of a and b, the corner where they meet rounded over k.
+float cloudSmax(float a, float b, float k) {
+  float h = max(k - abs(a - b), 0.) / k;
+  return max(a, b) + h * h * k * .25;
+}
+// The cumulus at q (east, altitude, south in metres) in weather w as a
+// distance to its surface in metres, below 0 inside. Each cloud stands on a
+// flat base at the condensation level, with steep sides along its footprint
+// that round over into the domed tops of its turrets. Balls of 300 metres
+// (on large clouds), 150 and 75 metres raise domes on that skin, higher up
+// more than near the base, so every turret is a pile of domes with smaller
+// domes on them and crevices between, and the sides bulge. The base is
+// ragged by a few metres.
 float cloudCore(vec3 q, vec4 w, float tall) {
-  float y = q.y - CLOUD_BASE, hf = y / tall;
-  if (hf <= 0. || hf >= 1.) return -1.;
-  float env = (w.r * cloudLook.y - .75 * pow(hf, 1.8 + .9 * w.g)) * smoothstep(0., 45., y);
-  if (env < .02) return -1.;
+  float y = q.y - CLOUD_BASE;
+  float d = cloudSmax(-cloudInside(w), y - tall, clamp(.7 * tall, 40., 500.)), big = smoothstep(300., 1100., tall);
+  if (d > 95. + 140. * big || y < -30.) return max(d, 30.);
   vec4 n = textureLod(cloudShape, q * CLOUD_SHAPE, 0.);
-  float heaps = mix(n.a, n.b * .6 + n.a * .4, sqrt(w.g));
-  return env + (n.r - .5) * .3 - (1. - heaps) * .6;
+  float lift = mix(.55, 1., smoothstep(0., min(.4 * tall, 300.), y));
+  d += lift * cloudForm.x * (big * (85. - 225. * n.g) + (40. - 112. * n.b) + .6 * (20. - 56. * n.a));
+  return cloudSmax(d, (n.r - .55) * 24. - y, 30.);
 }
 // The footprint of a pixel in metres where the fine march samples (set by
 // cloudTrace), for the level of detail of the smallest billows.
 float cloudFoot = 0.;
 // Density of cumulus at q in weather w, 0 to 1. fine adds the smallest
-// billows (170 to 40 m) on the outer skin of the heaps, each scale only
-// where it spans a few pixels: finer ones would stipple the cloud. The
-// density rises steeply inside the outline: cumulus have crisp edges. bulk
-// asks instead for the cloud's bulk, soft at the edges, for the long steps
-// toward the sun: a long step that point-sampled a crisp edge would light the
-// cloud in contours.
+// billows (85 and 42 m domes) on the skin, each scale only where it spans a
+// few pixels: finer ones would stipple the cloud. The density rises within
+// a few tens of metres of the surface: cumulus have crisp edges. bulk asks
+// instead for the cloud's bulk, soft at the edges, for the long steps toward
+// the sun: a long step that point-sampled a crisp edge would light the cloud
+// in contours.
 float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
-  float c = cloudCore(q, w, tall);
-  if (c <= 0.) return 0.;
-  float hf = (q.y - CLOUD_BASE) / tall, sharp = 12. * mix(.35, 1., smoothstep(0., .25, hf));
-  if (!fine) return clamp(c * (bulk ? 2.5 : sharp), 0., 1.);
-  vec3 keep = 1. - smoothstep(vec3(28., 14., 7.), vec3(56., 28., 14.), vec3(cloudFoot));
-  if (keep.x > 0.) {
-    vec4 d = textureLod(cloudDetail, q * CLOUD_DETAIL, 0.);
-    float billow = dot(mix(vec3(.5), d.gba, keep), vec3(.55, .3, .15));
-    // Only the skin is carved, and the flat base less.
-    c -= (1. - billow) * .6 * mix(.5, 1., smoothstep(0., .15, hf)) * (1. - smoothstep(0., .35, c));
+  float d = cloudCore(q, w, tall);
+  if (bulk) return clamp(.25 - d / 160., 0., 1.);
+  if (fine) {
+    if (d > 40.) return 0.;
+    vec2 keep = 1. - smoothstep(vec2(14., 7.), vec2(28., 14.), vec2(cloudFoot));
+    if (keep.x > 0. && d > -46.) {
+      vec4 b = textureLod(cloudDetail, q * CLOUD_DETAIL, 0.);
+      // Fewer on the flat base, which is smooth but for its rags.
+      d += (keep.x * (16. - 42. * b.b) + keep.y * (8. - 21. * b.a)) * mix(.25, 1., smoothstep(0., 150., q.y - CLOUD_BASE));
+    }
   }
-  return clamp(c * sharp, 0., 1.);
+  return clamp(-d / 22., 0., 1.);
 }
 // Optical depth toward the sun from q, in up to six steps that lengthen as
 // they go, so the far ones cover a cloud's whole bulk; the first two see the
@@ -4250,7 +4303,8 @@ float cloudSunDepth(vec3 q, vec4 wq, float steps, float jitter) {
     at += len[j];
     if (p.y > CLOUD_TOP) break;
     vec4 w = j == 0 ? wq : cloudMap(p.xz);
-    if (w.r > .01) od += cloudDensity(p, w, cloudTall(w), false, j > 1) * len[j];
+    float tall = cloudTall(w);
+    if (cloudNear(w, p.y - CLOUD_BASE, tall)) od += cloudDensity(p, w, tall, false, j > 1) * len[j];
   }
   return od * cloudLook.x;
 }
@@ -4263,21 +4317,26 @@ float cloudSkyDepth(vec3 q, vec4 w) {
 // cloud, in octaves that each scatter more evenly and fade less with depth
 // (light that has scattered many times), and the light of the sky above
 // (through up of cloud) and the ground below.
-// The phase of each octave toward the eye, for the view's angle to the sun.
+// The phase of each octave toward the eye, for the view's angle to the sun:
+// light scattered once keeps the droplets' strong forward peak (the silver
+// lining of an edge between the eye and the sun) and a faint glory back
+// toward the sun; light scattered many times has all but forgotten where it
+// came from.
 vec3 cloudPhases(float mu) {
-  return vec3(mix(cloudPhase(mu, .8), cloudPhase(mu, -.3), .3), mix(cloudPhase(mu, .44), cloudPhase(mu, -.165), .3),
-    mix(cloudPhase(mu, .242), cloudPhase(mu, -.091), .3));
+  return vec3(mix(cloudPhase(mu, .85), cloudPhase(mu, -.2), .18), mix(cloudPhase(mu, .3), 1., .5), 1.);
 }
 vec3 cloudLight(float od, float up, vec3 phase, float hf) {
   // Light scattered many times builds up only inside the cloud: at its very
-  // edge it is dimmer, which darkens creases facing the sun.
-  float built = 1. - cloudLook.w * exp(-1.5 * od), b = .6 * cloudLook.z;
-  float s = phase.x * exp(-od) + (b * phase.y * exp(-od * .2) + b * b * phase.z * exp(-od * .04)) * built;
+  // edge it is dimmer, which keeps a thin edge from glowing unless the sun
+  // shines through it toward the eye.
+  float built = 1. - cloudLook.w * exp(-1.5 * od), b = .8 * cloudLook.z;
+  float s = phase.x * exp(-od) + (b * phase.y * exp(-od * .25) + b * b * phase.z * exp(-od * .06)) * built;
   // With the sun low and red (golden hour) the light under the clouds runs
   // pink: the sun's red bounced up from the city and the warm haze.
   float dusk = smoothstep(1.6, 2.6, cloudSun.r / max(cloudSun.b, 1e-4));
   float open = exp(-up * .06);
-  vec3 sky = cloudSky.rgb * mix(.18, 1., open) * mix(.45, 1., hf);
+  // The open sky lights the tops; the sides and the base see less of it.
+  vec3 sky = cloudSky.rgb * mix(.15, 1., open) * mix(.3, 1., smoothstep(0., .8, hf));
   vec3 ground = cloudGround.rgb * (1. - hf) * mix(vec3(1.), CLOUD_DUSK, dusk);
   return cloudSun.rgb * s + sky + ground;
 }
@@ -4306,7 +4365,8 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
   float tb = t0 + 40. / max(d.y, .03);
   vec3 qb = vec3(eye.x + d.x * tb, h + (d.y + k * tb) * tb, eye.z + d.z * tb) + cloudOffset;
   vec4 wb = cloudMap(qb.xz);
-  if (wb.r > .01 && cloudCore(qb, wb, cloudTall(wb)) > -.2) {
+  float tallb = cloudTall(wb);
+  if (cloudNear(wb, qb.y - CLOUD_BASE, tallb) && cloudCore(qb, wb, tallb) < 60.) {
     fine = true;
     // Shifted like every other step: steps at the same heights in every
     // frame would lay the cloud in terraces.
@@ -4319,9 +4379,9 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
     vec3 q = vec3(eye.x + d.x * t, h + (d.y + k * t) * t, eye.z + d.z * t) + cloudOffset;
     vec4 w = cloudMap(q.xz);
     float tall = cloudTall(w);
-    bool inside = w.r > .01 && q.y < CLOUD_BASE + tall;
+    bool inside = cloudNear(w, q.y - CLOUD_BASE, tall);
     if (!fine) {
-      if (inside && cloudDensity(q, w, tall, false, false) > 0.) {
+      if (inside && cloudCore(q, w, tall) < 40.) {
         // Halve the step back twice to find where the heaps begin.
         fine = true;
         clear = t + coarse;
@@ -4330,7 +4390,8 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
           float mid = .5 * (lo + hi);
           vec3 m = vec3(eye.x + d.x * mid, h + (d.y + k * mid) * mid, eye.z + d.z * mid) + cloudOffset;
           vec4 wm = cloudMap(m.xz);
-          if (wm.r > .01 && cloudDensity(m, wm, cloudTall(wm), false, false) > 0.) hi = mid;
+          float tallm = cloudTall(wm);
+          if (cloudNear(wm, m.y - CLOUD_BASE, tallm) && cloudCore(m, wm, tallm) < 40.) hi = mid;
           else lo = mid;
         }
         t = max(lo, t0);
@@ -4342,7 +4403,7 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
     if (dens > .002) {
       // Deeper samples, mostly hidden already, take a shorter march.
       bool front = T > .45;
-      float hf = (q.y - CLOUD_BASE) / tall, od = cloudSunDepth(q, w, front ? lightSteps : lightSteps - 1., .35 + .3 * fract(jitter + float(i) * .618034));
+      float hf = clamp((q.y - CLOUD_BASE) / max(tall, 60.), 0., 1.), od = cloudSunDepth(q, w, front ? lightSteps : lightSteps - 1., .35 + .3 * fract(jitter + float(i) * .618034));
       float up = T > .7 && lightSteps > 2.5 ? cloudSkyDepth(q, w) : 20.;
       float pass = exp(-dens * cloudLook.x * dl), took = T * (1. - pass);
       L += took * cloudLight(od, up, phase, hf);
@@ -4379,17 +4440,23 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
       float sheet = cloudMap(xz).b * cloudGround.w;
       if (sheet > .01) {
         if (sky.r < 0.) sky = skyClear(d);
-        // Cells of a few hundred metres, which far off blur into a veil
-        // rather than speckle.
-        vec4 cell = textureLod(cloudDetail, vec3(xz.x, 140., xz.y) * (CLOUD_DETAIL * .45), 0.);
+        // Rounded cells of a few hundred metres and smaller ones between
+        // them, of every size between (the balls of the dome noise), which
+        // far off blur into a veil rather than speckle.
+        vec3 at = vec3(xz.x * .75, 140., xz.y) * (CLOUD_DETAIL * .45);
+        vec4 cell = textureLod(cloudDetail, at, 0.);
         // Cells packed into a sheet with gaps where the patch is thick,
-        // thinning to scattered cells toward its edge: lone flecks all over
-        // would read as popcorn.
-        float body = smoothstep(-.06, .45, cell.g * .7 + cell.b * .3 - .62 + .5 * sheet);
+        // thinning to scattered smaller cells toward its edge: lone flecks
+        // all over would read as popcorn.
+        float lumps = max(cell.g, cell.b * mix(.6, .95, cell.r)) * .75 + cell.r * .35, body = smoothstep(-.05, .65, lumps - .62 + 1.1 * sheet);
+        // The side of a cell toward the sun is lit, the far side shaded by
+        // the cell itself.
+        float toward = textureLod(cloudDetail, at + vec3(hazeSun.x, 0., hazeSun.z) * (.05 / max(length(hazeSun.xz), .1)), 0.).g;
+        float shade = .4 * smoothstep(0., .7, toward - cell.g);
         body = mix(body, sheet * .45, smoothstep(5000., 30000., tm));
-        float thick = body * sheet * 1.6 / max(d.y + .03, .03);
+        float thick = body * sheet * 1.8 / max(d.y + .03, .03);
         float hide = 1. - exp(-thick);
-        vec3 lit = cloudSun.rgb * (mix(cloudPhase(mu, .7), 1., .55) * exp(-body * 1.2)) + cloudSky.rgb * 1.1;
+        vec3 lit = cloudSun.rgb * (mix(cloudPhase(mu, .7), 1., .55) * exp(-body * 1.1 - shade * 1.2)) + cloudSky.rgb * 1.1;
         float air = exp(-cloudSun.w * tm * cloudSky.w / CLOUD_MID);
         L += T * hide * mix(sky, lit, air);
         T *= 1. - hide;
@@ -4400,10 +4467,10 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
 }`;
 
 // Tileable noise for the cloud field, drawn one slice at a time into 3D
-// textures on the GPU. The body texture holds billowed Perlin noise dilated
-// into Worley cells (Perlin-Worley) in red and three octaves of Worley noise
-// in green, blue and alpha; the erosion texture holds three finer Worley
-// octaves. Every lattice wraps at the tile, so the textures repeat seamlessly.
+// textures on the GPU. The body texture holds billowed Perlin noise in red
+// and domes of three sizes in green, blue and alpha; the detail texture
+// holds coarser billows and three finer sizes of domes. Every lattice wraps
+// at the tile, so the textures repeat seamlessly.
 const cloudNoiseShader = `
 uniform float layer, size, kind;
 vec3 noiseHash(vec3 p) {
@@ -4421,42 +4488,44 @@ float noiseGradient(vec3 x, float n) {
   }
   return mix(mix(mix(v[0], v[1], u.x), mix(v[2], v[3], u.x), u.y), mix(mix(v[4], v[5], u.x), mix(v[6], v[7], u.x), u.y), u.z);
 }
-// Worley noise with n cells across the tile: 1 at a feature point.
-float noiseWorley(vec3 x, float n) {
-  vec3 i = floor(x * n), f = fract(x * n);
-  float best = 1.;
-  for (int c = 0; c < 27; c++) {
-    vec3 o = vec3(c % 3, (c / 3) % 3, c / 9) - 1.;
-    vec3 r = o + noiseHash(mod(i + o, n)) - f;
-    best = min(best, dot(r, r));
+// Domes: a ball in every cell of n across the tile, three tenths to two
+// thirds of a cell in radius, and at x the half chord through the largest
+// ball it lies in (0 outside every ball, 1 at the centre of the largest).
+// Added to a cloud's surface it raises a round dome over each ball, and the
+// gaps between the balls stay as crevices: Worley noise would raise cones.
+// A ball's centre keeps .15 of a cell from its cell's sides, so only the
+// eight cells nearest x can hold a ball that reaches it.
+float noiseDomes(vec3 x, float n) {
+  vec3 i = floor(x * n), f = fract(x * n), near = floor(f - .5);
+  float best = 0.;
+  for (int c = 0; c < 8; c++) {
+    vec3 o = near + vec3(c & 1, (c >> 1) & 1, c >> 2);
+    vec3 h = noiseHash(mod(i + o, n) + 41.), r = o + .15 + .7 * h - f;
+    float rad = .3 + .35 * fract(h.x * 13.7 + h.y * 7.3 + h.z * 3.1);
+    best = max(best, rad * rad - dot(r, r));
   }
-  return 1. - sqrt(best);
+  return sqrt(max(best, 0.)) / .65;
+}
+// Billowed Perlin noise from 4 cells across, octaves of five.
+float noiseBillows(vec3 p, int octaves) {
+  float perlin = 0., amp = 1., total = 0., n = 4.;
+  for (int o = 0; o < 5; o++) {
+    if (o >= octaves) break;
+    perlin += amp * abs(noiseGradient(p * n, n));
+    total += amp;
+    amp *= .55;
+    n *= 2.;
+  }
+  return clamp(perlin / total * 2.6, 0., 1.);
 }
 void main() {
   vec3 p = vec3(gl_FragCoord.xy, layer + .5) / size;
-  if (kind < .5) {
-    // Four Worley octaves from 4 cells across, summed three ways.
-    float w4 = noiseWorley(p, 4.), w8 = noiseWorley(p, 8.), w16 = noiseWorley(p, 16.), w32 = noiseWorley(p, 32.);
-    vec3 cells = vec3(w4 * .625 + w8 * .25 + w16 * .125, w8 * .625 + w16 * .25 + w32 * .125, w16 * .625 + w32 * .375);
-    float perlin = 0., amp = 1., total = 0., n = 4.;
-    for (int o = 0; o < 5; o++) {
-      perlin += amp * noiseGradient(p * n, n);
-      total += amp;
-      amp *= .55;
-      n *= 2.;
-    }
-    // Billowed: the folds of the noise become rounded heaps, swollen into
-    // the Worley cells, then dilated by the Worley octaves and stretched over
-    // the whole range (it spans about .5 to .8 before).
-    float pw = cells.x + abs(perlin / total * 1.6) * (1. - cells.x);
-    float fbm = cells.x * .625 + cells.y * .25 + cells.z * .125;
-    float body = (pw - fbm + 1.) / (2. - fbm);
-    gl_FragColor = vec4(clamp((body - .5) / .3, 0., 1.), cells);
-  } else {
-    // Three finer Worley octaves, their sum stretched over the whole range.
-    vec3 w = vec3(noiseWorley(p, 4.), noiseWorley(p, 8.), noiseWorley(p, 16.));
-    gl_FragColor = vec4(clamp((dot(w, vec3(.625, .25, .125)) - .25) / .47, 0., 1.), w);
-  }
+  if (kind < .5)
+    // Billows for the ragged base, then domes of 300, 150 and 75 metres.
+    gl_FragColor = vec4(noiseBillows(p, 5), noiseDomes(p, 8.), noiseDomes(p, 16.), noiseDomes(p, 32.));
+  else
+    // Billows for the altocumulus, and domes of 170, 85 and 42 metres.
+    gl_FragColor = vec4(noiseBillows(p, 3), noiseDomes(p, 4.), noiseDomes(p, 8.), noiseDomes(p, 16.));
 }`;
 
 function cloudNoise(size, kind) {
@@ -4494,13 +4563,14 @@ function cloudNoise(size, kind) {
 // broken sheet of stratocumulus, or a veil of cirrus over a few small
 // cumulus. Each sets the share of days it takes, the cover of cumulus and
 // the range and spread of their radii (texels of 40 m; the slope of a power
-// law), the cover of the stratocumulus sheet, and where the altocumulus
-// patches and the cirrus begin (lower takes more of the sky).
+// law), the cover of the stratocumulus sheet, where the altocumulus
+// patches and the cirrus begin (lower takes more of the sky), and how high
+// the domes on the cumulus stand.
 const CLOUD_DAYS = [
-  { name: 'fair', share: 0.5, cover: 0.2, r0: 6.5, r1: 40, slope: 1.3, sheet: 0, alto: 0.6, cirrus: 0.42 },
-  { name: 'alto', share: 0.2, cover: 0.09, r0: 6, r1: 26, slope: 1.4, sheet: 0, alto: 0.44, cirrus: 0.3 },
-  { name: 'strato', share: 0.15, cover: 0.06, r0: 6, r1: 20, slope: 1.5, sheet: 0.6, alto: 0.8, cirrus: 0.62 },
-  { name: 'cirrus', share: 0.15, cover: 0.04, r0: 5.5, r1: 16, slope: 1.6, sheet: 0, alto: 0.7, cirrus: 0.2 },
+  { name: 'fair', share: 0.5, cover: 0.2, r0: 6.5, r1: 40, slope: 1.3, sheet: 0, alto: 0.6, cirrus: 0.42, dome: 1 },
+  { name: 'alto', share: 0.2, cover: 0.09, r0: 6, r1: 26, slope: 1.4, sheet: 0, alto: 0.44, cirrus: 0.3, dome: 1 },
+  { name: 'strato', share: 0.15, cover: 0.06, r0: 6, r1: 20, slope: 1.5, sheet: 0.6, alto: 0.8, cirrus: 0.62, dome: 0.5 },
+  { name: 'cirrus', share: 0.15, cover: 0.04, r0: 5.5, r1: 16, slope: 1.6, sheet: 0, alto: 0.7, cirrus: 0.2, dome: 1 },
 ];
 // Today's sky: the day number (in Tokyo), its kind and the seed of its
 // weather map. ?sky=<day number or kind> in the address picks another day,
@@ -4571,11 +4641,13 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
     const t = clamp((x - a) / (b - a), 0, 1);
     return t * t * (3 - 2 * t);
   };
-  // Where cumulus gather: broad patches drawn out east to west into loose
-  // streets, bent by a slow warp, with open sky between.
+  // Where cumulus gather: streets drawn out east to west along the wind a few
+  // kilometres apart, meandering with a slow warp and broken into stretches,
+  // with broad patches between and open sky around them.
   const crowd = (u, v) => {
-    const w = fbm(u, v, 2, 2, 2, 7) - 0.5;
-    return 0.6 * fbm(u + 0.1 * w, v + 0.3 * w, 2, 8, 3, 13) + 0.4 * fbm(u, v, 4, 4, 2, 19);
+    const w = fbm(u, v, 2, 2, 2, 7) - 0.5,
+      street = 0.5 + 0.5 * Math.cos(2 * Math.PI * (7 * (v + 0.2 * w) + fbm(u, v, 4, 2, 2, 11)));
+    return 0.4 * street ** 2 * fbm(u, v, 8, 2, 2, 13) * 1.8 + 0.6 * fbm(u + 0.1 * w, v + 0.3 * w, 2, 6, 3, 19);
   };
   // Sizes from a power law: many small cumulus, fewer middling ones and a few
   // large, which keep apart; the small ones fall anywhere their crowd allows,
@@ -4590,7 +4662,7 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
       R = R0 * Math.pow(1 - rand() * (1 - Math.pow(R0 / R1, slope)), -1 / slope),
       big = (R - R0) / (R1 - R0),
       c = crowd(x / N, y / N);
-    if (rand() > smooth(0.42 + 0.1 * big, 0.58 + 0.1 * big, c)) continue;
+    if (rand() > smooth(0.4 + 0.1 * big, 0.56 + 0.1 * big, c)) continue;
     let near = false;
     for (const o of clouds) {
       if (R < 9 && o.R < 9) continue;
@@ -4606,25 +4678,18 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
     clouds.push({ x, y, R, big });
     cover += 2.2 * R * R;
   }
-  const foot = new Float32Array(N * N),
-    weight = new Float32Array(N * N),
+  // Each cloud is a few lobes, each with its own turret: a main body and, the
+  // larger the cloud, more turrets round and on it, the tallest near its
+  // middle. A lobe's footprint is drawn out a little along the wind; inside
+  // holds how far in from its edge a texel lies, in metres (a distance field
+  // that blends smoothly between texels), and tall the height of the turret
+  // over it: a dome on a low cloud, a column with a domed cap about as tall
+  // as it is wide on a tower.
+  const inside = new Float32Array(N * N).fill(-300),
     tall = new Float32Array(N * N);
-  for (const { x: cx, y: cy, R, big } of clouds) {
-    // Height: flat heaps when small (a third to half as tall as wide, not
-    // round puffs), about as tall as wide when large, and a few large ones
-    // grown into towers.
-    let top = (R * 40 * (0.55 + 0.6 * rand()) * (0.8 + 1.2 * Math.sqrt(big))) / 2800;
-    top *= 0.45 + 0.55 * smooth(0, 0.3, big);
-    if (R > 18 && rand() < 0.2) top = 0.75 + 0.25 * rand();
-    top = clamp(top, 0.012, 1);
-    // A footprint drawn out a little along the streets, full over most of
-    // its core and falling off over its outer third: a long faint fringe
-    // would let heaps stand alone around the cloud.
-    const stretch = 1 + 0.45 * rand(),
-      turn = (rand() - 0.5) * 0.8,
-      ca = Math.cos(turn),
-      sa = Math.sin(turn),
-      reach = Math.ceil(R * stretch * 1.05);
+  const lobe = (cx, cy, R, top, stretch, ca, sa) => {
+    const reach = Math.ceil(R * stretch * 1.6),
+      cap = Math.min(top, 50 * R);
     for (let y = Math.floor(cy - reach); y <= Math.ceil(cy + reach); y++)
       for (let x = Math.floor(cx - reach); x <= Math.ceil(cx + reach); x++) {
         const dx = x - cx,
@@ -4632,16 +4697,33 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
           u = (dx * ca + dy * sa) / stretch,
           v = -dx * sa + dy * ca,
           d = Math.sqrt(u * u + v * v) / R;
-        if (d >= 1) continue;
-        const i = (y & (N - 1)) * N + (x & (N - 1)),
-          f = smooth(1, 0.3, d);
-        foot[i] = Math.max(foot[i], f);
-        // Where footprints overlap, the height eases from one to the other.
-        weight[i] += f;
-        tall[i] += f * top;
+        if (d >= 1.6) continue;
+        const i = (y & (N - 1)) * N + (x & (N - 1));
+        inside[i] = Math.max(inside[i], (1 - d) * R * 40);
+        if (d < 1) tall[i] = Math.max(tall[i], top - cap + cap * Math.sqrt(1 - d * d));
       }
+  };
+  for (const { x: cx, y: cy, R, big } of clouds) {
+    // Height: flat heaps when small (a third to half as tall as wide, not
+    // round puffs), about as tall as wide when large, and a few large ones
+    // grown into towers.
+    let top = R * 40 * (0.55 + 0.45 * rand()) * (0.55 + 1.5 * Math.sqrt(big));
+    if (R > 18 && rand() < 0.25) top = 1700 + 1100 * rand();
+    top = clamp(top, 90, 2900);
+    const stretch = 1 + 0.4 * rand(),
+      turn = (rand() - 0.5) * 0.8,
+      ca = Math.cos(turn),
+      sa = Math.sin(turn),
+      lobes = R < 9 ? (rand() < 0.6 ? 1 : 0) : 2 + Math.floor(rand() * (2 + 5 * big));
+    lobe(cx, cy, R * (lobes ? 0.85 : 1), top * (lobes ? 0.8 : 1), stretch, ca, sa);
+    for (let k = 0; k < lobes; k++) {
+      const a = rand() * 2 * Math.PI,
+        f = 0.2 + 0.5 * rand(),
+        r = R * (0.3 + 0.35 * rand()),
+        h = top * (0.55 + 0.45 * (1 - f) * rand() + 0.25 * (1 - f));
+      lobe(cx + Math.cos(a) * f * R * stretch, cy + Math.sin(a) * f * R, r, Math.min(h, 2900), stretch, ca, sa);
+    }
   }
-  for (let i = 0; i < N * N; i++) if (weight[i] > 0) tall[i] /= weight[i];
   // Bend the whole field by a slow warp and a quicker one, so no outline
   // stays an ellipse: offsets on a grid of 4 texels, eased between.
   const G = N / 4,
@@ -4675,29 +4757,37 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
         v = y / N,
         wx = x + sample(warp, x / 4, y / 4, G, 2, 0),
         wy = y + sample(warp, x / 4, y / 4, G, 2, 1),
-        // Cirrus: long fibres bent by a slow warp, over part of the sky.
+        // Cirrus: long trails bent by a slow warp, over part of the sky,
+        // combed into fine fibres that a quicker warp kinks into hooks. The
+        // trails stay narrow and the comb leaves gaps between the fibres:
+        // wider, evenly filled trails read as airbrushed swirls at golden
+        // hour, when the sky lights them brightest.
         w = fbm(u, v, 4, 4, 2, 29) - 0.5,
+        hook = fbm(u, v, 16, 16, 2, 67) - 0.5,
         fibre = fbm(u + 0.08 * w, v + 0.35 * w, 4, 16, 4, 41),
+        comb = fbm(u + 0.08 * w, v + 0.35 * w + 0.035 * hook, 8, 128, 2, 61),
         spread = fbm(u, v, 2, 2, 2, 53),
         // Altocumulus in broad patches.
         mid = smooth(kind.alto, kind.alto + 0.14, fbm(u, v, 4, 4, 3, 83));
-      let cu = sample(foot, wx, wy, N, 1, 0),
+      let e = sample(inside, wx, wy, N, 1, 0),
         top = sample(tall, wx, wy, N, 1, 0);
       if (kind.sheet > 0) {
         // Stratocumulus: a sheet a few hundred metres thick in rolls drawn
         // out east to west, broken into cells and gaps, over broad patches.
         const roll = fbm(u + 0.04 * w, v + 0.12 * w, 16, 32, 4, 71),
-          patch = smooth(0.32, 0.46, fbm(u, v, 2, 2, 3, 77)),
-          sheet = smooth(0.5 - 0.12 * kind.sheet, 0.62 - 0.12 * kind.sheet, roll) * patch * 0.92;
-        if (sheet > cu) {
-          top = top * (cu / sheet) + (0.06 + 0.07 * fbm(u, v, 8, 8, 2, 89)) * (1 - cu / sheet);
-          cu = sheet;
+          patch = fbm(u, v, 2, 2, 3, 77),
+          sheet = (roll - 0.56 + 0.12 * kind.sheet) * 900 - smooth(0.46, 0.32, patch) * 500;
+        if (sheet > -150) {
+          e = Math.max(e, sheet);
+          top = Math.max(top, 170 + 260 * fbm(u, v, 8, 8, 2, 89));
         }
       }
-      out[4 * i] = Math.round(255 * clamp(cu, 0, 1));
-      out[4 * i + 1] = Math.round(255 * clamp(top, 0, 1));
+      out[4 * i] = Math.round(255 * clamp(0.3 + e / 1000, 0, 1));
+      out[4 * i + 1] = Math.round(255 * clamp(Math.sqrt(top / 3200), 0, 1));
       out[4 * i + 2] = Math.round(255 * mid);
-      out[4 * i + 3] = Math.round(255 * clamp((fibre - 0.5) * 4, 0, 1) * clamp((spread - kind.cirrus) * 5, 0, 1));
+      out[4 * i + 3] = Math.round(
+        255 * clamp((fibre - 0.5) * 4, 0, 1) * (0.2 + 0.8 * clamp((comb - 0.4) * 3, 0, 1)) * clamp((spread - kind.cirrus) * 5, 0, 1),
+      );
     }
   const map = new T.DataTexture(out, N, N, T.RGBAFormat, T.UnsignedByteType);
   map.wrapS = map.wrapT = T.RepeatWrapping;
@@ -4723,14 +4813,15 @@ function cloudPlace(map) {
     near = new Float32Array(N * N),
     nearTall = new Float32Array(N * N);
   let top = 0;
+  // cover: how far inside a footprint (metres), tall: the turrets' height.
   for (let i = 0; i < N * N; i++) {
-    cover[i] = bytes[4 * i] / 255;
-    tall[i] = bytes[4 * i + 1] / 255;
-    if (cover[i] > 0.02) top = Math.max(top, (120 + 2800 * tall[i]) * Math.sqrt(cover[i]));
+    cover[i] = (bytes[4 * i] / 255 - 0.3) * 1000;
+    tall[i] = (bytes[4 * i + 1] / 255) ** 2 * 3200;
+    if (cover[i] > 0) top = Math.max(top, tall[i]);
   }
   for (let i = 0; i < N; i++)
     for (let j = 0; j < N; j++) {
-      let c = 0,
+      let c = -300,
         t = 0;
       for (let di = -1; di <= 1; di++)
         for (let dj = -1; dj <= 1; dj++) {
@@ -4741,12 +4832,9 @@ function cloudPlace(map) {
       near[i * N + j] = c;
       nearTall[i * N + j] = t;
     }
-  // How solid a cumulus of this cover and height is at h above the base: its
-  // dome less the taper toward its crown, as in cloudCore.
-  const body = (c, t, h) => {
-    const rise = (120 + 2800 * t) * Math.sqrt(c);
-    return h < rise ? c - 0.75 * Math.pow(h / rise, 1.8 + 0.9 * t) : 0;
-  };
+  // How deep inside a cumulus a point h above the base lies, in metres, where
+  // it is e inside the footprint under turrets t tall, as in cloudCore.
+  const body = (e, t, h) => Math.min(e, t - h);
   // The texels (column, row) and heights a ray from (x, z) toward the sun
   // passes through, a texel apart, up to the height `to`.
   const rays = [0, 1].map((n) => {
@@ -4765,14 +4853,14 @@ function cloudPlace(map) {
     clear = (p, a, b) => {
       for (let k = 0; k < p.length; k += 3) {
         const at = ((p[k + 1] + b) & M) * N + ((p[k] + a) & M);
-        if (near[at] > 0.02 && body(near[at], nearTall[at], p[k + 2]) > 0.02) return false;
+        if (body(near[at], nearTall[at], p[k + 2]) > -60) return false;
       }
       return true;
     },
     dense = (p, a, b) => {
       for (let k = 0; k < p.length; k += 3) {
         const at = ((p[k + 1] + b) & M) * N + ((p[k] + a) & M);
-        if (cover[at] > 0.35 && body(cover[at], tall[at], p[k + 2]) > 0.35) return true;
+        if (body(cover[at], tall[at], p[k + 2]) > 120) return true;
       }
       return false;
     },
@@ -4894,7 +4982,8 @@ void main() {
   for (int i = 0; i < 40; i++) {
     vec3 q = vec3(xz.x, CLOUD_BASE, xz.y) + hazeSun.xyz * ((float(i) + j) * dl);
     vec4 w = cloudMap(q.xz);
-    if (w.r > .01) od += cloudDensity(q, w, cloudTall(w), false, true) * dl;
+    float tall = cloudTall(w);
+    if (cloudNear(w, q.y - CLOUD_BASE, tall)) od += cloudDensity(q, w, tall, false, true) * dl;
   }
   gl_FragColor = vec4(vec3(exp(-od * cloudLook.x * .05)), 1.);
 }`;
@@ -5088,6 +5177,7 @@ function cloudSetup() {
   gl.finish();
   s.pace = performance.now() - drawing > 30 ? 100 : 0;
   cloudUniforms.cloudWeather.value = cloudWeatherMap();
+  cloudUniforms.cloudForm.value.x = cloudDay.kind.dome;
   cloudPlace(cloudUniforms.cloudWeather.value);
   cloudShadeChunks();
   // Light values above 1 need float targets; without them the march stores a
@@ -9527,6 +9617,7 @@ function goodsBike(r) {
   else goodsBikeFrame(paint, steel);
 }
 function goodsBikeFrame(paint, steel) {
+  if (typeof bicycleAt === 'function' && bicycleAt(0, 0, 0)) return;
   for (const x of [-0.53, 0.53]) goodsPanel(x, 0, 0, 0.66, 0.66, 'wheel');
   const back = [-0.53, 0.33, 0],
     crank = [-0.07, 0.3, 0],
@@ -10480,6 +10571,7 @@ function homePot(x, z, s, kind, pot) {
 }
 // A bicycle parked at (x, z), turned by yaw from lying along the wall.
 function homeBike(x, z, yaw, tint) {
+  if (typeof bicycleAt === 'function' && bicycleAt(x, z, yaw)) return;
   at(x, z, yaw, () => homeFace(-0.9, 0, 0.9, 1.08, 0, 'bike', tint));
 }
 // Outline paths of all buildings, to measure the room in front of a wall.
@@ -11764,25 +11856,34 @@ function hozomon(x, z, yaw) {
   lightShader(materials.straw, 'straw');
   const group = combine(() => at(x, z, yaw, () => gate(true)));
   const frameXZ = { value: new T.Vector4(x, z, Math.cos(yaw), Math.sin(yaw)) };
-  const finishes = new Set([
+  floodlit(group, new Set([
     materials.lacquer, materials.joinery, materials.plaster, materials.door, materials.straw,
     materials.kawara, materials.iron, materials.medallion, materials.brass, materials.oxide,
-  ]);
+  ]), frameXZ, 0);
+}
+// The floodlit landmarks, Hōzōmon (kind 0) and the main hall (kind 1), each
+// light their finishes in their own frame. A finish of either takes one
+// program, which holds both lights and draws the one its material's kind
+// names: five programs to compile for the two buildings instead of ten.
+function floodlit(group, finishes, frame, kind) {
   for (const mesh of group.children) {
     const base = mesh.material;
     if (!finishes.has(base)) continue;
-    const mat = base.clone();
+    const mat = base.clone(),
+      key = 'floodlit:' + base.customProgramCacheKey(),
+      floodKind = { value: kind };
     mesh.material = mat;
-    mat.customProgramCacheKey = () => 'hozomon';
+    mat.customProgramCacheKey = () => key;
     mat.onBeforeCompile = (shader) => {
       base.onBeforeCompile(shader);
-      shader.uniforms.gateFrame = frameXZ;
-      shader.fragmentShader = 'uniform vec4 gateFrame;\n' + shader.fragmentShader.replace(
+      shader.uniforms.floodFrame = frame;
+      shader.uniforms.floodKind = floodKind;
+      shader.fragmentShader = 'uniform vec4 floodFrame;\nuniform float floodKind;\n' + shader.fragmentShader.replace(
         '#include <opaque_fragment>',
         `
-        if (lampPower > 0.) {
-          vec2 east = gateFrame.zw, south = vec2(-east.y, east.x);
-          vec2 offset = site.xz - gateFrame.xy;
+        if (lampPower > 0. && floodKind < .5) {
+          vec2 east = floodFrame.zw, south = vec2(-east.y, east.x);
+          vec2 offset = site.xz - floodFrame.xy;
           float x = abs(dot(offset, east)), z = dot(offset, south);
           float y = site.y;
           vec3 N = inverseTransformDirection(normal, viewMatrix);
@@ -11806,6 +11907,33 @@ function hozomon(x, z, yaw) {
           vec3 finish = diffuseColor.rgb + vec3(.026);
           vec3 flood = vec3(1., .62, .34) * wash * uplight;
           outgoingLight += finish * flood * lampPower * lampPower * .32;
+        }
+        if (lampPower > 0. && floodKind > .5) {
+          vec2 east = floodFrame.zw, south = vec2(-east.y, east.x);
+          vec2 delta = site.xz - floodFrame.xy;
+          float x = abs(dot(delta, east)), z = dot(delta, south), y = site.y;
+          vec3 N = inverseTransformDirection(normal, viewMatrix);
+          float front = dot(N.xz, south);
+
+          // Light the undersides of the brackets and the round faces of the
+          // pillars. Let the light fall away behind them at the recessed doors.
+          float exposed = smoothstep(18.9, 20.15, z);
+          float rake = max(0., .74 * front - .67 * N.y);
+          float bay = cos(1.5708 * x);
+          float columns = (.48 + .25 * bay) * smoothstep(.2, 3., y);
+          float wash = mix(columns, .94, smoothstep(7., 13., y));
+          wash *= (.08 + rake) * mix(.20, 1., exposed);
+          wash *= 1. - .6 * smoothstep(17., 30., x);
+          // Softer spill down the steps, clear of the lantern in the recess.
+          wash += .6 * (1. - smoothstep(0., 1.7, y)) * (1. - smoothstep(4., 16., x))
+            * smoothstep(20., 21., z) * max(0., front + .75 * N.y);
+
+          // Cooler grazing light along the rolls and the raised ridge cap.
+          float roof = smoothstep(14.4, 17., y) * smoothstep(-4., 0., z);
+          float crest = smoothstep(33., 34., y);
+          float tiles = (.12 + .18 * roof) * max(0., front + .12 * N.y);
+          vec3 light = mix(vec3(1., .61, .30) * wash, vec3(1., .87, .68) * (tiles + .84 * crest), roof);
+          outgoingLight += (diffuseColor.rgb + .028) * light * lampPower * lampPower * .43;
         }
         #include <opaque_fragment>`,
       );
@@ -11932,6 +12060,437 @@ function ironKettle(x, y, z) {
     rim,
   );
   pole(x + 0.183, y + 0.1, z, 0.008, 0.004, 0x0d0c0b, 6); // dark opening
+}
+
+// Light that bounces in the street canyons. A street lit only by the sky and
+// a hemisphere of ground light reads as flat CG: in a real street the foot of
+// a narrow street sees less sky than its top, the shaded side is lit warm by
+// the sunlit wall and pavement across it, and a sunlit pavement lights the
+// undersides of awnings and balconies from below.
+//
+// When the local lighting field recentres (every 12 m walked, a travel or a
+// change of light: lightNeighborhood in materials.js), the footprints around
+// the walker are drawn into a height map with each building's height, and
+// two passes on the GPU turn it into a canyon map:
+//   1. the height of the sun's shadow over every metre of ground, marched
+//      toward the sun over the height map (a 2.5D shadow: buildings only);
+//   2. for every metre of a 160 m square and four heights up to 27 m, the
+//      horizon in eight directions (how much sky a point sees) and the first
+//      wall in each, with the part of that wall and of the ground before it
+//      that the sun lights: one bounce of sunlight, coloured by the wall and
+//      the ground it comes off.
+// Every lit material (lightShader) reads the two 3D textures once each: it
+// dims its sky and ground light by what the canyon hides and adds the
+// bounced sun, before the occlusion of the effects. Nothing runs per frame.
+const canyon = {
+  // The canyon map: CANYON_RES texels over CANYON_SIZE metres, CANYON_LEVELS
+  // heights from 0 to CANYON_TOP m, spaced as the square of their index.
+  res: 160,
+  size: 160,
+  levels: 4,
+  top: 27,
+  // The height map: 0.5 m texels over 256 m; the shadow heights at 1 m.
+  mapRes: 512,
+  mapSize: 256,
+  shadeRes: 256,
+  // Shared by reference with every lit material.
+  frame: { value: new T.Vector3(0, 0, 1 / 160) },
+  // Strength (0 until the first map), the ground light of shaded floors and
+  // the bounce's gain.
+  look: { value: new T.Vector3(0, 0.55, 1) },
+  // The colour of light off a warm wall (beige, brick) and off the floor;
+  // by night the shops' light (rgb) and 1.
+  wallTint: { value: new T.Color(1.15, 0.99, 0.8) },
+  floorTint: { value: new T.Color(1, 0.98, 0.95) },
+  night: { value: new T.Vector4() },
+  sky: { value: null },
+  sun: { value: null },
+  heights: null,
+  canvas: null,
+  map: null,
+  shade: null,
+  target: null,
+  passes: null,
+  failed: false,
+};
+// The building heights by outline, from the sectors (city.js).
+function canyonHeights() {
+  if (canyon.heights) return canyon.heights;
+  const heights = (canyon.heights = new Map());
+  for (const s of sectors.values()) for (const b of s.buildings) heights.set(b.p, b);
+  return heights;
+}
+const canyonVertex = 'void main() { gl_Position = vec4(position.xy, 0., 1.); }';
+// Pass 1: the height of the sun's shadow above each metre (shadow at points
+// below it), from the roofs between it and the sun. R: the roof here, G: the
+// shadow, both over 64 m; B and A: the walls' albedo (by night the glow of
+// their ground floor) and warmth, from the height map's green and blue.
+const canyonShadeShader = `
+uniform sampler2D heights;
+uniform vec4 sunDir;
+uniform vec2 texel;
+void main() {
+  vec2 uv = gl_FragCoord.xy * texel;
+  float H = texture2D(heights, uv).r * 64., S = H;
+  vec2 toward = sunDir.xy / CANYON_MAP;
+  float s = .5;
+  for (int k = 0; k < 36; k++) {
+    vec2 at = uv + toward * s;
+    if (any(lessThan(at, vec2(0.))) || any(greaterThan(at, vec2(1.)))) break;
+    S = max(S, texture2D(heights, at).r * 64. - s * sunDir.z);
+    s += max(.6, s * .13);
+  }
+  gl_FragColor = vec4(H / 64., S / 64., texture2D(heights, uv).gb);
+}`;
+// Pass 2, one height (level) at a time into both 3D textures: the sky that a
+// point sees, relative to open ground, and the sunlight bounced onto it,
+// over the sun's light at normal incidence.
+//   sky: R up-facing, G side-facing (toward the street: away from the
+//        nearest wall), B the sunlit share of the floor around, A the warmth
+//        of the walls that light it
+//   sun: R side-facing / 2, G up-facing, B down-facing, A the share of the
+//        side light that comes off walls (the rest off the floor)
+// By night the walls give the light of their lit ground floors (shops and
+// entrances) in place of bounced sunlight, and the floor gives none.
+const canyonMarchShader = `
+uniform sampler2D shade;
+uniform vec4 frame, map, sunDir;
+uniform vec2 albedo;
+uniform float night;
+layout(location = 0) out highp vec4 canyonSkyOut;
+layout(location = 1) out highp vec4 canyonSunOut;
+const float PI = 3.14159265;
+vec4 shadeAt(vec2 p) { vec4 v = texture(shade, (p - map.xy) * map.z + .5); return vec4(v.xy * 64., v.zw); }
+// Projected solid angles of an elevation band [a, b] for a receiver facing
+// the band's direction, facing up and facing down.
+float sideBand(float a, float b) { return .5 * (b - a) + .25 * (sin(2. * b) - sin(2. * a)); }
+float upBand(float a, float b) { a = sin(max(a, 0.)); b = sin(max(b, 0.)); return .5 * (b * b - a * a); }
+float downBand(float a, float b) { a = sin(min(a, 0.)); b = sin(min(b, 0.)); return .5 * (a * a - b * b); }
+void main() {
+  vec2 P = frame.xy + gl_FragCoord.xy * frame.z;
+  float y = frame.w, ground = max(y, 0.);
+  float sunUp = max(sunDir.w, 0.), sunFlat = sqrt(max(1. - sunDir.w * sunDir.w, 0.));
+  vec3 sunL = vec3(sunDir.x * sunFlat, sunDir.w, sunDir.y * sunFlat);
+  float horizon[8], side[8], wallShare[8], warmth[8];
+  float vUp = 0., near = 1e9, bUp = 0., bDown = 0., litSum = 0., litW = 0.;
+  vec2 face = vec2(1., 0.);
+  // The eight directions turn from texel to texel, so their seams blur into
+  // the filtering instead of drawing rays.
+  float spin = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) * PI * .25;
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * PI * .25 + spin;
+    vec2 d = vec2(cos(a), sin(a));
+    float t = 0., s = .6, hitD = 0., hitH = 0., hitS = 0., prevS = 0., lit = 0., litN = 0., hitA = 0., hitW = 0.;
+    bool hit = false;
+    for (int k = 0; k < CANYON_STEPS; k++) {
+      vec4 v = shadeAt(P + d * s);
+      t = max(t, (v.x - y) / s);
+      if (!hit) {
+        if (v.x > ground + 1.) {
+          hit = true;
+          hitD = s;
+          hitH = v.x;
+          hitS = prevS;
+          // The wall's own colour, a little inside its outline.
+          vec4 w = shadeAt(P + d * (s + .8));
+          hitA = w.z;
+          hitW = w.w;
+        } else {
+          // The floor (or a low roof) before the first wall: lit where the
+          // shadow lies below it. Nearer floor counts more.
+          float w = 1. / (1. + s);
+          lit += w * step(v.y, v.x + .25);
+          litN += w;
+          prevS = v.y;
+        }
+      }
+      s += max(.6, s * .15);
+    }
+    float e = atan(t);
+    horizon[i] = e;
+    vUp += cos(e) * cos(e);
+    float floorLit = litN > 0. ? lit / litN : 1.;
+    // The floor spans the view below the foot of the first wall.
+    float foot = hit ? -atan(ground / max(hitD, .1)) : 0.;
+    float floorR = albedo.y * sunUp * floorLit * (1. - night);
+    float wallR = 0., wa = 0., wb = 0.;
+    float cosW = max(dot(vec3(-d.x, 0., -d.y), sunL), 0.);
+    if (hit && night > .5) {
+      // The lit ground floor, up to the fascia.
+      wa = atan(-y / hitD);
+      wb = atan((min(hitH, 3.6) - y) / hitD);
+      wallR = hitA;
+    } else if (hit && cosW > 0.) {
+      float lo = clamp(hitS, 0., hitH);
+      wa = atan((lo - y) / hitD);
+      wb = atan((hitH - y) / hitD);
+      wallR = hitA * cosW;
+    }
+    float fromWall = wallR * sideBand(wa, wb), fromFloor = floorR * sideBand(-.5 * PI, foot);
+    side[i] = fromWall + fromFloor;
+    wallShare[i] = fromWall;
+    warmth[i] = hitW;
+    bUp += wallR * upBand(wa, wb);
+    bDown += floorR * downBand(-.5 * PI, foot) + wallR * downBand(wa, wb);
+    float down = downBand(-.5 * PI, foot);
+    litSum += floorLit * down;
+    litW += down;
+    if (hit && hitD < near) {
+      near = hitD;
+      face = -d;
+    }
+  }
+  // A side-facing receiver here faces the street: away from the nearest wall.
+  float vSide = 0., wSum = 0., bSide = 0., bWall = 0., warm = 0.;
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * PI * .25 + spin;
+    float w = max(dot(vec2(cos(a), sin(a)), face), 0.);
+    vSide += w * sideBand(horizon[i], .5 * PI);
+    wSum += w;
+    bSide += w * side[i];
+    bWall += w * wallShare[i];
+    warm += w * wallShare[i] * warmth[i];
+  }
+  vSide /= max(wSum * PI * .25, 1e-4);
+  warm /= max(bWall, 1e-6);
+  bSide *= .25;
+  canyonSkyOut = vec4(vUp / 8., vSide, litW > 0. ? litSum / litW : 1., warm);
+  canyonSunOut = vec4(bSide * .5, bUp * .25, bDown * .25, bSide > 1e-5 ? bWall * .25 / bSide : 0.);
+}`;
+// GLSL for lightShader: after the lights, before the occlusion of aomap.
+const canyonGlsl = `
+#if NUM_DIR_LIGHTS > 0
+if (canyonLook.x > 0.) {
+  vec3 cN = inverseTransformDirection(normal, viewMatrix);
+  // A wall reads the street in front of it.
+  vec2 cUv = (site.xz + cN.xz * 1.2 - canyonFrame.xy) * canyonFrame.z + .5;
+  vec2 cRim = abs(cUv - .5) * 2.;
+  float cFade = canyonLook.x * (1. - smoothstep(.78, .96, max(cRim.x, cRim.y)));
+  if (cFade > 0.) {
+    float cLevel = sqrt(clamp(site.y / ${canyon.top.toFixed(1)}, 0., 1.)) * ${(canyon.levels - 1).toFixed(1)};
+    vec3 cAt = vec3(cUv, (cLevel + .5) / ${canyon.levels.toFixed(1)});
+    vec4 cSky = texture(canyonSky, cAt);
+    float cY = cN.y * cN.y, cUp = cN.y > 0. ? cY : 0., cDown = cY - cUp, cSide = 1. - cY;
+    // The sky's share of the ambient (the hemisphere's sky half and the
+    // image light) dims by the sky the canyon hides; the ground's share by
+    // how much of the floor around lies in shade.
+    // A face turned down sees the floor where the image light has its
+    // ground: its light goes with the floor's.
+    float cGround = mix(canyonLook.y, 1., cSky.b);
+    float cVsky = cUp * cSky.r + cSide * cSky.g + cDown * cGround;
+    vec3 cSkyLight = iblIrradiance, cGroundLight = vec3(0.);
+    #if NUM_HEMI_LIGHTS > 0
+    float cW = .5 * dot(normal, hemisphereLights[0].direction) + .5;
+    cSkyLight += hemisphereLights[0].skyColor * cW;
+    cGroundLight = hemisphereLights[0].groundColor * (1. - cW);
+    #endif
+    reflectedLight.indirectDiffuse = max(reflectedLight.indirectDiffuse
+      - (cSkyLight * (1. - cVsky) + cGroundLight * (1. - cGround)) * cFade * BRDF_Lambert(material.diffuseColor), 0.);
+    // The bounce within 60 m of the eye; beyond, a pixel holds too little
+    // of a wall to show it.
+    float cNear = cFade * (1. - smoothstep(42., 60., length(vViewPosition)));
+    if (cNear > 0.) {
+      vec4 cSun = texture(canyonSun, cAt);
+      vec3 cLight = mix(directionalLights[0].color, canyonNight.rgb, canyonNight.w);
+      vec3 cTint = mix(canyonFloorTint, mix(vec3(1.), canyonWallTint, cSky.a), cSun.a);
+      reflectedLight.indirectDiffuse += cLight * cTint * (cSide * cSun.r * 2. + cUp * cSun.g + cDown * cSun.b)
+        * (canyonLook.z * cNear) * BRDF_Lambert(material.diffuseColor);
+    }
+  }
+}
+#endif
+`;
+function canyonShader(shader) {
+  const f = shader.fragmentShader;
+  if (!f.includes('#include <lights_fragment_end>') || !f.includes('#include <aomap_fragment>') || !/varying vec3 site;/.test(f)) return;
+  Object.assign(shader.uniforms, {
+    canyonFrame: canyon.frame,
+    canyonLook: canyon.look,
+    canyonWallTint: canyon.wallTint,
+    canyonFloorTint: canyon.floorTint,
+    canyonSky: canyon.sky,
+    canyonSun: canyon.sun,
+    canyonNight: canyon.night,
+  });
+  shader.fragmentShader =
+    'uniform vec3 canyonFrame, canyonLook, canyonWallTint, canyonFloorTint;\nuniform vec4 canyonNight;\nuniform highp sampler3D canyonSky, canyonSun;\n' +
+    shader.fragmentShader.replace('#include <aomap_fragment>', canyonGlsl + '#include <aomap_fragment>');
+}
+// Builds the targets and passes on first use; false where they cannot be.
+function canyonSetup() {
+  if (canyon.passes) return true;
+  if (canyon.failed || !renderer) return false;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = canyon.mapRes;
+    canyon.canvas = canvas;
+    const map = new T.CanvasTexture(canvas);
+    map.flipY = false;
+    map.generateMipmaps = false;
+    map.minFilter = map.magFilter = T.LinearFilter;
+    map.colorSpace = T.NoColorSpace;
+    canyon.map = map;
+    canyon.shade = new T.WebGLRenderTarget(canyon.shadeRes, canyon.shadeRes, {
+      depthBuffer: false,
+      generateMipmaps: false,
+      minFilter: T.LinearFilter,
+      magFilter: T.LinearFilter,
+    });
+    const { res, levels } = canyon,
+      target = new T.WebGL3DRenderTarget(res, res, levels, {
+        depthBuffer: false,
+        generateMipmaps: false,
+        minFilter: T.LinearFilter,
+        magFilter: T.LinearFilter,
+        count: 2,
+      });
+    // The second texture as a 3D texture too (the target makes only the first).
+    const second = new T.Data3DTexture(null, res, res, levels);
+    for (const t of [target.textures[0], second]) {
+      t.minFilter = t.magFilter = T.LinearFilter;
+      t.wrapS = t.wrapT = t.wrapR = T.ClampToEdgeWrapping;
+      t.generateMipmaps = false;
+      t.isRenderTargetTexture = true;
+      t.renderTarget = target;
+    }
+    target.textures[1] = second;
+    canyon.target = target;
+    canyon.sky.value = target.textures[0];
+    canyon.sun.value = second;
+    const pass = (fragmentShader, uniforms, defines, glsl3) =>
+      new T.ShaderMaterial({
+        vertexShader: canyonVertex,
+        fragmentShader,
+        uniforms,
+        defines,
+        glslVersion: glsl3 ? T.GLSL3 : null,
+        depthTest: false,
+        depthWrite: false,
+        blending: T.NoBlending,
+        toneMapped: false,
+      });
+    const shadePass = pass(
+      canyonShadeShader,
+      { heights: { value: map }, sunDir: { value: new T.Vector4() }, texel: { value: new T.Vector2(1 / canyon.shadeRes, 1 / canyon.shadeRes) } },
+      { CANYON_MAP: canyon.mapSize.toFixed(1) },
+    );
+    const marchPass = pass(
+      canyonMarchShader,
+      {
+        shade: { value: canyon.shade.texture },
+        frame: { value: new T.Vector4() },
+        map: { value: new T.Vector4() },
+        sunDir: shadePass.uniforms.sunDir,
+        albedo: { value: new T.Vector2(0.45, 0.2) },
+        night: { value: 0 },
+      },
+      { CANYON_STEPS: 22 },
+      true,
+    );
+    const shape = new T.BufferGeometry();
+    shape.setAttribute('position', new T.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+    const quad = new T.Mesh(shape, shadePass);
+    quad.frustumCulled = false;
+    const view = new T.Scene();
+    view.add(quad);
+    canyon.passes = { shadePass, marchPass, quad, view, eye: new T.OrthographicCamera() };
+    return true;
+  } catch (e) {
+    canyon.failed = true;
+    canyon.look.value.x = 0;
+    return false;
+  }
+}
+// Redraws the height map around (x, z) and the canyon map from it. Called by
+// lightNeighborhood() when the local field recentres.
+function canyonField(x, z) {
+  if (!canyonSetup()) return;
+  const { canvas, mapRes, mapSize, res, size, levels, top, passes } = canyon,
+    c = canvas.getContext('2d'),
+    px = mapRes / mapSize,
+    heights = canyonHeights();
+  // Whole metres, so the map's texels stay put as it moves.
+  x = Math.round(x);
+  z = Math.round(z);
+  c.resetTransform();
+  c.fillStyle = '#000';
+  c.fillRect(0, 0, mapRes, mapRes);
+  c.scale(px, px);
+  c.translate(mapSize / 2 - x, mapSize / 2 - z);
+  const reach = mapSize / 2 + 16,
+    seen = new Set();
+  for (let i = Math.floor((x - reach) / 16); i <= Math.floor((x + reach) / 16); i++)
+    for (let j = Math.floor((z - reach) / 16); j <= Math.floor((z + reach) / 16); j++)
+      for (const ring of solids.get(i * 10000 + j) || []) {
+        if (seen.has(ring)) continue;
+        seen.add(ring);
+        const b = heights.get(ring);
+        if (!b) continue;
+        c.fillStyle = canyonPaint(b);
+        c.beginPath();
+        c.moveTo(ring[0], ring[1]);
+        for (let k = 2; k < ring.length; k += 2) c.lineTo(ring[k], ring[k + 1]);
+        c.closePath();
+        c.fill();
+      }
+  canyon.map.needsUpdate = true;
+  // The sun: toward it across the ground (x, z), the rise per metre across
+  // the ground, and the sine of its elevation.
+  const [a, b, d] = shadowAim(),
+    n = Math.hypot(a, b, d),
+    k = Math.hypot(a, d);
+  passes.shadePass.uniforms.sunDir.value.set(a / k, d / k, b / k, b / n);
+  const m = passes.marchPass.uniforms;
+  m.map.value.set(x, z, 1 / mapSize, 0);
+  m.night.value = mode === 2 ? 1 : 0;
+  canyonLight(mode);
+  const prev = renderer.getRenderTarget(),
+    face = renderer.getActiveCubeFace(),
+    level = renderer.getActiveMipmapLevel(),
+    clear = renderer.autoClear;
+  renderer.autoClear = false;
+  passes.quad.material = passes.shadePass;
+  renderer.setRenderTarget(canyon.shade);
+  renderer.render(passes.view, passes.eye);
+  passes.quad.material = passes.marchPass;
+  const step = size / res;
+  for (let l = 0; l < levels; l++) {
+    m.frame.value.set(x - size / 2, z - size / 2, step, top * (l / (levels - 1)) ** 2);
+    renderer.setRenderTarget(canyon.target, l);
+    renderer.render(passes.view, passes.eye);
+  }
+  renderer.setRenderTarget(prev, face, level);
+  renderer.autoClear = clear;
+  canyon.frame.value.set(x, z, 1 / size);
+  canyon.look.value.x = 1;
+}
+// The height map's colour for a building: its height (red), the albedo of
+// its walls or by night the glow of its ground floor (green) and how warm
+// its walls are (blue). Walls not yet built take a light beige.
+const canyonLinear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+function canyonPaint(b) {
+  const look = b.look,
+    hex = look && Number.isFinite(look.wall) ? look.wall : 0xcfc4b2,
+    r = ((hex >> 16) & 255) / 255,
+    g = ((hex >> 8) & 255) / 255,
+    bl = (hex & 255) / 255,
+    albedo = clamp(0.2126 * canyonLinear(r) + 0.7152 * canyonLinear(g) + 0.0722 * canyonLinear(bl), 0.06, 0.75),
+    warmth = clamp(((r - bl) / Math.max(r, 0.05)) * 3, 0, 1),
+    busy = shoppingArea(b.x, b.z) ? 1 : look?.busy ? 0.7 : look?.road ? 0.45 : 0.16,
+    glow = busy * (0.75 + 0.5 * ((b.seed % 97) / 97));
+  const byte = (v) => Math.round(clamp(v, 0, 1) * 255);
+  return 'rgb(' + byte(b.height / 64) + ',' + byte(mode === 2 ? glow / 1.25 : albedo) + ',' + byte(warmth) + ')';
+}
+// Per light: the ground light of a shaded floor against a sunlit one, the
+// bounce's gain, and by night the shops' light.
+function canyonLight(n) {
+  canyon.look.value.y = [0.55, 0.6, 1][n];
+  canyon.look.value.z = [2.6, 3, 1][n];
+  if (n === 2) canyon.night.value.set(1, 0.6, 0.3, 1).multiplyScalar(1).setW(1);
+  else canyon.night.value.set(0, 0, 0, 0);
+  canyon.night.value.x *= n === 2 ? 9 : 0;
+  canyon.night.value.y *= n === 2 ? 9 : 0;
+  canyon.night.value.z *= n === 2 ? 9 : 0;
 }
 
 // Drawing for the lots planned in lots-plan.js: two painted atlases,
@@ -12597,6 +13156,7 @@ function lotsRod(x, y, z, w, h, d, tint) {
 function lotsBike(x, z, r) {
   const paint = [0xd9d6cf, 0x2a2c30, 0x9fb4c6, 0xb5332b, 0xe9dcc0, 0x5f7a5a, 0xc9b98a][Math.floor(r() * 7)];
   at(x, z, PI / 2 + (r() - 0.5) * 0.12, () => {
+    if (typeof bicycleAt === 'function' && bicycleAt(0, 0, 0)) return;
     for (const p of [-0.52, 0.52]) at(p, 0, 0, () => lotsFace(-0.33, 0.02, 0.33, 0.68, 0, 'wheel'));
     lotsRod(-0.18, 0.33, 0, 0.72, 0.03, 0.03, paint);
     lotsRod(0.02, 0.62, 0, 0.62, 0.03, 0.03, paint);
@@ -13722,53 +14282,11 @@ function lotsBlock(it) {
 function mainHall(x, z, yaw) {
   const group = combine(() => hall(x, z, yaw, 44, 41, 14, 'temple'));
   const hallFrame = { value: new T.Vector4(x, z, Math.cos(yaw), Math.sin(yaw)) };
-  const finishes = new Set([
+  // Lit with Hōzōmon's programs (floodlit() in hozomon.js).
+  floodlit(group, new Set([
     materials.lacquer, materials.joinery, materials.plaster, materials.door, materials.stone,
     materials.kawara, materials.iron, materials.medallion, materials.brass,
-  ]);
-  for (const mesh of group.children) {
-    const base = mesh.material;
-    if (!finishes.has(base)) continue;
-    const mat = base.clone();
-    mesh.material = mat;
-    mat.customProgramCacheKey = () => 'mainHall';
-    mat.onBeforeCompile = (shader) => {
-      base.onBeforeCompile(shader);
-      shader.uniforms.hallFrame = hallFrame;
-      shader.fragmentShader = 'uniform vec4 hallFrame;\n' + shader.fragmentShader.replace(
-        '#include <opaque_fragment>',
-        `
-        if (lampPower > 0.) {
-          vec2 east = hallFrame.zw, south = vec2(-east.y, east.x);
-          vec2 delta = site.xz - hallFrame.xy;
-          float x = abs(dot(delta, east)), z = dot(delta, south), y = site.y;
-          vec3 N = inverseTransformDirection(normal, viewMatrix);
-          float front = dot(N.xz, south);
-
-          // Light the undersides of the brackets and the round faces of the
-          // pillars. Let the light fall away behind them at the recessed doors.
-          float exposed = smoothstep(18.9, 20.15, z);
-          float rake = max(0., .74 * front - .67 * N.y);
-          float bay = cos(1.5708 * x);
-          float columns = (.48 + .25 * bay) * smoothstep(.2, 3., y);
-          float wash = mix(columns, .94, smoothstep(7., 13., y));
-          wash *= (.08 + rake) * mix(.20, 1., exposed);
-          wash *= 1. - .6 * smoothstep(17., 30., x);
-          // Softer spill down the steps, clear of the lantern in the recess.
-          wash += .6 * (1. - smoothstep(0., 1.7, y)) * (1. - smoothstep(4., 16., x))
-            * smoothstep(20., 21., z) * max(0., front + .75 * N.y);
-
-          // Cooler grazing light along the rolls and the raised ridge cap.
-          float roof = smoothstep(14.4, 17., y) * smoothstep(-4., 0., z);
-          float crest = smoothstep(33., 34., y);
-          float tiles = (.12 + .18 * roof) * max(0., front + .12 * N.y);
-          vec3 light = mix(vec3(1., .61, .30) * wash, vec3(1., .87, .68) * (tiles + .84 * crest), roof);
-          outgoingLight += (diffuseColor.rgb + .028) * light * lampPower * lampPower * .43;
-        }
-        #include <opaque_fragment>`,
-      );
-    };
-  }
+  ]), hallFrame, 1);
 }
 
 // Sensō-ji, local metres. The four eaves meet at the hips 12 m in.
@@ -15189,6 +15707,7 @@ function lightShader(mat, key) {
     if (typeof roomShader === 'function') roomShader(shader, key);
     if (key === 'paving') pavingShader(shader);
     if (asphalt) reflectionShader(shader, key === 'water');
+    if (typeof canyonShader === 'function') canyonShader(shader);
     closedFaceCull(shader);
   };
   const own = asphalt || (typeof surfaceKey === 'function' && surfaceKey(key)),
@@ -15632,6 +16151,7 @@ function lightNeighborhood(x, z) {
   }
   fadeMode = mode;
   tex.needsUpdate = true;
+  if (typeof canyonField === 'function') canyonField(x, z);
 }
 
 function templeSurfaces() {
@@ -16327,13 +16847,15 @@ const PEOPLE_ZONES = {
   skirt: 10, sleeve: 11, obi: 12, shoulderBag: 13, backpack: 14, handBag: 15, phone: 16,
   umbrella: 17, cap: 18, tail: 19,
   scarf: 20, scarfEnds: 21, beanie: 22, bobble: 23, stick: 24, folded: 25, suitcase: 26,
-  walker: 27, camera: 28, hood: 29, collar: 30,
+  walker: 27, camera: 28, hood: 29, collar: 30, bag: 31, cup: 32, goods: 33,
 };
 // Bits of a person's second flags (pExtra.x): the fabric of the top (0 a
 // cotton T-shirt, 1 knit, 2 a synthetic jacket, 3 a shirt) and of the
 // trousers (0 cotton twill, 1 denim, 2 suit wool, 3 sportswear), where the
-// hair parts, a double eyelid, a shadow of stubble, leather shoes, bare legs.
-const PEOPLE_F2 = { top: 0, bottom: 2, partRight: 4, partMiddle: 5, lid: 6, stubble: 7, leather: 8, bare: 9, puffer: 10, umbrella: 11 };
+// hair parts, a double eyelid, a shadow of stubble, leather shoes, bare legs,
+// a down jacket's puffs, the umbrella's colour (3 bits), a pleated skirt,
+// what the right hand carries (2 bits: 1 a paper shopping bag, 2 a cup).
+const PEOPLE_F2 = { top: 0, bottom: 2, partRight: 4, partMiddle: 5, lid: 6, stubble: 7, leather: 8, bare: 9, puffer: 10, umbrella: 11, pleats: 14, item: 15 };
 // Umbrellas at night (1 + their index in PEOPLE_F2's three umbrella bits;
 // 0 takes the accent colour): clear vinyl from a convenience store most
 // often, black, navy, grey, burgundy, beige, green. [hex, weight]
@@ -16399,20 +16921,42 @@ function peopleHeadAt(y, a, out) {
   return [(w + out) * c, y, cz + ((s > 0 ? f : b) + out) * s];
 }
 // The face's relief in front of the skull at (x, y), in metres: brow ridge,
-// eye sockets and lids, nose with its wings, cheekbones, lips and the line
-// between them, the hollow under the lower lip, the chin. Returns the relief
-// and how much of it a person's proportions scale (prominence) and soften
+// eye sockets with the eyeball and lids in them, the nose's bridge from a
+// shallow root to a rounded tip with its wings, cheekbones and the fold from
+// the nose to the mouth, lips with a cupid's bow that recede to their
+// corners, the hollow under the lower lip, the chin. Returns the relief and
+// how much of it a person's proportions scale (prominence) and soften
 // (brow). Generic proportions: no one's likeness.
 function peopleFace(x, y) {
   const g = (v, c, w) => Math.exp(-(((v - c) / w) ** 2)),
+    sm = peopleSmooth,
     ax = Math.abs(x);
-  const brow = 0.0034 * g(y, 1.6135, 0.0065) * g(ax, 0.027, 0.028) + 0.0012 * g(y, 1.607, 0.008) * g(x, 0, 0.012),
-    socket = -0.0068 * g(y, 1.594, 0.0085) * g(ax, 0.0315, 0.0145) - 0.0018 * g(y, 1.6025, 0.004) * g(ax, 0.031, 0.012) + 0.0026 * g(y, 1.5905, 0.0042) * g(ax, 0.0315, 0.0085),
-    t = clamp((1.6015 - y) / 0.052, 0, 1),
-    nose = (0.0022 + 0.0158 * t ** 1.55) * peopleSmooth(1.5355, 1.5505, y) * g(x, 0, 0.0072 + 0.0045 * t * t) + 0.0058 * g(y, 1.5435, 0.0052) * g(ax, 0.0132, 0.0062),
-    cheek = 0.0046 * g(y, 1.5725, 0.012) * g(ax, 0.05, 0.016) + 0.0018 * g(y, 1.547, 0.014) * g(ax, 0.043, 0.014),
-    lips = 0.0042 * g(y, 1.5245, 0.0042) * g(x, 0, 0.0205) - 0.0008 * g(x, 0, 0.003) * g(y, 1.531, 0.005) - 0.0022 * g(y, 1.5185, 0.0016) * g(x, 0, 0.022) + 0.0042 * g(y, 1.5115, 0.0045) * g(x, 0, 0.0185) - 0.0015 * g(y, 1.519, 0.004) * g(ax, 0.024, 0.004),
-    chin = -0.0018 * g(y, 1.4995, 0.004) * g(x, 0, 0.02) + 0.0058 * g(y, 1.484, 0.0085) * g(x, 0, 0.019);
+  // Every form here is broader than the mesh's spacing (3.5 to 4 mm): a
+  // narrower one samples into blotches; the fragment shader paints the fine
+  // lines (lids, the lips' edges, creases).
+  const brow = 0.0036 * g(y, 1.6125, 0.0068) * g(ax, 0.024, 0.026) + 0.0016 * g(y, 1.606, 0.007) * g(x, 0, 0.011),
+    socket =
+      -0.0074 * g(y, 1.5945, 0.0088) * g(ax, 0.0305, 0.0145) -
+      0.002 * g(y, 1.5985, 0.0055) * g(ax, 0.02, 0.009) +
+      0.0032 * g(y, 1.5905, 0.0045) * g(ax, 0.0315, 0.009),
+    t = clamp((1.6005 - y) / 0.0525, 0, 1),
+    xf = 0.021 + 0.29 * (1.545 - y),
+    nose =
+      (0.0024 + 0.0172 * t ** 1.45) * sm(1.5355, 1.549, y) * sm(1.613, 1.599, y) * g(x, 0, 0.0062 + 0.0048 * t * t) +
+      0.0026 * g(y, 1.5505, 0.0055) * g(x, 0, 0.009) +
+      0.0062 * g(y, 1.5425, 0.0048) * g(ax, 0.0138, 0.0058),
+    cheek =
+      0.0052 * g(y, 1.5735, 0.0115) * g(ax, 0.049, 0.015) +
+      0.0022 * g(y, 1.547, 0.014) * g(ax, 0.042, 0.014) +
+      (0.0006 * g(ax, xf + 0.007, 0.005) - 0.0006 * g(ax, xf, 0.0045)) * sm(1.51, 1.52, y) * sm(1.554, 1.542, y) -
+      0.0015 * g(y, 1.612, 0.014) * g(ax, 0.066, 0.008),
+    bow = 1.5245 + 0.0008 * g(ax, 0.0055, 0.0035),
+    lips =
+      0.0048 * g(y, bow, 0.0042) * g(x, 0, 0.0195) -
+      0.0014 * g(y, 1.5185, 0.0022) * g(x, 0, 0.024) +
+      0.005 * g(y, 1.5115, 0.0046) * g(x, 0, 0.0175) -
+      0.0022 * g(y, 1.519, 0.004) * g(ax, 0.0245, 0.0045),
+    chin = -0.0024 * g(y, 1.4995, 0.0042) * g(x, 0, 0.022) + 0.0064 * g(y, 1.4845, 0.0085) * g(x, 0, 0.0185);
   return [brow + socket + nose + cheek + lips + chin, nose + chin * 0.8 + brow * 0.5 + cheek * 0.3, brow * 0.7];
 }
 // The figure at one level of detail: 0 near, 1 mid, 2 far.
@@ -16775,29 +17319,37 @@ function peopleBody(lod) {
     // The sculpted head: rings up the skull, denser across the face, with
     // the face's relief pressed in front; each vertex keeps how far it moves
     // with a person's prominence, jaw width and softness.
-    const n = lod ? 14 : 28,
+    // A column runs down the middle of the face and the back of the head,
+    // so the profile keeps the nose's ridge, the lips and the chin.
+    const n = lod ? 16 : 40,
       ys = lod
         ? [1.452, 1.47, 1.487, 1.503, 1.515, 1.525, 1.537, 1.549, 1.563, 1.579, 1.593, 1.607, 1.622, 1.645, 1.67, 1.69, 1.701]
-        : [1.452, 1.459, 1.466, 1.473, 1.48, 1.487, 1.494, 1.5, 1.506, 1.511, 1.515, 1.519, 1.523, 1.528, 1.533, 1.538, 1.5435, 1.549, 1.555, 1.562, 1.569, 1.576, 1.583, 1.5895, 1.596, 1.6025, 1.609, 1.616, 1.624, 1.634, 1.646, 1.659, 1.672, 1.684, 1.694, 1.701],
+        : [1.452, 1.459, 1.466, 1.472, 1.477, 1.482, 1.487, 1.492, 1.497, 1.502, 1.506, 1.51, 1.514, 1.518, 1.522, 1.526, 1.53, 1.534, 1.538, 1.542, 1.546, 1.55, 1.555, 1.56, 1.565, 1.57, 1.575, 1.58, 1.585, 1.589, 1.593, 1.597, 1.601, 1.605, 1.609, 1.613, 1.618, 1.624, 1.632, 1.642, 1.654, 1.667, 1.68, 1.691, 1.701],
       e = 2 / 2.05,
-      k0 = lod ? 0.62 : 0.42,
-      first = P.length / 3;
+      k0 = lod ? 0.55 : 0.3,
+      first = P.length / 3,
+      relief = (x, y) => peopleFace(x, y)[0];
     for (const y of ys) {
       const [hw, rf, rb, cz] = peopleSkull(y);
       for (let j = 0; j < n; j++) {
-        const t = ((j + 0.5) / n) * 2 - 1,
+        const t = (j / n) * 2 - 1,
           a = PI / 2 + PI * (k0 * t + (1 - k0) * t ** 3),
           c = Math.cos(a),
           s = Math.sin(a),
           // The lower face narrows to the chin in front of the jaw's angle.
           taper = 1 - 0.22 * Math.exp(-(((y - 1.488) / 0.034) ** 2)) * Math.max(s, 0) ** 1.4,
-          x = Math.sign(c) * Math.abs(c) ** e * hw * taper;
+          x = Math.abs(c) < 1e-9 ? 0 : Math.sign(c) * Math.abs(c) ** e * hw * taper;
         let z = cz + Math.sign(s) * Math.abs(s) ** e * (s > 0 ? rf : rb);
         const front = smooth(0.05, 0.5, s),
           [dz, mA, mC] = peopleFace(x, y),
           jaw = Math.sign(x) * 0.0045 * Math.exp(-(((y - 1.5) / 0.024) ** 2)) * Math.abs(c) ** 0.7;
         z += front * dz;
-        const ao = (y < 1.49 && z > -0.01 ? 0.75 : 1) * clamp(1 + front * Math.min(dz, 0) * 26, 0.72, 1);
+        // Occlusion: the face's hollows (where its relief is concave, as in
+        // the sockets, round the nose's wings, under the nose, at the mouth
+        // and under the lip) and under the jaw.
+        const h = 0.007,
+          cav = (relief(x + h, y) + relief(x - h, y) + relief(x, y + h) + relief(x, y - h) - 4 * dz) / (h * h),
+          ao = (1 - 0.25 * smooth(1.478, 1.46, y) * smooth(-0.02, 0.03, z)) * clamp(1 - front * Math.max(cav, 0) * 0.04, 0.86, 1) * clamp(1 + front * Math.min(dz, 0) * 20, 0.8, 1);
         vert(x, y, z, B.head, 0, Z.skin, ao, 0, 0, front * mA * 0.35, jaw, front * mC);
       }
     }
@@ -16876,7 +17428,7 @@ function peopleBody(lod) {
         const a = f * 2 * PI,
           u = us[i],
           y = 1.704 - u * (1.704 - hairline(a)),
-          [x, , z] = peopleHeadAt(y, a, 0.004 + 0.015 * (1 - u) ** 0.7 + layer * (0.0035 + 0.004 * (1 - u))),
+          [x, , z] = peopleHeadAt(y, a, 0.0016 + 0.0174 * (1 - u) ** 0.8 + layer * (0.0035 + 0.004 * (1 - u))),
           fringe = smooth(0.5, 1, u) * smooth(0.3, 0.85, Math.sin(a));
         return [x, y, z, B.head, 0, Z.hair, u > 0.9 ? 0.85 : 1, f * reps, u, layer, fringe, 0];
       }),
@@ -16897,7 +17449,7 @@ function peopleBody(lod) {
           const [xs] = peopleHeadAt(Math.max(y, 1.585), 0, 0),
             [, , zf] = peopleHeadAt(Math.max(y, 1.585), PI / 2, 0),
             [, , zb] = peopleHeadAt(Math.max(y, 1.585), -PI / 2, 0),
-            f = 0.017 + 0.014 * clamp((1.6 - y) / 0.125, 0, 1) - (lod ? 0 : 0.011 * smooth(1.492, 1.475, y)) - inner * 0.004;
+            f = 0.012 + 0.01 * clamp((1.6 - y) / 0.125, 0, 1) - 0.008 * smooth(1.494, 1.475, y) - inner * 0.0035;
           return [y, xs + f, zf + f, -zb + f, 0, 0];
         }),
         n,
@@ -16985,14 +17537,14 @@ function peopleBody(lod) {
   // the skirt a ring is) and flares it. Each side follows its thigh more
   // toward the hem.
   {
-    const us = [[1, 0.8, 0.6, 0.4, 0.18, 0], [1, 0.6, 0.18, 0], [1, 0.4, 0]][lod];
+    const us = [[1, 0.88, 0.75, 0.6, 0.4, 0.18, 0], [1, 0.6, 0.18, 0], [1, 0.4, 0]][lod];
     loft(
       us.map((u) => {
         const y = 1.035 - u * (1.035 - 0.47),
           hip = smooth(0, 0.18, u);
         return [y, 0.156 + 0.024 * hip, 0.094 + 0.008 * hip, 0.092 + 0.036 * hip, 0, 0];
       }),
-      n3(20, 10, 6),
+      n3(40, 14, 6),
       (y, x) => {
         const u = (1.035 - y) / (1.035 - 0.47);
         return [x > 0 ? B.thighL : B.thighR, 1 - 0.62 * smooth(0.12, 1, u), Z.skirt, u];
@@ -17021,6 +17573,38 @@ function peopleBody(lod) {
     }
   else if (lod === 1) for (const z of [-0.07, 0.07]) box(0.19, 0.7, z, 0.012, 0.06, 0.012, B.foreL, 0, Z.handBag, 0.8);
   if (lod < 2) box(-0.17, 0.735, 0.024, 0.068, 0.142, 0.009, B.foreR, 0, Z.phone);
+  // Things in the hand (PEOPLE_F2 item; the figure's shader shows and poses
+  // them): a paper shopping bag in the right hand, both handles gathered in
+  // the grip, which it hangs from; a coffee cup with a lid and a card
+  // sleeve, upright once the forearm comes up to carry it; goods held up in
+  // the left hand at a stall. The strand slot marks the bag's handles and
+  // runs up the cup.
+  box(-0.215, 0.47, 0, 0.11, 0.3, 0.25, B.foreR, 0, Z.bag);
+  if (lod < 2) {
+    const first = P.length / 3;
+    for (const x of [-0.161, -0.269])
+      for (const z of [-0.048, 0.048]) rod([x, 0.616, z], [-0.168, 0.712, z * 0.12], lod ? 0.005 : 0.0042, B.foreR, 0, Z.bag, 3);
+    for (let i = first * 4; i < AU.length; i += 4) AU[i] = 1;
+  }
+  if (lod < 2) {
+    const first = P.length / 3;
+    loft(
+      [[-0.05, 0.027, 0.027, 0.027], [0.048, 0.036, 0.036, 0.036], [0.051, 0.0395, 0.0395, 0.0395], [0.061, 0.039, 0.039, 0.039], [0.066, 0.031, 0.031, 0.031]],
+      n3(14, 7, 4),
+      (y) => [B.foreR, 0, Z.cup, 1, 0, (y + 0.05) / 0.116],
+      { bottom: true, top: 0.067 },
+    );
+    // Stood up along the hanging forearm's forward axis, which turns up as
+    // the elbow bends to carry it.
+    for (let i = first * 3; i < P.length; i += 3) {
+      const y = P[i + 1],
+        z = P[i + 2];
+      P[i] -= 0.141;
+      P[i + 1] = 0.722 - z;
+      P[i + 2] = 0.009 + y;
+    }
+    box(0.163, 0.705, 0.058, 0.088, 0.125, 0.03, B.foreL, 0, Z.goods);
+  }
   // Umbrella in the right hand: built along the forearm's own forward axis,
   // which points up once the elbow bends to hold it. A domed canopy of
   // eight panels that sag between the ribs, with its underside, a shaft and
@@ -17510,7 +18094,12 @@ bool pCycle = abs(pKind - 2.) < .5, pPhone = abs(pKind - 1.) < .5, pSit = abs(pK
 bool pCase = ((pF3 >> 18u) & 1u) == 1u && !pSit, pCart = ((pF3 >> 19u) & 1u) == 1u && !pSit;
 if (pCull(pMove.xyz, 1.3 * pHs + (pCycle ? .7 : pSit ? .5 : 0.) + (pCase || pCart ? .8 : 0.))) { gl_Position = vec4(0., 0., -2., 1.); return; }
 int pZone = int(pSkin.z + .5);
-if (pZone >= 7 && pZone != 16 && (((pZone < 20 ? pFlags >> uint(pZone) : pF3 >> uint(pZone - 8)) & 1u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
+if (pZone >= 7 && pZone != 16 && pZone < 31 && (((pZone < 20 ? pFlags >> uint(pZone) : pF3 >> uint(pZone - 8)) & 1u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
+// What the right hand carries (PEOPLE_F2 item: 1 a shopping bag, 2 a cup),
+// not on a seat or a bicycle; goods in the left hand of one who browses a
+// stall with that hand up (no tote in it).
+uint pItem = (uint(pExtra.x + .5) >> ${PEOPLE_F2.item}u) & 3u;
+if (pZone >= 31 && (pSit || pCycle || (pZone == 33 ? abs(pParam - 2.) > .5 || pGait.y > .235 || ((pFlags >> 15u) & 1u) == 1u : pItem != uint(pZone - 30)))) { gl_Position = vec4(0., 0., -2., 1.); return; }
 // A phone shows while it is held (reading one, or on a seat), unless the
 // hand holds something else.
 if (pZone == 16 && !((pPhone || (pSit && abs(pParam - 1.) < .5)) && ((pFlags >> 17u) & 1u) == 0u && ((pF3 >> 16u) & 15u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
@@ -17575,6 +18164,29 @@ if (pZone == 6 && ((pFlags >> 2u) & 1u) == 1u && pAux.w > 0.) {
   v.y -= drop;
   v.xz *= 1. + (pBeanie ? 2. : 4.2) * drop;
 }
+// Hair falls in locks: each person's own clumps lift its surface and leave
+// the ends at different lengths, so the outline is broken; most men keep
+// the back and sides short, close to the head below the top's volume. (Too
+// small to see on the far figure.)
+#ifndef PEOPLE_FAR
+if (pZone == 6 || pZone == 7 || pZone == 8) {
+  vec3 hd = v - vec3(0., 1.585, -.005);
+  vec3 hn = hd / max(length(hd), 1e-4);
+  float hv = pAux.y, ha = atan(hd.x, -hd.z), sd = fract(pL * 23.7) * 6.2832;
+  float lump = .6 * sin(ha * 7. + sd + hv * 1.5) + .4 * sin(ha * 13. - sd * 1.7 + hv * 2.5);
+  if (pZone == 6) {
+    float thick = .0016 + .0174 * pow(1. - hv, .8) + pAux.z * (.0035 + .004 * (1. - hv));
+    float shortS = (1. - pFem) * step(fract(pL * 5.3), .8) * smoothstep(1.674, 1.638, v.y) * smoothstep(.5, .15, hn.z) * (1. - pAux.w);
+    v -= hn * (shortS * max(thick - .0032, 0.) + (1. - pFem) * (1. - pAux.w) * .22 * thick);
+    float spike = sin(ha * 31. + sd * 3.1 + hv * 4.) * sin(ha * 17. - sd + hv * 7.);
+    v += hn * ((.0024 + .0032 * pAux.z) * lump + .0016 * pAux.z * spike) * (1. - .75 * shortS) * smoothstep(.05, .3, hv);
+    v.y -= .006 * max(lump, 0.) * smoothstep(.8, 1., hv) * (1. - shortS);
+  } else {
+    v += hn * .0035 * lump * smoothstep(.1, .6, hv);
+    v.y -= (pZone == 7 ? .007 : .022) * (.5 + .5 * lump) * smoothstep(.7, 1., hv);
+  }
+}
+#endif
 vec3 pAxis = vec3(0.);
 if (pArmBone) {
   float side = pBone <= 4 ? 1. : -1.;
@@ -17591,6 +18203,20 @@ if (pZone == 10) {
   float flare = 1. + max(u - .18, 0.) / .82 * pLook.y * (pSit ? .3 : 1.);
   v.y = 1.035 - u * (1.035 - hem);
   v.xz *= flare * vec2(pBuild, .6 + .4 * pBuild);
+  // The cloth hangs in soft folds that deepen toward the hem, each person's
+  // own (a school skirt in knife pleats, a coat in fewer, stiffer ones), and
+  // the hem swings with the stride, a little behind the hips and the knees.
+#ifndef PEOPLE_FAR
+  bool pleats = ((uint(pExtra.x + .5) >> ${PEOPLE_F2.pleats}u) & 1u) == 1u;
+  float fa = atan(position.x, position.z), fk = pleats ? 20. : 8. + floor(fract(pL * 3.7) * 4.);
+  float fold = pleats ? abs(fract(fa * fk / 6.2832 + pL) - .5) * 4. - 1. : .7 * sin(fa * fk + pL * 40.) + .3 * sin(fa * fk * 1.7 - pL * 23.);
+  float depth = (pleats ? .008 : .004 + .026 * pLook.y) * smoothstep(.12, 1., u) * (pStyle.y < 0. ? .65 : 1.) * (pSit ? .4 : 1.);
+  v.xz += normalize(v.xz + vec2(0., 1e-4)) * depth * fold;
+  v.y += .005 * fold * u * u;
+#endif
+  float sw = pWalk * u * u * (pStyle.y < 0. ? 1.3 : 1.) * (.6 + .4 * pLook.y / .45);
+  v.x += sw * .026 * sin(6.2832 * (pPhase - .14));
+  v.z += sw * (.016 * cos(12.566 * (pPhase - .1)) - .012);
 }
 if (pZone == 13 && (pFlags & (1u << 20u)) != 0u) v.x = -v.x;
 // Winter layers swell the clothed body along its normals; what lies on
@@ -17706,11 +18332,16 @@ if (pBone == 13) {
     if (pSit) { swing = .46; elbow = .95; abd = .1; twist = .12; if (side < 0. && abs(pParam - 1.) < .5) { swing = .5; elbow = 1.75; abd = .16; twist = 0.; } }
     if (side < 0. && pPhone) { swing = .42; elbow = 1.8; abd = .16; }
     if (side < 0. && pUmb > .5 && !pSit) { swing = .36; elbow = 1.42; abd = .12; }
-    if (side > 0. && pIdle > .5 && !pSit && pParam > 1.5 && pParam < 2.5) { swing = .25; elbow = 1.6; abd = .2; }
+    if (side > 0. && pIdle > .5 && !pSit && pParam > 1.5 && pParam < 2.5 && !handBag) { swing = .25; elbow = 1.6; abd = .2; }
+    // A shopping bag weighs the arm down and out; a cup is carried in front
+    // with the forearm level, hardly swinging.
+    bool carry = side < 0. && pItem != 0u && !pSit && !pCycle;
+    if (carry && pItem == 1u) { swing = .04 + .55 * (swing - .04); elbow *= .6; abd += .05; }
+    if (carry && pItem == 2u) { swing = .1 + .15 * (swing - .04) + .03 * sin(pT * .5); elbow = 1.45; abd = .1; twist = .12; }
     // A stick: the hand stays low and close, the stick follows the other foot.
     if (side < 0. && stick && !pSit) { swing = .06 + .1 * (swing - .04); elbow = .3; abd = .16 + 2.2 * pBulk; }
     // Talking with a hand.
-    if (side < 0. && pTalk > 0. && !pPhone && pUmb < .5 && !stick && !folded) {
+    if (side < 0. && pTalk > 0. && !pPhone && pUmb < .5 && !stick && !folded && !carry) {
       float k = pTalk * (1. - .4 * pWalk);
       swing = mix(swing, .32 + .1 * sin(pT * 2.3), k);
       elbow = mix(elbow, 1.05 + .3 * sin(pT * 3.7 + 1.), k);
@@ -17725,7 +18356,7 @@ if (pBone == 13) {
     // arm (folded) or each other behind the back.
     bool hold = abs(pAct.y) > .01 && side * pAct.y > 0.;
     bool free = !hold && !pCart && !pCycle && !pSit && pKimono < .5 && pRun < .5 && pTalk * float(side < 0.) < .1 &&
-      (side > 0. ? !handBag && pParam < 1.5 : !pPhone && pUmb < .5 && !stick && !folded && !pCase);
+      (side > 0. ? !handBag && pParam < 1.5 : !pPhone && pUmb < .5 && !stick && !folded && !pCase && !carry);
     float idleArm = fract(pL * 17.3);
     bool standing = pIdle > .5 && !pSit && !pCycle && pParam < .5;
     vec3 tgt = vec3(0.), pole = vec3(side * .45, -.2, -1.);
@@ -17779,6 +18410,15 @@ if (pZone == 24) {
   float t = position.y;
   if (t < 1.5) { pLocal = mix(tip, hand, t) + vec3(position.x, 0., position.z); pNl = normalize(vec3(position.x, 0., position.z)); }
   else { pLocal = hand + (t < 2.5 ? vec3(0., .03, -.012) : t < 3.5 ? vec3(0., .048, .03) : vec3(0., .034, .078)) + vec3(position.x, position.z, 0.); pNl = normalize(vec3(position.x, position.z, 0.)); }
+}
+if (pZone == 31) {
+  // The shopping bag hangs from the grip, upright with the hips, and swings
+  // a little behind the arm, its foot clear of the leg.
+  vec3 G = vec3(-.168, .712, 0.);
+  float bs = .5 * (.27 + .12 * pRun) * pWalk * (.55 + .45 * min(pSpeed, 1.6)) * pSwingK * .55 * cos(6.2831853 * (pPhase - .17));
+  mat3 Rh = Rp * pRx(-bs) * pRz(-.05);
+  pLocal = Rb * (G - pivot) + ob + Rh * (v - G);
+  pNl = Rh * normal;
 }
 if (pZone == 10 && !pSit) {
   // A skirt hangs from the hips and drapes over both legs: each ring
@@ -17836,6 +18476,22 @@ else if (pZone == 26) { A = Bc = position.y < .072 ? vec3(.02) : position.z > -.
 else if (pZone == 27) { bool fr = abs(position.x) > .185 || position.y > .69 || position.y < .34; A = Bc = fr ? (position.y < .13 ? vec3(.02) : vec3(.42, .44, .46)) : cBag; rough = fr ? .35 : .85; }
 else if (pZone == 28) { A = Bc = vec3(.018); rough = .4; }
 else if (pZone == 29 || pZone == 30) A = Bc = cTop;
+else if (pZone == 31) {
+  // Kraft paper with twisted paper handles, or a white, black or coloured
+  // shop's bag with cord handles and a printed mark.
+  float k = fract(pL * 9.1);
+  A = k < .38 ? vec3(.42, .22, .095) : k < .66 ? vec3(.8, .79, .75) : k < .8 ? vec3(.017, .017, .019) : k < .9 ? vec3(.3, .035, .03) : vec3(.03, .05, .13);
+  Bc = k < .38 ? A * .8 : k < .66 ? (fract(pL * 3.3) < .5 ? vec3(.02) : vec3(.7)) : A * 1.3;
+  C = k < .38 ? A * .4 : k < .66 ? (fract(pL * 2.1) < .5 ? vec3(.25, .02, .02) : vec3(.02, .04, .1)) : k < .8 ? vec3(.6, .58, .52) : vec3(.8, .76, .62);
+  split = pAux.x - .5; rough = .85;
+}
+else if (pZone == 32) { A = vec3(.8, .78, .74); Bc = fract(pL * 4.7) < .5 ? vec3(.02) : vec3(.76); C = vec3(.3, .17, .085); split = pAux.y - .85; rough = .5; }
+else if (pZone == 33) {
+  float k = fract(pL * 6.3);
+  A = Bc = k < .3 ? vec3(.45, .05, .04) : k < .5 ? vec3(.7, .58, .36) : k < .7 ? vec3(.05, .12, .3) : k < .85 ? vec3(.82, .8, .75) : vec3(.1, .25, .12);
+  C = k < .5 || k > .85 ? vec3(.8, .78, .7) : vec3(.4, .04, .03);
+  rough = .5;
+}
 vPColA = A;
 vPColB = Bc;
 vPColC = C;
@@ -17874,9 +18530,12 @@ varying vec4 vPInfo;
 varying vec3 vPRest;
 varying vec3 vPSite;
 varying float vPRough;
-varying float vPFlags;
+// The flags ride flat: interpolated, a value near 2^22 (a turned-up collar's
+// bit) came out a little off at some pixels and flipped the low bits, the
+// outer layer's fabric among them, in a dotted pattern over dark coats.
+flat varying float vPFlags;
 varying vec2 vPHair;
-varying vec4 vPX;
+flat varying vec4 vPX;
 float pSmin(float a, float b, float k) {
   float h = clamp(.5 + .5 * (b - a) / k, 0., 1.);
   return mix(b, a, h) - k * h * (1. - h);
@@ -17956,9 +18615,9 @@ varying vec4 vPInfo;
 varying vec3 vPRest;
 varying vec3 vPSite;
 varying float vPRough;
-varying float vPFlags;
+flat varying float vPFlags;
 varying vec2 vPHair;
-varying vec4 vPX;
+flat varying vec4 vPX;
 uniform vec4 peopleLod;
 uniform sampler2D peopleStrands;
 const float pFloor = 0.;
@@ -18025,41 +18684,75 @@ if (pZ == 0) {
     hl -= .034 * smoothstep(.05, .12, hs) * smoothstep(.34, .24, hs) * step(.05, abs(r.x));
     float hn = sin(r.x * 1300. + r.z * 700.) * sin(r.z * 1100. - r.y * 900.);
     float scalp = smoothstep(hl - .008, hl + .002, r.y + .0025 * hn);
-    pCol = mix(pCol, vPColB * .78, scalp * .9);
+    float thin = (1. - step(.5, pFem)) * smoothstep(.1, .2, vPColB.g) * step(fract(vPX.x * .618), .6) * smoothstep(1.655, 1.69, r.y);
+    pCol = mix(pCol, vPColB * .78, scalp * .9 * (1. - .7 * thin));
     pSkinW *= 1. - scalp;
   }
   if (r.y > 1.455 && r.z > .03 && abs(r.x) < .08) {
-    // A generic face: colour in the cheeks, a glossier forehead and nose,
-    // eyes as dark almond shapes under the brow with the lash line darkest,
-    // brows, nostrils, lips, and on some men a shadow of stubble.
+    // A generic face: warmer cheeks and nose, a glossier forehead and nose,
+    // eyes in their lids (white, a dark brown iris under the upper lid, the
+    // pupil and a catch light, the lash line darkest, a crease above on
+    // some), brows of short hairs, nostrils, soft-edged lips (the upper one
+    // darker, facing down), and on some men a shadow of stubble. The finer
+    // marks soften into their average as they shrink to a pixel.
     float ax = abs(r.x);
     pCol *= 1. + .07 * exp(-pow((ax - .045) / .016, 2.) - pow((r.y - 1.566) / .016, 2.)) * vec3(1., .32, .26);
 #ifndef PEOPLE_FAR
     pRough -= .15 * clamp(smoothstep(1.62, 1.655, r.y) + exp(-pow(r.x / .011, 2.)) * smoothstep(1.536, 1.552, r.y) * (1. - smoothstep(1.596, 1.61, r.y)), 0., 1.);
-    float ex = ax - .0312, ey = r.y - 1.5916 - .0012 * ex / .0128;
-    float ew = 1. - pow(clamp(ex / .0128, -1., 1.), 2.);
-    float eu = .0042 * ew, el = .003 * ew;
-    float eye = smoothstep(-.00045, .00045, eu - ey) * smoothstep(-.00045, .00045, ey + el) * step(abs(ex), .0128) * smoothstep(.07, .082, r.z);
-    vec3 eyeC = mix(mix(pCol, vec3(.62, .58, .55), .55) * .85, vec3(.026, .018, .014), smoothstep(.0053, .0043, length(vec2(ex + .0006, ey + .0002))));
-    eyeC = mix(eyeC, vec3(.016, .012, .011), smoothstep(.0015, .0003, eu - ey) * .9);
-    pCol = mix(pCol, eyeC, eye);
+    float fwf = max(fwidth(r.y), 1e-5), aa = max(.00035, fwf * .7), detail = smoothstep(.0032, .0012, fwf);
+    // The nose's tip and the skin under the eyes.
+    pCol *= 1. + .05 * exp(-pow(r.x / .009, 2.) - pow((r.y - 1.549) / .006, 2.)) * vec3(.9, -.25, -.3);
+    pCol *= 1. - .06 * exp(-pow((ax - .031) / .011, 2.) - pow((r.y - 1.5835) / .0035, 2.)) * vec3(.6, 1., .8);
+    float ex = ax - .0312, ey = r.y - 1.5918 - .0013 * ex / .0128, exn = clamp(ex / .0128, -1., 1.);
+    float eu = .004 * (1. - exn * exn) * (1. - .18 * exn), el = .0026 * (1. - exn * exn) * (1. + .1 * exn);
+    float eye = smoothstep(-aa, aa, eu - ey) * smoothstep(-aa, aa, ey + el) * smoothstep(.0128 + aa, .0128 - aa, abs(ex)) * smoothstep(.07, .082, r.z);
+    vec2 ic = vec2(ex + .0004, ey + .0004);
+    float ir = length(ic);
+    vec3 sclera = mix(pCol, vec3(.7, .66, .62), .6) * (.74 + .26 * smoothstep(.0128, .005, abs(ex)));
+    sclera *= 1. - .4 * smoothstep(.0017, -.0004, eu - ey);
+    vec3 irisC = mix(vec3(.045, .028, .018), vec3(.1, .062, .036), smoothstep(.0014, .0046, ir));
+    irisC = mix(irisC, vec3(.022, .015, .011), smoothstep(.0045, .0054, ir));
+    irisC = mix(irisC, vec3(.006), smoothstep(.002, .0014, ir));
+    vec3 eyeC = mix(sclera, irisC, smoothstep(.0056 + aa, .0056 - aa, ir));
+    // The sky in the wet eye, toward the light.
+    eyeC = mix(eyeC, vec3(.95), .85 * smoothstep(.0012, .0006, length(ic - vec2(.0017 * sign(r.x), .0018))) * smoothstep(-.0004, .0008, eu - ey));
+    eyeC = mix(eyeC, vec3(.012, .01, .009), smoothstep(.0011, .0, eu - ey) * .92);
+    pCol = mix(pCol, mix(pCol * .42, eyeC, detail), eye);
     // Wet eyes, glossy against the matte skin.
     pRough = mix(pRough, .16, eye);
     pSpec = mix(pSpec, 1., eye);
-    if (((pF2 >> ${PEOPLE_F2.lid}u) & 1u) == 1u) pCol *= 1. - .2 * smoothstep(.001, 0., abs(ey - eu - .0031)) * step(abs(ex), .0118);
-    pCol *= 1. - .12 * smoothstep(.0022, 0., abs(ey + el + .0013)) * step(abs(ex), .011);
-    float bt = clamp((ax - .012) / .041, 0., 1.), bw = mix(.002, .0009, bt);
-    float brow = smoothstep(bw + .0005, bw - .0004, abs(r.y - 1.6116 - .0036 * sin(bt * 3.1416) + .001 * bt)) * step(.0115, ax) * step(ax, .054);
-    pCol = mix(pCol, vPColB * .85, brow * mix(.85, .5, bt));
-    pCol *= 1. - .6 * smoothstep(.0029, .0012, length(vec2((ax - .0073) * .9, (r.y - 1.5405) * 1.7)));
-    float lip = smoothstep(1.06, .9, length(vec2(r.x / (.0236 - .003 * smoothstep(1.5185, 1.526, r.y)), (r.y - 1.5178) / .0088)));
+    // Lashes along the upper lid, fuller toward the outer corner; the lid's
+    // shadow and crease above; the lower lid's rim and its shade.
+    pCol *= 1. - .5 * smoothstep(.0011 + aa * .5, 0., abs(ey - eu - .0002)) * smoothstep(.0138, .0075, abs(ex)) * (.55 + .45 * smoothstep(-.6, .9, exn));
+    pCol *= 1. - .08 * exp(-pow((ey - eu - .0022) / .0022, 2.)) * step(abs(ex), .0135);
+    if (((pF2 >> ${PEOPLE_F2.lid}u) & 1u) == 1u) pCol *= 1. - .2 * smoothstep(.0009 + aa * .5, 0., abs(ey - eu - .0029)) * smoothstep(.0125, .009, abs(ex));
+    pCol *= 1. - .1 * smoothstep(.002, 0., abs(ey + el + .0014)) * step(abs(ex), .011);
+    // Brows: short hairs slanting outward, thicker toward the inner end, a
+    // little heavier on men.
+    float bt = clamp((ax - .011) / .044, 0., 1.), bc = 1.6118 + .0034 * sin(bt * 2.6) - .0012 * bt;
+    float bw = mix(.0021, .0008, bt * bt) * (1. + .35 * (1. - pFem));
+    float strokes = .75 + .25 * pNoise(vec3(ax * 1400., (r.y - bc) * 500. + ax * 300., vPColA.g * 9.));
+    float brow = smoothstep(bw + aa * 1.5, bw - aa * .5, abs(r.y - bc)) * step(.011, ax) * smoothstep(.058, .052, ax) * mix(.85, .5, bt) * mix(1., strokes, detail);
+    pCol = mix(pCol, vPColB * .72, brow);
+    pCol *= 1. - .55 * smoothstep(.0029, .0012, length(vec2((ax - .0072) * .9, (r.y - 1.5402) * 1.7)));
+    // Lips: the upper with a cupid's bow, both edges soft; the line
+    // between them darkest at the corners.
+    float ux = ax / .0225;
+    float upEdge = 1.5272 + .0009 * exp(-pow((ax - .0055) / .0035, 2.)) - .0006 * exp(-pow(ax / .002, 2.)) - .0034 * ux * ux;
+    float stom = 1.5186 - .0006 * ux * ux, lowEdge = 1.5082 + .0042 * ux * ux, soft = max(.0006, fwf);
+    float wide = smoothstep(.0245, .019, ax);
+    float upper = smoothstep(upEdge + soft, upEdge - soft, r.y) * smoothstep(stom - soft * .5, stom + soft * .5, r.y) * wide;
+    float lower = smoothstep(lowEdge - soft, lowEdge + soft, r.y) * smoothstep(stom + soft * .5, stom - soft * .5, r.y) * wide;
+    float lip = max(upper, lower);
     // Lips, coloured on many women.
     float rouge = pFem > .5 && fract(vPColA.r * 97.) < .6 ? 1. : 0.;
-    pCol *= mix(vec3(1.), mix(vec3(.9, .64, .62), vec3(.86, .44, .46), rouge), lip * .72);
-    pRough -= (.12 + .1 * rouge) * lip;
+    vec3 lipC = mix(vec3(.84, .6, .57), vec3(.8, .45, .46), rouge);
+    pCol *= mix(vec3(1.), lipC * .88, upper * .85) * mix(vec3(1.), lipC * 1.03, lower * .8);
+    pRough -= (.15 + .1 * rouge) * lower + .07 * upper;
+    pCol *= 1. - .5 * smoothstep(soft * 1.4, 0., abs(r.y - stom)) * smoothstep(.0245, .016, ax);
+    pCol *= 1. - .12 * exp(-pow((ax - .0235) / .0026, 2.) - pow((r.y - 1.5185) / .0022, 2.));
     // Some blush on the cheeks, more on women.
     pCol *= 1. + (.03 + .04 * step(.5, pFem)) * exp(-pow((ax - .046) / .014, 2.) - pow((r.y - 1.562) / .013, 2.)) * vec3(.6, -.4, -.4);
-    pCol *= 1. - .5 * smoothstep(.0009, .0002, abs(r.y - 1.5186 + .0007 * pow(ax / .023, 2.))) * smoothstep(.0245, .019, ax);
     if (((pF2 >> ${PEOPLE_F2.stubble}u) & 1u) == 1u)
       pCol *= mix(vec3(1.), vec3(.82, .84, .9), .5 * (1. - lip) * smoothstep(1.537, 1.527, r.y) * smoothstep(1.458, 1.475, r.y) * smoothstep(.065, .045, ax));
 #endif
@@ -18077,6 +18770,12 @@ if (pZ == 0) {
       pBump += mask * .0005 * pleat * pNear;
     }
   }
+  // Ears warmer, as the light comes through them; near by, skin is never
+  // one flat tone.
+  if (abs(r.x) > .066 && r.y > 1.54 && r.y < 1.615 && abs(r.z + .012) < .032) pCol *= vec3(1.07, .95, .92);
+#ifdef PEOPLE_NEAR
+  pCol *= .985 + .03 * pNoise(r * 160. + vPColA * 7.);
+#endif
   // Blood under the skin: the shaded hollows redder and deeper.
   pCol *= mix(vec3(1.), vec3(1.07, .9, .85), clamp((1. - pAo) * 1.4, 0., .5));
 } else if (pZ == 3) {
@@ -18105,14 +18804,20 @@ if (pZ == 0) {
   vec4 st = textureGrad(peopleStrands, vPHair * sk + vec2(.37 * outer, 0.), pHst0 * sk, pHst1 * sk);
   float gw = clamp(max(length(pHst0), length(pHst1)) * 128. * sk.x, .5, 3.) * .5;
   float cover = outer > .5 ? st.r * smoothstep(.5, .6, st.g) : st.r;
-  float need = outer > .5 ? .45 + .5 * smoothstep(.1, 1., hv) : pZ == 9 ? -1. : smoothstep(.8, 1., hv) * .9;
+  float need = outer > .5 ? .45 + .5 * smoothstep(.1, 1., hv) : pZ == 9 ? -1. : pZ == 6 ? smoothstep(.62, 1., hv) * .95 : smoothstep(.8, 1., hv) * .9;
   // Bob and long hair thin out toward their open edges.
   float eu = pZ == 7 ? min(vPHair.x, 6. - vPHair.x) : pZ == 8 ? min(vPHair.x, 4. - vPHair.x) : 9.;
   need = max(need, .85 - .85 * smoothstep(0., .5, eu));
+  // Grey hair thins on the crown of some men, the scalp showing through.
+  float thin = pZ == 6 ? (1. - step(.5, pFem)) * smoothstep(.1, .2, vPColA.g) * step(fract(vPX.x * .618), .6) : 0.;
+  need = max(need, thin * smoothstep(.55, .05, hv) * (outer > .5 ? .62 : .5));
   pAlpha = clamp((cover - need) / gw + .5, 0., 1.);
   // Grey hair is salt and pepper: its strands differ more.
   float grey = smoothstep(.12, .25, pCol.g) * (1. - smoothstep(.02, .06, pCol.r - pCol.b));
   pCol *= mix(.6 + .75 * st.g, .3 + 1.15 * st.g, grey);
+  // Dark hair shows its strands mostly by their sheen: lighter ones catch
+  // a little more of the light, the gaps between locks stay dark.
+  pCol += vec3(.012, .011, .011) * smoothstep(.55, 1., st.g) * (1. - grey) * smoothstep(.2, .02, dot(pCol, vec3(.333)));
   pHairS = .25 + .9 * st.g * st.g;
 #else
   pCol *= .92 + .08 * sin(vPHair.x * 37.7 + hv * 5.);
@@ -18167,7 +18872,7 @@ PEOPLE_FABRIC
 // Fabric: a faint weave of light and shade so cloth is not flat paint.
 if (pZ == 1 || pZ == 2 || pZ == 4 || pZ == 10 || pZ == 11) pCol *= 1. + .03 * sin(r.x * 310. + sin(r.y * 120.) * 2.) * sin(r.y * 290. + r.z * 200.);
 #endif
-if ((pZ == 1 || pZ == 2 || pZ == 10) && pUp > .5 && pOuter != 0u && pOpen < .5) {
+if ((pZ == 1 || pZ == 2 || pZ == 10 || pZ == 29 || pZ == 30) && pUp > .5 && pOuter != 0u && pOpen < .5) {
   if (pOuter == 2u) {
     float q = fract((r.y - .9) / (pZ == 2 ? .065 : .075));
     pCol *= .78 + .22 * smoothstep(.0, .3, min(q, 1. - q));
@@ -18275,7 +18980,12 @@ if (pZ == 22 || pZ == 23) {
 #endif
 }
 if (pZ == 29) {
-  pCol *= .9;
+  // A hood lying on the back: a seam down its middle, its rim rolled over
+  // round the opening, a soft fold where it gathers at the neck.
+  float hs = smoothstep(.004, .0012, abs(r.x));
+  pCol *= 1. - .08 * hs;
+  pBump += (.0016 * smoothstep(.12, .03, vPHair.y) - .0005 * hs + .0012 * sin(atan(r.x, -r.z) * 5.) * smoothstep(.4, 1., vPHair.y)) * pNear;
+  pCol *= 1. - .1 * smoothstep(.02, .0, abs(vPHair.y - .13)) * pNear;
   if (((pF3 >> ${PEOPLE_F3.fur}u) & 1u) == 1u && vPHair.y < .3) {
     float fur = smoothstep(.3, .18, vPHair.y);
     pCol = mix(pCol, vec3(.3, .26, .2) * (.7 + .6 * pNoise(r * 900.)), fur);
@@ -18286,7 +18996,10 @@ if (pZ == 29) {
 #endif
   }
 }
-if (pZ == 30) pCol *= .95;
+if (pZ == 30) {
+  pCol *= .95 - .08 * smoothstep(.012, .0, abs(vPHair.y - .88)) * pNear;
+  pBump += .0012 * smoothstep(.75, .95, vPHair.y) * pNear;
+}
 #endif
 if (pZ == 17 && pUp > .5) {
   float rib = fract(vPHair.x), rl = smoothstep(.035, .0, min(rib, 1. - rib)) * step(.05, vPHair.y);
@@ -18311,6 +19024,32 @@ if (pZ == 25 && pUp < .5) {
 #endif
 }
 if (pZ == 24 || pZ == 28 || (pZ == 27 && vPRough < .5)) { pSpec = 1.1; pF90 = 1.; pSheen = 0.; }
+if (pZ == 31) {
+  // Paper: matt, dark inside the open top, the shop's mark on both broad
+  // sides, a crease down each gusset and across above the foot.
+  pSpec = .5; pF90 = .5; pSheen = .15;
+  if (vPHair.x < .5) {
+    float bx = abs(r.x + .215);
+    pCol *= r.y > .6195 ? .2 : 1.;
+    pCol = mix(pCol, vPColC, step(.0535, bx) * step(abs(r.y - .52), .022) * step(abs(r.z), .06));
+#ifdef PEOPLE_NEAR
+    float crease = smoothstep(.0025, .0, bx) * step(.12, abs(r.z));
+    pBump -= .0006 * crease * pNear;
+    pCol *= 1. - .06 * smoothstep(.004, .0, abs(r.y - .345)) * pNear;
+#endif
+  }
+}
+if (pZ == 32) {
+  // A card sleeve round the cup's middle, a glossy plastic lid.
+  pCol = mix(pCol, vPColC, step(.3, vPHair.y) * step(vPHair.y, .63));
+  if (pUp > .5) { pRough = .3; pSpec = 1.; pF90 = .9; pSheen = 0.; }
+  else { pRough = .6; pSpec = .6; pF90 = .6; pSheen = .1; }
+}
+if (pZ == 33) {
+  // A printed band across the packet.
+  pCol = mix(pCol, vPColC, step(abs(r.y - .7), .018));
+  pRough = .45; pSpec = .8; pF90 = .8; pSheen = .05;
+}
 if (pZ == 26 && r.y > .072 && r.z < -.5) {
   if (((pF3 >> ${PEOPLE_F3.check}u) & 1u) == 1u) {
     float cu = fract(r.x * 9.), cw = fract((r.y + r.z) * 7.);
@@ -18345,7 +19084,8 @@ const peopleFabric = `
   float fine = 1. - smoothstep(2., 6., vPInfo.w);
   uint tk = pF2 & 3u, bk = (pF2 >> ${PEOPLE_F2.bottom}u) & 3u;
   // The outer layer's own cloth, where it shows (not through an open front).
-  bool pCoat = pUp > .5 && pOpen < .5 && pOuter != 0u && (pZ == 1 || pZ == 2 || (pZ == 10 && pOuter != 3u));
+  // The hood and the turned-up collar are the coat's own cloth too.
+  bool pCoat = pUp > .5 && pOpen < .5 && pOuter != 0u && (pZ == 1 || pZ == 2 || (pZ == 10 && pOuter != 3u) || pZ == 30 || (pZ == 29 && !(((pF3 >> ${PEOPLE_F3.fur}u) & 1u) == 1u && vPHair.y < .3)));
   if (pZ == 1 || pZ == 11) {
     float ang = atan(r.x, r.z + .01);
     if (pUp > .5 || pZ == 11) {
@@ -18793,10 +19533,13 @@ function peopleSunMaterial() {
 // (cheap: positions, headings, phases) and drawn by people-body.js on the
 // GPU, near, mid and far versions chosen per person by distance. The crowd
 // at a place is made from seeds, so arriving there twice gives the same
-// first view. Nobody blocks the walker: people are not obstacles.
+// first view. Nobody blocks the walker: people are not obstacles. The far
+// version takes over at 30 m, where a figure stands some 55 pixels tall on a
+// 1080p screen and it looks the same as the mid one: most of a busy view's
+// people are beyond it, at a sixth of the mid one's triangles.
 const PEOPLE_RANGE = 165,
   PEOPLE_NEAR = 15,
-  PEOPLE_MID = 42,
+  PEOPLE_MID = 30,
   PEOPLE_MARGIN = 4,
   PEOPLE_AGENTS = 280,
   PEOPLE_CAP = 470,
@@ -19046,7 +19789,8 @@ function crowdLook(rnd, kind, place, n, out, at) {
   let outer = 0,
     front = 0,
     f3 = 0,
-    tk = -1;
+    tk = -1,
+    pleats = false;
   const wear = (z) => (f3 |= 1 << (z - 8));
   // A skirt takes the accent colour; the legs under it are in tights (most,
   // in winter) or bare with socks.
@@ -19136,6 +19880,7 @@ function crowdLook(rnd, kind, place, n, out, at) {
     shoes = crowdHex(rnd() < 0.7 ? '#1b1512' : '#3a2a1e');
     if (fem) {
       skirt(0.55, 0.42, crowdHex(rnd() < 0.5 ? '#3f4249' : rnd() < 0.5 ? '#24283a' : '#4a3f3a'));
+      pleats = true;
       if (legHem < 0.9) (bottom = skin), (legwear = crowdHex(rnd() < 0.7 ? '#1f2333' : '#e9e7e2')), (legHem = 0.42);
     }
     if (rnd() < 0.6) {
@@ -19339,7 +20084,7 @@ function crowdLook(rnd, kind, place, n, out, at) {
   else if (!blue && ((bottom >> 16) & 255) < 70 && rnd() < 0.4) bk = 2;
   if (tk < 0) tk = rnd() < 0.5 ? 1 : 0;
   const part = rnd();
-  f2 |= tk | (bk << F.bottom) | (part < 0.3 ? 1 << F.partMiddle : part < 0.62 ? 1 << F.partRight : 0);
+  f2 |= tk | (bk << F.bottom) | (part < 0.3 ? 1 << F.partMiddle : part < 0.62 ? 1 << F.partRight : 0) | (pleats ? 1 << F.pleats : 0);
   if (rnd() < 0.45) f2 |= 1 << F.lid;
   if (!fem && kind !== 'child' && kind !== 'student' && rnd() < 0.28) f2 |= 1 << F.stubble;
   const darkShoes = ((shoes >> 16) & 255) < 60;
@@ -19360,6 +20105,17 @@ function crowdLook(rnd, kind, place, n, out, at) {
   if (f3 & (1 << (Z.scarf - 8))) f3 &= ~(1 << (Z.collar - 8));
   if (!outer) f3 &= ~((1 << F3.pockets) | (1 << (Z.hood - 8)) | (1 << (Z.collar - 8)));
   f3 |= outer | (front << F3.front);
+  // Something in the right hand (PEOPLE_F2 item), from the look so the seed
+  // keeps the rest: a paper shopping bag, most at the market and the
+  // temple's shops; a coffee cup, mostly by day on the way to work or school.
+  const hands = busy | (f3 & (1 << (Z.folded - 8)));
+  if (kind !== 'child' && kind !== 'rider' && kind !== 'jogger' && !hands && !(flags & (Z_BIT(Z.umbrella) | Z_BIT(Z.obi)))) {
+    const ri = (look * 7919.31) % 1,
+      shop = place === CROWD_MARKET ? 0.24 : place === CROWD_TEMPLE ? 0.15 : place === CROWD_LANE ? 0.08 : 0.07,
+      cup = (kind === 'commuter' || kind === 'student' || kind === 'worker' ? 0.1 : kind === 'elder' ? 0.015 : 0.05) * (n === 2 ? 0.4 : 1);
+    if (ri < shop) f2 |= 1 << F.item;
+    else if (ri < shop + cup) f2 |= 2 << F.item;
+  }
   const morph = (k) => clamp(crowdGauss(rnd) * 0.55 * k, -1, 1);
   out.set([H, build, fem ? 1 : kind === 'child' ? 0.15 : 0, head, flags, skirtHem, legHem, sleeve, topHem, flare, stoop, look, skin, hair, top, bottom, shoes, bag, accent, legwear, f2, kind === 'child' ? -0.6 : morph(1), morph(1), 0, inner, scarf, hat, f3], at);
   return speed;
@@ -19398,7 +20154,7 @@ function crowdReady() {
     ['pMove', 0], ['pGait', 4], ['pBody', 8], ['pStyle', 12], ['pLook', 16], ['pColA', 20], ['pColB', 24], ['pExtra', 28], ['pWear', 32], ['pAct', 36],
   ]));
   crowd.bikeLods = [[0, 42], [42, PEOPLE_RANGE]].map(([a, b], lod) =>
-    crowdMesh(peopleBikeBody(lod), peopleBikeMaterial(), a, b, PEOPLE_BIKES, 8, [['bMove', 0], ['bGait', 4]]),
+    crowdMesh(typeof bicycleRidden === 'function' ? bicycleRidden(lod) : peopleBikeBody(lod), peopleBikeMaterial(), a, b, PEOPLE_BIKES, 8, [['bMove', 0], ['bGait', 4]]),
   );
   const quad = new T.BufferGeometry();
   quad.setAttribute('position', new T.Float32BufferAttribute([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1], 3));
@@ -20244,7 +21000,7 @@ function crowdLists() {
       d = Math.hypot(m.x - c.x, m.z - c.z);
     if (d > PEOPLE_RANGE + 2) continue;
     const y = crowdFloor(m.x, m.z),
-      kind = a.bike ? 2 : m.pose;
+      kind = a.bike ? 2 : m.pose === 1 && ((m.data[20] >> PEOPLE_F2.item) & 3) !== 0 ? 0 : m.pose;
     row[0] = m.x;
     row[1] = y;
     row[2] = m.z;
@@ -20462,9 +21218,11 @@ function crowdCross(a, dt) {
   }
   const tx = C.go ? C.fx : C.wx,
     tz = C.go ? C.fz : C.wz,
-    dx = tx - a.x,
-    dz = tz - a.z,
-    d = Math.hypot(dx, dz);
+    d = Math.hypot(tx - a.x, tz - a.z),
+    round = C.go ? crowdRound(a, tx, tz) : null,
+    dx = (round ? round[0] : tx) - a.x,
+    dz = (round ? round[1] : tz) - a.z,
+    dm = Math.hypot(dx, dz);
   if (!C.go && !C.at && d < 0.25) {
     C.at = true;
     if (C.phone && a.members.length === 1) a.members[0].pose = 1;
@@ -20473,7 +21231,7 @@ function crowdCross(a, dt) {
     vt = C.go ? a.v0 * (light === 0 ? 1.05 : 1.3) : waiting ? 0 : Math.min(a.v0, 0.25 + d * 1.2);
   a.vt = vt;
   a.v += clamp(vt - a.v, -2.2 * dt, 1.2 * dt);
-  const want = waiting || d < 0.05 ? C.face : Math.atan2(dx, -dz);
+  const want = waiting || dm < 0.05 ? C.face : Math.atan2(dx, -dz);
   a.h += clamp(crowdAngle(want - a.h), -2.6 * dt, 2.6 * dt);
   a.hs = a.h;
   a.turn = 0;
@@ -20486,10 +21244,10 @@ function crowdCross(a, dt) {
       nz = a.z + (pz / pd) * 0.6 * dt;
     if (crowdOpen(nx, nz)) (a.x = nx), (a.z = nz);
   }
-  if (!waiting && d > 0.01) {
-    const step = Math.min(a.v * dt, d),
-      nx = a.x + (dx / d) * step,
-      nz = a.z + (dz / d) * step;
+  if (!waiting && dm > 0.01) {
+    const step = Math.min(a.v * dt, dm),
+      nx = a.x + (dx / dm) * step,
+      nz = a.z + (dz / dm) * step;
     if (step > 0 && crowdSolid(nx, nz, 0.21, 0.27)) {
       // Something in the way: give it a moment, then walk on instead.
       a.v = 0;
@@ -20501,6 +21259,43 @@ function crowdCross(a, dt) {
     a.z = nz;
   }
   if (C.go && d < 0.35) crowdCrossEnd(a, C.after);
+}
+// A car stopped on the stripes in the way to the far kerb: where to make for
+// to step round its nearer end, along its side and then across in front of
+// or behind it, or null. Reads the traffic's cars (traffic-cars.js) and
+// changes nothing there; a car waits while someone is in its way.
+function crowdRound(a, tx, tz) {
+  if (typeof traffic !== 'object' || !traffic || !Array.isArray(traffic.cars)) return null;
+  for (const c of traffic.cars) {
+    if (!(c.v < 0.8) || c.bike || (a.x - c.x) ** 2 + (a.z - c.z) ** 2 > 81) continue;
+    const L = c.len / 2 + 0.55,
+      W = c.hw + 0.5,
+      pu = (a.x - c.x) * c.hx + (a.z - c.z) * c.hz,
+      pw = (a.z - c.z) * c.hx - (a.x - c.x) * c.hz,
+      qu = (tx - c.x) * c.hx + (tz - c.z) * c.hz,
+      qw = (tz - c.z) * c.hx - (tx - c.x) * c.hz;
+    if (Math.abs(qw) < W) continue;
+    // Does the straight way, within the next 6 m, cross the car's footprint?
+    const du = qu - pu,
+      dw = qw - pw,
+      len = Math.hypot(du, dw);
+    let t0 = 0,
+      t1 = Math.min(1, 6 / Math.max(len, 1e-3));
+    for (const [p, q] of [[-du, pu + L], [du, L - pu], [-dw, pw + W], [dw, W - pw]]) {
+      if (Math.abs(p) < 1e-9) {
+        if (q < 0) t0 = 2;
+      } else if (p < 0) t0 = Math.max(t0, q / p);
+      else t1 = Math.min(t1, q / p);
+    }
+    if (t0 > t1) continue;
+    // Beside the car, to its nearer corner (or straight out along it); past
+    // its end, across.
+    const su = pu + 0.3 * du >= 0 ? 1 : -1,
+      u = su * (L + 0.15),
+      w = Math.abs(pu) >= L ? qw : Math.abs(pw) > W ? Math.sign(pw) * W : pw;
+    return [c.x + c.hx * u - c.hz * w, c.z + c.hz * u + c.hx * w];
+  }
+  return null;
 }
 // Back to walking along the crossed street's pavement, toward the junction
 // (after = 1) or away from it.
@@ -27376,6 +28171,7 @@ function furnitureCell(name) {
 function furnitureBike(x, r) {
   const paint = [0xd9d6cf, 0x2a2c30, 0x9fb4c6, 0xb5332b, 0xe9dcc0, 0x5f7a5a][Math.floor(r() * 6)];
   at(x, 0, -0.95 + r() * 0.12, () => {
+    if (typeof bicycleAt === 'function' && bicycleAt(0, 0, PI / 2)) return;
     for (const z of [-0.52, 0.52]) at(0, z, -PI / 2, () => kerbPanel(0, 0.02, 0, 0.66, 0.66, 'wheel'));
     box(0, 0.33, -0.18, 0.03, 0.03, 0.72, paint);
     box(0, 0.62, 0.02, 0.03, 0.03, 0.62, paint);
@@ -31669,9 +32465,9 @@ const TRAFFIC_R = 180,
 const trafficSpeed = [0, 4.7, 9.4, 12.2, 13.6],
   trafficDensity = [0, 1 / 320, 1 / 46, 1 / 33, 1 / 34];
 const trafficMix = {
-  main: [['taxi', 21], ['sedan', 15], ['minivan', 12], ['hatch', 8], ['keiBox', 7], ['van', 10], ['keiVan', 4], ['boxTruck', 10], ['keiTruck', 2], ['bus', 4], ['scooter', 4], ['motorbike', 3]],
-  two: [['taxi', 13], ['sedan', 11], ['minivan', 10], ['hatch', 10], ['keiBox', 15], ['van', 10], ['keiVan', 9], ['boxTruck', 5], ['keiTruck', 5], ['scooter', 8], ['motorbike', 4]],
-  lane: [['keiBox', 30], ['keiVan', 18], ['scooter', 24], ['hatch', 8], ['keiTruck', 12], ['motorbike', 5]],
+  main: [['taxi', 21], ['sedan', 15], ['minivan', 12], ['hatch', 8], ['keiBox', 7], ['van', 10], ['keiVan', 4], ['boxTruck', 10], ['keiTruck', 2], ['bus', 4], ['scooter', 2.5], ['scooterBox', 1.5], ['motorbike', 3]],
+  two: [['taxi', 13], ['sedan', 11], ['minivan', 10], ['hatch', 10], ['keiBox', 15], ['van', 10], ['keiVan', 9], ['boxTruck', 5], ['keiTruck', 5], ['scooter', 5], ['scooterBox', 3], ['motorbike', 4]],
+  lane: [['keiBox', 30], ['keiVan', 18], ['scooter', 15], ['scooterBox', 9], ['hatch', 8], ['keiTruck', 12], ['motorbike', 5]],
 };
 const traffic = {
   ready: false,
@@ -31805,11 +32601,13 @@ function trafficMaterial(map, surface, near) {
     inTail = step(.75, lampUV.x) * step(lampUV.x, .875) * lampRow + step(.9375, lampUV.x) * lampTop,
     inAmber = step(abs(lampUV.x - .84375) + abs(lampUV.y - .03125), .004),
     inStop = step(abs(lampUV.x - .90625) + abs(lampUV.y - .53125), .004),
-    inRoof = step(abs(lampUV.x - .96875) + abs(lampUV.y - .53125), .004);
+    inRoof = step(abs(lampUV.x - .96875) + abs(lampUV.y - .53125), .004),
+    inDest = step(.75, lampUV.x) * step(.625, lampUV.y) * step(lampUV.y, .6875) * smoothstep(.25, .6, diffuseColor.r);
   outgoingLight += vec3(1., .92, .78) * inHead * vTrafficLamps.x * (1.2 + 7. * trafficNight)
     + vec3(1., .05, .025) * inTail * (vTrafficLamps.y * (.6 + 1.8 * trafficNight) + vTrafficLamps.z * (2.6 + 3.4 * trafficNight))
     + vec3(1., .05, .025) * inStop * vTrafficLamps.z * (3. + 3.4 * trafficNight)
     + vec3(1., .8, .46) * inRoof * (.3 + 2.6 * trafficNight)
+    + vec3(1., .52, .1) * inDest * (.8 + 2.4 * trafficNight)
     + vec3(1., .36, .03) * inAmber * vTrafficBlink * (2.2 + 4. * trafficNight);
   #endif
   #include <opaque_fragment>`,
@@ -35457,6 +36255,609 @@ function azaleaDome([x, z, r, h, phase]) {
     }
 }
 
+// Parked city bicycles (mamachari): the step-through bicycle that stands in
+// rows outside every station, shop and block of flats, modelled once in
+// code (no assets) and drawn by instancing with the parked fleet's sheet and
+// material (vehicles-fleet.js). A U-shaped frame swept low between the
+// wheels, a front basket of wire, a full chain case, mudguards, a rear
+// carrier, a dynamo lamp, a horseshoe lock over the back wheel, a comfort
+// saddle on springs, swept-back bars with brake levers and cables, spoked
+// wheels on steel rims, and the double stand that holds a mamachari upright;
+// some carry a child seat on the carrier. Each bicycle has its own frame
+// colour and grime. The near version (within BICYCLE_NEAR m) carries every
+// spoke and wire; the far one, about a tenth of the triangles, keeps the
+// shape and alone casts the shadow. Placements come from the layers that
+// plan where bicycles stand (lots, kerb rows, shop fronts, homes) through
+// bicycleAt(), so they are the same whatever loads first. No names, brands
+// or readable stickers.
+// Model frame: x along the length (front +x), y up, z across (right +z),
+// origin on the ground midway between the wheels.
+const BICYCLE_NEAR = 16,
+  BICYCLE_FAR = 95;
+const bicycles = { models: null, placed: new Map(), at: null, pending: false, near: null, far: null };
+// Measures shared with the rider's bicycle: wheel radius, half wheelbase,
+// bottom bracket, crank length, saddle top and grips (x, y, half width).
+const bicycleSize = { R: 0.33, base: 0.55, bb: [-0.09, 0.275], crank: 0.17, saddle: [-0.31, 0.9], grip: [0.15, 1.0, 0.262] };
+
+// A quad that faces where its corner normals point.
+function bicycleQuad(g, P, N, cell, col = vehicleWhite) {
+  const [u0, v0, u1, v1] = vehicleUV(cell),
+    U = [
+      [u0, v0],
+      [u1, v0],
+      [u1, v1],
+      [u0, v1],
+    ],
+    f = vehicleCross(vehicleSub(P[2], P[0]), vehicleSub(P[3], P[1])),
+    o = [0, 1, 2].map((k) => N[0][k] + N[1][k] + N[2][k] + N[3][k]);
+  if (f[0] * o[0] + f[1] * o[1] + f[2] * o[2] < 0) vehicleQuadN(g, [P[0], P[3], P[2], P[1]], [N[0], N[3], N[2], N[1]], [U[0], U[3], U[2], U[1]], col);
+  else vehicleQuadN(g, P, N, U, col);
+}
+// A round tube along a path of points, smooth at the bends (each ring turned
+// on from the last), radius per point or one for all.
+function bicyclePath(g, pts, r, n, cell, col = vehicleWhite) {
+  const m = pts.length,
+    rr = typeof r === 'number' ? pts.map(() => r) : r,
+    tan = pts.map((p, i) => vehicleNorm(vehicleSub(pts[Math.min(i + 1, m - 1)], pts[Math.max(i - 1, 0)])));
+  let N = vehicleNorm(vehicleCross(tan[0], Math.abs(tan[0][1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
+  const rings = [];
+  for (let i = 0; i < m; i++) {
+    const t = tan[i],
+      d = N[0] * t[0] + N[1] * t[1] + N[2] * t[2];
+    N = vehicleNorm([N[0] - d * t[0], N[1] - d * t[1], N[2] - d * t[2]]);
+    const B = vehicleCross(t, N),
+      ring = [];
+    for (let j = 0; j <= n; j++) {
+      const a = (j * 2 * PI) / n,
+        c = Math.cos(a),
+        s = Math.sin(a),
+        e = [N[0] * c + B[0] * s, N[1] * c + B[1] * s, N[2] * c + B[2] * s];
+      ring.push([[pts[i][0] + e[0] * rr[i], pts[i][1] + e[1] * rr[i], pts[i][2] + e[2] * rr[i]], e]);
+    }
+    rings.push(ring);
+  }
+  for (let i = 0; i < m - 1; i++)
+    for (let j = 0; j < n; j++) {
+      const a = rings[i][j],
+        b = rings[i][j + 1],
+        c = rings[i + 1][j + 1],
+        d = rings[i + 1][j];
+      bicycleQuad(g, [a[0], b[0], c[0], d[0]], [a[1], b[1], c[1], d[1]], cell, col);
+    }
+}
+// Points along a quadratic curve from a through the control point b to c.
+function bicycleCurve(a, b, c, n) {
+  const out = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n,
+      s = 1 - t;
+    out.push([0, 1, 2].map((k) => s * s * a[k] + 2 * s * t * b[k] + t * t * c[k]));
+  }
+  return out;
+}
+// A ring round an axle along z at (x, y): a torus of tube radius r, squashed
+// across by sz (a tyre is wider than it is deep).
+function bicycleTorus(g, x, y, z, R0, r, nu, nv, cell, col = vehicleWhite, sz = 1) {
+  const P = (i, j) => {
+    const a = (i * 2 * PI) / nu,
+      b = (j * 2 * PI) / nv,
+      rad = R0 + r * Math.cos(b);
+    return [
+      [x + rad * Math.cos(a), y + rad * Math.sin(a), z + r * sz * Math.sin(b)],
+      vehicleNorm([Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a), Math.sin(b) / sz]),
+    ];
+  };
+  for (let i = 0; i < nu; i++)
+    for (let j = 0; j < nv; j++) {
+      const c = [P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)];
+      bicycleQuad(g, c.map((q) => q[0]), c.map((q) => q[1]), cell, col);
+    }
+}
+// A flat strip seen from both sides, from p to q, w wide across `side`.
+function bicycleRibbon(g, p, q, w, side, cell, col = vehicleWhite) {
+  const d = vehicleNorm(vehicleSub(q, p)),
+    a = vehicleNorm(vehicleCross(d, side)),
+    h = w / 2,
+    P = [
+      [p[0] - a[0] * h, p[1] - a[1] * h, p[2] - a[2] * h],
+      [q[0] - a[0] * h, q[1] - a[1] * h, q[2] - a[2] * h],
+      [q[0] + a[0] * h, q[1] + a[1] * h, q[2] + a[2] * h],
+      [p[0] + a[0] * h, p[1] + a[1] * h, p[2] + a[2] * h],
+    ],
+    n = vehicleNorm(side),
+    m = [-n[0], -n[1], -n[2]];
+  bicycleQuad(g, P, [n, n, n, n], cell, col);
+  bicycleQuad(g, P, [m, m, m, m], cell, col);
+}
+// A disc facing along unit axis d at c.
+function bicycleDisc(g, c, d, r, n, cell, col = vehicleWhite) {
+  const e1 = vehicleNorm(vehicleCross(d, Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])),
+    e2 = vehicleCross(d, e1),
+    at = (j) => {
+      const a = (j * 2 * PI) / n;
+      return [0, 1, 2].map((k) => c[k] + (e1[k] * Math.cos(a) + e2[k] * Math.sin(a)) * r);
+    };
+  for (let j = 0; j < n; j++) vehicleTri(g, c, at(j), at(j + 1), cell, col, d);
+}
+// A wheel at x: the tyre on a steel rim with its brake track, 36 spokes laced
+// from the two hub flanges, and the hub (a dynamo in front, a drum behind).
+// fine false: the tyre alone, coarse.
+function bicycleWheel(g, x, y, fine, front) {
+  const R = bicycleSize.R,
+    tyre = vehicleTint(0x3a3a3c);
+  if (!fine) {
+    bicycleTorus(g, x, y, 0, R - 0.02, 0.02, 12, 3, 'trim', tyre, 0.95);
+    return;
+  }
+  bicycleTorus(g, x, y, 0, R - 0.019, 0.019, 30, 6, 'trim', tyre, 0.95);
+  // The rim: a channel of bright steel inside the tyre, its sides the brake track.
+  const n = 30,
+    rim = [
+      [0.3, -0.011],
+      [0.3, 0.011],
+      [0.284, 0.009],
+      [0.284, -0.009],
+    ];
+  for (let i = 0; i < n; i++) {
+    const a0 = (i * 2 * PI) / n,
+      a1 = ((i + 1) * 2 * PI) / n;
+    for (let k = 0; k < 4; k++) {
+      const [ra, za] = rim[k],
+        [rb, zb] = rim[(k + 1) % 4],
+        nrm = k === 0 ? null : k === 1 || k === 3 ? [0, 0, k === 1 ? 1 : -1] : 'in';
+      if (!nrm) continue;
+      const P = [
+          [x + ra * Math.cos(a0), y + ra * Math.sin(a0), za],
+          [x + ra * Math.cos(a1), y + ra * Math.sin(a1), za],
+          [x + rb * Math.cos(a1), y + rb * Math.sin(a1), zb],
+          [x + rb * Math.cos(a0), y + rb * Math.sin(a0), zb],
+        ],
+        N = nrm === 'in' ? [[-Math.cos(a0), -Math.sin(a0), 0], [-Math.cos(a1), -Math.sin(a1), 0], [-Math.cos(a1), -Math.sin(a1), 0], [-Math.cos(a0), -Math.sin(a0), 0]] : [nrm, nrm, nrm, nrm];
+      bicycleQuad(g, P, N, 'chrome', vehicleTint(0xc9cdd1));
+    }
+  }
+  // Spokes: from each flange, every other one leaving forward or back.
+  for (let i = 0; i < 36; i++) {
+    const side = i % 2 ? 1 : -1,
+      a = (i * 2 * PI) / 36,
+      b = a + (i % 4 < 2 ? 0.55 : -0.55),
+      p = [x + 0.024 * Math.cos(a), y + 0.024 * Math.sin(a), side * 0.026],
+      q = [x + 0.286 * Math.cos(b), y + 0.286 * Math.sin(b), side * 0.003];
+    bicycleRibbon(g, p, q, 0.0026, [0, 0, 1], 'chrome', vehicleTint(0xb4b9be));
+  }
+  // The hub: a shell between the flanges, the dynamo or the drum brake.
+  vehicleTube(g, [x, y, -0.05], [x, y, 0.05], 0.012, 6, 'chrome', vehicleWhite, true);
+  if (front) vehicleTube(g, [x, y, -0.03], [x, y, 0.03], 0.034, 10, 'chrome', vehicleTint(0x9da2a7), true);
+  else {
+    vehicleTube(g, [x, y, -0.03], [x, y, 0.03], 0.022, 8, 'chrome', vehicleWhite, true);
+    vehicleTube(g, [x, y, -0.062], [x, y, -0.034], 0.05, 10, 'trim', vehicleTint(0x2c2d30), true);
+  }
+  for (const s of [-1, 1]) vehicleTube(g, [x, y, s * 0.026], [x, y, s * 0.03], 0.024, 8, 'chrome', vehicleWhite, false);
+}
+// A mudguard round a wheel at (x, y) from angle a0 to a1 (radians from the
+// front, counterclockwise seen from the right): a shallow channel of steel.
+function bicycleGuard(g, x, y, a0, a1, fine, cell, col, r = bicycleSize.R + 0.022, w = 0.032) {
+  const n = fine ? 14 : 5,
+    kw = w / 0.032,
+    across = (fine
+      ? [
+          [-0.032, 0],
+          [-0.02, 0.008],
+          [0, 0.011],
+          [0.02, 0.008],
+          [0.032, 0],
+        ]
+      : [
+          [-0.032, 0],
+          [0, 0.01],
+          [0.032, 0],
+        ]
+    ).map(([z, h]) => [z * kw, h * kw]);
+  const pt = (a, [z, h]) => [x + (r + h) * Math.cos(a), y + (r + h) * Math.sin(a), z];
+  for (let i = 0; i < n; i++) {
+    const a = a0 + ((a1 - a0) * i) / n,
+      b = a0 + ((a1 - a0) * (i + 1)) / n;
+    for (let k = 0; k < across.length - 1; k++) {
+      const P = [pt(a, across[k]), pt(b, across[k]), pt(b, across[k + 1]), pt(a, across[k + 1])],
+        nz = ((across[k][0] + across[k + 1][0]) * 6) / kw,
+        out = (ang) => vehicleNorm([Math.cos(ang), Math.sin(ang), nz]),
+        inn = (ang) => vehicleNorm([-Math.cos(ang), -Math.sin(ang), -nz]);
+      bicycleQuad(g, P, [out(a), out(b), out(b), out(a)], cell, col);
+      bicycleQuad(g, P, [inn(a), inn(b), inn(b), inn(a)], cell, col);
+    }
+  }
+}
+// A wire basket over the front wheel, x0..x1 along, y0..y1 high, z half
+// width (narrower at the foot). Coarse: a box of the mesh cell.
+function bicycleBasket(g, [x0, x1, y0, y1, hw], fine, cell, col) {
+  const inset = 0.025,
+    corner = (y, k) => {
+      const e = k * inset;
+      return [
+        [x0 + e, y, -hw + e],
+        [x1 - e, y, -hw + e],
+        [x1 - e, y, hw - e],
+        [x0 + e, y, hw - e],
+      ];
+    };
+  const bottom = corner(y0, 1),
+    top = corner(y1, 0);
+  if (!fine) {
+    for (let k = 0; k < 4; k++) {
+      const P = [bottom[k], bottom[(k + 1) % 4], top[(k + 1) % 4], top[k]],
+        mid = [(x0 + x1) / 2, (y0 + y1) / 2, 0],
+        f = vehicleSub([(P[0][0] + P[2][0]) / 2, 0, (P[0][2] + P[2][2]) / 2], [mid[0], 0, mid[2]]),
+        o = vehicleNorm(f),
+        i = [-o[0], -o[1], -o[2]];
+      bicycleQuad(g, P, [o, o, o, o], 'mesh', col);
+      bicycleQuad(g, P, [i, i, i, i], 'mesh', col);
+    }
+    bicycleQuad(g, bottom, [[0, -1, 0], [0, -1, 0], [0, -1, 0], [0, -1, 0]], 'mesh', col);
+    bicycleQuad(g, bottom, [[0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0]], 'mesh', col);
+    return;
+  }
+  // Rims round the top, the middle and the foot.
+  for (const [ring, r] of [
+    [top, 0.0045],
+    [corner((y0 + y1) / 2, 0.5), 0.0025],
+    [bottom, 0.003],
+  ])
+    bicyclePath(g, [...ring, ring[0], ring[1]].slice(0, 5), r, 4, cell, col);
+  // Uprights every 3 cm round the sides, and wires across the floor.
+  for (let k = 0; k < 4; k++) {
+    const a0 = top[k],
+      a1 = top[(k + 1) % 4],
+      b0 = bottom[k],
+      b1 = bottom[(k + 1) % 4],
+      L = Math.hypot(a1[0] - a0[0], a1[2] - a0[2]),
+      m = Math.max(2, Math.round(L / 0.03)),
+      out = vehicleNorm([(a0[0] + a1[0]) / 2 - (x0 + x1) / 2, 0, (a0[2] + a1[2]) / 2]);
+    for (let i = 1; i < m; i++) {
+      const t = i / m,
+        p = [b0[0] + (b1[0] - b0[0]) * t, b0[1], b0[2] + (b1[2] - b0[2]) * t],
+        q = [a0[0] + (a1[0] - a0[0]) * t, a0[1], a0[2] + (a1[2] - a0[2]) * t];
+      bicycleRibbon(g, p, q, 0.003, out, cell, col);
+    }
+  }
+  for (let i = 1; i < 6; i++) {
+    const z = -hw + inset + ((2 * (hw - inset)) * i) / 6;
+    bicycleRibbon(g, [x0 + inset, y0 + 0.002, z], [x1 - inset, y0 + 0.002, z], 0.003, [0, 1, 0], cell, col);
+  }
+}
+// Rotates the points (and normals) of g from vertex `from` on about the axis
+// through o along unit d by angle a.
+function bicycleTurn(g, from, o, d, a) {
+  const c = Math.cos(a),
+    s = Math.sin(a),
+    rot = (v) => {
+      const k = d[0] * v[0] + d[1] * v[1] + d[2] * v[2],
+        x = vehicleCross(d, v);
+      return [0, 1, 2].map((j) => v[j] * c + x[j] * s + d[j] * k * (1 - c));
+    };
+  for (let i = from * 3; i < g.p.length; i += 3) {
+    const p = rot([g.p[i] - o[0], g.p[i + 1] - o[1], g.p[i + 2] - o[2]]),
+      n = rot([g.n[i], g.n[i + 1], g.n[i + 2]]);
+    g.p[i] = p[0] + o[0];
+    g.p[i + 1] = p[1] + o[1];
+    g.p[i + 2] = p[2] + o[2];
+    g.n[i] = n[0];
+    g.n[i + 1] = n[1];
+    g.n[i + 2] = n[2];
+  }
+}
+// The bicycle. variant 0: a black wire basket, the chain case in the frame
+// colour, bars turned a little to the left; 1: a bright basket, a silver
+// chain case and a child seat on the carrier, bars turned right. steer:
+// whether the bars may turn.
+function bicycleModel(fine, variant, steer = true, parts = null, S = bicycleSize) {
+  const g = vehicleGeo(),
+    R = S.R,
+    xf = S.base,
+    xr = -S.base,
+    [bx, by] = S.bb,
+    n = fine ? 8 : 4,
+    steel = vehicleTint(0xc4c8cc),
+    black = vehicleTint(0x28292c),
+    basket = variant ? steel : vehicleTint(0x1e1f21),
+    // The steering axis, leaning back 20 degrees, 45 mm behind the axle.
+    P0 = [xf - 0.045, R, 0],
+    d = vehicleNorm([-0.34, 0.94, 0]),
+    on = (t, z = 0) => [P0[0] + d[0] * t, P0[1] + d[1] * t, z];
+  // The frame: a U swept low from the head tube to the bottom bracket, the
+  // seat tube, and the stays to the back axle.
+  const headLow = on(0.4),
+    headTop = on(0.57),
+    seatTop = [-0.255, 0.76, 0];
+  bicyclePath(g, [headLow, headTop], 0.023, n, 'paint');
+  bicyclePath(g, bicycleCurve(on(0.445), [0.06, 0.29, 0], [bx, by, 0], fine ? 9 : 3), fine ? [0.024, 0.024, 0.024, 0.023, 0.023, 0.022, 0.022, 0.021, 0.021, 0.021] : 0.022, n, 'paint');
+  bicyclePath(g, [[bx, by, 0], seatTop], 0.018, n, 'paint');
+  for (const s of [-1, 1]) {
+    bicyclePath(g, [[bx - 0.02, by, s * 0.03], [xr, R, s * 0.064]], 0.0105, fine ? 6 : 3, 'paint');
+    bicyclePath(g, [[-0.245, 0.73, s * 0.022], [-0.38, 0.55, s * 0.05], [xr, R, s * 0.064]], 0.0095, fine ? 6 : 3, 'paint');
+  }
+  if (fine) vehicleTube(g, [bx, by, -0.04], [bx, by, 0.04], 0.026, 10, 'paint', vehicleWhite, true);
+  // Seat post, springs and the saddle.
+  const [sx, sy] = S.saddle;
+  bicyclePath(g, [seatTop, [sx + 0.035, sy - 0.07, 0]], 0.0128, n, 'chrome', steel);
+  if (fine)
+    for (const s of [-1, 1]) {
+      vehicleTube(g, [sx - 0.08, sy - 0.07, s * 0.05], [sx - 0.075, sy - 0.024, s * 0.05], 0.013, 6, 'chrome', steel);
+      bicyclePath(g, [[sx + 0.035, sy - 0.07, 0], [sx - 0.08, sy - 0.07, s * 0.05]], 0.004, 4, 'chrome', steel);
+    }
+  vehicleBlob(
+    g,
+    [
+      [sx + 0.13, sy - 0.022, 0, 0.004, 0.004],
+      [sx + 0.12, sy - 0.02, 0, 0.016, 0.03],
+      [sx + 0.07, sy - 0.022, 0, 0.022, 0.05],
+      [sx - 0.01, sy - 0.025, 0, 0.026, 0.09],
+      [sx - 0.08, sy - 0.026, 0, 0.027, 0.118],
+      [sx - 0.115, sy - 0.03, 0, 0.022, 0.108],
+      [sx - 0.128, sy - 0.035, 0, 0.004, 0.004],
+    ],
+    vehicleY,
+    vehicleZ,
+    fine ? 10 : 5,
+    'seat',
+  );
+  // Chain case on the right, from the chainring to the back sprocket.
+  const caseCell = variant ? 'chrome' : 'paint',
+    caseTint = variant ? vehicleTint(0xb9bdc1) : vehicleWhite,
+    cy = (x) => by + ((R - by) * (bx - x)) / (bx - xr);
+  vehicleBlob(
+    g,
+    [
+      [bx + 0.125, cy(bx + 0.125), 0.075, 0.004, 0.003],
+      [bx + 0.112, cy(bx + 0.11), 0.075, 0.06, 0.016],
+      [bx + 0.07, cy(bx + 0.07), 0.075, 0.1, 0.02],
+      [bx - 0.01, cy(bx - 0.01), 0.075, 0.112, 0.022],
+      [bx - 0.12, cy(bx - 0.12), 0.073, 0.093, 0.02],
+      [-0.4, cy(-0.4), 0.07, 0.064, 0.018],
+      [-0.52, cy(-0.52), 0.068, 0.05, 0.016],
+      [-0.585, cy(-0.585), 0.068, 0.034, 0.012],
+      [-0.597, cy(-0.597), 0.068, 0.004, 0.003],
+    ],
+    vehicleY,
+    vehicleZ,
+    fine ? 10 : 4,
+    caseCell,
+    caseTint,
+  );
+  // Cranks and pedals, the right crank forward (ridden: the left one down).
+  let from = g.p.length / 3;
+  for (const s of [-1, 1]) {
+    const a = S.ridden ? (s * PI) / 2 : s > 0 ? -0.5 : PI - 0.5,
+      e = [bx + S.crank * Math.cos(a), by + S.crank * Math.sin(a)],
+      z = s > 0 ? 0.105 : -0.075;
+    bicyclePath(g, [[bx, by, z], [e[0], e[1], z]], 0.009, fine ? 5 : 3, 'chrome', steel);
+    vehicleBox(g, e[0] - 0.035, e[1] - 0.012, s > 0 ? z + 0.01 : z - 0.1, e[0] + 0.035, e[1] + 0.012, s > 0 ? z + 0.1 : z - 0.01, 'trim', black, true);
+  }
+  if (parts) parts.push([from, g.p.length / 3, 3]);
+  // Back wheel, its mudguard and reflector, the stand and the lock.
+  from = g.p.length / 3;
+  bicycleWheel(g, xr, R, fine, false);
+  if (parts) parts.push([from, g.p.length / 3, 2]);
+  bicycleGuard(g, xr, R, 0.35, 2.82, fine, variant ? 'chrome' : 'paint', variant ? steel : vehicleWhite);
+  vehicleFace(g, xr - 0.345, -1, -0.022, 0.022, 0.4, 0.44, 'tailPlain');
+  // The stand, down on the ground or (ridden) folded up behind the wheel.
+  const foot = S.ridden ? [xr - 0.3, R + 0.06] : [xr - 0.09, 0.012];
+  for (const s of [-1, 1]) bicyclePath(g, [[xr, R, s * 0.072], S.ridden ? [xr - 0.2, R + 0.04, s * 0.13] : [xr - 0.08, 0.04, s * 0.13], [foot[0], foot[1], s * 0.13]], 0.008, fine ? 5 : 3, 'chrome', steel);
+  bicyclePath(g, [[foot[0], foot[1], -0.13], [foot[0] - 0.01, foot[1], 0], [foot[0], foot[1], 0.13]], 0.008, fine ? 5 : 3, 'chrome', steel);
+  vehicleBox(g, -0.41, 0.6, -0.045, -0.34, 0.645, 0.045, 'trim', vehicleTint(0x34363a), true);
+  // The carrier over the back wheel, on struts to the axle.
+  const cy0 = 0.75;
+  for (const s of [-1, 1]) {
+    bicyclePath(g, [[-0.35, cy0, s * 0.072], [-0.87, cy0, s * 0.072], [-0.89, cy0 - 0.03, s * 0.06]], 0.0055, fine ? 5 : 3, 'chrome', steel);
+    bicyclePath(g, [[-0.82, cy0, s * 0.072], [xr, R, s * 0.07]], 0.005, fine ? 5 : 3, 'chrome', steel);
+    if (fine) bicyclePath(g, [[-0.64, cy0, s * 0.072], [xr + 0.01, R + 0.02, s * 0.07]], 0.0045, 4, 'chrome', steel);
+    bicyclePath(g, [[-0.36, cy0, s * 0.072], [-0.29, 0.68, s * 0.03]], 0.0045, fine ? 4 : 3, 'chrome', steel);
+  }
+  if (fine) {
+    for (const x of [-0.37, -0.5, -0.64, -0.79]) bicyclePath(g, [[x, cy0 + 0.002, -0.072], [x, cy0 + 0.002, 0.072]], 0.0045, 4, 'chrome', steel);
+    // The spring clamp along the middle.
+    bicyclePath(g, [[-0.86, cy0 + 0.01, 0], [-0.55, cy0 + 0.013, 0], [-0.4, cy0 + 0.01, 0]], 0.005, 4, 'chrome', steel);
+  } else vehicleBox(g, -0.87, cy0 - 0.005, -0.075, -0.35, cy0 + 0.005, 0.075, 'chrome', steel);
+  if (variant) {
+    // A child seat on the carrier: a moulded shell with a high back, arms
+    // and footrests, in grey plastic.
+    const shell = vehicleTint(0x58616d);
+    vehicleBox(g, -0.76, cy0 + 0.01, -0.15, -0.4, cy0 + 0.07, 0.15, 'cloth', shell, true);
+    vehicleBlob(g, [[-0.82, cy0 + 0.06, 0, 0.004, 0.004], [-0.81, cy0 + 0.09, 0, 0.03, 0.15], [-0.8, cy0 + 0.3, 0, 0.035, 0.16], [-0.79, cy0 + 0.46, 0, 0.03, 0.14], [-0.785, cy0 + 0.5, 0, 0.004, 0.004]], vehicleY, vehicleZ, fine ? 8 : 4, 'cloth', shell);
+    for (const s of [-1, 1]) {
+      vehicleBox(g, -0.8, cy0 + 0.06, s > 0 ? 0.13 : -0.16, -0.44, cy0 + 0.22, s > 0 ? 0.16 : -0.13, 'cloth', shell, true);
+      if (fine) vehicleBox(g, -0.44, 0.42, s > 0 ? 0.11 : -0.17, -0.38, 0.6, s > 0 ? 0.17 : -0.11, 'cloth', shell, true);
+    }
+    if (fine) vehicleBox(g, -0.74, cy0 + 0.07, -0.12, -0.42, cy0 + 0.1, 0.12, 'seat', vehicleWhite, false);
+  }
+  // Brake cable to the drum along the down tube and the left chainstay.
+  if (fine) bicyclePath(g, [[0.29, 0.995, -0.16], [on(0.5)[0] + 0.03, on(0.5)[1], -0.03], [0.24, 0.42, -0.03], [0.02, 0.29, -0.035], [-0.3, 0.3, -0.055], [xr + 0.05, R + 0.015, -0.062]], 0.0028, 4, 'trim', black);
+  // The front end, built straight and turned about the steering axis: fork,
+  // wheel, mudguard, caliper, lamp, basket on its stays, stem and bars.
+  const first = g.p.length / 3;
+  for (const s of [-1, 1]) bicyclePath(g, bicycleCurve([headLow[0], headLow[1] + 0.005, s * 0.024], [0.47, 0.44, s * 0.05], [xf, R, s * 0.05], fine ? 5 : 2), 0.012, fine ? 6 : 3, 'chrome', steel);
+  if (fine) vehicleBox(g, headLow[0] - 0.03, headLow[1] - 0.02, -0.05, headLow[0] + 0.03, headLow[1] + 0.01, 0.05, 'chrome', steel, true);
+  from = g.p.length / 3;
+  bicycleWheel(g, xf, R, fine, true);
+  if (parts) parts.push([from, g.p.length / 3, 1]);
+  bicycleGuard(g, xf, R, 0.25, 2.5, fine, variant ? 'chrome' : 'paint', variant ? steel : vehicleWhite);
+  if (fine) {
+    vehicleBox(g, headLow[0] + 0.02, headLow[1] - 0.03, -0.035, headLow[0] + 0.06, headLow[1] + 0.005, 0.035, 'chrome', steel, true);
+    bicyclePath(g, [[0.29, 0.995, 0.16], [0.38, 0.9, 0.06], [headLow[0] + 0.07, headLow[1] + 0.06, 0.02], [headLow[0] + 0.05, headLow[1], 0]], 0.0028, 4, 'trim', black);
+  }
+  // Basket on a bracket from the stem and two stays to the axle, the lamp
+  // under its front.
+  const bk = [0.41, 0.69, 0.745, 0.975, 0.18];
+  bicycleBasket(g, bk, fine, variant ? 'chrome' : 'trim', basket);
+  for (const s of [-1, 1]) bicyclePath(g, [[0.67, 0.75, s * 0.1], [xf, R, s * 0.058]], 0.0045, fine ? 4 : 3, variant ? 'chrome' : 'trim', basket);
+  bicyclePath(g, [[on(0.62)[0], on(0.62)[1], 0], [0.42, 0.9, 0]], 0.008, 4, 'chrome', steel);
+  vehicleBlob(g, [[0.635, 0.728, 0, 0.004, 0.004], [0.64, 0.728, 0, 0.024, 0.026], [0.695, 0.73, 0, 0.028, 0.03], [0.71, 0.73, 0, 0.029, 0.031]], vehicleY, vehicleZ, fine ? 10 : 4, 'trim', black);
+  bicycleDisc(g, [0.7105, 0.73, 0], [1, 0, 0], 0.026, fine ? 10 : 4, 'headPlain');
+  // Stem and bars, grips, levers and the bell.
+  const [gx, gy, gz] = S.grip;
+  bicyclePath(g, [headTop, on(0.66), [0.33, 0.985, 0]], 0.0135, fine ? 6 : 3, 'chrome', steel);
+  for (const s of [-1, 1]) {
+    const bar = [[0.33, 0.986, 0], [0.33, 0.989, s * 0.09], [0.305, 0.995, s * 0.17], [0.26, 1.0, s * 0.222], [gx, gy, s * gz]];
+    bicyclePath(g, fine ? bar : [bar[0], bar[2], bar[4]], 0.011, fine ? 6 : 3, 'chrome', steel);
+    bicyclePath(g, [[0.255, 1.0, s * 0.226], [gx - 0.012, gy, s * (gz + 0.005)]], 0.017, fine ? 7 : 3, 'trim', black);
+    if (fine) bicyclePath(g, [[0.29, 0.997, s * 0.19], [0.27, 0.98, s * 0.235], [0.17, 0.972, s * 0.262]], 0.005, 4, 'chrome', steel);
+  }
+  if (fine) vehicleBlob(g, [[0.3, 1.0, -0.13, 0.004, 0.004], [0.3, 1.008, -0.13, 0.026, 0.026], [0.3, 1.033, -0.13, 0.022, 0.022], [0.3, 1.038, -0.13, 0.004, 0.004]], vehicleX, vehicleZ, 8, 'chrome', steel);
+  if (steer) bicycleTurn(g, first, P0, d, variant ? -0.22 : 0.3);
+  // Paint takes its grime by height: the sheet's paint cell grows dirty
+  // towards its foot (vehicles-fleet.js), so map it as the car bodies do.
+  const [u0, v0, u1, v1] = vehicleUV('paint');
+  for (let i = 0; i < g.u.length / 2; i++) {
+    const u = g.u[i * 2],
+      v = g.u[i * 2 + 1];
+    if (u < 0.5 && v < 0.5) {
+      g.u[i * 2] = u0 + ((u1 - u0) * (g.p[i * 3] + 1)) / 2;
+      g.u[i * 2 + 1] = v0 + ((v1 - v0) * Math.min(g.p[i * 3 + 1], 1.98)) / 2;
+    }
+  }
+  return g;
+}
+// The same bicycle for the crowd's riders, in the format of peopleBikeBody
+// (people-body.js): front +z, x to the rider's left, wheels and crank where
+// peopleBikeGeometry has them, parts 0 frame, 1 front wheel, 2 back wheel,
+// 3 crank, and colour zones 0 paint, 1 bright metal, 2 black, 3 basket,
+// 4 saddle, 5 lamp. people-crowd.js may draw it for peopleBikeBody(lod).
+function bicycleRidden(lod) {
+  const parts = [],
+    S = { ...bicycleSize, bb: [0.02, 0.28], saddle: [-0.25, 0.9], grip: [0.17, 1.0, 0.272], ridden: true },
+    g = bicycleModel(!lod, 0, false, parts, S),
+    zones = [['paint', 0], ['chrome', 1], ['trim', 2], ['tailPlain', 2], ['mesh', 3], ['cloth', 3], ['seat', 4], ['headPlain', 5]].map(([c, z]) => [vehicleUV(c), z]),
+    n = g.p.length / 3,
+    zone = new Uint8Array(n).fill(2),
+    part = new Uint8Array(n);
+  // Zones by the cell each triangle samples (its middle is inside it).
+  for (let t = 0; t < g.i.length; t += 3) {
+    let u = 0,
+      v = 0;
+    for (let k = 0; k < 3; k++) (u += g.u[g.i[t + k] * 2] / 3), (v += g.u[g.i[t + k] * 2 + 1] / 3);
+    const hit = zones.find(([[u0, v0, u1, v1]]) => (u - u0) * (u - u1) <= 0 && (v - v0) * (v - v1) <= 0);
+    if (hit) for (let k = 0; k < 3; k++) zone[g.i[t + k]] = hit[1];
+  }
+  for (const [a, b, k] of parts) part.fill(k, a, b);
+  // Turned to the crowd's frame, part and zone carried in the colour so
+  // that welding keeps them apart.
+  for (let i = 0; i < n; i++) {
+    const x = g.p[i * 3],
+      nx = g.n[i * 3];
+    g.p[i * 3] = -g.p[i * 3 + 2];
+    g.p[i * 3 + 2] = x;
+    g.n[i * 3] = -g.n[i * 3 + 2];
+    g.n[i * 3 + 2] = nx;
+    g.c[i * 3] = part[i];
+    g.c[i * 3 + 1] = zone[i];
+    g.c[i * 3 + 2] = 0;
+  }
+  const geo = vehicleGeometry(g),
+    c = geo.getAttribute('color'),
+    K = new Float32Array(c.count * 2);
+  for (let i = 0; i < c.count; i++) (K[i * 2] = c.getX(i)), (K[i * 2 + 1] = c.getY(i));
+  geo.deleteAttribute('uv');
+  geo.deleteAttribute('color');
+  geo.setAttribute('pBike', new T.BufferAttribute(K, 2));
+  return geo;
+}
+// Frame colours of city bicycles: white, silver and black above all, then
+// navy, cream, pale blue, green, maroon, pink, gunmetal. [hex, metal, weight]
+const bicyclePalette = [
+  [0xf0efe9, 0.05, 18], [0xb9bcbf, 0.7, 13], [0x18191b, 0.25, 13], [0x27324c, 0.35, 6], [0xd9cfb6, 0.1, 6], [0x9fb7c9, 0.2, 5],
+  [0x3f5f4a, 0.3, 4], [0x6e2427, 0.35, 4], [0xd9aab0, 0.1, 3], [0x74787d, 0.6, 5], [0xc7b25a, 0.15, 2], [0x9c4a2c, 0.3, 2],
+];
+function bicycleReady() {
+  if (bicycles.models) return true;
+  if (typeof vehicleReady !== 'function' || !vehicleReady()) return false;
+  const map = vehicleFleet.near.map,
+    surface = vehicleFleet.near.roughnessMap,
+    // Without the cabin: these share the parked fleet's far program.
+    nearMat = vehicleMaterial(map, surface, false, { near: false }),
+    farMat = vehicleMaterial(map, surface, true, { near: false });
+  nearMat.userData.lod.value.set(0, BICYCLE_NEAR ** 2);
+  farMat.userData.lod.value.set(BICYCLE_NEAR ** 2, BICYCLE_FAR ** 2);
+  bicycles.models = [0, 1].map((variant) => {
+    const near = vehicleInstanced(vehicleGeometry(bicycleModel(true, variant)), nearMat, 160, false),
+      far = vehicleInstanced(vehicleGeometry(bicycleModel(false, variant)), farMat, 640, false);
+    far.castShadow = true;
+    // Refill every 10 m walked, after the frame is drawn.
+    far.onBeforeRender = (r, s, cam) => {
+      if (cam !== camera || !bicycles.at || bicycles.pending || Math.hypot(player.x - bicycles.at[0], player.z - bicycles.at[1]) < 10) return;
+      bicycles.pending = true;
+      setTimeout(() => {
+        bicycles.pending = false;
+        bicycleStream();
+      }, 0);
+    };
+    return { near, far };
+  });
+  return true;
+}
+// Records a parked bicycle at (x, z) of the current frame, its length along
+// that frame's x turned by yaw (front +x). Its colour, grime and kind come
+// from where it stands. True when recorded: the caller draws nothing more.
+function bicycleAt(x, z, yaw) {
+  if (!bicycleReady()) return false;
+  at(x, z, yaw, () => {
+    const [u, v] = world(0, 0),
+      id = Math.round(u * 20) + ',' + Math.round(v * 20);
+    if (bicycles.placed.has(id)) return;
+    const c = frame[2],
+      s = frame[3],
+      rnd = random((Math.abs(Math.round(u * 131.7) * 7 + Math.round(v * 71.3) * 13) % 2147483647) + 11);
+    let pick = rnd() * bicyclePalette.reduce((a, p) => a + p[2], 0),
+      paint = bicyclePalette[0];
+    for (const p of bicyclePalette) if ((pick -= p[2]) <= 0) {
+      paint = p;
+      break;
+    }
+    const variant = rnd() < 0.2 ? 1 : 0,
+      lean = (rnd() - 0.5) * 0.03,
+      cl = Math.cos(lean),
+      sl = Math.sin(lean);
+    // Upright on its stand, a little out of true.
+    const m = new T.Matrix4().set(c, -s * sl, -s * cl, u, 0, cl, -sl, -0.004, s, c * sl, c * cl, v, 0, 0, 0, 1);
+    bicycles.placed.set(id, { u, v, variant, matrix: m.elements.slice(), tint: vehicleTint(paint[0]), finish: [paint[1], 0.15 + rnd() * 0.55] });
+  });
+  return true;
+}
+// Fills the near and far instances from the bicycles around the player.
+function bicycleStream() {
+  if (!bicycles.models || !bicycles.placed.size) return;
+  const { x, z } = player,
+    lists = bicycles.models.map(() => [[], []]);
+  for (const b of bicycles.placed.values()) {
+    const d = Math.hypot(b.u - x, b.v - z);
+    if (d > BICYCLE_FAR + 14) continue;
+    if (d < BICYCLE_NEAR + 10) lists[b.variant][0].push([d, b]);
+    lists[b.variant][1].push([d, b]);
+  }
+  bicycles.models.forEach((m, i) => {
+    for (const [mesh, list] of [
+      [m.near, lists[i][0]],
+      [m.far, lists[i][1]],
+    ]) {
+      list.sort((a, b) => a[0] - b[0]);
+      const n = Math.min(list.length, mesh.instanceMatrix.count),
+        M = mesh.instanceMatrix.array,
+        tint = mesh.geometry.attributes.vehicleTint,
+        fin = mesh.geometry.attributes.vehicleFinish;
+      for (let j = 0; j < n; j++) {
+        const b = list[j][1];
+        M.set(b.matrix, j * 16);
+        tint.array.set(b.tint, j * 3);
+        fin.array.set(b.finish, j * 2);
+      }
+      mesh.count = n;
+      mesh.visible = n > 0;
+      mesh.instanceMatrix.needsUpdate = tint.needsUpdate = fin.needsUpdate = true;
+      if (n) mesh.computeBoundingSphere();
+    }
+  });
+  bicycles.at = [x, z];
+  dirty = true;
+}
+
 // Parked vehicles: one painted sheet, one material, and per model an
 // instanced near version (within VEHICLE_NEAR m) and far version (drawn to
 // VEHICLE_FAR m, and alone casting the shadow and the night reflection).
@@ -35658,6 +37059,37 @@ function vehicleSheet() {
   }
   cell('stop', '#8e1414', 0.1, 0.2);
   cell('roofLamp', '#e9dfc2', 0.25, 0);
+  cell('cloth', '#d6d6d6', 0.72, 0);
+  // The destination display: a route number and a generic place name
+  // ("station front") in amber LED dots on black.
+  {
+    const [x, y, w, h] = cell('dest', '#060606', 0.3, 0);
+    const dw = 96,
+      dh = 16,
+      c = document.createElement('canvas');
+    c.width = dw;
+    c.height = dh;
+    const t = c.getContext('2d');
+    t.fillStyle = '#000';
+    t.fillRect(0, 0, dw, dh);
+    t.fillStyle = '#fff';
+    t.textBaseline = 'middle';
+    t.font = 'bold 15px sans-serif';
+    t.fillText('21', 2, dh / 2 + 1);
+    t.font = 'bold 14px sans-serif';
+    t.fillText('駅前', 34, dh / 2 + 1, 58);
+    const px = t.getImageData(0, 0, dw, dh).data,
+      sx = w / dw,
+      sy = h / dh;
+    for (let j = 0; j < dh; j++)
+      for (let i = 0; i < dw; i++) {
+        const on = px[(j * dw + i) * 4] > 110;
+        alb.fillStyle = on ? '#ffa62e' : '#1a1410';
+        alb.beginPath();
+        alb.arc(x + (i + 0.5) * sx, y + (j + 0.5) * sy, Math.min(sx, sy) * (on ? 0.48 : 0.3), 0, 2 * PI);
+        alb.fill();
+      }
+  }
   {
     const [x, y, w, h] = cell('engine', '#3a3c40', 0.45, 0.6);
     for (let i = 3; i < h; i += 7) {
@@ -35725,9 +37157,38 @@ function vehicleSheet() {
     alb.stroke();
     disc(rough, R * rim, grey(name === 'van' ? 0.45 : 0.3));
     disc(metal, R * rim, grey(name === 'van' ? 0.3 : 0.9));
+    // Raised marks round the sidewall (unreadable), the bead line.
+    if (name !== 'spoke')
+      for (let i = 0; i < 40; i++) {
+        const a = (i / 40) * 2 * PI;
+        if (i % 10 > 6) continue;
+        alb.save();
+        alb.translate(cx + Math.cos(a) * R * 0.85, cy + Math.sin(a) * R * 0.85);
+        alb.rotate(a + PI / 2);
+        alb.fillStyle = i % 2 ? '#2f2f31' : '#29292b';
+        alb.fillRect(-R * 0.035, -R * 0.03, R * 0.07, R * 0.06);
+        alb.restore();
+      }
     if (name === 'alloy' || name === 'spoke') {
       disc(alb, R * rim, '#b9bec3');
       disc(alb, R * rim * 0.9, '#2a2c2f');
+      if (name === 'alloy') {
+        // The brake disc behind the spokes: a ground iron ring on its hat,
+        // and the caliper over it.
+        const g = alb.createRadialGradient(cx, cy, R * 0.18, cx, cy, R * rim * 0.84);
+        g.addColorStop(0, '#3a3c3f');
+        g.addColorStop(0.35, '#5e6266');
+        g.addColorStop(0.7, '#7c8085');
+        g.addColorStop(1, '#55585c');
+        disc(alb, R * rim * 0.84, g);
+        disc(alb, R * 0.3, '#2c2e31');
+        disc(rough, R * rim * 0.84, grey(0.42));
+        alb.fillStyle = '#1d1e20';
+        alb.beginPath();
+        alb.arc(cx, cy, R * rim * 0.86, -2.2, -1.2);
+        alb.arc(cx, cy, R * rim * 0.55, -1.2, -2.2, true);
+        alb.fill();
+      }
       const spokes = name === 'alloy' ? 5 : 3;
       alb.fillStyle = '#c3c8cd';
       for (let i = 0; i < spokes; i++) {
@@ -35952,7 +37413,7 @@ const vehiclePalettes = {
 function vehiclePaint(model, rnd) {
   const name = vehicleFleet.models[model].name,
     list = vehiclePalettes[
-      name === 'taxi' ? 'taxi' : name === 'scooter' || name === 'motorbike' ? 'bike' : ['keiVan', 'van', 'keiTruck', 'boxTruck'].includes(name) ? 'work' : name === 'keiBox' ? 'kei' : 'car'
+      name === 'taxi' ? 'taxi' : name === 'scooter' || name === 'scooterBox' || name === 'motorbike' ? 'bike' : ['keiVan', 'van', 'keiTruck', 'boxTruck'].includes(name) ? 'work' : name === 'keiBox' ? 'kei' : 'car'
     ];
   let pick = rnd() * list.reduce((s, c) => s + c[2], 0);
   for (const [hex, metal, weight] of list) if ((pick -= weight) <= 0) return [hex, metal];
@@ -36024,6 +37485,7 @@ function vehicleStream() {
   vehicleFleet.moved = false;
   vehicleFleet.at = [x, z];
   dirty = true;
+  if (typeof bicycleStream === 'function') bicycleStream();
 }
 
 // car(x, z, k, kind): kind names a model; without it (coin parking and the
@@ -36054,7 +37516,7 @@ function vehicleCar(x, z, k, kind) {
 // registers one for a whole row.
 function vehicleBike(x, z, yaw, seed, motor) {
   if (!vehicleReady() || vehicleFleet.planning) return;
-  at(x, z, yaw, () => vehiclePlace(vehicleIndex(motor ? 'motorbike' : 'scooter'), seed));
+  at(x, z, yaw, () => vehiclePlace(vehicleIndex(motor ? 'motorbike' : seed % 3 === 1 ? 'scooterBox' : 'scooter'), seed));
 }
 // A scooter of the street furniture plan (streets-furniture.js), drawn as
 // the detailed model. Returns true when drawn.
@@ -36244,10 +37706,14 @@ const vehicleCells = {
   stop: [896, 512, 64, 64],
   // The taxi's roof lamp: a cream lens, lit from inside.
   roofLamp: [960, 512, 64, 64],
+  // Riders' clothes and moulded plastic, coloured by the vertex colour.
+  cloth: [768, 576, 64, 64],
+  // A bus's destination display: amber LED dots on black, lit by traffic.
+  dest: [768, 640, 256, 64],
 };
 // Plain cells are sampled at their centre only, so no mip level ever reaches
 // into a neighbouring cell.
-const vehiclePlain = new Set(['glass', 'trim', 'chrome', 'under', 'amber', 'headPlain', 'tailPlain', 'seat', 'stop', 'roofLamp']);
+const vehiclePlain = new Set(['glass', 'trim', 'chrome', 'under', 'amber', 'headPlain', 'tailPlain', 'seat', 'stop', 'roofLamp', 'cloth']);
 function vehicleUV(name) {
   const [x, y, w, h] = vehicleCells[name];
   if (vehiclePlain.has(name)) return [(x + w / 2) / 1024, (y + h / 2) / 1024, (x + w / 2) / 1024, (y + h / 2) / 1024];
@@ -37336,7 +38802,7 @@ function vehicleBoxTruck(fine) {
     L: 1.62, ox: 2.19, W: 1.7, H: 2.26, R: 0.36, tw: 0.195, axles: [2.3, -1.15], clear: 0.42, cornerF: 0.16, cornerB: 0.04,
     top: [[3.0, 0.86], [2.996, 1.0], [2.986, 1.12], [2.97, 1.2], [2.82, 2.06], [2.66, 2.22], [1.5, 2.26], [1.44, 2.2], [1.38, 1.4]],
     belt: [[2.97, 1.24], [1.39, 1.26]], xc: 2.97, xf: 2.8, xr: 1.45, xt: 1.39, roofW: 0.9, crown: 0.03, tumble: 0.02, tuck: 0.04, filletB: 0.02,
-    glass: [[2.97, 1.86]], pillar: 'trim', frame: 'trim', rearGlass: false, rim: 'van', mirror: [2.8, 1.42], mirrorCell: 'trim',
+    glass: [[2.97, 1.86]], pillar: 'trim', frame: 'trim', rearGlass: false, rim: 'van',
     seams: [1.86], handles: [1.95], handleCell: 'trim', noRepeater: true,
     front: { lamp: { y: [0.66, 0.8, 0.66, 0.8], t: [-14, 40] }, grille: { y: [0.9, 1.1], z: [0.6, 0.6], frame: 'trim' }, bar: [0.3, 0.6, 0.86], barIntake: [0.36, 0.5, 0.5], plate: [0.45, P.green] },
     rear: {},
@@ -37393,6 +38859,22 @@ function vehicleBoxTruck(fine) {
       vehicleQuad(g, [-1.6, 0.12, k * 0.92], [-1.6, 0.62, k * 0.92], [-1.6, 0.62, k * 0.6], [-1.6, 0.12, k * 0.6], 'trim', vehicleWhite, [-1, 0, 0]);
     }
     vehicleBox(g, x0 - 0.07, 0.36, -0.92, x0 + 0.05, 0.46, 0.92, 'trim');
+    // The tail lift folded under the back of the box: a ribbed aluminium
+    // deck on two arms, its rams behind.
+    vehicleBox(g, x0 + 0.06, 0.5, -0.86, x0 + 1.0, 0.58, 0.86, 'box', vehicleTint(0xc2c6ca), true);
+    for (const k of [-1, 1]) {
+      vehicleBox(g, x0 + 0.1, 0.46, k * 0.62 - 0.05, x0 + 1.05, 0.5, k * 0.62 + 0.05, 'trim', vehicleWhite, true);
+      vehicleTube(g, [x0 + 1.0, 0.62, k * 0.45], [x0 + 0.2, 0.52, k * 0.45], 0.035, 8, 'chrome', vehicleTint(0x9aa0a6), true);
+    }
+    // Steps under the cab door, and the mirrors on stalks.
+    for (const k of [-1, 1]) {
+      vehicleBox(g, 1.47, 0.5, k > 0 ? 0.72 : -0.87, 1.88, 0.54, k > 0 ? 0.87 : -0.72, 'chrome', vehicleTint(0x7d8288), true);
+      vehicleBox(g, 1.5, 0.42, k > 0 ? 0.8 : -0.84, 1.54, 0.54, k > 0 ? 0.84 : -0.8, 'trim');
+      vehicleBox(g, 1.82, 0.42, k > 0 ? 0.8 : -0.84, 1.86, 0.54, k > 0 ? 0.84 : -0.8, 'trim');
+      bicyclePath(g, [[2.86, 1.95, k * 0.8], [2.98, 2.05, k * 0.96], [2.95, 2.05, k * 1.08]], 0.014, 5, 'trim');
+      vehicleBox(g, 2.9, 1.55, k * 1.08 - 0.06, 2.96, 2.08, k * 1.08 + 0.06, 'trim');
+      vehicleQuad(g, [2.897, 1.58, k * 1.03], [2.897, 1.58, k * 1.13], [2.897, 2.05, k * 1.13], [2.897, 2.05, k * 1.03], 'chrome', vehicleTint(0x8e98a1), [-1, 0, 0]);
+    }
     vehicleTube(g, [0.2, 0.6, 0.66], [0.95, 0.6, 0.66], 0.17, 10, 'chrome', vehicleTint(0xb0b5ba), true);
     vehicleFace(g, x0 - 0.074, -1, -0.165, 0.165, 0.2, 0.36, 'plate', vehicleTint(P.green));
     vehicleWipers(g, body, s);
@@ -37461,77 +38943,224 @@ function vehicleBlob(g, sections, a, b, n, cell, col = vehicleWhite) {
 const vehicleX = [1, 0, 0],
   vehicleY = [0, 1, 0],
   vehicleZ = [0, 0, 1];
-// A step-through scooter on its centre stand.
-function vehicleScooter(fine) {
-  const g = vehicleGeo(),
-    n = fine ? 10 : 5;
-  vehicleWheel(g, 0.62, 0, 0.23, 0.1, 1, 'spoke', fine, true);
-  vehicleWheel(g, -0.58, 0, 0.23, 0.11, 1, 'spoke', fine, true);
-  // Rear body under the seat, tapering to the tail lamp.
-  vehicleBlob(g, [[-0.93, 0.6, 0, 0.03, 0.04], [-0.88, 0.58, 0, 0.11, 0.12], [-0.72, 0.54, 0, 0.17, 0.17], [-0.4, 0.5, 0, 0.18, 0.17], [-0.14, 0.45, 0, 0.15, 0.15], [-0.04, 0.41, 0, 0.08, 0.1]], vehicleY, vehicleZ, n, 'paint');
-  // Seat.
-  vehicleBlob(g, [[-0.82, 0.71, 0, 0.02, 0.06], [-0.76, 0.735, 0, 0.045, 0.13], [-0.45, 0.75, 0, 0.05, 0.15], [-0.12, 0.73, 0, 0.045, 0.13], [-0.05, 0.71, 0, 0.02, 0.07]], vehicleY, vehicleZ, n, 'seat');
-  // Floorboard.
-  vehicleBlob(g, [[-0.16, 0.26, 0, 0.05, 0.15], [0.0, 0.25, 0, 0.05, 0.17], [0.3, 0.25, 0, 0.05, 0.17], [0.46, 0.27, 0, 0.05, 0.15]], vehicleY, vehicleZ, n, 'paint');
-  // Leg shield and front column, leaning back, up to the handlebar cover.
-  vehicleBlob(g, [[0.44, 0.22, 0, 0.07, 0.12], [0.47, 0.42, 0, 0.1, 0.19], [0.5, 0.7, 0, 0.09, 0.19], [0.53, 0.9, 0, 0.07, 0.15], [0.55, 0.98, 0, 0.05, 0.1]], vehicleX, vehicleZ, n, 'paint');
-  vehicleBlob(g, [[0.54, 1.0, -0.3, 0.02, 0.02], [0.54, 1.0, -0.27, 0.07, 0.05], [0.55, 1.01, -0.12, 0.09, 0.07], [0.55, 1.01, 0.12, 0.09, 0.07], [0.54, 1.0, 0.27, 0.07, 0.05], [0.54, 1.0, 0.3, 0.02, 0.02]], vehicleX, vehicleY, n, 'paint');
-  // Front mudguard over the wheel.
-  vehicleBlob(g, [[0.38, 0.4, 0, 0.012, 0.04], [0.46, 0.47, 0, 0.025, 0.065], [0.62, 0.5, 0, 0.025, 0.07], [0.78, 0.45, 0, 0.025, 0.065], [0.84, 0.38, 0, 0.012, 0.04]], vehicleY, vehicleZ, n, 'paint');
-  if (fine) {
-    for (const k of [-1, 1]) {
-      vehicleTube(g, [0.62, 0.23, k * 0.045], [0.53, 0.9, k * 0.045], 0.018, 6, 'chrome');
-      vehicleTube(g, [0.55, 1.0, k * 0.28], [0.53, 1.0, k * 0.38], 0.018, 6, 'trim');
-      vehicleTube(g, [0.53, 1.04, k * 0.2], [0.48, 1.24, k * 0.26], 0.007, 4, 'chrome');
-      vehicleBlob(g, [[0.43, 1.25, k * 0.26, 0.004, 0.004], [0.445, 1.25, k * 0.26, 0.04, 0.055], [0.47, 1.25, k * 0.26, 0.04, 0.055], [0.475, 1.25, k * 0.26, 0.004, 0.004]], vehicleY, vehicleZ, 6, 'trim');
+// A two-wheeler's wheel at x: a round tyre on a rim (tw wide), with cast
+// spokes or wire ones, the hub, and a brake disc (front) or a drum (back).
+// Registered as a wheel, so a moving one turns it. Coarse: the round tyre
+// and a dished face.
+function vehicleMotoWheel(g, x, R, tw, fine, { wire = false, disc = false, rim = 0.68 } = {}) {
+  if (!fine) {
+    vehicleWheel(g, x, 0, R, tw, 1, 'spoke', false, true);
+    return;
+  }
+  (g.wheels || (g.wheels = [])).push([g.p.length / 3, x, R, 0]);
+  const r = tw / 2,
+    tyre = vehicleTint(0x3c3c3e),
+    steel = vehicleTint(0xc6cace);
+  bicycleTorus(g, x, R, 0, R - r, r, 28, 7, 'trim', tyre, 1);
+  // The rim: a bright channel inside the tyre.
+  const rr = R * rim,
+    rw = tw * 0.36,
+    n = 24;
+  for (let i = 0; i < n; i++) {
+    const a0 = (i * 2 * PI) / n,
+      a1 = ((i + 1) * 2 * PI) / n,
+      P = (rad, z, a) => [x + rad * Math.cos(a), R + rad * Math.sin(a), z];
+    for (const s of [-1, 1]) bicycleQuad(g, [P(rr, s * rw, a0), P(rr, s * rw, a1), P(R - 1.6 * r, s * rw * 1.2, a1), P(R - 1.6 * r, s * rw * 1.2, a0)], [[0, 0, s], [0, 0, s], [0, 0, s], [0, 0, s]], 'chrome', steel);
+    bicycleQuad(g, [P(rr, -rw, a0), P(rr, -rw, a1), P(rr, rw, a1), P(rr, rw, a0)], [[-Math.cos(a0), -Math.sin(a0), 0], [-Math.cos(a1), -Math.sin(a1), 0], [-Math.cos(a1), -Math.sin(a1), 0], [-Math.cos(a0), -Math.sin(a0), 0]], 'chrome', steel);
+  }
+  if (wire)
+    for (let i = 0; i < 32; i++) {
+      const s = i % 2 ? 1 : -1,
+        a = (i * 2 * PI) / 32,
+        b = a + (i % 4 < 2 ? 0.45 : -0.45);
+      bicycleRibbon(g, [x + 0.045 * Math.cos(a), R + 0.045 * Math.sin(a), s * 0.04], [x + rr * Math.cos(b), R + rr * Math.sin(b), s * 0.004], 0.004, [0, 0, 1], 'chrome', steel);
     }
-    vehicleFace(g, 0.645, 1, -0.07, 0.07, 0.97, 1.04, 'head');
-    vehicleFace(g, 0.6, 1, -0.05, 0.05, 0.62, 0.7, 'amber');
-    vehicleFace(g, -0.93, -1, -0.06, 0.06, 0.57, 0.63, 'tail');
-    vehicleFace(g, -0.92, -1, -0.085, 0.085, 0.42, 0.52, 'plate', vehicleTint(0xf0f0ea));
-    vehicleBox(g, -0.55, 0.16, 0.03, -0.08, 0.33, 0.14, 'engine');
-    vehicleTube(g, [-0.12, 0.22, 0.17], [-0.78, 0.3, 0.17], 0.05, 8, 'chrome', vehicleTint(0x55585c), true);
-    vehicleBox(g, -0.2, 0.02, -0.1, -0.12, 0.2, 0.1, 'trim');
-    vehicleBox(g, -0.9, 0.36, -0.13, -0.82, 0.46, 0.13, 'trim');
+  else
+    for (let i = 0; i < 5; i++) {
+      // Cast spokes: flat blades from the hub to the rim, dark between.
+      const a = (i * 2 * PI) / 5 + 0.3,
+        e = [Math.cos(a), Math.sin(a)],
+        t = [-e[1], e[0]],
+        w0 = 0.022,
+        w1 = 0.014,
+        P = (rad, w, z) => [x + e[0] * rad + t[0] * w, R + e[1] * rad + t[1] * w, z];
+      for (const s of [-1, 1]) bicycleQuad(g, [P(0.05, -w0, s * rw * 0.8), P(rr, -w1, s * rw * 0.5), P(rr, w1, s * rw * 0.5), P(0.05, w0, s * rw * 0.8)], [[0, 0, s], [0, 0, s], [0, 0, s], [0, 0, s]], 'chrome', vehicleTint(0x9a9fa5));
+    }
+  vehicleTube(g, [x, R, -rw * 1.4], [x, R, rw * 1.4], 0.05, 10, 'chrome', vehicleTint(0x9a9fa5), true);
+  if (disc)
+    for (const s of [-1, 1])
+      if (s < 0 || disc === 2) {
+        const z = s * (rw * 1.5);
+        for (let i = 0; i < 20; i++) {
+          const a0 = (i * 2 * PI) / 20,
+            a1 = ((i + 1) * 2 * PI) / 20,
+            P = (rad, a) => [x + rad * Math.cos(a), R + rad * Math.sin(a), z];
+          bicycleQuad(g, [P(0.075, a0), P(0.075, a1), P(R * 0.48, a1), P(R * 0.48, a0)], [[0, 0, s], [0, 0, s], [0, 0, s], [0, 0, s]], 'chrome', vehicleTint(0x8d9196));
+        }
+      }
+  g.wheels[g.wheels.length - 1].push(g.p.length / 3);
+}
+// A step-through scooter of 50-125 cc on its centre stand: small wheels, a
+// front apron and leg shield, a flat floorboard, the body swelling over the
+// under-seat box and the engine, a long seat, a handlebar cover with the
+// head lamp, mirrors on stalks, a rear grab rail and carrier, and on some
+// (box) a top box.
+function vehicleScooter(fine, box = false) {
+  const g = vehicleGeo(),
+    n = fine ? 12 : 5,
+    dark = vehicleTint(0x2a2b2e),
+    steel = vehicleTint(0xb8bcc0),
+    xf = 0.6,
+    xr = -0.58,
+    R = 0.225;
+  vehicleMotoWheel(g, xf, R, 0.09, fine, { disc: true });
+  vehicleMotoWheel(g, xr, R, 0.1, fine);
+  // The body behind the floor: up over the under-seat box to the tail.
+  vehicleBlob(g, [[-0.03, 0.33, 0, 0.012, 0.05], [-0.07, 0.39, 0, 0.09, 0.12], [-0.17, 0.47, 0, 0.16, 0.16], [-0.33, 0.52, 0, 0.19, 0.175], [-0.53, 0.555, 0, 0.18, 0.17], [-0.7, 0.59, 0, 0.14, 0.15], [-0.82, 0.615, 0, 0.09, 0.115], [-0.885, 0.63, 0, 0.045, 0.07], [-0.9, 0.635, 0, 0.004, 0.004]], vehicleY, vehicleZ, n, 'paint');
+  // The seat on it.
+  vehicleBlob(g, [[-0.04, 0.705, 0, 0.004, 0.004], [-0.06, 0.715, 0, 0.03, 0.1], [-0.15, 0.735, 0, 0.04, 0.15], [-0.4, 0.75, 0, 0.045, 0.168], [-0.62, 0.755, 0, 0.045, 0.152], [-0.76, 0.76, 0, 0.035, 0.12], [-0.8, 0.76, 0, 0.004, 0.004]], vehicleY, vehicleZ, n, 'seat');
+  // The floorboard over its skirts, a rubber mat on top.
+  vehicleBlob(g, [[0.43, 0.215, 0, 0.004, 0.004], [0.42, 0.215, 0, 0.075, 0.15], [0.3, 0.22, 0, 0.08, 0.172], [0.05, 0.225, 0, 0.08, 0.172], [-0.06, 0.23, 0, 0.075, 0.16], [-0.08, 0.23, 0, 0.004, 0.004]], vehicleY, vehicleZ, n, fine ? 'trim' : 'paint', fine ? dark : vehicleWhite);
+  if (fine) vehicleBox(g, -0.04, 0.295, -0.16, 0.38, 0.307, 0.16, 'trim', vehicleTint(0x3a3b3e));
+  // Leg shield and front apron, rising and leaning back to the head stock.
+  vehicleBlob(g, [[0.42, 0.18, 0, 0.004, 0.004], [0.42, 0.2, 0, 0.07, 0.15], [0.45, 0.33, 0, 0.1, 0.2], [0.48, 0.5, 0, 0.1, 0.235], [0.51, 0.66, 0, 0.09, 0.23], [0.535, 0.8, 0, 0.075, 0.19], [0.55, 0.89, 0, 0.06, 0.13], [0.555, 0.93, 0, 0.004, 0.004]], vehicleX, vehicleZ, n, 'paint');
+  // Handlebar cover with the head lamp, and the speedometer on top.
+  vehicleBlob(g, [[0.54, 1.0, -0.31, 0.004, 0.004], [0.54, 1.0, -0.29, 0.06, 0.04], [0.55, 1.0, -0.2, 0.08, 0.05], [0.565, 1.0, 0, 0.1, 0.066], [0.55, 1.0, 0.2, 0.08, 0.05], [0.54, 1.0, 0.29, 0.06, 0.04], [0.54, 1.0, 0.31, 0.004, 0.004]], vehicleX, vehicleY, n, 'paint');
+  vehicleTube(g, [0.555, 0.88, 0], [0.56, 0.97, 0], 0.045, 8, 'paint');
+  vehicleFace(g, 0.663, 1, -0.075, 0.075, 0.975, 1.03, 'head');
+  for (const k of [-1, 1]) vehicleFace(g, 0.62, 1, k * 0.2, k * 0.26, 0.985, 1.015, 'amber');
+  // Front mudguard and fork.
+  bicycleGuard(g, xf, R, 0.35, 2.6, fine, 'paint', vehicleWhite, R + 0.03, 0.05);
+  for (const k of [-1, 1]) vehicleTube(g, [xf, R, k * 0.065], [0.535, 0.72, k * 0.06], 0.02, fine ? 8 : 4, 'chrome', fine ? steel : dark);
+  // The engine and drive case on the left, the silencer on the right.
+  vehicleBlob(g, [[-0.07, 0.27, -0.085, 0.004, 0.004], [-0.1, 0.27, -0.085, 0.09, 0.055], [-0.3, 0.27, -0.1, 0.1, 0.055], [-0.5, 0.25, -0.1, 0.085, 0.048], [-0.6, 0.23, -0.1, 0.065, 0.04], [-0.645, 0.23, -0.1, 0.004, 0.004]], vehicleY, vehicleZ, fine ? 10 : 4, 'engine');
+  vehicleTube(g, [-0.14, 0.2, 0.1], [-0.45, 0.27, 0.16], 0.025, fine ? 8 : 4, 'chrome', vehicleTint(0x55585c));
+  vehicleBlob(g, [[-0.42, 0.27, 0.165, 0.004, 0.004], [-0.45, 0.275, 0.165, 0.05, 0.05], [-0.7, 0.32, 0.165, 0.055, 0.055], [-0.78, 0.335, 0.165, 0.045, 0.045], [-0.79, 0.336, 0.165, 0.004, 0.004]], vehicleY, vehicleZ, fine ? 10 : 4, 'chrome', vehicleTint(0x5c6066));
+  // Tail lamp, plate on its bracket under it, the rear guard.
+  vehicleFace(g, -0.902, -1, -0.055, 0.055, 0.6, 0.66, 'tail');
+  vehicleQuad(g, [-0.93, 0.44, -0.085], [-0.93, 0.44, 0.085], [-0.95, 0.53, 0.085], [-0.95, 0.53, -0.085], 'plate', vehicleTint(0xf0f0ea), [-1, 0.2, 0]);
+  bicycleGuard(g, xr, R, 1.9, 3.0, fine, 'trim', dark, R + 0.03, 0.055);
+  if (fine) {
+    // Grips, levers and mirrors on stalks.
+    for (const k of [-1, 1]) {
+      vehicleTube(g, [0.53, 1.0, k * 0.28], [0.515, 1.0, k * 0.39], 0.019, 8, 'trim', dark, true);
+      bicyclePath(g, [[0.57, 1.01, k * 0.26], [0.585, 1.012, k * 0.3], [0.56, 1.01, k * 0.38]], 0.005, 4, 'chrome', steel);
+      bicyclePath(g, [[0.53, 1.04, k * 0.2], [0.51, 1.15, k * 0.24], [0.49, 1.235, k * 0.27]], 0.007, 4, 'chrome', steel);
+      vehicleBlob(g, [[0.475, 1.25, k * 0.27, 0.004, 0.004], [0.48, 1.25, k * 0.27, 0.04, 0.055], [0.5, 1.25, k * 0.27, 0.042, 0.058], [0.505, 1.25, k * 0.27, 0.004, 0.004]], vehicleY, vehicleZ, 8, 'trim', dark);
+      vehicleQuad(g, [0.472, 1.22, k * 0.22], [0.472, 1.22, k * 0.32], [0.472, 1.28, k * 0.32], [0.472, 1.28, k * 0.22], 'chrome', vehicleTint(0x8e98a1), [-1, 0, 0]);
+    }
+    vehicleQuad(g, [0.5, 1.065, -0.07], [0.5, 1.065, 0.07], [0.54, 1.072, 0.07], [0.54, 1.072, -0.07], 'trim', vehicleTint(0x101112), [-0.2, 1, 0]);
+    // Grab rail and carrier behind the seat, the centre stand.
+    for (const k of [-1, 1]) bicyclePath(g, [[-0.5, 0.74, k * 0.17], [-0.7, 0.765, k * 0.15], [-0.86, 0.77, k * 0.11], [-0.92, 0.77, 0]], 0.012, 6, 'trim', dark);
+    for (const x of [-0.78, -0.88]) bicyclePath(g, [[x, 0.772, -0.12], [x, 0.772, 0.12]], 0.007, 4, 'trim', dark);
+    for (const k of [-1, 1]) bicyclePath(g, [[-0.22, 0.2, k * 0.09], [-0.27, 0.01, k * 0.12]], 0.012, 5, 'trim', dark);
+    // Side panels' shut lines and the under-seat box's.
+    for (const y of [0.42, 0.66]) bicyclePath(g, [[-0.2, y, 0.17], [-0.5, y + 0.04, 0.172], [-0.75, y + 0.05, 0.142]].map((p) => [p[0], p[1], p[2] * (y > 0.5 ? 0.92 : 1)]), 0.0025, 3, 'trim', vehicleTint(0x111111));
+  }
+  if (box) {
+    // A top box on the carrier: rounded, in dark grey plastic, a red lens
+    // at its back.
+    vehicleBlob(g, [[-0.95, 0.94, 0, 0.004, 0.004], [-0.94, 0.94, 0, 0.13, 0.15], [-0.88, 0.95, 0, 0.16, 0.18], [-0.72, 0.95, 0, 0.16, 0.18], [-0.66, 0.94, 0, 0.13, 0.15], [-0.65, 0.94, 0, 0.004, 0.004]], vehicleY, vehicleZ, n, 'cloth', vehicleTint(0x45484d));
+    vehicleFace(g, -0.951, -1, -0.07, 0.07, 0.86, 0.885, 'tailPlain');
   }
   return g;
 }
-// A roadster motorcycle leaning on its side stand (or upright, ridden).
+// A roadster motorcycle of 125-250 cc leaning on its side stand (or upright,
+// ridden): a tank over an air-cooled single with finned barrel and round
+// covers, a cradle frame, telescopic forks with a disc brake, a round head
+// lamp and dials, a dual seat and tail, twin shocks, a swinging arm and
+// chain, the exhaust swept down and back to a silencer, wire wheels.
 function vehicleMotorbike(fine, stand = true) {
   const g = vehicleGeo(),
-    n = fine ? 10 : 5;
-  vehicleWheel(g, 0.7, 0, 0.3, 0.12, 1, 'spoke', fine, true);
-  vehicleWheel(g, -0.68, 0, 0.31, 0.16, 1, 'spoke', fine, true);
-  // Fuel tank, seat and tail.
-  vehicleBlob(g, [[-0.02, 0.8, 0, 0.04, 0.08], [0.06, 0.86, 0, 0.11, 0.15], [0.25, 0.9, 0, 0.12, 0.16], [0.42, 0.89, 0, 0.09, 0.12], [0.5, 0.86, 0, 0.04, 0.06]], vehicleY, vehicleZ, n, 'paint');
-  vehicleBlob(g, [[-0.66, 0.84, 0, 0.02, 0.05], [-0.6, 0.85, 0, 0.045, 0.1], [-0.3, 0.83, 0, 0.05, 0.13], [-0.06, 0.82, 0, 0.045, 0.12], [0.0, 0.8, 0, 0.02, 0.06]], vehicleY, vehicleZ, n, 'seat');
-  vehicleBlob(g, [[-0.95, 0.88, 0, 0.01, 0.02], [-0.9, 0.86, 0, 0.04, 0.05], [-0.72, 0.82, 0, 0.06, 0.09], [-0.56, 0.78, 0, 0.05, 0.1]], vehicleY, vehicleZ, n, 'paint');
-  // Engine block with cylinder fins and the side covers.
-  vehicleBox(g, -0.14, 0.24, -0.15, 0.3, 0.52, 0.15, 'engine', vehicleWhite, true);
-  vehicleBlob(g, [[0.2, 0.5, 0, 0.1, 0.11], [0.26, 0.62, 0, 0.11, 0.12], [0.3, 0.74, 0, 0.09, 0.1]], vehicleX, vehicleZ, n, 'engine');
-  vehicleBlob(g, [[-0.4, 0.5, 0, 0.12, 0.13], [-0.25, 0.58, 0, 0.13, 0.14], [-0.1, 0.62, 0, 0.1, 0.12]], vehicleY, vehicleZ, n, 'paint');
+    n = fine ? 12 : 5,
+    dark = vehicleTint(0x27292c),
+    steel = vehicleTint(0xc4c8cc),
+    alu = vehicleTint(0x9da2a8),
+    xf = 0.7,
+    xr = -0.66,
+    Rf = 0.3,
+    Rr = 0.31;
+  vehicleMotoWheel(g, xf, Rf, 0.11, fine, { wire: true, disc: true, rim: 0.72 });
+  vehicleMotoWheel(g, xr, Rr, 0.14, fine, { wire: true, rim: 0.71 });
+  // Fork axis from the axle up to the top yoke, raked 26 degrees.
+  const fa = (t, z = 0) => [xf - 0.438 * t, Rf + 0.899 * t, z];
+  // Tank, seat, side covers and the tail.
+  vehicleBlob(g, [[-0.02, 0.84, 0, 0.004, 0.004], [0.0, 0.85, 0, 0.06, 0.1], [0.08, 0.875, 0, 0.1, 0.15], [0.22, 0.9, 0, 0.11, 0.165], [0.36, 0.915, 0, 0.1, 0.15], [0.46, 0.905, 0, 0.07, 0.11], [0.5, 0.895, 0, 0.004, 0.004]], vehicleY, vehicleZ, n, 'paint');
+  vehicleBlob(g, [[0.03, 0.8, 0, 0.004, 0.004], [0.0, 0.8, 0, 0.03, 0.1], [-0.12, 0.81, 0, 0.045, 0.14], [-0.4, 0.82, 0, 0.05, 0.145], [-0.62, 0.83, 0, 0.045, 0.13], [-0.72, 0.835, 0, 0.03, 0.1], [-0.74, 0.835, 0, 0.004, 0.004]], vehicleY, vehicleZ, n, 'seat');
+  vehicleBlob(g, [[-0.62, 0.8, 0, 0.004, 0.004], [-0.66, 0.8, 0, 0.05, 0.11], [-0.85, 0.82, 0, 0.045, 0.09], [-0.95, 0.83, 0, 0.03, 0.06], [-0.97, 0.83, 0, 0.004, 0.004]], vehicleY, vehicleZ, n, 'paint');
+  vehicleBlob(g, [[-0.08, 0.66, 0, 0.004, 0.004], [-0.1, 0.66, 0, 0.08, 0.12], [-0.3, 0.7, 0, 0.08, 0.13], [-0.45, 0.73, 0, 0.05, 0.11], [-0.48, 0.735, 0, 0.004, 0.004]], vehicleY, vehicleZ, fine ? 10 : 4, 'paint');
+  // The engine: crankcase, finned barrel leaning forward, the head.
+  vehicleBlob(g, [[-0.14, 0.33, 0, 0.004, 0.004], [-0.12, 0.33, 0, 0.1, 0.12], [0.05, 0.32, 0, 0.13, 0.14], [0.22, 0.33, 0, 0.12, 0.13], [0.3, 0.35, 0, 0.08, 0.1], [0.32, 0.35, 0, 0.004, 0.004]], vehicleY, vehicleZ, n, 'engine');
+  const cyl = (t) => [0.2 + 0.1 * t, 0.42 + 0.33 * t, 0];
   if (fine) {
-    for (const k of [-1, 1]) {
-      vehicleTube(g, [0.7, 0.3, k * 0.08], [0.52, 0.95, k * 0.08], 0.022, 6, 'chrome');
-      vehicleTube(g, [-0.15, 0.42, k * 0.09], [-0.68, 0.31, k * 0.09], 0.025, 6, 'trim');
-      vehicleTube(g, [0.49, 1.02, k * 0.06], [0.45, 1.04, k * 0.38], 0.014, 6, 'trim');
-      vehicleTube(g, [0.46, 1.04, k * 0.22], [0.41, 1.24, k * 0.28], 0.006, 4, 'chrome');
-      vehicleBlob(g, [[0.37, 1.25, k * 0.28, 0.004, 0.004], [0.385, 1.25, k * 0.28, 0.035, 0.05], [0.41, 1.25, k * 0.28, 0.035, 0.05], [0.415, 1.25, k * 0.28, 0.004, 0.004]], vehicleY, vehicleZ, 6, 'trim');
-      vehicleTube(g, [-0.62, 0.33, k * 0.1], [-0.42, 0.8, k * 0.1], 0.025, 6, 'chrome', vehicleTint(0x3c3f43));
+    for (let i = 0; i < 8; i++) vehicleTube(g, cyl(i / 8), cyl(i / 8 + 0.035), 0.1 - i * 0.002, 10, 'engine', alu, true);
+    vehicleTube(g, cyl(0), cyl(1), 0.072, 10, 'engine', vehicleWhite, false);
+    for (const k of [-1, 1]) bicycleDisc(g, [0.05, 0.32, k * 0.142], [0, 0, k], k > 0 ? 0.105 : 0.09, 14, 'chrome', alu);
+  } else vehicleTube(g, cyl(0), cyl(1), 0.095, 5, 'engine', alu, true);
+  vehicleBlob(g, [[0.28, 0.73, 0, 0.004, 0.004], [0.28, 0.74, 0, 0.09, 0.1], [0.31, 0.8, 0, 0.09, 0.1], [0.32, 0.82, 0, 0.004, 0.004]], vehicleX, vehicleZ, fine ? 10 : 4, 'engine', alu);
+  // Frame: the backbone under the tank, down tubes round the engine, rails
+  // under the seat.
+  bicyclePath(g, [fa(0.6), [0.25, 0.8, 0], [-0.15, 0.74, 0]], 0.03, fine ? 8 : 4, 'trim', dark);
+  for (const k of [-1, 1]) {
+    bicyclePath(g, fine ? [fa(0.58, k * 0.03), [0.4, 0.6, k * 0.06], [0.38, 0.3, k * 0.07], [0.28, 0.17, k * 0.07], [-0.1, 0.17, k * 0.08], [-0.16, 0.3, k * 0.08], [-0.17, 0.76, k * 0.07]] : [fa(0.58, k * 0.03), [0.38, 0.3, k * 0.07], [-0.1, 0.17, k * 0.08], [-0.17, 0.76, k * 0.07]], 0.016, fine ? 6 : 3, 'trim', dark);
+    bicyclePath(g, [[-0.15, 0.76, k * 0.08], [-0.9, 0.79, k * 0.07]], 0.014, fine ? 6 : 3, 'trim', dark);
+    // Swinging arm, shocks, foot pegs.
+    bicyclePath(g, [[-0.15, 0.36, k * 0.1], [xr, Rr, k * 0.1]], 0.022, fine ? 6 : 3, 'trim', dark);
+    vehicleTube(g, [xr + 0.08, Rr + 0.06, k * 0.115], [-0.47, 0.79, k * 0.115], fine ? 0.03 : 0.025, fine ? 8 : 4, 'chrome', fine ? steel : dark, true);
+    if (fine) {
+      vehicleTube(g, [xr + 0.04, Rr + 0.01, k * 0.115], [xr + 0.1, Rr + 0.12, k * 0.115], 0.02, 8, 'trim', dark, true);
+      bicyclePath(g, [[-0.04, 0.3, k * 0.13], [-0.04, 0.3, k * 0.24]], 0.016, 6, 'trim', dark);
+      bicyclePath(g, [[-0.36, 0.42, k * 0.12], [-0.37, 0.42, k * 0.22]], 0.012, 6, 'trim', dark);
     }
-    vehicleTube(g, [0.5, 0.95, 0], [-0.15, 0.6, 0], 0.03, 6, 'trim');
-    vehicleBlob(g, [[0.55, 0.93, 0, 0.004, 0.004], [0.56, 0.93, 0, 0.08, 0.08], [0.62, 0.93, 0, 0.095, 0.095], [0.66, 0.93, 0, 0.09, 0.09], [0.665, 0.93, 0, 0.004, 0.004]], vehicleY, vehicleZ, n, 'chrome');
-    vehicleFace(g, 0.667, 1, -0.06, 0.06, 0.87, 0.99, 'head');
-    vehicleTube(g, [0.28, 0.36, 0.1], [0.05, 0.22, 0.16], 0.03, 6, 'chrome');
-    vehicleTube(g, [0.05, 0.22, 0.16], [-0.35, 0.26, 0.19], 0.032, 6, 'chrome');
-    vehicleBlob(g, [[-0.35, 0.27, 0.19, 0.03, 0.03], [-0.32, 0.29, 0.19, 0.06, 0.06], [-0.75, 0.42, 0.2, 0.065, 0.065], [-0.82, 0.45, 0.2, 0.05, 0.05]], vehicleY, vehicleZ, n, 'chrome', vehicleTint(0x8c9196));
-    vehicleFace(g, -0.951, -1, -0.04, 0.04, 0.84, 0.89, 'tail');
-    vehicleQuad(g, [-0.92, 0.6, -0.085], [-0.92, 0.6, 0.085], [-0.95, 0.72, 0.085], [-0.95, 0.72, -0.085], 'plate', vehicleTint(0xf0f0ea), [-1, 0.2, 0]);
-    vehicleBlob(g, [[0.5, 0.56, 0, 0.012, 0.05], [0.58, 0.63, 0, 0.02, 0.075], [0.72, 0.65, 0, 0.02, 0.08], [0.86, 0.58, 0, 0.02, 0.075], [0.92, 0.5, 0, 0.012, 0.05]], vehicleY, vehicleZ, n, 'paint');
-    vehicleBlob(g, [[-0.6, 0.62, 0, 0.012, 0.05], [-0.72, 0.68, 0, 0.02, 0.08], [-0.88, 0.7, 0, 0.02, 0.08], [-0.93, 0.66, 0, 0.012, 0.05]], vehicleY, vehicleZ, n, 'trim');
   }
+  // The chain and its guard on the left.
+  if (fine) {
+    for (const y of [0.045, -0.045]) bicyclePath(g, [[-0.05, 0.31 + y, -0.11], [xr, Rr + y * 1.3, -0.11]], 0.006, 4, 'trim', vehicleTint(0x3d3e40));
+    vehicleBlob(g, [[-0.1, 0.38, -0.115, 0.004, 0.004], [-0.12, 0.38, -0.115, 0.012, 0.02], [-0.45, 0.375, -0.115, 0.012, 0.025], [-0.58, 0.375, -0.115, 0.004, 0.004]], vehicleY, vehicleZ, 6, 'trim', dark);
+  }
+  // Forks, mudguard, lamp, dials, bars and mirrors.
+  for (const k of [-1, 1]) {
+    vehicleTube(g, fa(0.02, k * 0.09), fa(0.36, k * 0.09), 0.026, fine ? 10 : 4, 'chrome', alu, true);
+    vehicleTube(g, fa(0.34, k * 0.09), fa(0.8, k * 0.09), 0.019, fine ? 10 : 4, 'chrome', steel, true);
+  }
+  vehicleBox(g, fa(0.8)[0] - 0.04, fa(0.8)[1] - 0.02, -0.13, fa(0.8)[0] + 0.05, fa(0.8)[1] + 0.01, 0.13, 'chrome', alu, true);
+  bicycleGuard(g, xf, Rf, 0.5, 2.3, fine, 'paint', vehicleWhite, Rf + 0.035, 0.07);
+  bicycleGuard(g, xr, Rr, 1.75, 2.75, fine, 'trim', dark, Rr + 0.04, 0.08);
+  const lamp = [fa(0.62)[0] + 0.13, fa(0.62)[1], 0];
+  vehicleBlob(g, [[lamp[0] - 0.11, lamp[1], 0, 0.004, 0.004], [lamp[0] - 0.1, lamp[1], 0, 0.07, 0.07], [lamp[0] - 0.02, lamp[1], 0, 0.09, 0.09], [lamp[0], lamp[1], 0, 0.092, 0.092]], vehicleY, vehicleZ, fine ? 14 : 5, 'chrome', steel);
+  bicycleDisc(g, [lamp[0] + 0.001, lamp[1], 0], [1, 0, 0], 0.085, fine ? 14 : 5, 'headPlain');
+  for (const k of [-1, 1]) {
+    vehicleBlob(g, [[lamp[0] - 0.06, lamp[1] - 0.01, k * 0.16, 0.004, 0.004], [lamp[0] - 0.05, lamp[1] - 0.01, k * 0.16, 0.022, 0.022], [lamp[0] + 0.02, lamp[1] - 0.01, k * 0.16, 0.025, 0.025], [lamp[0] + 0.025, lamp[1] - 0.01, k * 0.16, 0.004, 0.004]], vehicleY, vehicleZ, fine ? 8 : 4, 'amber');
+    if (fine) bicyclePath(g, [[lamp[0] - 0.08, lamp[1] - 0.01, k * 0.07], [lamp[0] - 0.06, lamp[1] - 0.01, k * 0.16]], 0.008, 4, 'trim', dark);
+  }
+  const top = fa(0.82);
+  if (fine) for (const k of [-1, 1]) {
+    vehicleBlob(g, [[top[0] - 0.02, top[1] + 0.03, k * 0.06, 0.004, 0.004], [top[0] - 0.02, top[1] + 0.04, k * 0.06, 0.045, 0.045], [top[0] - 0.02, top[1] + 0.085, k * 0.06, 0.045, 0.045], [top[0] - 0.02, top[1] + 0.09, k * 0.06, 0.004, 0.004]], vehicleX, vehicleZ, 10, 'trim', dark);
+    vehicleQuad(g, [top[0] - 0.06, top[1] + 0.091, k * 0.06 - 0.035], [top[0] - 0.06, top[1] + 0.091, k * 0.06 + 0.035], [top[0] + 0.01, top[1] + 0.091, k * 0.06 + 0.035], [top[0] + 0.01, top[1] + 0.091, k * 0.06 - 0.035], 'headPlain', vehicleWhite, [0, 1, 0]);
+  }
+  for (const k of [-1, 1]) {
+    bicyclePath(g, fine ? [[top[0] - 0.06, top[1] + 0.02, 0], [top[0] - 0.06, top[1] + 0.03, k * 0.12], [top[0] - 0.09, top[1] + 0.07, k * 0.26], [top[0] - 0.12, top[1] + 0.08, k * 0.33]] : [[top[0] - 0.06, top[1] + 0.02, 0], [top[0] - 0.12, top[1] + 0.08, k * 0.33]], 0.012, fine ? 6 : 3, 'chrome', steel);
+    vehicleTube(g, [top[0] - 0.115, top[1] + 0.078, k * 0.29], [top[0] - 0.13, top[1] + 0.082, k * 0.4], 0.019, fine ? 8 : 4, 'trim', dark, true);
+    if (fine) {
+      bicyclePath(g, [[top[0] - 0.07, top[1] + 0.07, k * 0.24], [top[0] - 0.02, top[1] + 0.08, k * 0.3], [top[0] - 0.06, top[1] + 0.08, k * 0.38]], 0.005, 4, 'chrome', steel);
+      bicyclePath(g, [[top[0] - 0.08, top[1] + 0.07, k * 0.22], [top[0] - 0.1, top[1] + 0.2, k * 0.26], [top[0] - 0.12, top[1] + 0.27, k * 0.28]], 0.007, 4, 'chrome', steel);
+      vehicleBlob(g, [[top[0] - 0.14, top[1] + 0.285, k * 0.28, 0.004, 0.004], [top[0] - 0.135, top[1] + 0.285, k * 0.28, 0.04, 0.05], [top[0] - 0.115, top[1] + 0.285, k * 0.28, 0.042, 0.052], [top[0] - 0.11, top[1] + 0.285, k * 0.28, 0.004, 0.004]], vehicleY, vehicleZ, 8, 'trim', dark);
+      vehicleQuad(g, [top[0] - 0.142, top[1] + 0.255, k * 0.235], [top[0] - 0.142, top[1] + 0.255, k * 0.325], [top[0] - 0.142, top[1] + 0.315, k * 0.325], [top[0] - 0.142, top[1] + 0.315, k * 0.235], 'chrome', vehicleTint(0x8e98a1), [-1, 0, 0]);
+    }
+  }
+  // The exhaust: down from the head, under the engine, to the silencer.
+  bicyclePath(g, fine ? [[0.34, 0.62, 0.05], [0.42, 0.5, 0.08], [0.4, 0.3, 0.11], [0.3, 0.17, 0.13], [0.05, 0.16, 0.15], [-0.2, 0.25, 0.17]] : [[0.34, 0.62, 0.05], [0.4, 0.3, 0.11], [0.05, 0.16, 0.15], [-0.2, 0.25, 0.17]], 0.024, fine ? 8 : 4, 'chrome', steel);
+  vehicleBlob(g, [[-0.18, 0.24, 0.175, 0.004, 0.004], [-0.2, 0.245, 0.175, 0.04, 0.04], [-0.3, 0.27, 0.18, 0.055, 0.055], [-0.78, 0.4, 0.18, 0.05, 0.05], [-0.84, 0.415, 0.18, 0.035, 0.035], [-0.85, 0.415, 0.18, 0.004, 0.004]], vehicleY, vehicleZ, fine ? 12 : 5, 'chrome', steel);
+  // Tail lamp, rear indicators and the plate on its bracket.
+  vehicleFace(g, -0.972, -1, -0.045, 0.045, 0.8, 0.85, 'tail');
+  for (const k of [-1, 1]) {
+    vehicleBlob(g, [[-0.92, 0.72, k * 0.15, 0.004, 0.004], [-0.93, 0.72, k * 0.15, 0.02, 0.02], [-0.98, 0.72, k * 0.15, 0.022, 0.022], [-0.985, 0.72, k * 0.15, 0.004, 0.004]], vehicleY, vehicleZ, fine ? 8 : 4, 'amber');
+    if (fine) bicyclePath(g, [[-0.9, 0.73, k * 0.05], [-0.93, 0.72, k * 0.14]], 0.007, 4, 'trim', dark);
+  }
+  vehicleQuad(g, [-0.98, 0.56, -0.1], [-0.98, 0.56, 0.1], [-1.0, 0.68, 0.1], [-1.0, 0.68, -0.1], 'plate', vehicleTint(0xf0f0ea), [-1, 0.2, 0]);
   if (!stand) return g;
-  // Lean about the tyre contact line onto the left-hand stand.
+  // Lean about the tyre contact line onto the side stand.
+  if (fine) bicyclePath(g, [[-0.08, 0.2, -0.1], [-0.02, 0.1, -0.2], [0.02, 0.0, -0.27]], 0.012, 5, 'trim', dark);
   const a = -0.14,
     c = Math.cos(a),
     sn = Math.sin(a);
@@ -37631,54 +39260,64 @@ function vehicleBuild() {
   list.push({ name: 'keiTruck', len: 3.395, wid: 1.475, high: geometry(kt), low: geometry(vehicleKeiTruck(false)), spec: { van: true }, lamps: kt.lamps });
   list.push({ name: 'boxTruck', len: 6.0, wid: 1.9, high: geometry(bt), low: geometry(vehicleBoxTruck(false)), spec: { van: true }, lamps: bt.lamps });
   list.push({ name: 'scooter', len: 1.8, wid: 0.62, high: geometry(vehicleScooter(true)), low: geometry(vehicleScooter(false)), spec: { bike: true } });
+  list.push({ name: 'scooterBox', len: 1.9, wid: 0.62, high: geometry(vehicleScooter(true, true)), low: geometry(vehicleScooter(false, true)), spec: { bike: true } });
   list.push({ name: 'motorbike', len: 2.05, wid: 0.78, high: geometry(vehicleMotorbike(true)), low: geometry(vehicleMotorbike(false)), spec: { bike: true } });
   return list;
 }
 
-// A rider in a dark jacket and a full-face helmet (no face shows), seated
-// with hands on the grips and feet on the board or pegs. Points in the
-// model frame: hip, knee and foot heights, shoulders and grips.
+// A rider in a padded jacket, gloves and a full-face helmet with a dark
+// visor (no face shows), seated with hands on the grips and feet on the
+// board or the pegs. Points in the model frame: hip, knee and foot (ankle)
+// heights, shoulders and grips. Clothes are cloth, the helmet takes the
+// vehicle's paint.
 function vehicleRider(g, r, fine) {
-  const n = fine ? 8 : 4,
-    dark = vehicleTint(0x4d5360),
-    legs = vehicleTint(0x3a3d44);
-  // Torso, leaning forward from the seat to the shoulders.
+  const n = fine ? 10 : 4,
+    coat = vehicleTint(r.coat ?? 0x323844),
+    legs = vehicleTint(r.legs ?? 0x2c2f37),
+    glove = vehicleTint(0x1c1c1f),
+    shoe = vehicleTint(0x202022);
   const [hx, hy] = r.hip,
     [sx, sy] = r.shoulder;
-  const at = (t, dx = 0) => [hx + (sx - hx) * t + dx, hy + (sy - hy) * t];
-  vehicleBlob(
-    g,
-    [[...at(-0.05), 0, 0.04, 0.06], [...at(0.04), 0, 0.15, 0.18], [...at(0.45), 0, 0.15, 0.2], [...at(0.82), 0, 0.14, 0.22], [...at(0.97), 0, 0.09, 0.15], [...at(1.04), 0, 0.03, 0.05]],
-    vehicleX,
-    vehicleZ,
-    n,
-    'paint',
-    dark,
-  );
-  // Helmet over the shoulders, the visor dark.
-  const [ex, ey] = [sx + 0.03, sy + 0.12];
-  vehicleBlob(
-    g,
-    [[ex, ey, 0, 0.03, 0.03], [ex, ey + 0.03, 0, 0.12, 0.11], [ex + 0.01, ey + 0.13, 0, 0.16, 0.14], [ex, ey + 0.24, 0, 0.135, 0.12], [ex - 0.01, ey + 0.31, 0, 0.05, 0.045]],
-    vehicleX,
-    vehicleZ,
-    n,
-    'paint',
-    vehicleWhite,
-  );
-  if (fine) vehicleQuad(g, [ex + 0.165, ey + 0.08, -0.09], [ex + 0.165, ey + 0.08, 0.09], [ex + 0.155, ey + 0.18, 0.085], [ex + 0.155, ey + 0.18, -0.085], 'trim', vehicleWhite, [1, 0, 0]);
+  const at = (t) => [hx + (sx - hx) * t, hy + (sy - hy) * t];
+  // Torso: hips on the seat, a padded jacket up to the shoulders and collar.
+  vehicleBlob(g, [[...at(-0.1), 0, 0.03, 0.05], [...at(-0.04), 0, 0.12, 0.165], [...at(0.12), 0, 0.13, 0.172], [...at(0.38), 0, 0.125, 0.168], [...at(0.62), 0, 0.14, 0.19], [...at(0.84), 0, 0.13, 0.2], [...at(0.96), 0, 0.1, 0.165], [...at(1.02), 0, 0.06, 0.085], [...at(1.08), 0, 0.055, 0.065], [...at(1.1), 0, 0.004, 0.004]], vehicleX, vehicleZ, n, 'cloth', coat);
+  // Helmet, a little forward of the shoulders, and its visor.
+  const ex = sx + 0.035,
+    ey = sy + 0.1;
+  vehicleBlob(g, [[ex + 0.01, ey - 0.005, 0, 0.004, 0.004], [ex + 0.015, ey + 0.01, 0, 0.115, 0.1], [ex + 0.012, ey + 0.07, 0, 0.142, 0.126], [ex, ey + 0.15, 0, 0.15, 0.132], [ex - 0.01, ey + 0.23, 0, 0.128, 0.115], [ex - 0.015, ey + 0.285, 0, 0.075, 0.07], [ex - 0.015, ey + 0.3, 0, 0.004, 0.004]], vehicleX, vehicleZ, n, 'paint', vehicleWhite);
+  // The shield: smoked and glossy, curving round the front from the brow to
+  // the chin bar, with a rim.
+  const vis = fine ? 8 : 2,
+    rows = [
+      [ey + 0.06, 0.143, 0.127, 0.06],
+      [ey + 0.115, 0.153, 0.135, 0.0],
+      [ey + 0.185, 0.146, 0.13, -0.18],
+    ];
+  for (let i = 0; i < vis; i++)
+    for (let j = 0; j < 2; j++) {
+      const a0 = -1.15 + (2.3 * i) / vis,
+        a1 = -1.15 + (2.3 * (i + 1)) / vis,
+        [y0, rx0, rz0, t0] = rows[j],
+        [y1, rx1, rz1, t1] = rows[j + 1],
+        P = (a, y, rx, rz) => [ex + Math.cos(a) * (rx + 0.008), y, Math.sin(a) * (rz + 0.008)],
+        N = (a, t) => vehicleNorm([Math.cos(a), -t, Math.sin(a)]);
+      bicycleQuad(g, [P(a0, y0, rx0, rz0), P(a1, y0, rx0, rz0), P(a1, y1, rx1, rz1), P(a0, y1, rx1, rz1)], [N(a0, t0), N(a1, t0), N(a1, t1), N(a0, t1)], 'chrome', vehicleTint(0x4a525c));
+    }
   for (const k of [-1, 1]) {
-    const sh = [sx - 0.02, sy - 0.04, k * 0.18],
+    // Arms out to the grips, gloved hands round them.
+    const sh = [sx - 0.03, sy - 0.05, k * 0.19],
       grip = [r.grip[0], r.grip[1], k * r.grip[2]],
-      elbow = [(sh[0] + grip[0]) / 2 - 0.02, (sh[1] + grip[1]) / 2 - 0.06, k * (r.grip[2] + 0.02)];
-    vehicleTube(g, sh, elbow, 0.05, n, 'paint', dark, true, 0.045);
-    vehicleTube(g, elbow, grip, 0.045, n, 'paint', dark, true, 0.04);
-    const hip = [hx + 0.02, hy + 0.06, k * 0.11],
+      wrist = [grip[0] - 0.07, grip[1] + 0.01, k * (r.grip[2] - 0.01)],
+      elbow = [(sh[0] + wrist[0]) / 2 - 0.03, (sh[1] + wrist[1]) / 2 - 0.07, k * (r.grip[2] + 0.03)];
+    bicyclePath(g, [sh, elbow, wrist], [0.06, 0.05, 0.043], n, 'cloth', coat);
+    vehicleBlob(g, [[wrist[0] - 0.01, wrist[1], wrist[2], 0.004, 0.004], [wrist[0], wrist[1], wrist[2], 0.038, 0.034], [grip[0] - 0.01, grip[1], grip[2], 0.045, 0.04], [grip[0] + 0.035, grip[1] - 0.005, grip[2], 0.03, 0.03], [grip[0] + 0.045, grip[1] - 0.005, grip[2], 0.004, 0.004]], vehicleY, vehicleZ, fine ? 8 : 4, 'cloth', glove);
+    // Legs: thigh along the seat, shin down to the board or peg, a shoe.
+    const hip = [hx + 0.03, hy + 0.02, k * 0.1],
       knee = [r.knee[0], r.knee[1], k * r.knee[2]],
       foot = [r.foot[0], r.foot[1], k * r.foot[2]];
-    vehicleTube(g, hip, knee, 0.075, n, 'paint', legs, true, 0.06);
-    vehicleTube(g, knee, foot, 0.06, n, 'paint', legs, true, 0.045);
-    vehicleBox(g, foot[0] - 0.04, foot[1] - 0.06, foot[2] - 0.05, foot[0] + 0.2, foot[1] + 0.02, foot[2] + 0.05, 'trim');
+    bicyclePath(g, [hip, [(hip[0] + knee[0]) / 2, (hip[1] + knee[1]) / 2 + 0.01, (hip[2] + knee[2]) / 2], knee], [0.088, 0.078, 0.064], n, 'cloth', legs);
+    bicyclePath(g, [knee, foot], [0.062, 0.048], n, 'cloth', legs);
+    vehicleBlob(g, [[foot[0] - 0.07, foot[1] - 0.04, foot[2], 0.004, 0.004], [foot[0] - 0.06, foot[1] - 0.035, foot[2], 0.04, 0.045], [foot[0] + 0.05, foot[1] - 0.05, foot[2], 0.035, 0.048], [foot[0] + 0.15, foot[1] - 0.055, foot[2], 0.025, 0.04], [foot[0] + 0.18, foot[1] - 0.06, foot[2], 0.004, 0.004]], vehicleX, vehicleZ, fine ? 8 : 4, 'trim', shoe);
   }
 }
 // A city bus: low floor, a tall glass screen, windows along both sides, the
@@ -37738,6 +39377,15 @@ function vehicleBus(fine) {
   vehicleFace(g, body.xB - 0.006, -1, -0.95, 0.95, 1.95, 2.72, 'glass', vehicleTint(0x50585f));
   vehicleFace(g, body.xB - 0.006, -1, -0.62, 0.62, 0.62, 0.98, 'grille');
   vehicleQuad(g, [5.082, 2.64, 0.92], [5.082, 2.64, -0.92], [5.008, 2.95, -0.9], [5.008, 2.95, 0.9], 'trim', vehicleWhite, [1, 0.24, 0]);
+  vehicleQuad(g, [5.087, 2.67, 0.82], [5.087, 2.67, -0.82], [5.018, 2.93, -0.8], [5.018, 2.93, 0.8], 'dest', vehicleWhite, [1, 0.24, 0], [[0, 1], [1, 1], [1, 0], [0, 0]]);
+  const hw = s.W / 2 - 0.054;
+  vehicleQuad(g, [4.85, 2.2, -hw - 0.002], [4.2, 2.2, -hw - 0.002], [4.2, 2.44, -hw - 0.002], [4.85, 2.44, -hw - 0.002], 'dest', vehicleWhite, [0, 0, -1], [[0, 1], [1, 1], [1, 0], [0, 0]]);
+  vehicleQuad(g, [body.xB - 0.008, 2.76, -0.42], [body.xB - 0.008, 2.76, 0.42], [body.xB - 0.008, 2.94, 0.42], [body.xB - 0.008, 2.94, -0.42], 'dest', vehicleWhite, [-1, 0, 0], [[0, 1], [1, 1], [1, 0], [0, 0]]);
+  // Low steps inside the doors, and their lit edge.
+  for (const [x0, x1] of doors) {
+    vehicleBox(g, x0 + 0.02, 0.24, -s.W / 2 + 0.02, x1 - 0.02, 0.33, -s.W / 2 + 0.2, 'trim', vehicleTint(0x5a5d62), true);
+    vehicleBox(g, x0 + 0.02, 0.33, -s.W / 2 + 0.02, x1 - 0.02, 0.345, -s.W / 2 + 0.05, 'amber');
+  }
   // Air conditioning on the roof, and mirrors on stalks ahead of the screen.
   vehicleBox(g, -1.6, 3.06, -0.78, 1.4, 3.32, 0.78, 'paint', vehicleTint(0xd8d8d2));
   if (fine) {
@@ -37754,21 +39402,22 @@ function vehicleBus(fine) {
 // Built once, when traffic starts.
 function vehicleMoving() {
   if (vehicleMoving.list) return vehicleMoving.list;
-  const scoot = (fine) => {
-      const g = vehicleScooter(fine);
-      vehicleRider(g, { hip: [-0.42, 0.8], shoulder: [-0.22, 1.36], grip: [0.5, 1.02, 0.31], knee: [0.08, 0.9, 0.17], foot: [0.12, 0.33, 0.13] }, fine);
+  const scoot = (fine, box) => {
+      const g = vehicleScooter(fine, box);
+      vehicleRider(g, { hip: [-0.4, 0.86], shoulder: [-0.25, 1.42], grip: [0.52, 1.0, 0.335], knee: [0.11, 0.87, 0.19], foot: [0.15, 0.37, 0.14] }, fine);
       return g;
     },
     bike = (fine) => {
       const g = vehicleMotorbike(fine, false);
-      vehicleRider(g, { hip: [-0.36, 0.9], shoulder: [-0.06, 1.42], grip: [0.42, 1.06, 0.3], knee: [0.14, 0.86, 0.18], foot: [-0.12, 0.4, 0.2] }, fine);
+      vehicleRider(g, { hip: [-0.27, 0.93], shoulder: [-0.1, 1.47], grip: [0.22, 1.117, 0.345], knee: [0.2, 0.8, 0.2], foot: [-0.02, 0.39, 0.22], coat: 0x2a2c30, legs: 0x343a48 }, fine);
       return g;
     };
   const bus = vehicleBus(true);
   vehicleMoving.list = [
     { name: 'bus', len: 10.5, wid: 2.49, high: vehicleGeometry(bus), low: vehicleGeometry(vehicleBus(false)), spec: { van: true, bus: true }, lamps: bus.lamps },
-    { name: 'scooter', len: 1.8, wid: 0.66, high: vehicleGeometry(scoot(true)), low: vehicleGeometry(scoot(false)), spec: { bike: true } },
-    { name: 'motorbike', len: 2.05, wid: 0.8, high: vehicleGeometry(bike(true)), low: vehicleGeometry(bike(false)), spec: { bike: true } },
+    { name: 'scooter', len: 1.8, wid: 0.66, high: vehicleGeometry(scoot(true)), low: vehicleGeometry(scoot(false)), spec: { bike: true }, lamps: { head: [0.68, 1.0, 0], tail: [-0.92, 0.63, 0], one: true } },
+    { name: 'scooterBox', len: 1.9, wid: 0.66, high: vehicleGeometry(scoot(true, true)), low: vehicleGeometry(scoot(false, true)), spec: { bike: true }, lamps: { head: [0.68, 1.0, 0], tail: [-0.96, 0.87, 0], one: true } },
+    { name: 'motorbike', len: 2.05, wid: 0.8, high: vehicleGeometry(bike(true)), low: vehicleGeometry(bike(false)), spec: { bike: true }, lamps: { head: [0.66, 0.857, 0], tail: [-0.99, 0.825, 0], one: true } },
   ];
   if (typeof vehicleKindOf === 'function') for (const m of vehicleMoving.list) vehicleKindOf(m.high, m.name);
   return vehicleMoving.list;
@@ -38062,7 +39711,7 @@ function vehicleShadowLight() {
   vehicleShadow.sun.value.set(-a / b, -c / b, mode === 2 ? 0 : mode === 1 ? 0.45 : 0.55, mode === 2 ? 0.62 : 0.8);
 }
 // Heights of the models, for the sun's shadow.
-const vehicleHeights = { keiBox: 1.79, keiVan: 1.9, hatch: 1.52, sedan: 1.45, taxi: 1.92, minivan: 1.85, van: 1.98, keiTruck: 1.78, boxTruck: 3.05, bus: 3.2, scooter: 1.5, motorbike: 1.5 };
+const vehicleHeights = { keiBox: 1.79, keiVan: 1.9, hatch: 1.52, sedan: 1.45, taxi: 1.92, minivan: 1.85, van: 1.98, keiTruck: 1.78, boxTruck: 3.05, bus: 3.2, scooter: 1.5, scooterBox: 1.5, motorbike: 1.5 };
 // Writes one instance: the vehicle's matrix (column-major array at o) and box.
 function vehicleShadowSet(mesh, k, M, o, len, wid, high, sun) {
   const A = mesh.instanceMatrix.array,
