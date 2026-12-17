@@ -205,7 +205,7 @@ if (canyonLook.x > 0.) {
   if (cFade > 0.) {
     float cLevel = sqrt(clamp(site.y / ${canyon.top.toFixed(1)}, 0., 1.)) * ${(canyon.levels - 1).toFixed(1)};
     vec3 cAt = vec3(cUv, (cLevel + .5) / ${canyon.levels.toFixed(1)});
-    vec4 cSky = texture(canyonSky, cAt), cSun = texture(canyonSun, cAt);
+    vec4 cSky = texture(canyonSky, cAt);
     float cY = cN.y * cN.y, cUp = cN.y > 0. ? cY : 0., cDown = cY - cUp, cSide = 1. - cY;
     // The sky's share of the ambient (the hemisphere's sky half and the
     // image light) dims by the sky the canyon hides; the ground's share by
@@ -222,14 +222,16 @@ if (canyonLook.x > 0.) {
     #endif
     reflectedLight.indirectDiffuse = max(reflectedLight.indirectDiffuse
       - (cSkyLight * (1. - cVsky) + cGroundLight * (1. - cGround)) * cFade * BRDF_Lambert(material.diffuseColor), 0.);
-    vec3 cLight = directionalLights[0].color;
-    #ifdef CLOUD_SHADE
-    cLight *= cloudShadeAt();
-    #endif
-    cLight = mix(cLight, canyonNight.rgb, canyonNight.w);
-    vec3 cTint = mix(canyonFloorTint, mix(vec3(1.), canyonWallTint, cSky.a), cSun.a);
-    reflectedLight.indirectDiffuse += cLight * cTint * (cSide * cSun.r * 2. + cUp * cSun.g + cDown * cSun.b)
-      * (canyonLook.z * cFade) * BRDF_Lambert(material.diffuseColor);
+    // The bounce within 60 m of the eye; beyond, a pixel holds too little
+    // of a wall to show it.
+    float cNear = cFade * (1. - smoothstep(42., 60., length(vViewPosition)));
+    if (cNear > 0.) {
+      vec4 cSun = texture(canyonSun, cAt);
+      vec3 cLight = mix(directionalLights[0].color, canyonNight.rgb, canyonNight.w);
+      vec3 cTint = mix(canyonFloorTint, mix(vec3(1.), canyonWallTint, cSky.a), cSun.a);
+      reflectedLight.indirectDiffuse += cLight * cTint * (cSide * cSun.r * 2. + cUp * cSun.g + cDown * cSun.b)
+        * (canyonLook.z * cNear) * BRDF_Lambert(material.diffuseColor);
+    }
   }
 }
 #endif
