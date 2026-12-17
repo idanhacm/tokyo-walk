@@ -174,11 +174,11 @@ float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
 }
 // Optical depth toward the sun from q, in up to six steps that lengthen as
 // they go, so the far ones cover a cloud's whole bulk; the first two see the
-// smallest billows, so each heap shades the next. jitter (a quarter to three
+// crisp heaps, so each heap shades the next. jitter (a quarter to three
 // quarters) shifts the samples within their steps, a different way for each
 // sample the settled image averages.
 float cloudSunDepth(vec3 q, float steps, float jitter) {
-  const float len[6] = float[6](30., 60., 120., 220., 400., 700.);
+  const float len[6] = float[6](30., 100., 300., 450., 650., 900.);
   float od = 0., at = 0.;
   for (int j = 0; j < 6; j++) {
     if (float(j) >= steps) break;
@@ -186,32 +186,29 @@ float cloudSunDepth(vec3 q, float steps, float jitter) {
     at += len[j];
     if (p.y > CLOUD_TOP) break;
     vec4 w = cloudMap(p.xz);
-    if (w.r > .01) od += cloudDensity(p, w, cloudTall(w), j < 2, j > 1) * len[j];
+    if (w.r > .01) od += cloudDensity(p, w, cloudTall(w), false, j > 1) * len[j];
   }
   return od * cloudLook.x;
 }
-// Optical depth straight up from q over about 300 m: how little of the open
+// Optical depth straight up from q over about 250 m: how little of the open
 // sky a point under a heap or deep in a crevice sees.
 float cloudSkyDepth(vec3 q, vec4 w) {
-  float tall = cloudTall(w);
-  return (cloudDensity(q + vec3(0., 50., 0.), w, tall, false, false) * 100. + cloudDensity(q + vec3(0., 200., 0.), w, tall, false, true) * 200.) * cloudLook.x;
+  return cloudDensity(q + vec3(0., 90., 0.), w, cloudTall(w), false, true) * 250. * cloudLook.x;
 }
 // Light a point of cloud scatters toward the eye: sunlight through od of
 // cloud, in octaves that each scatter more evenly and fade less with depth
 // (light that has scattered many times), and the light of the sky above
 // (through up of cloud) and the ground below.
-vec3 cloudLight(float od, float up, float mu, float hf) {
-  float s = 0., a = 1., b = 1., g = 1.;
-  for (int i = 0; i < 4; i++) {
-    float phase = mix(cloudPhase(mu, .8 * g), cloudPhase(mu, -.3 * g), .3);
-    // Light scattered many times builds up only inside the cloud: at its
-    // very edge it is dimmer, which darkens creases facing the sun.
-    float built = i == 0 ? 1. : 1. - cloudLook.w * exp(-1.5 * od);
-    s += b * phase * exp(-od * a) * built;
-    a *= .28;
-    b *= .55 * cloudLook.z;
-    g *= .55;
-  }
+// The phase of each octave toward the eye, for the view's angle to the sun.
+vec3 cloudPhases(float mu) {
+  return vec3(mix(cloudPhase(mu, .8), cloudPhase(mu, -.3), .3), mix(cloudPhase(mu, .44), cloudPhase(mu, -.165), .3),
+    mix(cloudPhase(mu, .242), cloudPhase(mu, -.091), .3));
+}
+vec3 cloudLight(float od, float up, vec3 phase, float hf) {
+  // Light scattered many times builds up only inside the cloud: at its very
+  // edge it is dimmer, which darkens creases facing the sun.
+  float built = 1. - cloudLook.w * exp(-1.5 * od), b = .6 * cloudLook.z;
+  float s = phase.x * exp(-od) + (b * phase.y * exp(-od * .2) + b * b * phase.z * exp(-od * .04)) * built;
   // With the sun low and red (golden hour) the light under the clouds runs
   // pink: the sun's red bounced up from the city and the warm haze.
   float dusk = smoothstep(1.6, 2.6, cloudSun.r / max(cloudSun.b, 1e-4));
@@ -229,6 +226,7 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
   float t0 = cloudReach(CLOUD_BASE, h, d.y, k);
   if (t0 > 70000.) return vec4(0., 0., 0., 1.);
   float t1 = min(cloudReach(CLOUD_TOP, h, d.y, k), t0 + 30000.);
+  vec3 phase = cloudPhases(mu);
   // Coarse steps cross the layer in about \`steps\` steps, testing only the
   // heaps; at the first sign of cloud the march backs up a step and walks in
   // with short steps, about the same size on screen at any distance, until
@@ -237,28 +235,40 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
   bool fine = false;
   vec3 L = vec3(0.);
   for (int i = 0; i < 200; i++) {
-    if (float(i) >= steps + 56. || t > t1 || T < .01) break;
+    if (float(i) >= steps + 40. || t > t1 || T < .035) break;
     vec3 q = vec3(eye.x + d.x * t, h + (d.y + k * t) * t, eye.z + d.z * t) + cloudOffset;
     vec4 w = cloudMap(q.xz);
     float tall = cloudTall(w);
     bool inside = w.r > .01 && q.y < CLOUD_BASE + tall;
     if (!fine) {
       if (inside && cloudDensity(q, w, tall, false, false) > 0.) {
+        // Halve the step back twice to find where the heaps begin.
         fine = true;
         clear = t + coarse;
-        t = max(t - coarse, t0);
+        float lo = t - coarse, hi = t;
+        for (int b = 0; b < 2; b++) {
+          float mid = .5 * (lo + hi);
+          vec3 m = vec3(eye.x + d.x * mid, h + (d.y + k * mid) * mid, eye.z + d.z * mid) + cloudOffset;
+          vec4 wm = cloudMap(m.xz);
+          if (wm.r > .01 && cloudDensity(m, wm, cloudTall(wm), false, false) > 0.) hi = mid;
+          else lo = mid;
+        }
+        t = max(lo, t0);
       } else t += coarse;
       continue;
     }
-    float dl = clamp(t * .005, 10., coarse), dens = inside ? cloudDensity(q, w, tall, true, false) : 0.;
+    float dl = clamp(t * .0095, 16., coarse), dens = inside ? cloudDensity(q, w, tall, true, false) : 0.;
     if (dens > .002) {
-      float hf = (q.y - CLOUD_BASE) / tall, od = cloudSunDepth(q, lightSteps, .25 + .5 * fract(jitter + float(i) * .618034)), up = lightSteps > 2.5 ? cloudSkyDepth(q, w) : 0.;
+      // Deeper samples, mostly hidden already, take a shorter march.
+      bool front = T > .35;
+      float hf = (q.y - CLOUD_BASE) / tall, od = cloudSunDepth(q, front ? lightSteps : lightSteps - 1., .25 + .5 * fract(jitter + float(i) * .618034));
+      float up = front && lightSteps > 2.5 ? cloudSkyDepth(q, w) : 20.;
       float pass = exp(-dens * cloudLook.x * dl), took = T * (1. - pass);
-      L += took * cloudLight(od, up, mu, hf);
+      L += took * cloudLight(od, up, phase, hf);
       depth += took * t;
       weight += took;
       T *= pass;
-      clear = t + coarse;
+      clear = t + .45 * coarse;
     } else if (t > clear) fine = false;
     t += dl;
   }
@@ -849,7 +859,7 @@ function cloudSetup() {
       cloudInverse: { value: new T.Matrix4() },
       cloudEye: { value: new T.Vector4() },
       cloudJitter: { value: new T.Vector4() },
-      cloudPass: { value: new T.Vector4(32, 4, 0, 0) },
+      cloudPass: { value: new T.Vector4(24, 3, 0, 0) },
       cloudGrid: { value: s.grid },
       cloudStride: s.stride,
     },
@@ -954,7 +964,7 @@ function cloudPass(view) {
   m.cloudEye.value.set(view.position.x, view.position.y, view.position.z, n);
   // The first frame after a jump is all there is until the next frames
   // refine it, so it takes half again as many steps.
-  m.cloudPass.value.x = full ? 48 : 32;
+  m.cloudPass.value.x = full ? 36 : 24;
   m.cloudPass.value.z = s.scale;
   s.screen.material = s.marchPass;
   renderer.setRenderTarget(march);
