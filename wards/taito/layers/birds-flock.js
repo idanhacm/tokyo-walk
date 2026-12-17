@@ -184,11 +184,25 @@ function birdSpawnSite(site) {
   site.members = [];
   site.next = 6 + rnd() * 30;
   if (night && (site.kind === 'ground' || site.kind === 'air')) return;
+  // Ground flocks keep together around a centre that wanders the site.
+  site.cx = site.x;
+  site.cz = site.z;
+  if (site.kind === 'ground')
+    for (let k = 0; k < 12; k++) {
+      const a = rnd() * 2 * PI,
+        d = Math.sqrt(rnd()) * site.r * 0.6;
+      if (birdGround(site.x + Math.cos(a) * d, site.z + Math.sin(a) * d)) {
+        site.cx = site.x + Math.cos(a) * d;
+        site.cz = site.z + Math.sin(a) * d;
+        break;
+      }
+    }
+  const clump = site.kind === 'ground' ? Math.min(site.r, 1.2 + Math.sqrt(site.n) * 0.38) : site.r;
   for (let i = 0, tries = 0; i < site.n && tries < site.n * 12; tries++) {
     const a = rnd() * 2 * PI,
-      d = Math.sqrt(rnd()) * site.r,
-      x = site.x + Math.cos(a) * d,
-      z = site.z + Math.sin(a) * d,
+      d = Math.sqrt(rnd()) * clump,
+      x = site.cx + Math.cos(a) * d,
+      z = site.cz + Math.sin(a) * d,
       [sp, , size, spread] = birdPick(rnd, site.mix);
     if (site.kind === 'water') {
       if (!birdOpenWater(x, z, 2)) continue;
@@ -270,6 +284,25 @@ function birdPerches() {
         } else if (r() < 0.4) {
           list.push({ key: 'p' + A.seed, x: A.x, y: A.h, z: A.z, h: r() * 2 * PI, seed: A.seed });
         }
+      }
+      // Roof corners of low buildings, facing out over the street.
+      for (const bd of sector ? sector.buildings : []) {
+        if (bd.height < 6 || bd.height > 16 || bd.p.length < 8) continue;
+        const r = random(bd.seed * 7 + 3);
+        if (r() > 0.05) continue;
+        const n = bd.p.length / 2,
+          i = Math.floor(r() * n),
+          ax = bd.p[i * 2],
+          az = bd.p[i * 2 + 1];
+        if (Math.hypot(ax - x, az - z) > 100) continue;
+        // Out from the corner: away from the outline's middle.
+        let mx = 0,
+          mz = 0;
+        for (let k = 0; k < n; k++) (mx += bd.p[k * 2] / n), (mz += bd.p[k * 2 + 1] / n);
+        const ox = ax - mx,
+          oz = az - mz,
+          ol = Math.hypot(ox, oz) || 1;
+        list.push({ key: 'r' + bd.seed, x: ax - (ox / ol) * 0.25, y: bd.height + 0.02, z: az - (oz / ol) * 0.25, h: Math.atan2(oz, ox) + (r() - 0.5) * 1.2, seed: bd.seed });
       }
     }
   return list;
@@ -354,24 +387,37 @@ function birdCurve(p, u, out = [0, 0, 0]) {
   for (let k = 0; k < 3; k++) out[k] = a * p[k] + b * p[3 + k] + c * p[6 + k] + d * p[9 + k];
   return out;
 }
-// A landing spot on the ground of a flock, at least far metres from the walker.
+// After a fright the flock gathers again some metres from the walker.
+function birdRegroup(site, far) {
+  if (Math.hypot(site.cx - player.x, site.cz - player.z) > far + 2) return;
+  const r = site.rnd,
+    away = Math.atan2(site.cz - player.z, site.cx - player.x);
+  for (let i = 0; i < 12; i++) {
+    const a = away + (r() - 0.5) * 2,
+      d = far + 1 + r() * 7,
+      x = player.x + Math.cos(a) * d,
+      z = player.z + Math.sin(a) * d;
+    if (Math.hypot(x - site.x, z - site.z) > site.r + 8 || !birdGround(x, z)) continue;
+    site.cx = x;
+    site.cz = z;
+    return;
+  }
+}
+// A landing spot near the flock, at least far metres from the walker.
 function birdLanding(b, far) {
   const site = b.site,
     r = b.rnd,
-    ax = b.x - player.x,
-    az = b.z - player.z,
-    away = Math.atan2(az, ax);
+    spread = 0.8 + Math.sqrt(site.members.length) * 0.3;
   for (let i = 0; i < 10; i++) {
-    const a = away + (r() - 0.5) * 2.2,
-      d = 5 + r() * 9,
-      x = b.x + Math.cos(a) * d,
-      z = b.z + Math.sin(a) * d;
+    const a = r() * 2 * PI,
+      d = Math.sqrt(r()) * spread,
+      x = site.cx + Math.cos(a) * d,
+      z = site.cz + Math.sin(a) * d;
     if (Math.hypot(x - player.x, z - player.z) < far) continue;
-    if (Math.hypot(x - site.x, z - site.z) > site.r + 12) continue;
     if (!birdGround(x, z)) continue;
     return [x, birdFloor(x, z), z];
   }
-  return [site.x, birdFloor(site.x, site.z), site.z];
+  return [site.cx, birdFloor(site.cx, site.cz), site.cz];
 }
 const birdTurn = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // Smoothly toward v at rate k per second.
@@ -403,6 +449,7 @@ function birdStep(b, dt) {
     }
   } else if (near < scare) {
     b.delay = r() * 0.12;
+    birdRegroup(b.site, 7);
     for (const o of b.site.members)
       if (o !== b && o.delay < 0 && o.state !== 3 && Math.hypot(o.x - b.x, o.z - b.z) < 2.2) o.delay = 0.08 + r() * 0.3;
   }
@@ -425,12 +472,13 @@ function birdStep(b, dt) {
     if (roll < 0.5) {
       b.state = 1;
       const a = r() * 2 * PI,
-        d = 0.6 + r() * 2.5;
+        d = 0.4 + r() * 1.6,
+        site = b.site,
+        spread = 1 + Math.sqrt(site.members.length) * 0.35;
       let tx = b.x + Math.cos(a) * d,
         tz = b.z + Math.sin(a) * d;
-      // Back toward the middle when straying.
-      const site = b.site;
-      if (Math.hypot(tx - site.x, tz - site.z) > site.r) (tx = b.x + (site.x - b.x) * 0.3), (tz = b.z + (site.z - b.z) * 0.3);
+      // Back toward the flock when straying from it.
+      if (Math.hypot(tx - site.cx, tz - site.cz) > spread) (tx = site.cx + (b.x - site.cx) * 0.4 + Math.cos(a) * 0.5), (tz = site.cz + (b.z - site.cz) * 0.4 + Math.sin(a) * 0.5);
       if (birdGround(tx, tz)) (b.tx = tx), (b.tz = tz);
       b.t = 1.5 + r() * 4;
     } else if (roll < 0.85) {
@@ -445,10 +493,11 @@ function birdStep(b, dt) {
   if (b.site.lone === b) {
     b.site.lone = null;
     const site = b.site,
-      a = r() * 2 * PI,
-      x = site.x + Math.cos(a) * site.r * 0.8,
-      z = site.z + Math.sin(a) * site.r * 0.8;
-    if (birdGround(x, z) && Math.hypot(x - b.x, z - b.z) > 4) {
+      a = Math.atan2(site.cz - b.z, site.cx - b.x) + (r() - 0.5),
+      d = 5 + r() * 8,
+      x = b.x + Math.cos(a) * d,
+      z = b.z + Math.sin(a) * d;
+    if (birdGround(x, z) && Math.hypot(x - site.x, z - site.z) < site.r + 6) {
       birdFly(b, x, birdFloor(x, z), z, 0, 0.7);
       return true;
     }
@@ -815,6 +864,12 @@ lifeMovers.push({
     for (const site of birds.sites) {
       if (!site.on || !site.members.length) continue;
       // The odd one across, every half minute or so.
+      if (site.kind === 'ground') {
+        const a = birds.time * 0.05 + site.seed,
+          nx = site.cx + Math.cos(a) * 0.04 * dt,
+          nz = site.cz + Math.sin(a * 1.3) * 0.04 * dt;
+        if (Math.hypot(nx - site.x, nz - site.z) < site.r && birdGround(nx, nz)) (site.cx = nx), (site.cz = nz);
+      }
       if (site.kind === 'ground' && (site.next -= dt) < 0) {
         site.next = 15 + site.rnd() * 40;
         site.lone = site.members[Math.floor(site.members.length * site.rnd())];
