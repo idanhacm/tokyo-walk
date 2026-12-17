@@ -109,20 +109,42 @@ function peopleHeadAt(y, a, out) {
   return [(w + out) * c, y, cz + ((s > 0 ? f : b) + out) * s];
 }
 // The face's relief in front of the skull at (x, y), in metres: brow ridge,
-// eye sockets and lids, nose with its wings, cheekbones, lips and the line
-// between them, the hollow under the lower lip, the chin. Returns the relief
-// and how much of it a person's proportions scale (prominence) and soften
+// eye sockets with the eyeball and lids in them, the nose's bridge from a
+// shallow root to a rounded tip with its wings, cheekbones and the fold from
+// the nose to the mouth, lips with a cupid's bow that recede to their
+// corners, the hollow under the lower lip, the chin. Returns the relief and
+// how much of it a person's proportions scale (prominence) and soften
 // (brow). Generic proportions: no one's likeness.
 function peopleFace(x, y) {
   const g = (v, c, w) => Math.exp(-(((v - c) / w) ** 2)),
+    sm = peopleSmooth,
     ax = Math.abs(x);
-  const brow = 0.0034 * g(y, 1.6135, 0.0065) * g(ax, 0.027, 0.028) + 0.0012 * g(y, 1.607, 0.008) * g(x, 0, 0.012),
-    socket = -0.0068 * g(y, 1.594, 0.0085) * g(ax, 0.0315, 0.0145) - 0.0018 * g(y, 1.6025, 0.004) * g(ax, 0.031, 0.012) + 0.0026 * g(y, 1.5905, 0.0042) * g(ax, 0.0315, 0.0085),
-    t = clamp((1.6015 - y) / 0.052, 0, 1),
-    nose = (0.0022 + 0.0158 * t ** 1.55) * peopleSmooth(1.5355, 1.5505, y) * g(x, 0, 0.0072 + 0.0045 * t * t) + 0.0058 * g(y, 1.5435, 0.0052) * g(ax, 0.0132, 0.0062),
-    cheek = 0.0046 * g(y, 1.5725, 0.012) * g(ax, 0.05, 0.016) + 0.0018 * g(y, 1.547, 0.014) * g(ax, 0.043, 0.014),
-    lips = 0.0042 * g(y, 1.5245, 0.0042) * g(x, 0, 0.0205) - 0.0008 * g(x, 0, 0.003) * g(y, 1.531, 0.005) - 0.0022 * g(y, 1.5185, 0.0016) * g(x, 0, 0.022) + 0.0042 * g(y, 1.5115, 0.0045) * g(x, 0, 0.0185) - 0.0015 * g(y, 1.519, 0.004) * g(ax, 0.024, 0.004),
-    chin = -0.0018 * g(y, 1.4995, 0.004) * g(x, 0, 0.02) + 0.0058 * g(y, 1.484, 0.0085) * g(x, 0, 0.019);
+  // Every form here is broader than the mesh's spacing (3.5 to 4 mm): a
+  // narrower one samples into blotches; the fragment shader paints the fine
+  // lines (lids, the lips' edges, creases).
+  const brow = 0.0036 * g(y, 1.6125, 0.0068) * g(ax, 0.024, 0.026) + 0.0016 * g(y, 1.606, 0.007) * g(x, 0, 0.011),
+    socket =
+      -0.0074 * g(y, 1.5945, 0.0088) * g(ax, 0.0305, 0.0145) -
+      0.002 * g(y, 1.5985, 0.0055) * g(ax, 0.02, 0.009) +
+      0.0032 * g(y, 1.5905, 0.0045) * g(ax, 0.0315, 0.009),
+    t = clamp((1.6005 - y) / 0.0525, 0, 1),
+    xf = 0.021 + 0.29 * (1.545 - y),
+    nose =
+      (0.0024 + 0.0172 * t ** 1.45) * sm(1.5355, 1.549, y) * sm(1.613, 1.599, y) * g(x, 0, 0.0062 + 0.0048 * t * t) +
+      0.0026 * g(y, 1.5505, 0.0055) * g(x, 0, 0.009) +
+      0.0062 * g(y, 1.5425, 0.0048) * g(ax, 0.0138, 0.0058),
+    cheek =
+      0.0052 * g(y, 1.5735, 0.0115) * g(ax, 0.049, 0.015) +
+      0.0022 * g(y, 1.547, 0.014) * g(ax, 0.042, 0.014) +
+      (0.0006 * g(ax, xf + 0.007, 0.005) - 0.0006 * g(ax, xf, 0.0045)) * sm(1.51, 1.52, y) * sm(1.554, 1.542, y) -
+      0.0015 * g(y, 1.612, 0.014) * g(ax, 0.066, 0.008),
+    bow = 1.5245 + 0.0008 * g(ax, 0.0055, 0.0035),
+    lips =
+      0.0048 * g(y, bow, 0.0042) * g(x, 0, 0.0195) -
+      0.0014 * g(y, 1.5185, 0.0022) * g(x, 0, 0.024) +
+      0.005 * g(y, 1.5115, 0.0046) * g(x, 0, 0.0175) -
+      0.0022 * g(y, 1.519, 0.004) * g(ax, 0.0245, 0.0045),
+    chin = -0.0024 * g(y, 1.4995, 0.0042) * g(x, 0, 0.022) + 0.0064 * g(y, 1.4845, 0.0085) * g(x, 0, 0.0185);
   return [brow + socket + nose + cheek + lips + chin, nose + chin * 0.8 + brow * 0.5 + cheek * 0.3, brow * 0.7];
 }
 // The figure at one level of detail: 0 near, 1 mid, 2 far.
@@ -485,29 +507,37 @@ function peopleBody(lod) {
     // The sculpted head: rings up the skull, denser across the face, with
     // the face's relief pressed in front; each vertex keeps how far it moves
     // with a person's prominence, jaw width and softness.
-    const n = lod ? 14 : 28,
+    // A column runs down the middle of the face and the back of the head,
+    // so the profile keeps the nose's ridge, the lips and the chin.
+    const n = lod ? 16 : 40,
       ys = lod
         ? [1.452, 1.47, 1.487, 1.503, 1.515, 1.525, 1.537, 1.549, 1.563, 1.579, 1.593, 1.607, 1.622, 1.645, 1.67, 1.69, 1.701]
-        : [1.452, 1.459, 1.466, 1.473, 1.48, 1.487, 1.494, 1.5, 1.506, 1.511, 1.515, 1.519, 1.523, 1.528, 1.533, 1.538, 1.5435, 1.549, 1.555, 1.562, 1.569, 1.576, 1.583, 1.5895, 1.596, 1.6025, 1.609, 1.616, 1.624, 1.634, 1.646, 1.659, 1.672, 1.684, 1.694, 1.701],
+        : [1.452, 1.459, 1.466, 1.472, 1.477, 1.482, 1.487, 1.492, 1.497, 1.502, 1.506, 1.51, 1.514, 1.518, 1.522, 1.526, 1.53, 1.534, 1.538, 1.542, 1.546, 1.55, 1.555, 1.56, 1.565, 1.57, 1.575, 1.58, 1.585, 1.589, 1.593, 1.597, 1.601, 1.605, 1.609, 1.613, 1.618, 1.624, 1.632, 1.642, 1.654, 1.667, 1.68, 1.691, 1.701],
       e = 2 / 2.05,
-      k0 = lod ? 0.62 : 0.42,
-      first = P.length / 3;
+      k0 = lod ? 0.55 : 0.3,
+      first = P.length / 3,
+      relief = (x, y) => peopleFace(x, y)[0];
     for (const y of ys) {
       const [hw, rf, rb, cz] = peopleSkull(y);
       for (let j = 0; j < n; j++) {
-        const t = ((j + 0.5) / n) * 2 - 1,
+        const t = (j / n) * 2 - 1,
           a = PI / 2 + PI * (k0 * t + (1 - k0) * t ** 3),
           c = Math.cos(a),
           s = Math.sin(a),
           // The lower face narrows to the chin in front of the jaw's angle.
           taper = 1 - 0.22 * Math.exp(-(((y - 1.488) / 0.034) ** 2)) * Math.max(s, 0) ** 1.4,
-          x = Math.sign(c) * Math.abs(c) ** e * hw * taper;
+          x = Math.abs(c) < 1e-9 ? 0 : Math.sign(c) * Math.abs(c) ** e * hw * taper;
         let z = cz + Math.sign(s) * Math.abs(s) ** e * (s > 0 ? rf : rb);
         const front = smooth(0.05, 0.5, s),
           [dz, mA, mC] = peopleFace(x, y),
           jaw = Math.sign(x) * 0.0045 * Math.exp(-(((y - 1.5) / 0.024) ** 2)) * Math.abs(c) ** 0.7;
         z += front * dz;
-        const ao = (y < 1.49 && z > -0.01 ? 0.75 : 1) * clamp(1 + front * Math.min(dz, 0) * 26, 0.72, 1);
+        // Occlusion: the face's hollows (where its relief is concave, as in
+        // the sockets, round the nose's wings, under the nose, at the mouth
+        // and under the lip) and under the jaw.
+        const h = 0.007,
+          cav = (relief(x + h, y) + relief(x - h, y) + relief(x, y + h) + relief(x, y - h) - 4 * dz) / (h * h),
+          ao = (1 - 0.25 * smooth(1.478, 1.46, y) * smooth(-0.02, 0.03, z)) * clamp(1 - front * Math.max(cav, 0) * 0.04, 0.86, 1) * clamp(1 + front * Math.min(dz, 0) * 20, 0.8, 1);
         vert(x, y, z, B.head, 0, Z.skin, ao, 0, 0, front * mA * 0.35, jaw, front * mC);
       }
     }
@@ -586,7 +616,7 @@ function peopleBody(lod) {
         const a = f * 2 * PI,
           u = us[i],
           y = 1.704 - u * (1.704 - hairline(a)),
-          [x, , z] = peopleHeadAt(y, a, 0.004 + 0.015 * (1 - u) ** 0.7 + layer * (0.0035 + 0.004 * (1 - u))),
+          [x, , z] = peopleHeadAt(y, a, 0.0016 + 0.0174 * (1 - u) ** 0.8 + layer * (0.0035 + 0.004 * (1 - u))),
           fringe = smooth(0.5, 1, u) * smooth(0.3, 0.85, Math.sin(a));
         return [x, y, z, B.head, 0, Z.hair, u > 0.9 ? 0.85 : 1, f * reps, u, layer, fringe, 0];
       }),
@@ -607,7 +637,7 @@ function peopleBody(lod) {
           const [xs] = peopleHeadAt(Math.max(y, 1.585), 0, 0),
             [, , zf] = peopleHeadAt(Math.max(y, 1.585), PI / 2, 0),
             [, , zb] = peopleHeadAt(Math.max(y, 1.585), -PI / 2, 0),
-            f = 0.017 + 0.014 * clamp((1.6 - y) / 0.125, 0, 1) - (lod ? 0 : 0.011 * smooth(1.492, 1.475, y)) - inner * 0.004;
+            f = 0.012 + 0.01 * clamp((1.6 - y) / 0.125, 0, 1) - 0.008 * smooth(1.494, 1.475, y) - inner * 0.0035;
           return [y, xs + f, zf + f, -zb + f, 0, 0];
         }),
         n,
@@ -1285,6 +1315,26 @@ if (pZone == 6 && ((pFlags >> 2u) & 1u) == 1u && pAux.w > 0.) {
   v.y -= drop;
   v.xz *= 1. + (pBeanie ? 2. : 4.2) * drop;
 }
+// Hair falls in locks: each person's own clumps lift its surface and leave
+// the ends at different lengths, so the outline is broken; most men keep
+// the back and sides short, close to the head below the top's volume.
+if (pZone == 6 || pZone == 7 || pZone == 8) {
+  vec3 hd = v - vec3(0., 1.585, -.005);
+  vec3 hn = hd / max(length(hd), 1e-4);
+  float hv = pAux.y, ha = atan(hd.x, -hd.z), sd = fract(pL * 23.7) * 6.2832;
+  float lump = .6 * sin(ha * 7. + sd + hv * 1.5) + .4 * sin(ha * 13. - sd * 1.7 + hv * 2.5);
+  if (pZone == 6) {
+    float thick = .0016 + .0174 * pow(1. - hv, .8) + pAux.z * (.0035 + .004 * (1. - hv));
+    float shortS = (1. - pFem) * step(fract(pL * 5.3), .8) * smoothstep(1.674, 1.638, v.y) * smoothstep(.5, .15, hn.z) * (1. - pAux.w);
+    v -= hn * (shortS * max(thick - .0032, 0.) + (1. - pFem) * (1. - pAux.w) * .22 * thick);
+    float spike = sin(ha * 31. + sd * 3.1 + hv * 4.) * sin(ha * 17. - sd + hv * 7.);
+    v += hn * ((.0024 + .0032 * pAux.z) * lump + .0016 * pAux.z * spike) * (1. - .75 * shortS) * smoothstep(.05, .3, hv);
+    v.y -= .006 * max(lump, 0.) * smoothstep(.8, 1., hv) * (1. - shortS);
+  } else {
+    v += hn * .0035 * lump * smoothstep(.1, .6, hv);
+    v.y -= (pZone == 7 ? .007 : .022) * (.5 + .5 * lump) * smoothstep(.7, 1., hv);
+  }
+}
 vec3 pAxis = vec3(0.);
 if (pArmBone) {
   float side = pBone <= 4 ? 1. : -1.;
@@ -1738,41 +1788,75 @@ if (pZ == 0) {
     hl -= .034 * smoothstep(.05, .12, hs) * smoothstep(.34, .24, hs) * step(.05, abs(r.x));
     float hn = sin(r.x * 1300. + r.z * 700.) * sin(r.z * 1100. - r.y * 900.);
     float scalp = smoothstep(hl - .008, hl + .002, r.y + .0025 * hn);
-    pCol = mix(pCol, vPColB * .78, scalp * .9);
+    float thin = (1. - step(.5, pFem)) * smoothstep(.1, .2, vPColB.g) * step(fract(vPX.x * .618), .6) * smoothstep(1.655, 1.69, r.y);
+    pCol = mix(pCol, vPColB * .78, scalp * .9 * (1. - .7 * thin));
     pSkinW *= 1. - scalp;
   }
   if (r.y > 1.455 && r.z > .03 && abs(r.x) < .08) {
-    // A generic face: colour in the cheeks, a glossier forehead and nose,
-    // eyes as dark almond shapes under the brow with the lash line darkest,
-    // brows, nostrils, lips, and on some men a shadow of stubble.
+    // A generic face: warmer cheeks and nose, a glossier forehead and nose,
+    // eyes in their lids (white, a dark brown iris under the upper lid, the
+    // pupil and a catch light, the lash line darkest, a crease above on
+    // some), brows of short hairs, nostrils, soft-edged lips (the upper one
+    // darker, facing down), and on some men a shadow of stubble. The finer
+    // marks soften into their average as they shrink to a pixel.
     float ax = abs(r.x);
     pCol *= 1. + .07 * exp(-pow((ax - .045) / .016, 2.) - pow((r.y - 1.566) / .016, 2.)) * vec3(1., .32, .26);
 #ifndef PEOPLE_FAR
     pRough -= .15 * clamp(smoothstep(1.62, 1.655, r.y) + exp(-pow(r.x / .011, 2.)) * smoothstep(1.536, 1.552, r.y) * (1. - smoothstep(1.596, 1.61, r.y)), 0., 1.);
-    float ex = ax - .0312, ey = r.y - 1.5916 - .0012 * ex / .0128;
-    float ew = 1. - pow(clamp(ex / .0128, -1., 1.), 2.);
-    float eu = .0042 * ew, el = .003 * ew;
-    float eye = smoothstep(-.00045, .00045, eu - ey) * smoothstep(-.00045, .00045, ey + el) * step(abs(ex), .0128) * smoothstep(.07, .082, r.z);
-    vec3 eyeC = mix(mix(pCol, vec3(.62, .58, .55), .55) * .85, vec3(.026, .018, .014), smoothstep(.0053, .0043, length(vec2(ex + .0006, ey + .0002))));
-    eyeC = mix(eyeC, vec3(.016, .012, .011), smoothstep(.0015, .0003, eu - ey) * .9);
-    pCol = mix(pCol, eyeC, eye);
+    float fwf = max(fwidth(r.y), 1e-5), aa = max(.00035, fwf * .7), detail = smoothstep(.0032, .0012, fwf);
+    // The nose's tip and the skin under the eyes.
+    pCol *= 1. + .05 * exp(-pow(r.x / .009, 2.) - pow((r.y - 1.549) / .006, 2.)) * vec3(.9, -.25, -.3);
+    pCol *= 1. - .06 * exp(-pow((ax - .031) / .011, 2.) - pow((r.y - 1.5835) / .0035, 2.)) * vec3(.6, 1., .8);
+    float ex = ax - .0312, ey = r.y - 1.5918 - .0013 * ex / .0128, exn = clamp(ex / .0128, -1., 1.);
+    float eu = .004 * (1. - exn * exn) * (1. - .18 * exn), el = .0026 * (1. - exn * exn) * (1. + .1 * exn);
+    float eye = smoothstep(-aa, aa, eu - ey) * smoothstep(-aa, aa, ey + el) * smoothstep(.0128 + aa, .0128 - aa, abs(ex)) * smoothstep(.07, .082, r.z);
+    vec2 ic = vec2(ex + .0004, ey + .0004);
+    float ir = length(ic);
+    vec3 sclera = mix(pCol, vec3(.7, .66, .62), .6) * (.74 + .26 * smoothstep(.0128, .005, abs(ex)));
+    sclera *= 1. - .4 * smoothstep(.0017, -.0004, eu - ey);
+    vec3 irisC = mix(vec3(.045, .028, .018), vec3(.1, .062, .036), smoothstep(.0014, .0046, ir));
+    irisC = mix(irisC, vec3(.022, .015, .011), smoothstep(.0045, .0054, ir));
+    irisC = mix(irisC, vec3(.006), smoothstep(.002, .0014, ir));
+    vec3 eyeC = mix(sclera, irisC, smoothstep(.0056 + aa, .0056 - aa, ir));
+    // The sky in the wet eye, toward the light.
+    eyeC = mix(eyeC, vec3(.95), .85 * smoothstep(.0012, .0006, length(ic - vec2(.0017 * sign(r.x), .0018))) * smoothstep(-.0004, .0008, eu - ey));
+    eyeC = mix(eyeC, vec3(.012, .01, .009), smoothstep(.0011, .0, eu - ey) * .92);
+    pCol = mix(pCol, mix(pCol * .42, eyeC, detail), eye);
     // Wet eyes, glossy against the matte skin.
     pRough = mix(pRough, .16, eye);
     pSpec = mix(pSpec, 1., eye);
-    if (((pF2 >> ${PEOPLE_F2.lid}u) & 1u) == 1u) pCol *= 1. - .2 * smoothstep(.001, 0., abs(ey - eu - .0031)) * step(abs(ex), .0118);
-    pCol *= 1. - .12 * smoothstep(.0022, 0., abs(ey + el + .0013)) * step(abs(ex), .011);
-    float bt = clamp((ax - .012) / .041, 0., 1.), bw = mix(.002, .0009, bt);
-    float brow = smoothstep(bw + .0005, bw - .0004, abs(r.y - 1.6116 - .0036 * sin(bt * 3.1416) + .001 * bt)) * step(.0115, ax) * step(ax, .054);
-    pCol = mix(pCol, vPColB * .85, brow * mix(.85, .5, bt));
-    pCol *= 1. - .6 * smoothstep(.0029, .0012, length(vec2((ax - .0073) * .9, (r.y - 1.5405) * 1.7)));
-    float lip = smoothstep(1.06, .9, length(vec2(r.x / (.0236 - .003 * smoothstep(1.5185, 1.526, r.y)), (r.y - 1.5178) / .0088)));
+    // Lashes along the upper lid, fuller toward the outer corner; the lid's
+    // shadow and crease above; the lower lid's rim and its shade.
+    pCol *= 1. - .5 * smoothstep(.0011 + aa * .5, 0., abs(ey - eu - .0002)) * smoothstep(.0138, .0075, abs(ex)) * (.55 + .45 * smoothstep(-.6, .9, exn));
+    pCol *= 1. - .08 * exp(-pow((ey - eu - .0022) / .0022, 2.)) * step(abs(ex), .0135);
+    if (((pF2 >> ${PEOPLE_F2.lid}u) & 1u) == 1u) pCol *= 1. - .2 * smoothstep(.0009 + aa * .5, 0., abs(ey - eu - .0029)) * smoothstep(.0125, .009, abs(ex));
+    pCol *= 1. - .1 * smoothstep(.002, 0., abs(ey + el + .0014)) * step(abs(ex), .011);
+    // Brows: short hairs slanting outward, thicker toward the inner end, a
+    // little heavier on men.
+    float bt = clamp((ax - .011) / .044, 0., 1.), bc = 1.6118 + .0034 * sin(bt * 2.6) - .0012 * bt;
+    float bw = mix(.0021, .0008, bt * bt) * (1. + .35 * (1. - pFem));
+    float strokes = .75 + .25 * pNoise(vec3(ax * 1400., (r.y - bc) * 500. + ax * 300., vPColA.g * 9.));
+    float brow = smoothstep(bw + aa * 1.5, bw - aa * .5, abs(r.y - bc)) * step(.011, ax) * smoothstep(.058, .052, ax) * mix(.85, .5, bt) * mix(1., strokes, detail);
+    pCol = mix(pCol, vPColB * .72, brow);
+    pCol *= 1. - .55 * smoothstep(.0029, .0012, length(vec2((ax - .0072) * .9, (r.y - 1.5402) * 1.7)));
+    // Lips: the upper with a cupid's bow, both edges soft; the line
+    // between them darkest at the corners.
+    float ux = ax / .0225;
+    float upEdge = 1.5272 + .0009 * exp(-pow((ax - .0055) / .0035, 2.)) - .0006 * exp(-pow(ax / .002, 2.)) - .0034 * ux * ux;
+    float stom = 1.5186 - .0006 * ux * ux, lowEdge = 1.5082 + .0042 * ux * ux, soft = max(.0006, fwf);
+    float wide = smoothstep(.0245, .019, ax);
+    float upper = smoothstep(upEdge + soft, upEdge - soft, r.y) * smoothstep(stom - soft * .5, stom + soft * .5, r.y) * wide;
+    float lower = smoothstep(lowEdge - soft, lowEdge + soft, r.y) * smoothstep(stom + soft * .5, stom - soft * .5, r.y) * wide;
+    float lip = max(upper, lower);
     // Lips, coloured on many women.
     float rouge = pFem > .5 && fract(vPColA.r * 97.) < .6 ? 1. : 0.;
-    pCol *= mix(vec3(1.), mix(vec3(.9, .64, .62), vec3(.86, .44, .46), rouge), lip * .72);
-    pRough -= (.12 + .1 * rouge) * lip;
+    vec3 lipC = mix(vec3(.84, .6, .57), vec3(.8, .45, .46), rouge);
+    pCol *= mix(vec3(1.), lipC * .88, upper * .85) * mix(vec3(1.), lipC * 1.03, lower * .8);
+    pRough -= (.15 + .1 * rouge) * lower + .07 * upper;
+    pCol *= 1. - .5 * smoothstep(soft * 1.4, 0., abs(r.y - stom)) * smoothstep(.0245, .016, ax);
+    pCol *= 1. - .12 * exp(-pow((ax - .0235) / .0026, 2.) - pow((r.y - 1.5185) / .0022, 2.));
     // Some blush on the cheeks, more on women.
     pCol *= 1. + (.03 + .04 * step(.5, pFem)) * exp(-pow((ax - .046) / .014, 2.) - pow((r.y - 1.562) / .013, 2.)) * vec3(.6, -.4, -.4);
-    pCol *= 1. - .5 * smoothstep(.0009, .0002, abs(r.y - 1.5186 + .0007 * pow(ax / .023, 2.))) * smoothstep(.0245, .019, ax);
     if (((pF2 >> ${PEOPLE_F2.stubble}u) & 1u) == 1u)
       pCol *= mix(vec3(1.), vec3(.82, .84, .9), .5 * (1. - lip) * smoothstep(1.537, 1.527, r.y) * smoothstep(1.458, 1.475, r.y) * smoothstep(.065, .045, ax));
 #endif
@@ -1790,6 +1874,12 @@ if (pZ == 0) {
       pBump += mask * .0005 * pleat * pNear;
     }
   }
+  // Ears warmer, as the light comes through them; near by, skin is never
+  // one flat tone.
+  if (abs(r.x) > .066 && r.y > 1.54 && r.y < 1.615 && abs(r.z + .012) < .032) pCol *= vec3(1.07, .95, .92);
+#ifdef PEOPLE_NEAR
+  pCol *= .985 + .03 * pNoise(r * 160. + vPColA * 7.);
+#endif
   // Blood under the skin: the shaded hollows redder and deeper.
   pCol *= mix(vec3(1.), vec3(1.07, .9, .85), clamp((1. - pAo) * 1.4, 0., .5));
 } else if (pZ == 3) {
@@ -1818,14 +1908,20 @@ if (pZ == 0) {
   vec4 st = textureGrad(peopleStrands, vPHair * sk + vec2(.37 * outer, 0.), pHst0 * sk, pHst1 * sk);
   float gw = clamp(max(length(pHst0), length(pHst1)) * 128. * sk.x, .5, 3.) * .5;
   float cover = outer > .5 ? st.r * smoothstep(.5, .6, st.g) : st.r;
-  float need = outer > .5 ? .45 + .5 * smoothstep(.1, 1., hv) : pZ == 9 ? -1. : smoothstep(.8, 1., hv) * .9;
+  float need = outer > .5 ? .45 + .5 * smoothstep(.1, 1., hv) : pZ == 9 ? -1. : pZ == 6 ? smoothstep(.62, 1., hv) * .95 : smoothstep(.8, 1., hv) * .9;
   // Bob and long hair thin out toward their open edges.
   float eu = pZ == 7 ? min(vPHair.x, 6. - vPHair.x) : pZ == 8 ? min(vPHair.x, 4. - vPHair.x) : 9.;
   need = max(need, .85 - .85 * smoothstep(0., .5, eu));
+  // Grey hair thins on the crown of some men, the scalp showing through.
+  float thin = pZ == 6 ? (1. - step(.5, pFem)) * smoothstep(.1, .2, vPColA.g) * step(fract(vPX.x * .618), .6) : 0.;
+  need = max(need, thin * smoothstep(.55, .05, hv) * (outer > .5 ? .62 : .5));
   pAlpha = clamp((cover - need) / gw + .5, 0., 1.);
   // Grey hair is salt and pepper: its strands differ more.
   float grey = smoothstep(.12, .25, pCol.g) * (1. - smoothstep(.02, .06, pCol.r - pCol.b));
   pCol *= mix(.6 + .75 * st.g, .3 + 1.15 * st.g, grey);
+  // Dark hair shows its strands mostly by their sheen: lighter ones catch
+  // a little more of the light, the gaps between locks stay dark.
+  pCol += vec3(.012, .011, .011) * smoothstep(.55, 1., st.g) * (1. - grey) * smoothstep(.2, .02, dot(pCol, vec3(.333)));
   pHairS = .25 + .9 * st.g * st.g;
 #else
   pCol *= .92 + .08 * sin(vPHair.x * 37.7 + hv * 5.);
