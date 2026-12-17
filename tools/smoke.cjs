@@ -240,9 +240,23 @@ async function quiet(page) {
       () => false,
     );
 }
+// A tap that times out names its button and the frame gaps it saw, so a CI
+// log tells a slow frame from a lost tap ("locator.tap: Timeout 120000ms
+// exceeded" alone on afc79ef).
 async function tapNow(page, selector) {
-  await quiet(page);
-  return page.locator(selector).tap({ force: true });
+  const settled = await quiet(page);
+  try {
+    return await page.locator(selector).tap({ force: true });
+  } catch (e) {
+    const gaps = await Promise.race([
+      page.evaluate(() => window.__smokeGaps.map(Math.round).join(' ')),
+      new Promise((resolve) => setTimeout(() => resolve('unreadable: the page is busy'), 30000)),
+    ]).catch(() => 'unreadable');
+    e.message =
+      `Tapping ${selector}${settled ? '' : ' after frames never came back to back'}: ` +
+      `${e.message.split('\n')[0]} (last frame gaps ${gaps} ms)\n${e.message}`;
+    throw e;
+  }
 }
 async function touchRoute(page, problems) {
   const names = await stopNames(page);
