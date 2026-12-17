@@ -300,7 +300,7 @@ async function touch(browser) {
     process.exit(2);
   }
   if (captureDir) fs.mkdirSync(captureDir, { recursive: true });
-  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   const started = Date.now();
   const results = [];
   for (const run of [desktop, touch]) {

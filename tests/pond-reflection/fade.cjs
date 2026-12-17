@@ -163,7 +163,7 @@ async function travel(page, name) {
     console.error('Usage: node tests/pond-reflection/fade.cjs preview.html');
     process.exit(2);
   }
-  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
   await ctx.addInitScript(recorder);
   await ctx.addInitScript(slowFrames);

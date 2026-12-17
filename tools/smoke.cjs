@@ -386,8 +386,13 @@ new MutationObserver(() => {
     selfTest = args.includes('--self-test');
   const files = args.filter((a) => !a.startsWith('--'));
   if (!files.length) throw new Error('Pass at least one built ward HTML file');
+  // --enable-unsafe-swiftshader lets WebGL fall back to SwiftShader where
+  // there is no GPU, as on CI. Leave out --use-angle=swiftshader: it moves
+  // all of Chromium's own drawing onto SwiftShader as well, and a load of
+  // Taitō then took 3.5 times as long (152 s instead of 45 s on one machine,
+  // on every Chromium from 153 to 160). The other browser tests launch the same way.
   const browser = await chromium.launch({
-    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+    args: ['--enable-unsafe-swiftshader'],
   });
   let ok = true;
   for (const file of files) {
