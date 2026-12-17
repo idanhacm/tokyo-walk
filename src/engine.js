@@ -309,12 +309,14 @@ const SHADOW_FAR = 150;
 function shadow() {
   renderer.info.reset();
   const { x, z } = player;
+  // A walk's recentre of the local light runs a piece a frame (materials.js).
+  if (typeof lightNeighborhoodStep === 'function') lightNeighborhoodStep();
   if (shadowFarDue) {
     shadowFarDue = false;
     shadowFar(x, z);
   }
   if (Math.hypot(x - shadowX, z - shadowZ) < 12) return;
-  if (typeof lightNeighborhood === 'function') lightNeighborhood(x, z);
+  if (typeof lightNeighborhood === 'function') lightNeighborhood(x, z, !Number.isFinite(shadowX));
   const reset = !Number.isFinite(shadowX);
   shadowX = x;
   shadowZ = z;

@@ -461,9 +461,15 @@ function showLitGlows() {
 // recentre costs an eighth of a full one: the same pixels, as every stroke,
 // fill and glow is drawn in the same world texels whichever way it is made.
 // A travel, a change of light and the first field are painted whole.
+// A walk's recentre runs a piece a frame over the next few frames (at most
+// FIELD_PIECE texels painted and sent in one), while the field drawn with
+// until it is done still reaches 36 m past the walker: then the new field,
+// its centre and its lights take over together, and the canyon map follows
+// in the next frame.
 const FIELD_RES = 1024,
-  fieldState = { canvas: null, source: null, targets: null, current: 0, at: null };
-function lightNeighborhood(x, z) {
+  FIELD_PIECE = 32768,
+  fieldState = { canvas: null, source: null, targets: null, current: 0, at: null, job: null };
+function lightNeighborhood(x, z, now = false) {
   const px = FIELD_RES / 96;
   // Anchor the samples to world texels so the paving keeps its light and AO.
   const walked = fadeFrom && Math.hypot(x - fadeFrom[0], z - fadeFrom[1]) < 30;
@@ -472,7 +478,27 @@ function lightNeighborhood(x, z) {
   fadeMode = mode;
   x = Math.round(x * px) / px;
   z = Math.round(z * px) / px;
-  fieldUpdate(x, z, immediate);
+  // A travel or a change of light does all of it at once and drops a walk's
+  // recentre in hand; a walk finishes one in hand first. now: all at once
+  // (after the city is rebuilt, as on a short travel).
+  const f = fieldState;
+  if (f.job && !immediate) while (!f.job.next().done);
+  f.job = lightRecentre(x, z, immediate);
+  if (immediate || now) {
+    while (!f.job.next().done);
+    f.job = null;
+  }
+}
+// The next piece of a walk's recentre, once a frame (shadow() in
+// src/engine.js); frames keep coming until it is done.
+function lightNeighborhoodStep() {
+  const f = fieldState;
+  if (!f.job) return;
+  if (f.job.next().done) f.job = null;
+  else requestAnimationFrame(() => (dirty = true));
+}
+function* lightRecentre(x, z, immediate) {
+  yield* fieldUpdate(x, z, immediate);
   localLighting.center.value.set(x, z);
   const close = [];
   for (const entry of fixtures.values()) {
@@ -497,7 +523,10 @@ function lightNeighborhood(x, z) {
     showLitGlows();
   }
   fadeMode = mode;
-  if (typeof canyonField === 'function') canyonField(x, z, immediate);
+  if (typeof canyonField === 'function') {
+    if (!immediate) yield;
+    canyonField(x, z, immediate);
+  }
 }
 // Paints the field around (x, z), texel-aligned, into the canvas, or only
 // its texels [x0, x1) × [y0, y1), from what reaches into them.
@@ -621,7 +650,21 @@ function tileStrips(di, dj, res) {
   if (dj) strips.push([di > 0 ? 0 : c1, r0, di > 0 ? c0 : res, r1]);
   return strips;
 }
-function fieldUpdate(x, z, whole) {
+// The strips cut into pieces of at most most texels, across their length.
+function tilePieces(strips, most) {
+  const pieces = [];
+  for (const [x0, y0, x1, y1] of strips) {
+    const w = x1 - x0,
+      h = y1 - y0,
+      k = Math.ceil((w * h) / most);
+    for (let p = 0; p < k; p++)
+      if (h >= w) pieces.push([x0, y0 + Math.round((h * p) / k), x1, y0 + Math.round((h * (p + 1)) / k)]);
+      else pieces.push([x0 + Math.round((w * p) / k), y0, x0 + Math.round((w * (p + 1)) / k), y1]);
+  }
+  return pieces;
+}
+// A generator: a walk's recentre yields between its pieces.
+function* fieldUpdate(x, z, whole) {
   const f = fieldState,
     px = FIELD_RES / 96,
     i = Math.round(x * px),
@@ -644,7 +687,10 @@ function fieldUpdate(x, z, whole) {
     tileUpload(f.source, into, 0, 0, FIELD_RES, FIELD_RES);
   } else {
     tileShift(f.targets[f.current], into, di, dj, FIELD_RES);
-    for (const [x0, y0, x1, y1] of tileStrips(di, dj, FIELD_RES)) {
+    let first = true;
+    for (const [x0, y0, x1, y1] of tilePieces(tileStrips(di, dj, FIELD_RES), FIELD_PIECE)) {
+      if (!first) yield;
+      first = false;
       fieldPaint(c, x, z, x0, y0, x1, y1);
       tileUpload(f.source, into, x0, y0, x1, y1);
     }
