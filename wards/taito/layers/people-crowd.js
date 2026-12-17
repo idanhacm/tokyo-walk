@@ -9,10 +9,13 @@
 // (cheap: positions, headings, phases) and drawn by people-body.js on the
 // GPU, near, mid and far versions chosen per person by distance. The crowd
 // at a place is made from seeds, so arriving there twice gives the same
-// first view. Nobody blocks the walker: people are not obstacles.
+// first view. Nobody blocks the walker: people are not obstacles. The far
+// version takes over at 30 m, where a figure stands some 55 pixels tall on a
+// 1080p screen and it looks the same as the mid one: most of a busy view's
+// people are beyond it, at a sixth of the mid one's triangles.
 const PEOPLE_RANGE = 165,
   PEOPLE_NEAR = 15,
-  PEOPLE_MID = 42,
+  PEOPLE_MID = 30,
   PEOPLE_MARGIN = 4,
   PEOPLE_AGENTS = 280,
   PEOPLE_CAP = 470,
