@@ -53,6 +53,10 @@ function parapet(w, h, look) {
   quad(pos(-w / 2, h, -0.21), pos(w / 2, h, -0.21), pos(w / 2, top, -0.21), pos(-w / 2, top, -0.21), look.wall);
 }
 function buildingTop(b, look) {
+  roofNear(b, look);
+  if (!look.pitched) roofFar(b, look);
+}
+function roofNear(b, look) {
   const { x, z, p, height, floors, seed } = b;
   if (look.pitched) return pitchedRoof(b, look);
   horizontal([p], height, look.roof);
@@ -161,6 +165,107 @@ function buildingTop(b, look) {
   });
   if (look.billboard && look.road) billboard(b, look, roofTop);
   else if (tower && look.frame && !crown) towerSignFrame(b, look, roofTop);
+}
+// The far version of the roof furniture that the detail layer draws within
+// 121 m (reliefFlatRoof, buildings-relief.js): the same seeded choices, so
+// nothing moves when the detail streams in, drawn as a steel railing cut out
+// per pixel (posts, rails and a veil of balusters too fine to see) and plain
+// cooling towers and raised tanks. Each piece carries its sector, and the
+// shader folds it away while that sector's detail is loaded (farSync).
+function roofFar(b, look) {
+  if (typeof reliefKeepOut !== 'function' || typeof farSector !== 'function' || b.floors < 4) return;
+  const sector = farSector(b.x, b.z);
+  if (sector < 0) return;
+  roofFarMaterial();
+  const { x, z, p, height: h, floors, seed } = b,
+    r = random(seed ^ 0x1f83d9ab),
+    roofTop = h + look.parapet,
+    oy = sector * 4;
+  if (r() < 0.5) {
+    const tint = [0x9a9ea2, 0x6f7377, 0xb7b4ac][Math.floor(r() * 3)];
+    edges(
+      p,
+      (a, c, d, e) =>
+        segment(d, e, a, c, (w) => {
+          if (w < 1.2) return;
+          const l = w - 0.2;
+          quad(pos(-l / 2, roofTop, -0.12), pos(l / 2, roofTop, -0.12), pos(l / 2, roofTop + 1.1, -0.12), pos(-l / 2, roofTop + 1.1, -0.12), tint, 'roofFar', l, 1, 0, oy);
+        }),
+      true,
+    );
+  }
+  if (look.area < 45 || look.crown) return;
+  const taken = reliefKeepOut(b, look),
+    spots = [];
+  for (let i = 0; i < p.length; i += 2) {
+    const u = x + (p[i] - x) * 0.62,
+      v = z + (p[i + 1] - z) * 0.62;
+    if (reliefInside(b, u, v, 0.9) && !taken(u, v, 0.7)) spots.push([u, v]);
+  }
+  const take = () => (spots.length ? spots.splice(Math.floor(r() * spots.length), 1)[0] : null);
+  // A dish: too small to draw from here, but its draws keep the stream in step.
+  if (r() < 0.45 && take()) r();
+  if (look.area > 260 && floors >= 6 && r() < 0.55) {
+    const s = take();
+    if (s && reliefInside(b, s[0], s[1], 1.6) && !taken(s[0], s[1], 1.5)) {
+      const k = 1.7 + r() * 0.6;
+      roofFarBox(s[0], h, s[1], k + 0.2, 2.3, k + 0.2, 0xb4b7b7, oy, r() * PI);
+    }
+  } else if (floors <= 5 && r() < 0.4) {
+    const s = take();
+    if (s && reliefInside(b, s[0], s[1], 1.1) && !taken(s[0], s[1], 1.1)) {
+      const rad = 0.65 + r() * 0.3,
+        legs = 0.8 + r() * 0.6,
+        tint = [0xd8d3c4, 0x9fb5bd, 0xe6e2d8][Math.floor(r() * 3)];
+      roofFarBox(s[0], h + legs, s[1], rad * 1.6, 1.52, rad * 1.6, tint, oy, PI / 4);
+    }
+  }
+}
+function roofFarBox(x, y, z, w, hh, d, tint, oy, yaw) {
+  at(x, z, yaw, () => {
+    const c = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]];
+    for (let i = 0; i < 4; i++) {
+      const [a, b] = c[i],
+        [e, f] = c[(i + 1) % 4];
+      quad(pos(a, y, b), pos(e, y, f), pos(e, y + hh, f), pos(a, y + hh, b), tint, 'roofFar', 0, 0, -1, oy);
+    }
+    quad(pos(-w / 2, y + hh, d / 2), pos(w / 2, y + hh, d / 2), pos(w / 2, y + hh, -d / 2), pos(-w / 2, y + hh, -d / 2), tint, 'roofFar', 0, 0, -1, oy);
+  });
+}
+function roofFarMaterial() {
+  if (materials.roofFar) return;
+  const m = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide, alphaToCoverage: true });
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.farSectors = farUniforms.farSectors;
+    shader.vertexShader =
+      'uniform sampler2D farSectors;\nvarying vec2 vRoofFar;\n' +
+      shader.vertexShader.replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+  float sector = floor(uv.y * .25 + 1e-3);
+  vRoofFar = vec2(uv.x, uv.y - sector * 4.);
+  int id = int(sector + .5), cols = textureSize(farSectors, 0).x;
+  if (texelFetch(farSectors, ivec2(id % cols, id / cols), 0).g > .5) gl_Position = vec4(0., 0., 2., 1.);`,
+      );
+    shader.fragmentShader =
+      'varying vec2 vRoofFar;\n' +
+      shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+  if (vRoofFar.x >= 0.) {
+    // Posts every 1.1 m, the top rail and a mid rail: each pixel's share of
+    // steel; the balusters between, 11 cm apart, are a veil.
+    float along = vRoofFar.x / 1.1, wa = fwidth(along), wu = fwidth(vRoofFar.y);
+    float post = clamp((abs(fract(along) - .5) * 2. - .955) / max(2. * wa, 1e-4) + .5, 0., 1.);
+    float top = clamp((vRoofFar.y - .955) / max(2. * wu, 1e-4) + .5, 0., 1.);
+    float mid = clamp(.5 - (abs(vRoofFar.y - .5) - .02) / max(2. * wu, 1e-4), 0., 1.);
+    diffuseColor.a = max(max(post, top), max(mid, .14));
+  }`,
+      );
+  };
+  m.customProgramCacheKey = () => 'roofFar';
+  m.userData.noShadow = true;
+  materials.roofFar = m;
 }
 // Three-storey blocks and narrow pencil buildings: a small panel tank on legs
 // near one corner, or a stair hatch, so their roofs show above the parapet.

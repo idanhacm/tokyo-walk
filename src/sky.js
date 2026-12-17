@@ -10,9 +10,11 @@
 // light, lights metal and water, so reflections agree with it. Fog becomes
 // aerial perspective: the haze thins with height, so towers keep their tops,
 // and takes the sky's colour in the direction of view, warmer toward a low
-// sun. Every ward building beyond the streamed sectors stands as plain massing
-// with a window pattern, and a generated city goes on past the border, so the
-// horizon reads as a city in every direction.
+// sun. Every ward building beyond the streamed sectors stands as massing in
+// the façade and colour of its streamed look, and a generated city of houses,
+// mansions, offices and towers goes on past the border, so the horizon reads
+// as a city in every direction, lit window by window at night under blinking
+// aviation lights.
 
 const skyHaze = {
   // Shared by reference with every built-in material (see configureSky): the
@@ -72,9 +74,14 @@ const skyUniforms = {
 };
 const skyEnv = [];
 const farUniforms = {
+  // The share of rooms lit, the strength of their light, the sky in the glass
+  // and night (0 to 1).
   farWindows: { value: new T.Vector4() },
   farSectors: { value: null },
+  // Aviation lights (strength, haze density).
   farBeacon: { value: new T.Vector4() },
+  // The city's light on the low haze (0 by day).
+  farGlow: { value: 0 },
 };
 // Lowest sector column and row, the origin of the sector map.
 const farOrigin = [0, 0];
@@ -403,19 +410,34 @@ function skyLight(n) {
   scene.environmentIntensity = s.env;
   scene.fog.color.setRGB(...s.away);
   scene.fog.density = s.density;
-  farUniforms.farWindows.value.set([0, 0.1, 0.3][n], [0, 0.7, 0.95][n], [0.6, 0.45, 0.3][n], [0, 1, 3.2][n]);
+  farUniforms.farWindows.value.set([0, 0.55, 1][n], [0, 0.55, 1][n], 1, [0, 0.3, 1][n]);
   farUniforms.farBeacon.value.set([0, 0.5, 1][n], s.density, 0, 0);
+  farUniforms.farGlow.value = [0, 0.12, 1][n];
 }
 
 // ---------------------------------------------------------------------------
 // The far city. Walls only: from the street no roof is ever seen. Buildings
 // share vertices around each footprint; the shader takes flat normals from
 // screen derivatives. A building whose sector is streamed in detail is folded
-// away in the vertex shader, so nothing is drawn twice.
+// away in the vertex shader, so nothing is drawn twice. Every volume carries
+// a façade kind (FAR), its roof height, its colour and the way its front
+// faces, and the shader paints the wall from them: punched windows, the
+// balconies and open corridors of a mansion, ribbon windows, curtain walls
+// that mirror the sky, louvred plant rooms and blank sign boards. At night
+// homes light window by window in warm light, offices floor by floor in
+// cooler light, corridors with a lamp at every door, shops along the foot.
+// Ward buildings keep the kind and colour of their streamed look, so a block
+// does not change when its sector streams in.
+const FAR = { punched: 0, slab: 1, ribbon: 2, glass: 3, tower: 4, house: 5, plant: 6, board: 7 };
 // Chunk sizes per tier: low buildings (drawn only near the eye), the rest of
 // the ward, and the rest of the generated city outside it.
 const farChunks = [660, 1760, 3520],
-  farNear = [];
+  farNear = [],
+  // Sync groups of the flashing aviation lights: a bounding sphere and the
+  // quarter of the period each flashes in. The period is in life seconds.
+  farGroups = [],
+  farGroupKeys = new Map(),
+  FAR_BLINK = 2;
 function farCity() {
   const chunks = new Map(),
     beacons = [];
@@ -435,25 +457,30 @@ function farCity() {
     rows = sz1 - sz0 + 1;
   farOrigin[0] = sx0;
   farOrigin[1] = sz0;
-  const map = new T.DataTexture(new Uint8Array(cols * rows), cols, rows, T.RedFormat, T.UnsignedByteType);
+  // Per sector: red when its blocks are streamed, green when its near detail
+  // is (roof furniture far versions fold away then, buildings-roofs.js).
+  const map = new T.DataTexture(new Uint8Array(cols * rows * 2), cols, rows, T.RGFormat, T.UnsignedByteType);
   map.needsUpdate = true;
   farUniforms.farSectors.value = map;
   const chunk = (x, z, tier) => {
     const key = tier * 1e6 + Math.floor(x / farChunks[tier]) * 1000 + Math.floor(z / farChunks[tier]);
-    if (!chunks.has(key)) chunks.set(key, { p: [], a: [], i: [], tier });
+    if (!chunks.has(key)) chunks.set(key, { p: [], a: [], l: [], i: [], tier });
     return chunks.get(key);
   };
-  // One footprint ring as walls from y0 to y1. Seeds pick tone and lit windows.
-  const walls = (ring, y0, y1, floorHeight, seed, sector, tier = 1) => {
-    const n = ring.length / 2;
-    let area = 0;
+  // One footprint ring as walls from y0 to y1. o: floor height, seed (tone
+  // and lit windows), sector (or -1), tier, façade kind, colour (sRGB), the
+  // roof of the volume and the bearing its front faces (9: none).
+  const walls = (ring, y0, y1, o) => {
+    const { fh = 3.3, seed = 0, sector = -1, tier = 1, kind = FAR.punched, colour = 0xb9b3a9, top = y1, front = 9 } = o,
+      n = ring.length / 2,
+      // The kind in the integer part, the seed in the fraction, clear of both ends.
+      k0 = kind + 0.0005 + Math.min(Math.max(seed, 0), 1) * 0.998;
+    let area = 0,
+      cx = 0,
+      cz = 0;
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
       area += ring[2 * i] * ring[2 * j + 1] - ring[2 * j] * ring[2 * i + 1];
-    }
-    let cx = 0,
-      cz = 0;
-    for (let i = 0; i < n; i++) {
       cx += ring[2 * i] / n;
       cz += ring[2 * i + 1] / n;
     }
@@ -470,7 +497,8 @@ function farCity() {
         u += Math.hypot(x - c.p[prev], z - c.p[prev + 2]);
       }
       c.p.push(x, y0, z, x, y1, z);
-      c.a.push(u, floorHeight, seed, sector, u, floorHeight, seed, sector);
+      c.a.push(u, fh, k0, sector, u, fh, k0, sector);
+      c.l.push(top, colour, front, top, colour, front);
       if (k) {
         const v = base + 2 * k;
         c.i.push(v - 2, v, v + 1, v - 2, v + 1, v - 1);
@@ -479,10 +507,7 @@ function farCity() {
   };
   for (const s of sectors.values()) {
     const sector = Math.floor(s.x / size) - sx0 + (Math.floor(s.z / size) - sz0) * cols;
-    for (const b of s.buildings) {
-      walls(b.p, 0, b.height, b.height / b.floors, (b.seed % 9973) / 9973, sector, b.height < 12 ? 0 : 1);
-      if (b.height > 44) farBeacons(beacons, b.p, b.height);
-    }
+    for (const b of s.buildings) farWardBuilding(b, sector, walls, beacons);
   }
   farOuterCity(walls, beacons);
   farMaterial = new T.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
@@ -492,73 +517,346 @@ function farCity() {
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(c.p, 3));
     g.setAttribute('farInfo', new T.Float32BufferAttribute(c.a, 4));
+    g.setAttribute('farLook', new T.Float32BufferAttribute(c.l, 3));
     g.setIndex(c.i);
     g.computeBoundingSphere();
     const mesh = new T.Mesh(g, farMaterial);
     mesh.matrixAutoUpdate = false;
+    // After the near scene, so the walls it hides are never shaded.
+    mesh.renderOrder = 1;
     if (!c.tier) farNear.push(mesh);
     scene.add(mesh);
   }
   farGround();
   if (typeof wardSkyline === 'function') wardSkyline(beacons);
   farLights(beacons);
+  farGlow(typeof wardDistricts === 'function' ? wardDistricts() : []);
 }
-// Red aviation lights on the corners of a tall roof.
-function farBeacons(list, ring, height) {
+// The glow of a lit district on the low haze at night: a soft sheet of light
+// standing over it, turned to face the eye, brightest at the horizon and
+// fading upward and toward its sides. It is the haze itself, so no haze dims
+// it; nearer than a couple of kilometres it fades out, as the glow is then
+// all around. Near buildings hide it; the far city behind it takes its light.
+function farGlow(districts) {
+  const site = [],
+    corner = [],
+    extent = [],
+    index = [];
+  for (const [x, z, radius, count] of districts) {
+    const n = site.length / 3;
+    for (const [a, b] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
+      site.push(x, z, clamp(count / 12, 0.45, 1.6));
+      corner.push(a, b);
+      // Only the low, brighter part of the glow is drawn: it fades out well
+      // below the top and sides of the sheet.
+      extent.push((radius * 1.6 + 500) * 0.8, (700 + radius * 0.4) * 0.45);
+    }
+    index.push(n, n + 1, n + 2, n, n + 2, n + 3);
+  }
+  if (!index.length) return;
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(new Float32Array(site.length), 3));
+  g.setAttribute('glowSite', new T.Float32BufferAttribute(site, 3));
+  g.setAttribute('glowCorner', new T.Float32BufferAttribute(corner, 2));
+  g.setAttribute('glowSize', new T.Float32BufferAttribute(extent, 2));
+  g.setIndex(index);
+  const glow = new T.Mesh(
+    g,
+    new T.ShaderMaterial({
+      uniforms: { farGlow: farUniforms.farGlow },
+      transparent: true,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+      vertexShader: `uniform float farGlow;
+attribute vec3 glowSite;
+attribute vec2 glowCorner, glowSize;
+varying vec2 vGlow;
+varying float vStrength;
+void main() {
+  vec3 centre = vec3(glowSite.x, 0., glowSite.y), to = centre - cameraPosition;
+  to.y = 0.;
+  float dist = length(to);
+  vec3 side = vec3(-to.z, 0., to.x) / max(dist, 1.);
+  vec3 p = centre + side * glowCorner.x * glowSize.x + vec3(0., glowCorner.y * glowSize.y, 0.);
+  vGlow = glowCorner;
+  vStrength = farGlow * glowSite.z * smoothstep(1200., 2600., dist);
+  gl_Position = vStrength > 0. ? projectionMatrix * viewMatrix * vec4(p, 1.) : vec4(0., 0., 2., 1.);
+}`,
+      fragmentShader: `varying vec2 vGlow;
+varying float vStrength;
+void main() {
+  float across = 1. - .64 * vGlow.x * vGlow.x;
+  float g = across * across * (1. - vGlow.x * vGlow.x) * exp(-vGlow.y * 2.25) * (1. - vGlow.y * vGlow.y) * vStrength;
+  gl_FragColor = vec4(vec3(1., .6, .34) * g * .055, 1.);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`,
+    }),
+  );
+  glow.frustumCulled = false;
+  glow.renderOrder = 1e9 + 1;
+  scene.add(glow);
+}
+// The far massing of one ward building: its walls up to the parapet in the
+// kind and colour of its streamed look (facadeLook, buildings-facades.js) for
+// blocks of four storeys or 12 m and up, the recessed top floor of a tower,
+// and the stair house that most taller flat roofs carry (buildingTop).
+function farWardBuilding(b, sector, walls, beacons) {
+  const tall = b.height >= 12 && b.floors >= 4,
+    look = tall && typeof facadeLook === 'function' ? facadeLook(b) : null,
+    fh = b.height / b.floors,
+    seed = (b.seed % 9973) / 9973,
+    tier = b.height < 12 ? 0 : 1;
+  if (!look) {
+    const tones = typeof facadeTones === 'object' ? facadeTones.mortar : null;
+    walls(b.p, 0, b.height + 0.4, { fh, seed, sector, tier, kind: b.floors <= 3 ? FAR.house : FAR.punched, colour: tones ? tones[b.seed % tones.length] : 0xd9d3c6, top: b.height + 0.4 });
+    return;
+  }
+  const kind = farLookKind(look, b.floors),
+    colour = farLookColour(look),
+    top = b.height + look.parapet,
+    // Mansions turn their balconies to the south, corridors to the north.
+    front = kind === FAR.slab ? PI / 2 : 9;
+  walls(b.p, 0, top, { fh, seed, sector, tier, kind, colour, top, front });
+  let roof = b.height,
+    ring = b.p;
+  if (look.crown?.ring) {
+    const storey = clamp((b.height - 3.4) / Math.max(1, b.floors - 1), 2.7, 3.4);
+    roof = b.height + storey;
+    ring = look.crown.ring;
+    walls(ring, b.height, roof + look.parapet, { fh, seed, sector, tier, kind, colour, top: roof + look.parapet, front });
+  }
+  if (b.floors >= 6 && look.area >= 150) {
+    // The stair and lift house, as buildingTop sizes it, on the longest wall's axis.
+    let angle = 0,
+      longest = 0;
+    edges(ring, (a, c, d, e) => {
+      const len = Math.hypot(d - a, e - c);
+      if (len > longest) (longest = len), (angle = Math.atan2(e - c, d - a));
+    }, true);
+    const side = Math.sqrt(look.area),
+      pw = clamp(side * 0.32, 2.4, 5.5),
+      pd = clamp(side * 0.24, 2.2, 4),
+      box = farBox(b.x, b.z, pw, pd, angle);
+    let fits = true;
+    for (let i = 0; i < 8; i += 2) fits = fits && inside(box[i], box[i + 1], ring);
+    if (fits) walls(box, roof, roof + 2.9, { fh: 2.9, seed, sector, tier, kind: FAR.plant, colour: look.wall, top: roof + 2.9 });
+  }
+  if (b.height > 44) farBeacons(beacons, b.p, top, b.height >= 60 ? farGroup(b.x, b.z) : -1);
+}
+// The far kind of a streamed look's façade cell (or photo wall).
+function farLookKind(look, floors) {
+  const k = look.kind;
+  if (typeof k === 'number') return k === 2 ? FAR.ribbon : FAR.punched;
+  return (
+    {
+      beige: FAR.slab,
+      balcony: FAR.slab,
+      railing: FAR.slab,
+      curtain: FAR.glass,
+      office: FAR.glass,
+      brown: FAR.ribbon,
+      ribbon: FAR.ribbon,
+      mortar: floors <= 3 ? FAR.house : FAR.punched,
+    }[k] ?? FAR.punched
+  );
+}
+// The wall colour a look shows from afar: its tint over a painted cell, or a
+// photo wall's own colour under its mild tint.
+function farLookColour(look) {
+  if (typeof look.kind !== 'number') return look.tint;
+  const photo = [0xcfc4b4, 0x9c6e58, 0xb3b8bc, 0xc6c1b7][look.kind] ?? 0xc0bab0,
+    t = look.tint;
+  let out = 0;
+  for (const v of [16, 8, 0]) out |= Math.round((((photo >> v) & 255) * ((t >> v) & 255)) / 255) << v;
+  return out;
+}
+// A rectangle of width w along angle and depth d across it, centred on (x, z).
+function farBox(x, z, w, d, angle) {
+  const c = Math.cos(angle),
+    s = Math.sin(angle),
+    ring = [];
+  for (const [a, b] of [[-w, -d], [w, -d], [w, d], [-w, d]]) ring.push(x + (a * c - b * s) / 2, z + (a * s + b * c) / 2);
+  return ring;
+}
+// The sync group of a flashing light at (x, z): one per 700 m square, unless
+// a district names its own.
+function farGroup(x, z, key = Math.floor(x / 700) + ',' + Math.floor(z / 700)) {
+  if (!farGroupKeys.has(key)) {
+    farGroupKeys.set(key, farGroups.length);
+    farGroups.push({ slot: farGroups.length % 4, box: new T.Box3(), sphere: new T.Sphere() });
+  }
+  return farGroupKeys.get(key);
+}
+// Red aviation lights on the corners of a tall roof: flashing in a sync
+// group, or steady (group -1). Very tall roofs carry steady ones part way up.
+function farBeacons(list, ring, height, group = -1) {
   const n = ring.length / 2,
     step = Math.max(1, Math.floor(n / 4));
-  for (let i = 0; i < n && list.length < 4000; i += step) list.push(ring[2 * i], height + 0.6, ring[2 * i + 1]);
+  for (let i = 0; i < n && list.length < 24000; i += step) {
+    list.push(ring[2 * i], height + 0.6, ring[2 * i + 1], group);
+    for (let y = height - 52; group >= 0 && y > 50; y -= 52) list.push(ring[2 * i], y, ring[2 * i + 1], -1);
+  }
 }
 function farShader(shader) {
   shader.uniforms.farWindows = farUniforms.farWindows;
   shader.uniforms.farSectors = farUniforms.farSectors;
   shader.vertexShader =
-    'attribute vec4 farInfo;\nuniform sampler2D farSectors;\nvarying vec3 vFarInfo;\nvarying float vFarY;\n' +
+    'attribute vec4 farInfo;\nattribute vec3 farLook;\nuniform sampler2D farSectors;\nvarying vec4 vFarInfo;\nvarying vec2 vFarSite;\nvarying vec3 vFarColour;\n' +
     shader.vertexShader.replace(
       '#include <project_vertex>',
       `#include <project_vertex>
-  vFarInfo = farInfo.xyz;
-  vFarY = position.y;
+  vFarInfo = vec4(farInfo.xyz, farLook.z);
+  vFarSite = vec2(position.y, farLook.x);
+  vFarColour = vec3(floor(farLook.y / 65536.), mod(floor(farLook.y / 256.), 256.), mod(farLook.y, 256.)) / 255.;
+  // sRGB to linear, near enough.
+  vFarColour *= vFarColour * (vFarColour * .3053 + .6822) + .0125;
   if (farInfo.w >= 0.) {
     int id = int(farInfo.w + .5), cols = textureSize(farSectors, 0).x;
     if (texelFetch(farSectors, ivec2(id % cols, id / cols), 0).r > .5) gl_Position = vec4(0., 0., 2., 1.);
   }`,
     );
   shader.fragmentShader =
-    'uniform vec4 farWindows;\nvarying vec3 vFarInfo;\nvarying float vFarY;\n' +
-    `float farHash(vec2 p) { return fract(sin(dot(p, vec2(41.37, 289.13))) * 43758.55); }
-vec3 farTone(float s) {
-  float k = fract(s * 5.31);
-  vec3 c = k < .28 ? vec3(.5, .47, .42) : k < .48 ? vec3(.41, .41, .4) : k < .62 ? vec3(.45, .39, .33)
-    : k < .8 ? vec3(.56, .55, .52) : k < .9 ? vec3(.3, .27, .25) : vec3(.38, .41, .45);
-  return c * (.42 + .36 * fract(s * 17.9));
+    'uniform vec4 farWindows;\nvarying vec4 vFarInfo;\nvarying vec2 vFarSite;\nvarying vec3 vFarColour;\n' +
+    `float farHash(vec2 p) {
+  vec3 q = fract(p.xyx * .1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+// 1 inside [a, b] of t, ramping over w at each edge: a pixel's share of it.
+float farIn(float t, float a, float b, float w) { return clamp(min(t - a, b - t) / max(w, 1e-4) + .5, 0., 1.); }
+// A pattern p across a wall that fades to its average m as it grows finer
+// than a pixel (r is how well it resolves).
+float farFade(float m, float p, float r) { return mix(m, p, r); }
+// The lamp of a home: one random per window or dwelling picks it lit or not
+// (share), warm or in cool LED light, dimmer behind thicker curtains.
+vec3 farLamp(float bay, float storey, float seed, float share, float r) {
+  vec3 home = fract(seed * 13.7) < .2 ? vec3(.8, .86, 1.) : mix(vec3(1., .5, .22), vec3(1., .72, .45), fract(seed * 3.7));
+  // Windows too fine to tell apart give their average.
+  if (r <= 0.) return mix(home, vec3(.82, .88, 1.), .15) * share * .72;
+  float room = farHash(vec2(bay, storey) + seed * 113.);
+  float on = farFade(share * .72, step(1. - share, room) * (.45 + .55 * fract(room * 7.3)), r);
+  return mix(home, vec3(.82, .88, 1.), farFade(.15, step(.85, fract(room * 3.1)), r)) * on;
+}
+// Offices light floor by floor and tenancy by tenancy (about 13 m), in cool
+// white or warmer light.
+vec3 farOffice(float storey, float u, float seed, float share, float r) {
+  vec3 light = mix(vec3(.74, .87, 1.), vec3(1., .88, .7), step(.75, fract(seed * 5.9)));
+  if (r <= 0.) return light * share;
+  return light * farFade(share, step(1. - share, farHash(vec2(storey, floor(u / 13.)) + seed * 71.)), r);
 }\n` +
     shader.fragmentShader
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-  diffuseColor.rgb *= farTone(vFarInfo.z);
-  vec2 cellUV = vec2(vFarInfo.x / 3.5, vFarY / max(vFarInfo.y, 2.));
-  vec2 cellW = fwidth(cellUV);
-  float sharp = clamp(1.7 - 2.2 * max(cellW.x, cellW.y), 0., 1.);
-  vec2 f = fract(cellUV);
-  vec2 lo = smoothstep(vec2(.16, .3) - cellW, vec2(.16, .3) + cellW, f);
-  vec2 hi = 1. - smoothstep(vec2(.84, .8) - cellW, vec2(.84, .8) + cellW, f);
-  float pane = mix(.24, lo.x * lo.y * hi.x * hi.y, sharp) * step(.8, cellUV.y);
-  float lot = farHash(floor(cellUV) + vFarInfo.z * 113.);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.07, .09, .12), pane * farWindows.z);
+  float farKind = floor(vFarInfo.z), farSeed = fract(vFarInfo.z), farFh = max(vFarInfo.y, 2.);
+  vec3 farN = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+  float farY = vFarSite.x, farTop = vFarSite.y;
+  float farS = farY / farFh, farStorey = floor(farS), farF = farS - farStorey, farWS = fwidth(farS);
+  // Bays: windows of homes, dwellings of mansions, mullions of offices.
+  float farBw = farKind == 5. ? 2.8 : farKind == 1. || farKind == 4. ? 6.4 : farKind == 2. ? 1.8 : farKind == 3. ? 1.5 : 3.4;
+  float farB = vFarInfo.x / farBw, farBay = floor(farB), farFx = farB - farBay, farWB = fwidth(farB);
+  float farRy = clamp(1.6 - 2.4 * farWS, 0., 1.), farRx = clamp(1.6 - 2.4 * farWB, 0., 1.), farRr = farRx * farRy;
+  // The share of rooms lit in this building.
+  float farShare = farWindows.x * (.14 + .4 * fract(farSeed * 7.13));
+  float farWall = 1., farGlass = 0.;
+  vec3 farLit = vec3(0.);
+  // How square this wall stands to the front of a mansion (its homes).
+  float farFront = 1.;
+  if (farKind == 1. && vFarInfo.w < 8.) farFront = dot((vec4(farN, 0.) * viewMatrix).xz, vec2(cos(vFarInfo.w), sin(vFarInfo.w)));
+  if (farKind == 0. || farKind == 5.) {
+    // Punched windows in a tiled or rendered wall, a sill under each.
+    float gx = farFade(.6, farIn(farFx, .2, .8, farWB), farRx);
+    float gy = farFade(.48, farIn(farF, .3, .78, farWS), farRy);
+    farGlass = gx * gy;
+    farWall = 1. + .14 * farFade(.05, farIn(farF, .25, .3, farWS), farRy);
+    farLit = farLamp(farBay, farStorey, farSeed, farShare, farRr) * farGlass * .8;
+  } else if (farKind == 1. && farFront < -.4) {
+    // The open corridor side of a mansion: slab edge, waist wall, the shaded
+    // corridor with a steel door per dwelling and a lamp over each, lit all night.
+    float slab = farFade(.08, farIn(farF, -.2, .07, farWS), farRy);
+    float waist = farFade(.31, farIn(farF, .07, .38, farWS), farRy);
+    float recess = 1. - slab - waist;
+    float door = farFade(.14, farIn(farFx, .12, .26, farWB), farRx) * farFade(.54, farIn(farF, .38, .92, farWS), farRy);
+    farWall = slab * 1.1 + waist * 1.02 + recess * .4 - door * .12;
+    float lamp = farFade(.06, farIn(farFx, .3, .36, farWB), farRx) * farFade(.07, farIn(farF, .86, .93, farWS), farRy);
+    vec3 tube = fract(farSeed * 9.1) < .6 ? vec3(.86, .93, 1.) : vec3(1., .8, .58);
+    farLit = tube * (lamp * 2.2 + recess * .04);
+  } else if (farKind == 1. || farKind == 4.) {
+    // Balconies: a slab edge, frosted glass or steel bars (glass on tower
+    // mansions), and the shaded recess with its sliding doors; partitions
+    // between dwellings.
+    float tower = step(3.5, farKind);
+    float edge = mix(.08, .1, tower), rail = mix(.4, .38, tower);
+    float slab = farFade(edge, farIn(farF, -.2, edge, farWS), farRy);
+    float guard = farFade(rail - edge, farIn(farF, edge, rail, farWS), farRy);
+    float recess = 1. - slab - guard;
+    float part = 1. - farFade(.94, farIn(farFx, .03, .97, farWB), farRx);
+    float frosted = step(.45, fract(farSeed * 11.3)) * (1. - tower);
+    float doors = farFade(.53, farIn(farF, .42, .95, farWS), farRy) * (1. - part);
+    farWall = slab * mix(1.12, 1.3, tower) + guard * mix(mix(.55, .95, frosted), .62, tower) + recess * mix(mix(.3, .38, tower), .85, part);
+    farGlass = doors + guard * tower * .7;
+    // The balustrade hides the foot of the doors; curtains soften the rest.
+    farLit = farLamp(farBay, farStorey, farSeed, farShare, farRr) * (doors * .62 + guard * frosted * .2);
+  } else if (farKind == 2.) {
+    // Ribbon windows between metal or concrete spandrels, fine mullions.
+    float gy = farFade(.46, farIn(farF, .4, .86, farWS), farRy);
+    float mull = farFade(.92, farIn(farFx, .04, 1., farWB), farRx);
+    farGlass = gy * mull;
+    farLit = farOffice(farStorey, vFarInfo.x, farSeed, farShare * 1.1, farRy) * .95 * farGlass;
+  } else if (farKind == 3.) {
+    // A curtain wall: vision glass over a spandrel of opaque glass at each
+    // floor, on a mullion grid in the frame colour.
+    float spandrel = farFade(.2, farIn(farF, -.2, .2, farWS), farRy);
+    float mull = farFade(.9, farIn(farFx, .05, 1., farWB), farRx);
+    farGlass = mull;
+    farLit = farOffice(farStorey, vFarInfo.x, farSeed, farShare * 1.2, farRy) * 1.05 * mull * (1. - spandrel);
+  } else if (farKind == 6.) {
+    // Louvres round rooftop plant, or a stair house's plain wall.
+    float louvre = farFade(.82, .65 + .35 * step(.45, fract(farY * 3.5)), clamp(1.6 - 2.4 * fwidth(farY * 3.5), 0., 1.));
+    farWall = mix(louvre, 1., step(.5, fract(farSeed * 3.3)));
+  } else {
+    // A rooftop sign board in two fields of colour, lit from above at night.
+    float split = farFade(.5, step(.42 + .2 * fract(farSeed * 5.1), fract(farB * .5)), farRx);
+    farWall = mix(1., .55 + .5 * fract(farSeed * 17.3), split);
+    farLit = vFarColour * farWall * 1.4;
+  }
+  // The shop or lobby storey of blocks that stand on the street.
+  if (farY < farFh * .97 && farTop > 7. && (farKind == 0. || farKind == 2. || farKind == 3.)) {
+    float shopfront = farFade(.62, farIn(farF, .1, .72, farWS), farRy);
+    float shopRx = clamp(1.6 - 2.4 * fwidth(vFarInfo.x / 7.), 0., 1.);
+    float shopLot = farHash(vec2(floor(vFarInfo.x / 7.), farSeed * 37.));
+    float shopOn = step(.5, shopLot) * (.5 + .5 * fract(shopLot * 9.7));
+    farGlass = max(farGlass, shopfront);
+    farLit = farLit * (1. - shopfront) + shopfront * vec3(1., .84, .64) * farFade(.37, shopOn, shopRx) * .85;
+  }
+  // The coping along the roof and a louvred crown on the tallest.
+  float farCope = farIn(farTop - farY, -1., .32, fwidth(farY));
+  farWall *= 1. + .16 * farCope * step(farKind, 5.5);
+  // The rooms behind clear glass, or tinted coated glass on a curtain wall.
+  vec3 farPane = farKind == 3. ? mix(vec3(.04, .06, .065), vec3(.06, .052, .042), step(.7, fract(farSeed * 6.1))) : vec3(.04, .05, .06);
+  diffuseColor.rgb = mix(vFarColour * farWall, farPane, farGlass);
   // Streets between blocks stay in shade.
-  diffuseColor.rgb *= mix(.5, 1., smoothstep(-2., 16., vFarY));`,
+  diffuseColor.rgb *= mix(.5, 1., smoothstep(-2., 16., farY));`,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-  float share = farWindows.x * (.1 + 1.3 * fract(vFarInfo.z * 7.13) * fract(vFarInfo.z * 3.71));
-  // Unresolved windows glow at less than their average: most of a far
-  // facade is dark wall and frame.
-  float lit = mix(share * .4, step(1. - share, lot), sharp);
-  vec3 lamp = mix(vec3(1., .6, .3), vec3(.62, .7, .82), step(.75, fract(lot * 9.7)));
-  totalEmissiveRadiance += lamp * pane * lit * farWindows.y;`,
+  totalEmissiveRadiance += farLit * farWindows.y;
+  // At night the walls catch a little of the street's light from below and
+  // of the glowing haze, so their outlines stay apart from the sky.
+  totalEmissiveRadiance += diffuseColor.rgb * farWindows.w * (.006 + .03 * (1. - smoothstep(0., 22., farY)));
+  #ifdef USE_FOG
+  if (farGlass * farWindows.z > .01) {
+    // Glass mirrors the hazy sky it faces; coated curtain walls more.
+    vec3 farTo = normalize(vViewPosition);
+    vec3 farR = (vec4(reflect(-farTo, farN), 0.) * viewMatrix).xyz;
+    farR.y = abs(farR.y);
+    float farM = 1. - clamp(dot(farN, farTo), 0., 1.), farM2 = farM * farM;
+    float farF0 = farKind == 3. ? .12 + .16 * fract(farSeed * 4.3) : .05;
+    totalEmissiveRadiance += hazeSky(farR, fogColor) * farGlass * farWindows.z * (farF0 + (1. - farF0) * farM2 * farM2 * farM);
+  }
+  #endif`,
       );
 }
 // Before each render: leave out batches beyond 640 m, as the old far plane
@@ -578,15 +876,23 @@ function farSync(renderer, scene, camera) {
   const map = farUniforms.farSectors.value;
   if (!map) return;
   let sig = '';
-  for (const s of loaded) sig += s.x + ',' + s.z + ';';
+  for (const s of loaded) sig += s.x + ',' + s.z + (s.detailGroup ? 'd;' : ';');
   if (sig === farLoadedSig) return;
   farLoadedSig = sig;
   const data8 = map.image.data,
     cols = map.image.width;
   data8.fill(0);
-  for (const s of loaded)
-    data8[Math.floor(s.x / size) - farOrigin[0] + (Math.floor(s.z / size) - farOrigin[1]) * cols] = 255;
+  for (const s of loaded) {
+    const i = 2 * (Math.floor(s.x / size) - farOrigin[0] + (Math.floor(s.z / size) - farOrigin[1]) * cols);
+    data8[i] = 255;
+    if (s.detailGroup) data8[i + 1] = 255;
+  }
   map.needsUpdate = true;
+}
+// The sector index of a point, as the far massing and its map count them.
+function farSector(x, z) {
+  const map = farUniforms.farSectors.value;
+  return map ? Math.floor(x / size) - farOrigin[0] + (Math.floor(z / size) - farOrigin[1]) * map.image.width : -1;
 }
 // A plain ground ring past the streamed ground, so the far city stands on land.
 function farGround() {
@@ -605,12 +911,19 @@ function farGround() {
   ground.frustumCulled = false;
   scene.add(ground);
 }
-// Generated city outside the ward: dense low blocks near the border, larger
-// blocks further out, and clusters of towers where a ward names a district.
+// Generated city outside the ward. Near the border a dense mix of houses,
+// pencil blocks, offices and mansion slabs; further out larger blocks; tower
+// mansions scattered through it, most along the rivers; clusters of office
+// towers on podiums, with setbacks and louvred crowns, where a ward names a
+// district. Flat roofs carry stair houses and plant rooms, raised water tanks
+// near the border, and here and there a sign board.
 function farOuterCity(walls, beacons) {
   const B = data.border,
     rand = random(90417),
-    districts = typeof wardDistricts === 'function' ? wardDistricts() : [];
+    districts = typeof wardDistricts === 'function' ? wardDistricts() : [],
+    tones = typeof facadeTones === 'object' ? facadeTones : {},
+    tone = (name, fallback) => (tones[name] ? tones[name][Math.floor(rand() * tones[name].length)] : fallback),
+    shade = (c, k) => [16, 8, 0].reduce((out, v) => out | (Math.round(((c >> v) & 255) * k) << v), 0);
   let bx0 = Infinity,
     bz0 = Infinity,
     bx1 = -Infinity,
@@ -680,39 +993,124 @@ function farOuterCity(walls, beacons) {
       river[Math.round(u) + Math.round(v) * gw],
     ];
   };
-  const box = (x, z, w, d, angle, h, seed) => {
-    const c = Math.cos(angle),
-      s = Math.sin(angle),
-      ring = [];
-    for (const [a, b] of [[-w, -d], [w, -d], [w, d], [-w, d]]) ring.push(x + (a * c - b * s) / 2, z + (a * s + b * c) / 2);
-    return ring;
-  };
-  const clearOf = (ring, margin) => {
+  // The bearing from (x, z) towards the border: on a river bank, the view.
+  const toBorder = (x, z) => Math.atan2(sample(x, z - 30)[0] - sample(x, z + 30)[0], sample(x - 30, z)[0] - sample(x + 30, z)[0]);
+  const clearOf = (ring, margin, h = 0) => {
     for (let i = 0; i < ring.length; i += 2) {
       const [dist, wetBank] = sample(ring[i], ring[i + 1]);
       if (dist < margin || (wetBank && dist < 105) || inside(ring[i], ring[i + 1], B)) return false;
-      if (typeof wardSkylineClear === 'function' && wardSkylineClear(ring[i], ring[i + 1])) return false;
+      if (typeof wardSkylineClear === 'function' && wardSkylineClear(ring[i], ring[i + 1], h)) return false;
     }
     return true;
   };
   const street = (x, z) => 0.35 * Math.sin(x / 1900 + 1.3) + 0.3 * Math.cos(z / 1500 - 0.4) + 0.12;
+  // A point d along angle a and e across it from (x, z).
+  const off = (x, z, a, d, e) => [x + Math.cos(a) * d - Math.sin(a) * e, z + Math.sin(a) * d + Math.cos(a) * e];
+  // What stands on a flat roof of w by d at height h.
+  const roofTop = (x, z, w, d, angle, h, colour, tier, near, seed) => {
+    if (rand() < 0.7) {
+      const pw = Math.min(w * 0.6, 3 + rand() * w * 0.3),
+        pd = Math.min(d * 0.6, 2.6 + rand() * d * 0.25),
+        [px, pz] = off(x, z, angle, (rand() - 0.5) * (w - pw) * 0.7, (rand() - 0.5) * (d - pd) * 0.7),
+        ph = 2.8 + rand() * 2.2;
+      walls(farBox(px, pz, pw, pd, angle), h, h + ph, { fh: ph, seed, tier, kind: FAR.plant, colour: shade(colour, 0.9), top: h + ph });
+    }
+    // A panel water tank raised on a steel stand: its legs are too thin to see from here.
+    if (near && rand() < 0.4) {
+      const s = 2 + rand() * 1.4,
+        [tx, tz] = off(x, z, angle, (rand() - 0.5) * (w - s - 2), (rand() - 0.5) * (d - s - 2)),
+        legs = 1.2 + rand() * 1.6;
+      walls(farBox(tx, tz, s, s * (0.7 + rand() * 0.3), angle), h + legs, h + legs + 1.8, { fh: 1.8, seed, tier, kind: FAR.plant, colour: [0xc7d0d2, 0xd9d3c3, 0xb5c2c4, 0xa7b9c3][Math.floor(rand() * 4)], top: h + legs + 1.8 });
+    }
+    // A sign board facing the street on its frame (too thin to see).
+    if (near && w > 10 && rand() < 0.07) {
+      const bw = Math.min(w * 0.85, 8 + rand() * 6),
+        bh = 3.5 + rand() * 2.5,
+        side = rand() < 0.5 ? -1 : 1,
+        [sx, sz] = off(x, z, angle, 0, side * (d / 2 - 0.6)),
+        y0 = h + 1 + rand() * 1.5;
+      walls(farBox(sx, sz, bw, 0.35, angle), y0, y0 + bh, { fh: bh, seed: rand(), tier, kind: FAR.board, colour: [0xf2f0ea, 0xe8d23a, 0xd8402e, 0x2f5fa8, 0x3c9a5a, 0xf4f4f4, 0x1d2a3a][Math.floor(rand() * 7)], top: y0 + bh });
+    }
+  };
+  // A tower mansion: balconies all round, sometimes on a low podium, a
+  // crown of louvres round the plant, aviation lights from 60 m.
+  const towerMansion = (x, z, h, w, d, angle, tier) => {
+    const seed = rand(),
+      colour = [0xe8e4dc, 0xddd3c3, 0xd6cbbb, 0xcfd3d4, 0xc9c2b4, 0xe3ded3, 0xb9b4aa][Math.floor(rand() * 7)],
+      ring = farBox(x, z, w, d, angle);
+    if (!clearOf(ring, 20, h)) return;
+    if (rand() < 0.4) {
+      const ph = 6 + Math.floor(rand() * 2) * 4.2;
+      walls(farBox(x, z, w * 1.5, d * 1.35, angle), -0.3, ph, { fh: 4.2, seed, tier, kind: FAR.ribbon, colour: tone('lobby', 0x8b8681), top: ph });
+    }
+    walls(ring, -0.3, h, { fh: 3.15, seed, tier, kind: FAR.tower, colour, top: h });
+    const ch = 4 + rand() * 4;
+    walls(farBox(x, z, w * 0.82, d * 0.82, angle), h, h + ch, { fh: ch, seed, tier, kind: FAR.plant, colour: shade(colour, 0.92), top: h + ch });
+    if (h >= 44) farBeacons(beacons, ring, h + ch, h >= 60 ? farGroup(x, z) : -1);
+  };
   const base = 30;
   for (let gz = gz0; gz < gz0 + gh * cell; gz += base)
     for (let gx = gx0; gx < gx0 + gw * cell; gx += base) {
-      const [dist] = sample(gx, gz);
+      const [dist, wetBank] = sample(gx, gz);
       if (dist < 12) continue;
       const spacing = dist < 450 ? 30 : dist < 1500 ? 60 : 130;
       if (rand() > (base / spacing) ** 2) continue;
       const x = gx + (rand() - 0.5) * base,
         z = gz + (rand() - 0.5) * base,
-        w = spacing * (0.5 + rand() * 0.38),
-        d = spacing * (0.45 + rand() * 0.4),
-        h = clamp((dist < 450 ? 10.5 : dist < 1500 ? 14 : 17) * Math.exp(0.5 * (rand() + rand() + rand() - 1.5)), 4, 58),
-        ring = box(x, z, w, d, street(x, z), h);
-      if (!clearOf(ring, 8)) continue;
-      walls(ring, -0.3, h, 3.3, rand(), -1, h < 12 && dist < 1500 ? 0 : 2);
+        near = dist < 700,
+        // Along a river the banks are lined with taller mansions.
+        bank = wetBank && dist < 420,
+        roll = rand();
+      if (roll < (bank ? 0.012 : dist < 1500 ? 0.004 : 0.012)) {
+        // Mansions on a river bank stay moderate; the tallest stand further back.
+        const floors = bank ? 14 + Math.floor(rand() * 14) : 18 + Math.floor(rand() ** 1.4 * 26),
+          s = 24 + rand() * 14;
+        towerMansion(x, z, floors * 3.15 + 1, s, s * (0.75 + rand() * 0.3), street(x, z), 2);
+        continue;
+      }
+      let kind, floors, w, d, angle = street(x, z), fh = 3.2, colour, front = 9;
+      const type = rand(),
+        houses = dist < 450 ? (bank ? 0.2 : 0.42) : dist < 1500 ? 0.3 : 0.12;
+      if (type < houses) {
+        // Houses and their small neighbours, two and three storeys.
+        kind = FAR.house;
+        floors = 2 + Math.floor(rand() * 2);
+        fh = 3;
+        w = spacing * (0.5 + rand() * 0.38);
+        d = spacing * (0.45 + rand() * 0.4);
+        colour = tone('mortar', 0xe2d9cc);
+      } else if (type < houses + (bank ? 0.32 : 0.2)) {
+        // A mansion slab, balconies to the south or to the river view.
+        kind = FAR.slab;
+        floors = 7 + Math.floor(rand() ** 1.3 * (bank ? 9 : 7));
+        fh = 3.05;
+        w = Math.min(spacing * 1.6, 26 + rand() * 30);
+        d = 10 + rand() * 3.5;
+        front = bank ? toBorder(x, z) : PI / 2 + (rand() - 0.5) * 0.5;
+        angle = front - PI / 2;
+        colour = tone(rand() < 0.6 ? 'balcony' : 'railing', 0xd9cfc2);
+      } else {
+        // Pencil blocks, older tiled blocks and offices of four to eleven storeys.
+        const office = rand() < (dist < 1500 ? 0.35 : 0.45);
+        kind = office ? (rand() < 0.6 ? FAR.ribbon : FAR.glass) : FAR.punched;
+        floors = 4 + Math.floor(rand() ** 1.6 * (dist < 450 ? 7 : 9));
+        fh = office ? 3.7 : 3.15;
+        w = spacing * (0.35 + rand() * 0.45);
+        d = spacing * (0.4 + rand() * 0.45);
+        colour = office ? tone(kind === FAR.glass ? 'office' : 'ribbon', 0xb8bcbf) : tone(['mosaic', 'alc', 'grey', 'stained', 'banded'][Math.floor(rand() * 5)], 0xcfc9be);
+      }
+      // Far out, a block stands for a whole street of them.
+      if (dist >= 1500) floors += Math.floor(rand() * 3);
+      const h = floors * fh + 0.6,
+        seed = rand(),
+        ring = farBox(x, z, w, d, angle),
+        tier = h < 12 && dist < 1500 ? 0 : 2;
+      if (!clearOf(ring, 8, h)) continue;
+      walls(ring, -0.3, h, { fh, seed, tier, kind, colour, top: h, front });
+      if (kind !== FAR.house && (dist < 1500 || h > 30)) roofTop(x, z, w, d, angle, h, colour, tier, near, seed);
     }
-  for (const [cx, cz, radius, count, low, high] of districts)
+  // Office districts: towers on podiums, with setbacks and crowns.
+  for (const [index, [cx, cz, radius, count, low, high]] of districts.entries())
     for (let k = 0; k < count; k++) {
       const a = rand() * 2 * PI,
         r = radius * Math.sqrt(rand()),
@@ -722,33 +1120,86 @@ function farOuterCity(walls, beacons) {
         w = 26 + rand() * 26,
         d = 22 + rand() * 22,
         angle = street(x, z) + (rand() < 0.3 ? 0.5 : 0),
-        ring = box(x, z, w, d, angle, h),
-        seed = rand();
-      if (!clearOf(ring, 30)) continue;
-      walls(ring, -0.3, h, 3.6, seed, -1, 2);
-      if (rand() < 0.55) walls(box(x, z, w * 0.62, d * 0.62, angle, h), h, h + 6 + rand() * 14, 3.6, seed, -1, 2);
-      farBeacons(beacons, ring, h);
+        ring = farBox(x, z, w, d, angle),
+        seed = rand(),
+        style = rand(),
+        homes = rand() < 0.25,
+        kind = homes ? FAR.tower : rand() < 0.72 ? FAR.glass : FAR.ribbon,
+        colour = homes ? tone('balcony', 0xddd3c3) : kind === FAR.glass ? [0xb9c1c6, 0xd8dcdc, 0x9aa3a8, 0xc9c2b4, 0x7d868c][Math.floor(rand() * 5)] : tone('ribbon', 0xcacdcb),
+        fh = homes ? 3.15 : 4.1,
+        group = farGroup(0, 0, 'district' + index);
+      if (!clearOf(ring, 30, h)) continue;
+      if (style < 0.5) {
+        // A podium of shops and lobbies, wider than the tower.
+        const ph = 9 + Math.floor(rand() * 3) * 4.5;
+        walls(farBox(x, z, w * (1.3 + rand() * 0.4), d * (1.3 + rand() * 0.4), angle), -0.3, ph, { fh: 4.5, seed, tier: 2, kind: FAR.ribbon, colour: tone('lobby', 0x8b8681), top: ph });
+      }
+      let topRing = ring,
+        roof = h;
+      if (style > 0.3 && style < 0.75) {
+        // A setback: the upper floors stand in from the shaft.
+        const at = Math.round((h * (0.55 + rand() * 0.2)) / fh) * fh,
+          inset = 0.72 + rand() * 0.14;
+        walls(ring, -0.3, at, { fh, seed, tier: 2, kind, colour, top: at });
+        topRing = farBox(x, z, w * inset, d * inset, angle);
+        walls(topRing, at, h, { fh, seed, tier: 2, kind, colour, top: h });
+        farBeacons(beacons, ring, at, -1);
+      } else walls(ring, -0.3, h, { fh, seed, tier: 2, kind, colour, top: h });
+      // The crown: louvres round the plant, under the heliport deck.
+      const ch = 6 + rand() * 8,
+        crown = farBox(x, z, w * (style > 0.3 && style < 0.75 ? 0.6 : 0.8), d * (style > 0.3 && style < 0.75 ? 0.6 : 0.8), angle);
+      walls(crown, roof, roof + ch, { fh: ch, seed, tier: 2, kind: FAR.plant, colour: shade(colour, 0.85), top: roof + ch });
+      farBeacons(beacons, topRing, roof + (rand() < 0.5 ? ch : 0), group);
     }
+  // Tower mansions along the rivers and on the far bank of the Sumida.
+  for (let k = 0; k < 16; k++) {
+    const x = gx0 + rand() * gw * cell,
+      z = gz0 + rand() * gh * cell,
+      [dist, wetBank] = sample(x, z);
+    if (dist < 600 || dist > 2600 || (!wetBank && rand() < 0.6)) continue;
+    const floors = 20 + Math.floor(rand() * 22),
+      s = 26 + rand() * 12;
+    towerMansion(x, z, floors * 3.15 + 1, s, s * (0.75 + rand() * 0.3), street(x, z), 2);
+  }
 }
-// Aviation lights as points of fixed size, dimmed by the haze.
+// Aviation lights as points a few pixels wide, dimmed by the haze. Those of a
+// sync group flash for a quarter of the period, each group a quarter after
+// the last, so the sky changes at most four times a period; the blink runs on
+// life time, and its mover asks for a frame only when a group that changes is
+// in view.
 function farLights(list) {
-  const g = new T.BufferGeometry();
-  g.setAttribute('position', new T.Float32BufferAttribute(list, 3));
+  const g = new T.BufferGeometry(),
+    p = [],
+    phase = [];
+  // Each sync group's lights are bounded for the view test of the mover.
+  const at = new T.Vector3();
+  for (let i = 0; i < list.length; i += 4) {
+    const group = farGroups[list[i + 3]];
+    p.push(list[i], list[i + 1], list[i + 2]);
+    phase.push(group ? group.slot : -1);
+    if (group) group.box.expandByPoint(at.set(list[i], list[i + 1], list[i + 2]));
+  }
+  for (const group of farGroups) if (!group.box.isEmpty()) group.box.getBoundingSphere(group.sphere);
+  g.setAttribute('position', new T.Float32BufferAttribute(p, 3));
+  g.setAttribute('farPhase', new T.Float32BufferAttribute(phase, 1));
   const lights = new T.Points(
     g,
     new T.ShaderMaterial({
-      uniforms: { farBeacon: farUniforms.farBeacon },
+      uniforms: { farBeacon: farUniforms.farBeacon, farLife: lifeTime },
       transparent: true,
       depthWrite: false,
       blending: T.AdditiveBlending,
       vertexShader: `uniform vec4 farBeacon;
+uniform float farLife;
+attribute float farPhase;
 varying float vSeen;
 void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.);
   gl_Position = projectionMatrix * mv;
   float dist = length(mv.xyz);
-  vSeen = farBeacon.x * exp(-dist * farBeacon.y * .55) * step(150., dist);
-  gl_PointSize = vSeen > .01 ? 4. : 0.;
+  float on = farPhase < 0. ? .6 : step(fract(farLife / ${FAR_BLINK.toFixed(1)} - farPhase * .25), .25);
+  vSeen = farBeacon.x * on * exp(-dist * farBeacon.y * .55) * step(150., dist);
+  gl_PointSize = vSeen > .01 ? clamp(2800. / dist, 2.5, 6.) : 0.;
 }`,
       fragmentShader: `varying float vSeen;
 void main() {
@@ -761,4 +1212,23 @@ void main() {
   );
   lights.frustumCulled = false;
   scene.add(lights);
+  // The blink mover: true only in the step where a quarter of the period
+  // ends and a group that flashes on or off then has lights in view.
+  const view = new T.Frustum(),
+    matrix = new T.Matrix4();
+  let last = NaN;
+  lifeMovers.push({
+    move(dt, time) {
+      if (farUniforms.farBeacon.value.x <= 0) return false;
+      const slot = Math.floor((time / FAR_BLINK) * 4);
+      if (slot === last) return false;
+      const first = Number.isNaN(last);
+      last = slot;
+      if (first) return false;
+      view.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      const on = slot % 4,
+        off = (slot + 3) % 4;
+      return farGroups.some((group) => (group.slot === on || group.slot === off) && !group.box.isEmpty() && view.intersectsSphere(group.sphere));
+    },
+  });
 }
