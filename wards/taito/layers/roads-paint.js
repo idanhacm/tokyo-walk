@@ -21,6 +21,136 @@ const roadsWhite = 0xf3eee0,
 function roadsLevel(wear) {
   return 100 + 2 * Math.round(clamp(wear, 0, 1) * 32);
 }
+// Road text, painted as thermoplastic like the other marks. Its glyphs are
+// drawn once into a sheet whose coverage ramps softly across each stroke's
+// edge, so laneShader finds the edge at any distance; kana and kanji take a
+// 64 by 128 cell, two-figure speed numbers 128 by 128, and the quads that
+// carry them stretch them along the road as painted for drivers.
+const roadsGlyphList = ['止', 'ま', 'れ', '徐', '行', 'ス', 'ク', 'ー', 'ル', 'ゾ', 'ン', '通', '学', '路', '30', '40', '50'];
+let roadsGlyphTexture = null;
+function roadsGlyphCell(text) {
+  let x = 0,
+    y = 0;
+  for (const t of roadsGlyphList) {
+    const w = t.length > 1 ? 128 : 64;
+    if (x + w > 1024) (x = 0), (y += 128);
+    if (t === text) return [(x + 1.5) / 1024, 1 - (y + 126.5) / 512, (x + w - 1.5) / 1024, 1 - (y + 1.5) / 512];
+    x += w;
+  }
+  return null;
+}
+function roadsGlyphSheet() {
+  if (roadsGlyphTexture) return roadsGlyphTexture;
+  const W = 1024,
+    H = 512,
+    canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const c = canvas.getContext('2d', { willReadFrequently: true });
+  c.fillStyle = '#fff';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  let x = 0,
+    y = 0;
+  for (const t of roadsGlyphList) {
+    const wide = t.length > 1,
+      w = wide ? 128 : 64;
+    if (x + w > W) (x = 0), (y += 128);
+    c.save();
+    c.translate(x + w / 2, y + 66);
+    // Figures narrow and tall, characters a little narrower than their cell.
+    c.scale(wide ? 0.92 : 1, wide ? 1.9 : 1.95);
+    c.font = '900 ' + (wide ? 62 : 56) + 'px ' + font;
+    // Painted strokes are bolder than type.
+    c.lineWidth = wide ? 3 : 4;
+    c.lineJoin = 'round';
+    c.strokeStyle = '#fff';
+    c.strokeText(t, 0, 0);
+    c.fillText(t, 0, 0);
+    c.restore();
+    x += w;
+  }
+  // Soften every edge over a few texels (two box passes each way), bottom
+  // row first as WebGL reads it.
+  const px = c.getImageData(0, 0, W, H).data,
+    a = new Float32Array(W * H),
+    b = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) a[(H - 1 - Math.floor(i / W)) * W + (i % W)] = px[i * 4 + 3] / 255;
+  const pass = (src, dst, dx, dy, n) => {
+    for (let j = 0; j < (dy ? W : H); j++) {
+      let sum = 0;
+      const at = (i) => (dy ? Math.min(H - 1, Math.max(0, i)) * W + j : j * W + Math.min(W - 1, Math.max(0, i)));
+      for (let i = -2; i <= 2; i++) sum += src[at(i)];
+      for (let i = 0; i < n; i++) {
+        dst[at(i)] = sum / 5;
+        sum += src[at(i + 3)] - src[at(i - 2)];
+      }
+    }
+  };
+  for (let k = 0; k < 2; k++) {
+    pass(a, b, 1, 0, W);
+    pass(b, a, 0, 1, H);
+  }
+  const bytes = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) bytes[i] = Math.round(255 * Math.min(1, a[i]));
+  const tex = new T.DataTexture(bytes, W, H, T.RedFormat, T.UnsignedByteType);
+  tex.minFilter = T.LinearMipmapLinearFilter;
+  tex.magFilter = T.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  roadsGlyphTexture = tex;
+  return tex;
+}
+// Lays a line of road text for a driver coming up the road: map(s, z) takes
+// metres s along the approach (towards where the driver heads) and z to the
+// driver's left into the segment's frame. The first character lies farthest
+// on, so the text reads from the top as the driver sees it. Each glyph is w
+// metres wide and l long, gap apart.
+function roadsText(map, chars, w, l, gap, y, wear) {
+  const n = chars.length,
+    lv = 2 * Math.round(clamp(wear, 0, 1) * 32);
+  for (let i = 0; i < n; i++) {
+    const cell = roadsGlyphCell(chars[n - 1 - i]);
+    if (!cell) continue;
+    const [u0, v0, u1, v1] = cell,
+      s0 = i * (l + gap),
+      s1 = s0 + l,
+      P = (s, z) => {
+        const [x, zz] = map(s, z);
+        return pos(x, y, zz);
+      };
+    quad(P(s0, w / 2), P(s0, -w / 2), P(s1, -w / 2), P(s1, w / 2), roadsWhite, 'lane', u1 - u0, v1 - v0, u0 + lv, 200 + v0);
+  }
+}
+// The length of a line of n glyphs.
+function roadsTextLength(n, l, gap) {
+  return n * l + (n - 1) * gap;
+}
+// The stop marks the ward's street plan puts where lanes meet other roads
+// (streets-furniture.js), on this segment: [local x of the stop line,
+// item] for each. They are painted here as thermoplastic; the plan's own
+// atlas cells for them are empty (streets-kit.js).
+function roadsStopMarks(len) {
+  if (!kerb.items) return [];
+  const [mx, mz] = world(0, 0),
+    fx = frame[2],
+    fz = frame[3],
+    out = [],
+    seen = new Set();
+  for (const t of [-len / 2, -len / 2 + 10, len / 2 - 10, len / 2]) {
+    const [u, v] = world(t, 0);
+    for (const item of kerb.items.get(hash(u, v, size)) || []) {
+      if (item.type !== 'stopMark' || seen.has(item)) continue;
+      seen.add(item);
+      const lx = (item.u - mx) * fx + (item.v - mz) * fz,
+        lz = -(item.u - mx) * fz + (item.v - mz) * fx,
+        along = Math.cos(item.angle) * fx + Math.sin(item.angle) * fz;
+      if (Math.abs(lz) < 0.6 && Math.abs(lx) <= len / 2 + 0.01 && Math.abs(along) > 0.98) out.push([lx, Math.sign(along), item]);
+    }
+  }
+  return out;
+}
 // A quad or triangle of paint from local [x, z] corners. A quad's texture
 // coordinates run from 0 to 1 from a to b and from a to d, so laneShader can
 // soften its edges; a triangle stays at the middle throughout.
@@ -174,10 +304,33 @@ function roadsPaint(a, b, c, d, k, len, w, y) {
   for (const side of [-1, 1]) {
     const [x0, x1] = span(side, side * (h - 0.245));
     roadsRect(x0, x1, side > 0 ? h - 0.395 : -h + 0.245, side > 0 ? h - 0.245 : -h + 0.395, yp, roadsWhite, base);
+    // Repainted a little off the line it replaced, whose ghost still shows.
+    if (roadsHash(mu + side, mv, 14) < 0.35) {
+      const off = side * (roadsHash(mu, mv + side, 15) < 0.5 ? 0.11 : -0.13);
+      roadsRect(x0, x1, (side > 0 ? h - 0.395 : -h + 0.245) + off, (side > 0 ? h - 0.245 : -h + 0.395) + off, yc, 0x9d998f, 0.7);
+    }
     if (!bikes || x1 - x0 < 6) continue;
+    // Traffic on this side runs towards -x (side +1) or +x; t from where it
+    // enters this run, positions along local x.
+    const ahead = -side,
+      t0 = side > 0 ? len / 2 - x1 : x0 + len / 2,
+      at = (t) => (side > 0 ? len / 2 - t : -len / 2 + t),
+      zc = side * (h - 0.985);
+    if (roadsHash(mu, mv, 12) < 0.65) {
+      // Blue arrow feathers every 10 m along the left edge, pointing the way
+      // to ride, with a bicycle on a blue panel every 40 m.
+      for (let t = t0 + 2, i = 0; t < t0 + (x1 - x0) - 3; t += 10, i++) {
+        const x = at(t);
+        if (i % 4 === 1) {
+          roadsRect(Math.min(x, x + ahead * 4.2), Math.max(x, x + ahead * 4.2), zc - 0.5, zc + 0.5, yc, roadsBlue, 0.3);
+          roadsBicycle((sx, sz) => (side > 0 ? [x - 0.3 - sx, zc + sz] : [x + 0.3 + sx, zc - sz]), yp, 0.2);
+        } else
+          for (const e of [-1, 1]) roadsStroke((a, b) => [a, b], [x, zc + e * 0.38], [x + ahead * 1.1, zc], 0.11, yc, roadsBlue, 0.32);
+      }
+      continue;
+    }
     roadsRect(x0 + 0.3, x1 - 0.3, side > 0 ? h - 1.55 : -h + 0.42, side > 0 ? h - 0.42 : -h + 1.55, yc, roadsBlue, 0.38);
     // Symbols every 24 m, facing the way traffic runs on this side.
-    const t0 = side > 0 ? len / 2 - x1 : x0 + len / 2;
     for (let t = t0 + 3; t < t0 + (x1 - x0) - 5; t += 24)
       roadsBicycle((sx, sz) => (side > 0 ? [len / 2 - t - sx, h - 0.985 + sz] : [-len / 2 + t + sx, -(h - 0.985) - sz]), yp, 0.15);
   }
@@ -216,6 +369,14 @@ function roadsPaint(a, b, c, d, k, len, w, y) {
     }
   }
   if (ped) return;
+  // The speed limit in each lane leaving the start, on some long main roads.
+  if (k >= 3 && len > 50 && roadsHash(mu, mv, 16) < 0.35) {
+    const laneW = h / (k - 1),
+      x0 = -len / 2 + S.dep + 8,
+      limit = k === 4 && roadsHash(mu, mv, 17) < 0.4 ? '50' : '40';
+    if (x0 + 6 < len / 2 - E.app)
+      for (let i = 0; i < k - 1; i++) roadsText((s, z) => [x0 + s, -((i + 0.5) * laneW + z)], [limit], 1.6, 4, 0, yp, base + 0.15);
+  }
   // Crossings, stop lines, anti-skid approaches, arrows and diamonds, each
   // drawn by the segment that holds its middle.
   for (const A of ends) {
@@ -299,15 +460,41 @@ function roadsLanePaint(ends, len, k, h, yp, yc, base) {
     // Lines run on through bends and stop short of junctions.
     x0 = -len / 2 + S.dep + (S.junction ? 0.5 : 0),
     x1 = len / 2 - E.dep - (E.junction ? 0.5 : 0);
+  const [u, v] = world(0, 0),
+    lined = k === 1 ? roadsHash(Math.floor(u / 120), Math.floor(v / 120), 4) : 1;
   if (k === 1 && x1 - x0 > 1) {
-    const [u, v] = world(0, 0),
-      lined = roadsHash(Math.floor(u / 120), Math.floor(v / 120), 4);
     if (lined < 0.4)
       for (const side of [-1, 1]) {
         const z = side * (h - 0.98);
         roadsRect(x0, x1, z - 0.06, z + 0.06, yp, roadsWhite, base);
         if (lined < 0.12) roadsRect(x0, x1, side > 0 ? h - 0.92 : -h + 0.42, side > 0 ? h - 0.42 : -h + 0.92, yc, roadsGreen, 0.4);
       }
+  }
+  // Road text on the lanes, centred, for a driver heading towards the start
+  // (dir +1, moving -x, their left +z) or the end.
+  const say = (chars, w, l, gap, dir, xFar, wear) => roadsText((s, z) => [xFar - dir * s, dir * z], chars, w, l, gap, yp, wear);
+  // スクールゾーン along the school routes with green belts.
+  if (k === 1 && lined < 0.12) {
+    const L = roadsTextLength(7, 1.5, 0.2),
+      dir = roadsHash(u, v, 18) < 0.5 ? 1 : -1;
+    if (x1 - x0 > L + 6) say(['ス', 'ク', 'ー', 'ル', 'ゾ', 'ー', 'ン'], 0.8, 1.5, 0.2, dir, (dir * L) / 2, base + 0.1);
+  } else if (k === 1 && x1 - x0 > 22 && roadsHash(u, v, 19) < 0.3) say(['30'], 1.4, 2.6, 0, -1, x0 + 4, base + 0.1);
+  // 止まれ behind the stop line the street plan sets where a lane meets
+  // another road, and 徐行 on some other approaches to junctions.
+  const marks = roadsStopMarks(len);
+  for (const [lx, dir, item] of marks) {
+    const e = item.w / 2 - 0.15,
+      room = (dir > 0 ? len / 2 - lx : lx + len / 2) - 1.6,
+      l = Math.min(2.4, (room - 0.8) / 3);
+    roadsRect(lx - 0.225, lx + 0.225, -e, e, yp, roadsWhite, base);
+    if (l >= 1.3) say(['止', 'ま', 'れ'], Math.min(1.1, item.w * 0.26), l, 0.4, dir, lx + dir * (1.4 + roadsTextLength(3, l, 0.4)), base + 0.05);
+  }
+  for (const end of ends) {
+    if (!end.junction || marks.some(([, dir]) => dir === end.sg)) continue;
+    const V = end.sg > 0 ? world(-len / 2, 0) : world(len / 2, 0),
+      L = roadsTextLength(2, 2.2, 0.4),
+      t = end.dep + 2.5;
+    if (roadsHash(V[0], V[1], 20) < 0.3 && t + L < len - 2) say(['徐', '行'], 1, 2.2, 0.4, end.sg, end.x(t + L), base + 0.1);
   }
   for (const end of ends) {
     const { e, junction } = end;
