@@ -2549,6 +2549,7 @@ function peopleMaterial(lod = 1) {
         .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= pSpec;\nmaterial.specularF90 = pF90;')
         .replace('#include <lights_fragment_end>', peopleSkyGlint + '#include <lights_fragment_end>')
         .replace('#include <opaque_fragment>', peopleFragmentLight + '#include <opaque_fragment>');
+    if (typeof canyonShader === 'function') canyonShader(shader, 'vPSite');
   };
   m.customProgramCacheKey = () => 'people' + (lit ? 1 : 0) + (near ? 'n' : far ? 'f' : 'm');
   return m;
