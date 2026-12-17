@@ -40,37 +40,141 @@ function strut(a, b, t, tint, key = 'plain') {
       key,
     );
 }
-// Parapet and coping along one wall, in the wall frame of house().
+// Parapet and coping along one wall, in the wall frame of house(). On a
+// building with a setback (buildings-massing.js) the terrace gets a parapet
+// along its open edges and the recessed floors their own at the top.
 function parapet(w, h, look) {
   if (look.pitched) return;
-  const t = look.parapet,
-    top = h + t,
+  const cut = look.cut,
+    edge = cut ? massingEdge(cut) : -1;
+  if (edge < 0) {
+    parapetSpan(-w / 2, w / 2, h, 0, look.parapet, look);
+    return cornice(w, h, look);
+  }
+  const [x0, x1, z] = massingSpan(cut, edge),
+    rail = Math.max(0.95, look.parapet);
+  if (cut.d[edge] > 0) parapetSpan(-w / 2, w / 2, cut.hs, 0, rail, look);
+  else {
+    // The ends of the terrace along a side wall.
+    if (x0 > -w / 2 + 0.05) parapetSpan(-w / 2, x0, cut.hs, 0, rail, look);
+    if (x1 < w / 2 - 0.05) parapetSpan(x1, w / 2, cut.hs, 0, rail, look);
+  }
+  if (x1 - x0 > 0.3) parapetSpan(x0, x1, h, z, look.parapet, look);
+}
+// The cornice of a flat-roofed block, if any (corniceStyle): a slab standing
+// out under the coping, a band round the roof slab's edge, or both. Its ends
+// are mitred to the walls either side, so the cornices of a block meet at
+// the corners.
+function cornice(w, h, look) {
+  const c = look.cornice;
+  if (!c || !look.outline) return;
+  const p = look.outline,
+    n = p.length / 2,
+    [fx, fz, cs, sn] = frame,
+    next = (k, s) => {
+      // The nearest corner from k in the direction s that is not k itself.
+      for (let i = 1; i < n; i++) {
+        const m = (k + s * i + n * n) % n;
+        if (Math.abs(p[2 * m] - p[2 * k]) + Math.abs(p[2 * m + 1] - p[2 * k + 1]) > 0.01) return m;
+      }
+      return k;
+    },
+    // How far the outer edge runs past the wall's end, per metre of depth,
+    // where the wall from corner a to corner b meets it.
+    mitre = (a, b) => {
+      const dx = p[2 * b] - p[2 * a],
+        dz = p[2 * b + 1] - p[2 * a + 1],
+        len = Math.hypot(dx, dz) || 1,
+        mx = -dz / len,
+        mz = dx / len,
+        u = cs * mx + sn * mz,
+        v = -sn * mx + cs * mz;
+      return clamp(u / Math.max(0.2, 1 + v), -1.6, 1.6);
+    };
+  for (let i = 0; i < n; i++) {
+    const j = next(i, -1);
+    if (Math.abs((p[2 * i] + p[2 * j]) / 2 - fx) + Math.abs((p[2 * i + 1] + p[2 * j + 1]) / 2 - fz) > 0.02) continue;
+    // The wall runs from corner i (x = -w / 2) to corner j (x = w / 2).
+    const kl = mitre(next(i, 1), i),
+      kr = mitre(j, next(j, -1)),
+      slab = (y0, y1, d) => {
+        const L = -w / 2,
+          R = w / 2,
+          l = L + d * kl,
+          r = R + d * kr,
+          z = 0.03;
+        quad(pos(L, y0, z), pos(R, y0, z), pos(r, y0, d), pos(l, y0, d), look.wall);
+        quad(pos(l, y1, d), pos(r, y1, d), pos(R, y1, z), pos(L, y1, z), look.wall);
+        quad(pos(l, y0, d), pos(r, y0, d), pos(r, y1, d), pos(l, y1, d), look.wall);
+      };
+    if (c.top) slab(h + look.parapet - 0.08 - c.top[1], h + look.parapet - 0.08, c.top[0]);
+    if (c.band) slab(h - c.band[1] * 0.6, h + c.band[1] * 0.4, c.band[0]);
+    return;
+  }
+}
+// Which cornice a block wears, kept on its look: about half the flat-roofed
+// blocks of three floors and up that are not glass offices, corrugated
+// sheds or stepped back, with depths of 0.2 to 0.55 m.
+function corniceStyle(b, look) {
+  if (look.cornice !== undefined) return look.cornice;
+  const r = random((b.seed ^ 0x1b873593) >>> 0),
+    v = r(),
+    plain = look.pitched || look.siding || look.cut || look.crown || b.floors < 3 || ['curtain', 'office', 'ribbon'].includes(look.kind);
+  let style = null;
+  if (!plain && v < 0.55) {
+    const top = v < 0.25 || v >= 0.45 ? [0.26 + r() * 0.29, 0.14 + r() * 0.1] : null,
+      band = v >= 0.25 ? [0.18 + r() * 0.17, 0.24 + r() * 0.16] : null;
+    style = { top, band };
+  }
+  return (look.cornice = style);
+}
+// A parapet of height t over the wall from x0 to x1 at depth z, from y up.
+function parapetSpan(x0, x1, y, z, t, look) {
+  const top = y + t,
     cap = look.coping,
-    e = w / 2 + 0.07;
-  quad(pos(-w / 2, h - 0.12, 0.03), pos(w / 2, h - 0.12, 0.03), pos(w / 2, top, 0.03), pos(-w / 2, top, 0.03), look.wall);
-  quad(pos(-e, top, 0.08), pos(e, top, 0.08), pos(e, top, -0.24), pos(-e, top, -0.24), cap);
-  quad(pos(-e, top - 0.08, 0.08), pos(e, top - 0.08, 0.08), pos(e, top, 0.08), pos(-e, top, 0.08), cap);
-  quad(pos(-w / 2, h, -0.21), pos(w / 2, h, -0.21), pos(w / 2, top, -0.21), pos(-w / 2, top, -0.21), look.wall);
+    a = x0 - 0.07,
+    b = x1 + 0.07;
+  quad(pos(x0, y - 0.12, z + 0.03), pos(x1, y - 0.12, z + 0.03), pos(x1, top, z + 0.03), pos(x0, top, z + 0.03), look.wall);
+  quad(pos(a, top, z + 0.08), pos(b, top, z + 0.08), pos(b, top, z - 0.24), pos(a, top, z - 0.24), cap);
+  quad(pos(a, top - 0.08, z + 0.08), pos(b, top - 0.08, z + 0.08), pos(b, top, z + 0.08), pos(a, top, z + 0.08), cap);
+  quad(pos(x0, y, z - 0.21), pos(x1, y, z - 0.21), pos(x1, top, z - 0.21), pos(x0, top, z - 0.21), look.wall);
 }
 function buildingTop(b, look) {
+  if (typeof massingCut === 'function') massingCut(b, look);
+  // For the far versions of the detail layer's relief (towerDeepFar).
+  look.outline = b.p;
+  look.seed = b.seed;
+  look.sector = typeof farSector === 'function' ? farSector(b.x, b.z) : -1;
+  corniceStyle(b, look);
   roofNear(b, look);
-  if (!look.pitched) roofFar(b, look);
+  if (!look.pitched) roofFar(look.cut ? roofRing(b, look) : b, look);
+}
+// The building as its roof furniture sees it: on a setback, the recessed
+// ring and its area.
+function roofRing(b, look) {
+  return look.cut ? { ...b, p: look.cut.q, area: look.cut.area } : b;
 }
 function roofNear(b, look) {
   const { x, z, p, height, floors, seed } = b;
   if (look.pitched) return pitchedRoof(b, look);
-  horizontal([p], height, look.roof);
-  const r = random(seed ^ 0x2c1b3c6d);
+  if (look.cut) {
+    // The terrace, and the roof of the recessed floors.
+    horizontal([p], look.cut.hs, look.roof);
+    horizontal([look.cut.q], height, look.roof);
+    b = roofRing(b, look);
+  } else horizontal([p], height, look.roof);
+  const r = random(seed ^ 0x2c1b3c6d),
+    area = b.area ?? look.area;
   // Where the furniture stands, for the close-up roof detail to keep clear of
   // (reliefKeepOut in buildings-relief.js).
   look.roofSpot = look.roofTank = null;
-  if (floors >= 3 && look.area >= 24 && (floors === 3 || look.area < 70)) return smallRoofTank(b, look);
-  if (floors < 4 || look.area < 70) return;
+  if (floors >= 3 && area >= 24 && (floors === 3 || area < 70)) return smallRoofTank(b, look);
+  if (floors < 4 || area < 70) return;
   // A tower's recessed top floor (towers-systems.js) carries the roof
   // furniture on its own roof.
   const crown = look.crown && typeof towerCrown === 'function' ? towerCrown(b, look) : null,
     h = crown ? crown.h : height,
-    ring = crown ? crown.p : p;
+    ring = crown ? crown.p : b.p;
   // Align roof furniture with the longest wall.
   let angle = 0,
     longest = 0;
@@ -80,7 +184,7 @@ function roofNear(b, look) {
   }, true);
   const fits = (u, v, hw, hd) =>
     [[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([i, j]) => inside(...worldAt(u, v, angle, i * hw, j * hd), ring));
-  const side = Math.sqrt(look.area) * (crown ? 0.8 : 1);
+  const side = Math.sqrt(area) * (crown ? 0.8 : 1);
   // Centred where it fits; on an odd footprint slid along the long wall or
   // cut down to a stair hatch, so few flat roofs stay bare on the skyline.
   let pw = 0,
@@ -194,7 +298,8 @@ function roofFar(b, look) {
       true,
     );
   }
-  if (look.area < 45 || look.crown) return;
+  const area = b.area ?? look.area;
+  if (area < 45 || look.crown) return;
   const taken = reliefKeepOut(b, look),
     spots = [];
   for (let i = 0; i < p.length; i += 2) {
@@ -205,7 +310,7 @@ function roofFar(b, look) {
   const take = () => (spots.length ? spots.splice(Math.floor(r() * spots.length), 1)[0] : null);
   // A dish: too small to draw from here, but its draws keep the stream in step.
   if (r() < 0.45 && take()) r();
-  if (look.area > 260 && floors >= 6 && r() < 0.55) {
+  if (area > 260 && floors >= 6 && r() < 0.55) {
     const s = take();
     if (s && reliefInside(b, s[0], s[1], 1.6) && !taken(s[0], s[1], 1.5)) {
       const k = 1.7 + r() * 0.6;

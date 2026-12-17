@@ -403,27 +403,56 @@ function facadeFace(w, h, first, floors, shop, look) {
     ox = key === 'facadeMix' ? cell * 64 : 0,
     base = tower && front && look.base && floors > 3,
     flagged = key === 'facadeMix' && across <= 15.5 && ground <= 15.5,
-    side = flagged && look.siding ? 32 : 0;
-  // n storeys of the cell from y0 up to the parapet.
-  const upper = (y0, n) => {
+    side = flagged && look.siding ? 32 : 0,
+    // A setback (buildings-massing.js): the wall stops at the terrace and
+    // the floors above stand back on the recessed ring.
+    cut = look.cut,
+    edge = cut ? massingEdge(cut) : -1,
+    top = edge >= 0 ? cut.hs : h,
+    below = edge >= 0 ? cut.floors : floors;
+  // n storeys of the cell from y0 up to y1 over the wall from x0 to x1 at
+  // depth z, from V v0, with the U of the whole wall so windows line up.
+  const span = (x0, x1, y0, y1, n, z, v0) => {
+    const u0 = ((x0 + w / 2) / w) * across,
+      uw = ((x1 - x0) / w) * across;
     if (!flagged) {
-      quad(pos(-w / 2, y0, 0), pos(w / 2, y0, 0), pos(w / 2, h, 0), pos(-w / 2, h, 0), tint, key, across, n / 2, ox, oy);
+      quad(pos(x0, y0, z), pos(x1, y0, z), pos(x1, y1, z), pos(x0, y1, z), tint, key, uw, n / 2, ox + u0, v0);
       return;
     }
-    const y1 = h - (h - y0) / n;
-    if (n > 1) quad(pos(-w / 2, y0, 0), pos(w / 2, y0, 0), pos(w / 2, y1, 0), pos(-w / 2, y1, 0), tint, key, across, (n - 1) / 2, ox + side, oy);
-    quad(pos(-w / 2, y1, 0), pos(w / 2, y1, 0), pos(w / 2, h, 0), pos(-w / 2, h, 0), tint, key, across, 0.5, ox + side + 16, oy + (n - 1) / 2);
+    const ym = y1 - (y1 - y0) / n;
+    if (n > 1) quad(pos(x0, y0, z), pos(x1, y0, z), pos(x1, ym, z), pos(x0, ym, z), tint, key, uw, (n - 1) / 2, ox + side + u0, v0);
+    quad(pos(x0, ym, z), pos(x1, ym, z), pos(x1, y1, z), pos(x0, y1, z), tint, key, uw, 0.5, ox + side + 16 + u0, v0 + (n - 1) / 2);
+  };
+  // n storeys of the cell from y0 up to the parapet (or the terrace).
+  const upper = (y0, n) => span(-w / 2, w / 2, y0, top, n, 0, oy);
+  // Mansion balconies and open corridors as seen from afar (towers-relief.js).
+  const deep = () => {
+    if (!(look.sector >= 0) || w <= 3 || typeof towerDeepFar !== 'function') return;
+    if (key === 'facadeMix' && cell === facadeCell.beige && w > 5) return beigeDeepFar(w, top, first, below, look);
+    if (!tower) return;
+    if (front ? cell === facadeCell.balcony || cell === facadeCell.railing : cell === facadeCell.corridor)
+      towerDeepFar(w, top, first, below, cell, base ? 1 : 0, look);
+  };
+  // The recessed floors above the terrace, from V v0.
+  const recessed = (v0) => {
+    if (edge < 0) return;
+    const [x0, x1, z] = massingSpan(cut, edge);
+    if (x1 - x0 > 0.3) span(x0, x1, top, h, floors - below, z, v0);
   };
   if (base) {
     // Lobby glazing and stone over the shop or lobby storey, then the tower.
     const storey = (h - first) / (floors - 1),
       lobby = facadeCell.lobby * 64;
-    upper(first + storey, floors - 2);
+    upper(first + storey, below - 2);
+    recessed(oy + (below - 2) / 2);
+    deep();
     quad(pos(-w / 2, first, 0), pos(w / 2, first, 0), pos(w / 2, first + storey, 0), pos(-w / 2, first + storey, 0), look.base, key, ground, 0.5, lobby, oy + 0.5);
     if (!shop) quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, first, 0), pos(-w / 2, first, 0), look.base, key, ground, 0.5, lobby, oy + 2);
     return;
   }
-  if (floors > 1) upper(first, floors - 1);
+  if (below > 1) upper(first, below - 1);
+  recessed(oy + (below - 1) / 2);
+  deep();
   // A tower's street storey in stone and glass (look.foot), else its cell.
   const foot = tower && front && look.foot;
   if (!shop)
@@ -433,9 +462,11 @@ function facadeFace(w, h, first, floors, shop, look) {
 // Paints of corrugated steel cladding (sRGB): faded grey-green, oxide brown,
 // blue-grey, cream, oxide red, green, galvanised grey and slate.
 const facadeSiding = [0x8f948a, 0x9a6f55, 0x6f8190, 0xcfc6ac, 0x84503f, 0x66755f, 0xa9aaa5, 0x5f6b75];
-// Choose a wall type per building from its height, footprint and street.
-function facadeLook(b, f) {
-  if (b.look) return b.look;
+// The first choice of wall type for a building, from its height, footprint
+// and street, with the stream its look goes on drawing from. Kept on the
+// building, as its neighbours look at it too (facadeLook).
+function facadeBase(b) {
+  if (b.base) return b.base;
   const r = random(b.seed ^ 0x5bd1e995),
     pick = (list) => list[Math.floor(r() * list.length)];
   let area = 0;
@@ -447,25 +478,99 @@ function facadeLook(b, f) {
     busy = shopping || !!road,
     n = b.floors;
   // Photo walls keep their indices 0 to 3; painted cells follow from 6.
-  let kind,
+  let list = null,
     tower = null;
   if (n >= 6 && typeof towerSystem === 'function') {
     r();
     tower = towerSystem(b, area, road, busy);
-    kind = tower.kind;
   } else if (n >= 8)
-    kind = busy || area > 450
-      ? pick(['curtain', 'brown', 'curtain', 2, 'mosaic', 'brown'])
-      : pick(['beige', 'grey', 'beige', 0, 1, 3, 'mosaic']);
+    list = busy || area > 450 ? ['curtain', 'brown', 'curtain', 2, 'mosaic', 'brown'] : ['beige', 'grey', 'beige', 0, 1, 3, 'mosaic'];
   else if (n >= 5)
-    kind = busy
-      ? pick(['mosaic', 'brown', area > 250 ? 'curtain' : 'stained', 2, 0, 'stained', 'mosaic'])
-      : pick(['beige', 'grey', 0, 1, 3, 'mosaic', 'stained', 'beige']);
+    list = busy
+      ? ['mosaic', 'brown', area > 250 ? 'curtain' : 'stained', 2, 0, 'stained', 'mosaic']
+      : ['beige', 'grey', 0, 1, 3, 'mosaic', 'stained', 'beige'];
   else if (n >= 3)
-    kind = busy
-      ? pick(['mosaic', 'alc', 'stained', 0, 3, 'brown', 'mosaic'])
-      : pick(['alc', 'mortar', 0, 3, 'grey', 'mosaic', 'stained', 'alc']);
-  else kind = pick(['mortar', 'alc', 'mortar', 0, 3, 'stained', 'alc']);
+    list = busy ? ['mosaic', 'alc', 'stained', 0, 3, 'brown', 'mosaic'] : ['alc', 'mortar', 0, 3, 'grey', 'mosaic', 'stained', 'alc'];
+  else list = ['mortar', 'alc', 'mortar', 0, 3, 'stained', 'alc'];
+  return (b.base = { r, pick, area, shopping, road, busy, list, tower, kind: tower ? tower.kind : pick(list) });
+}
+// Buildings that stand against this one (outlines within 1.2 m) and come
+// before it in a fixed order (by seed), so the choice cannot depend on which
+// sector loads first.
+let facadeOwners = null;
+// The bounding box of an outline, kept on its building.
+function facadeBox(b) {
+  if (b.box) return b.box;
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < b.p.length; i += 2) {
+    box[0] = Math.min(box[0], b.p[i]);
+    box[1] = Math.min(box[1], b.p[i + 1]);
+    box[2] = Math.max(box[2], b.p[i]);
+    box[3] = Math.max(box[3], b.p[i + 1]);
+  }
+  return (b.box = box);
+}
+function facadeNeighbours(b) {
+  if (b.nb) return b.nb;
+  if (!facadeOwners) {
+    facadeOwners = new Map();
+    for (const s of sectors.values()) for (const o of s.buildings) facadeOwners.set(o.p, o);
+  }
+  const p = b.p,
+    [x0, z0, x1, z1] = facadeBox(b),
+    seen = new Set(),
+    out = [];
+  // True when a corner of a comes within 1.2 m of an edge of c.
+  const near = (a, c) => {
+    for (let i = 0; i < a.length; i += 2)
+      for (let j = 0, k = c.length - 2; j < c.length; k = j, j += 2) {
+        const dx = c[j] - c[k],
+          dz = c[j + 1] - c[k + 1],
+          t = clamp(((a[i] - c[k]) * dx + (a[i + 1] - c[k + 1]) * dz) / (dx * dx + dz * dz || 1), 0, 1),
+          ex = c[k] + t * dx - a[i],
+          ez = c[k + 1] + t * dz - a[i + 1];
+        if (ex * ex + ez * ez < 1.44) return true;
+      }
+    return false;
+  };
+  for (let x = Math.floor((x0 - 1.2) / 16); x <= Math.floor((x1 + 1.2) / 16); x++)
+    for (let z = Math.floor((z0 - 1.2) / 16); z <= Math.floor((z1 + 1.2) / 16); z++)
+      for (const path of solids.get(x * 10000 + z) || []) {
+        if (path === p || seen.has(path)) continue;
+        seen.add(path);
+        const o = facadeOwners.get(path);
+        if (!o || o.seed >= b.seed) continue;
+        const [u0, v0, u1, v1] = facadeBox(o);
+        if (u0 > x1 + 1.2 || u1 < x0 - 1.2 || v0 > z1 + 1.2 || v1 < z0 - 1.2) continue;
+        if (near(p, path) || near(path, p)) out.push(o);
+      }
+  return (b.nb = out);
+}
+// Choose a wall type per building. Where a neighbour standing against it
+// starts from the same type, it takes another from the same choices (a
+// mansion stays a mansion, an office an office), so a street does not show
+// the same façade twice side by side.
+function facadeLook(b, f) {
+  if (b.look) return b.look;
+  const base = facadeBase(b),
+    { r, pick, area, shopping, road, busy, tower } = base,
+    n = b.floors;
+  let kind = base.kind;
+  const taken = new Set(facadeNeighbours(b).map((o) => facadeBase(o).kind));
+  if (taken.has(kind)) {
+    const v = random((b.seed ^ 0x2545f491) >>> 0),
+      mansion = ['balcony', 'railing', 'beige'],
+      choices = tower
+        ? mansion.includes(kind)
+          ? mansion
+          : tower.office
+            ? ['office', 'ribbon', 'curtain', 'brown', 'banded', 'alc']
+            : ['banded', 'mosaic', 'grey', 'stained']
+        : base.list,
+      free = [...new Set(choices)].filter((k) => !taken.has(k));
+    if (free.length) kind = free[Math.floor(v() * free.length)];
+    if (tower) tower.kind = kind;
+  }
   const photo = typeof kind === 'number',
     cell = photo ? -1 : facadeCell[kind];
   let tint = photo
@@ -520,7 +625,7 @@ function facadeLook(b, f) {
     parapet: pitched ? 0 : n <= 2 ? 0.28 + r() * 0.3 : 0.55 + r() * 0.55,
     coping: pick([0xb3b5b3, 0x9d9a93, 0xc4c2bc, 0x8d8f91]),
     roof: pick([0x8b8882, 0x7d8a80, 0x9b9a94, 0x6f7a76, 0x87817a]),
-    signs: busy && n >= 3 && ![1, 3, 'beige', 'balcony', 'railing', 'office'].includes(kind) && r() < 0.7,
+    signs: busy && n >= 2 && ![1, 3, 'beige', 'balcony', 'railing', 'office'].includes(kind) && r() < 0.7,
     billboard: busy && n >= 5 && area > 120 && r() < 0.32 && !tower?.extra.crown,
   });
 }

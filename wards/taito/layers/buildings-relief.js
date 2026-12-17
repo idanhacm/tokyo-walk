@@ -80,7 +80,10 @@ function reliefWindows(w, h, first, floors, f, front, clear, tint, base = false)
   if (base && typeof towerBaseCourse === 'function') towerBaseCourse(w, first + storey, clear);
   if (!front && floors < 5) return columns;
   if (cell >= 9) {
-    if (front && typeof towerRelief === 'function') towerRelief(w, h, first, floors, cell, clear, from, top, storey, lo, hi);
+    // Mansion balconies run up the whole front, open corridors along the back.
+    const deep = cell === facadeCell.balcony || cell === facadeCell.railing || cell === facadeCell.corridor;
+    if ((front || cell === facadeCell.corridor) && typeof towerRelief === 'function')
+      towerRelief(w, h, first, floors, cell, clear, front ? from : 0, deep ? floors - 1 : top, storey, lo, hi);
     return columns;
   }
   if (cell === facadeCell.curtain) {
@@ -272,7 +275,7 @@ function reliefRoofOnce(seed) {
   frame = [0, 0, 1, 0];
   try {
     if (b.look.pitched && b.look.roofShape) reliefTiledRoof(b, b.look);
-    else reliefFlatRoof(b, b.look);
+    else reliefFlatRoof(b.look.cut ? roofRing(b, b.look) : b, b.look);
   } finally {
     frame = keep;
   }
@@ -342,7 +345,8 @@ function reliefFlatRoof(b, look) {
   if (floors <= 3) return reliefLowRoof(b, look);
   // A recessed top floor carries the plant in the city layer; its terrace
   // keeps only the railing.
-  if (look.area < 45 || look.crown) return;
+  const area = b.area ?? look.area;
+  if (area < 45 || look.crown) return;
   // Spots near the corners, a third of the way in, that are inside the roof.
   const spots = corners
     .map(([u, v]) => [x + (u - x) * 0.62, z + (v - z) * 0.62])
@@ -352,7 +356,7 @@ function reliefFlatRoof(b, look) {
     const s = take();
     if (s) reliefDish(s[0], s[1], h, 0.32 + r() * 0.2);
   }
-  if (look.area > 260 && floors >= 6 && r() < 0.55) {
+  if (area > 260 && floors >= 6 && r() < 0.55) {
     const s = take();
     if (s && reliefInside(b, s[0], s[1], 1.6) && !taken(s[0], s[1], 1.5)) reliefTower(s[0], s[1], h, r);
   } else if (floors <= 5 && r() < 0.4) {

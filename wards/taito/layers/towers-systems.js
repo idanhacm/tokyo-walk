@@ -56,7 +56,7 @@ function towerSystem(b, area, road, busy) {
   // A stair and lift core standing out of some corridor walls (towerCore).
   extra.core = extra.back >= 0 && t() < 0.65 ? pick([0xc9c4ba, 0xb3afa6, 0xd9d4ca, 0xa39f98]) : 0;
   extra.towerSeed = b.seed;
-  return { kind, extra };
+  return { kind, extra, office };
 }
 // An expressed stair and lift core on a mansion's open-corridor wall: a
 // blank shaft standing out of the corridors, with a steel door at its foot
@@ -201,8 +201,13 @@ function towerSignFrame(b, look, base) {
       strut([x, b.height, -1.0], [x, y0 + bh * 0.55, -0.03], 0.09, steel);
     }
     for (const y of [y0, (y0 + y1) / 2, y1]) strut([-bw / 2, y, -0.04], [bw / 2, y, -0.04], 0.08, steel);
-    // The blank face, weathered, with three lamps on arms over it.
-    quad(pos(-bw / 2, y0, 0.06), pos(bw / 2, y0, 0.06), pos(bw / 2, y1, 0.06), pos(-bw / 2, y1, 0.06), [0xe4e5e1, 0xd7d9d6, 0xcfd3d4][b.seed % 3]);
+    // The face, with three lamps on arms over it: a tenant's panel on most
+    // frames (lit at night with the other signs), weathered blank on the rest.
+    const r = random((b.seed ^ 0x51ed270b) >>> 0);
+    if (typeof signboardCell === 'function' && r() < 0.6) {
+      const [u, v, ou, ov] = signboardCell(Math.floor(r() * 8), true);
+      quad(pos(-bw / 2, y0, 0.06), pos(bw / 2, y0, 0.06), pos(bw / 2, y1, 0.06), pos(-bw / 2, y1, 0.06), white, 'signboard', u, v, ou, ov);
+    } else quad(pos(-bw / 2, y0, 0.06), pos(bw / 2, y0, 0.06), pos(bw / 2, y1, 0.06), pos(-bw / 2, y1, 0.06), [0xe4e5e1, 0xd7d9d6, 0xcfd3d4][b.seed % 3]);
     box(0, y0 - 0.06, 0.02, bw + 0.14, 0.06, 0.1, 0x3e4145);
     box(0, y1, 0.02, bw + 0.14, 0.06, 0.1, 0x3e4145);
     for (let i = 0; i < 3; i++) {

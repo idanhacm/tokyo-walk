@@ -351,7 +351,8 @@ function house(building, details) {
           taken.push(...guards);
         } else if (!look) wall(0, -0.08, 0, w, first + 0.08, white, 'facade' + f, Math.max(1, Math.round(w / 5)), 0.5);
         if (typeof buildingDetail === 'function' && w > 3) {
-          details.push([c, d, a, b, h, first, floors, look ? look.f : f, seed, shop]);
+          // A setback gives the detail layer its terrace as the top (buildings-massing.js).
+          details.push([c, d, a, b, look?.cut ? look.cut.hs : h, first, look?.cut ? look.cut.floors : floors, look ? look.f : f, seed, shop]);
           if (registering && typeof edgeBlocks === 'function')
             edgeBlocks(w, h, first, floors, look ? look.f : f, seed, shop);
         }
