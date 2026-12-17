@@ -1739,6 +1739,7 @@ if (pZ == 0) {
     // brows, nostrils, lips, and on some men a shadow of stubble.
     float ax = abs(r.x);
     pCol *= 1. + .07 * exp(-pow((ax - .045) / .016, 2.) - pow((r.y - 1.566) / .016, 2.)) * vec3(1., .32, .26);
+#ifndef PEOPLE_FAR
     pRough -= .15 * clamp(smoothstep(1.62, 1.655, r.y) + exp(-pow(r.x / .011, 2.)) * smoothstep(1.536, 1.552, r.y) * (1. - smoothstep(1.596, 1.61, r.y)), 0., 1.);
     float ex = ax - .0312, ey = r.y - 1.5916 - .0012 * ex / .0128;
     float ew = 1. - pow(clamp(ex / .0128, -1., 1.), 2.);
@@ -1766,6 +1767,7 @@ if (pZ == 0) {
     pCol *= 1. - .5 * smoothstep(.0009, .0002, abs(r.y - 1.5186 + .0007 * pow(ax / .023, 2.))) * smoothstep(.0245, .019, ax);
     if (((pF2 >> ${PEOPLE_F2.stubble}u) & 1u) == 1u)
       pCol *= mix(vec3(1.), vec3(.82, .84, .9), .5 * (1. - lip) * smoothstep(1.537, 1.527, r.y) * smoothstep(1.458, 1.475, r.y) * smoothstep(.065, .045, ax));
+#endif
     // A face mask, where the person wears one, with its pleats.
     float mk = mod(floor(vPFlags + .5), 4.);
     if (mk > .5) {
@@ -1866,8 +1868,10 @@ PEOPLE_WEAR
 #ifdef PEOPLE_NEAR
 PEOPLE_FABRIC
 #else
+#ifndef PEOPLE_FAR
 // Fabric: a faint weave of light and shade so cloth is not flat paint.
 if (pZ == 1 || pZ == 2 || pZ == 4 || pZ == 10 || pZ == 11) pCol *= 1. + .03 * sin(r.x * 310. + sin(r.y * 120.) * 2.) * sin(r.y * 290. + r.z * 200.);
+#endif
 if ((pZ == 1 || pZ == 2 || pZ == 10) && pUp > .5 && pOuter != 0u && pOpen < .5) {
   if (pOuter == 2u) {
     float q = fract((r.y - .9) / (pZ == 2 ? .065 : .075));
@@ -1889,6 +1893,7 @@ diffuseColor.a = pAlpha;
 // and clear vinyl, a suitcase's shell or a trolley's check, and the cloth's
 // own mottle near by.
 const peopleWear = `
+#ifndef PEOPLE_FAR
 if (pZ == 1 && pUp > .5 && r.z > 0. && pOuter != 0u) {
   float ax = abs(r.x), fx = fwidth(r.x) + 1e-4;
   if (pFront == 1u) {
@@ -1987,6 +1992,7 @@ if (pZ == 29) {
   }
 }
 if (pZ == 30) pCol *= .95;
+#endif
 if (pZ == 17 && pUp > .5) {
   float rib = fract(vPHair.x), rl = smoothstep(.035, .0, min(rib, 1. - rib)) * step(.05, vPHair.y);
   float hem = smoothstep(.96, .99, vPHair.y);
@@ -2002,6 +2008,7 @@ if (pZ == 17 && pUp > .5) {
     pRough = .45; pSpec = .8; pF90 = .8; pSheen = .1;
   }
 }
+#ifndef PEOPLE_FAR
 if (pZ == 25 && pUp < .5) {
   pRough = .5; pSpec = .7; pF90 = .7; pSheen = .15;
 #ifdef PEOPLE_NEAR
@@ -2025,6 +2032,7 @@ if (pZ == 5 || (pZ >= 13 && pZ <= 15)) {
   bool dark = dot(pCol, vec3(.33)) < .06;
   pSpec = dark ? .9 : .5; pF90 = dark ? .9 : .5; pSheen = dark ? .05 : .25;
 }
+#endif
 #ifdef PEOPLE_NEAR
 // Cloth near by is never one flat colour: a soft mottle and wear.
 if (pSheen > .2 && pSkinW < .5 && pZ != 6) pCol *= .95 + .1 * pNoise(r * vec3(13., 9., 13.) + vPColB * 23.);
@@ -2041,6 +2049,8 @@ const peopleFabric = `
 {
   float fine = 1. - smoothstep(2., 6., vPInfo.w);
   uint tk = pF2 & 3u, bk = (pF2 >> ${PEOPLE_F2.bottom}u) & 3u;
+  // The outer layer's own cloth, where it shows (not through an open front).
+  bool pCoat = pUp > .5 && pOpen < .5 && pOuter != 0u && (pZ == 1 || pZ == 2 || (pZ == 10 && pOuter != 3u));
   if (pZ == 1 || pZ == 11) {
     float ang = atan(r.x, r.z + .01);
     if (pUp > .5 || pZ == 11) {
@@ -2052,22 +2062,8 @@ const peopleFabric = `
       float above = vPInfo.x;
       pBump += .0022 * sin(r.y * 170. + sin(ang * 3.) * 2.) * exp(-pow((above - .06) / .05, 2.)) * step(0., above);
       pBump -= .0012 * smoothstep(.012, .0, above);
-      if (pOuter == 1u && pZ == 1 && pOpen < .5) {
-        // A wool coat: a soft nap, mottled, its fibres catching the light.
-        float nap = pNoise(r * vec3(380., 300., 380.));
-        pRough = .93; pSpec = .35; pF90 = .3; pSheen = .6;
-        pBump += .0004 * (nap - .5) * fine;
-        pCol *= .95 + .1 * nap;
-      } else if (pOuter == 2u && pZ == 1 && pOpen < .5) {
-        // A down jacket: glossy nylon puffed between stitched baffles.
-        float q = fract((r.y - .9) / .075);
-        pRough = .32; pSpec = 1.25; pF90 = 1.; pSheen = .12;
-        pBump += .006 * (1. - pow(2. * q - 1., 2.));
-        pCol *= .74 + .26 * smoothstep(.0, .3, min(q, 1. - q));
-      } else if (pOuter == 3u && pZ == 1 && pOpen < .5) {
-        // A tailored jacket: fine twill.
-        pRough = .72; pSpec = .45; pF90 = .4; pSheen = .3;
-        pBump += .00018 * sin((r.y + r.x * .5) * 1500.) * fine;
+      if (pCoat) {
+        // The coat's own cloth, below.
       } else if (tk == 3u) {
         float collar = smoothstep(1.392, 1.4, r.y + .03 * smoothstep(.05, .0, abs(r.x)) * step(0., r.z));
         pCol *= 1. + .06 * collar;
@@ -2122,17 +2118,7 @@ const peopleFabric = `
     if (tk == 1u) pBump += .0004 * sin(ang * 120.) * smoothstep(.03, .02, hem) * fine;
     pBump += .001 * smoothstep(.016, .012, hem) - .0008 * smoothstep(.003, .0, abs(hem - .014));
     pCol *= 1. - .06 * smoothstep(.003, .0, abs(hem - .014));
-    if (pOuter == 2u) {
-      float q = fract((r.y - .9) / .065);
-      pRough = .32; pSpec = 1.25; pF90 = 1.; pSheen = .12;
-      pBump += .005 * (1. - pow(2. * q - 1., 2.));
-      pCol *= .76 + .24 * smoothstep(.0, .3, min(q, 1. - q));
-    } else if (pOuter == 1u) {
-      float nap = pNoise(r * vec3(380., 300., 380.));
-      pRough = .93; pSpec = .35; pF90 = .3; pSheen = .6;
-      pBump += .0004 * (nap - .5) * fine;
-      pCol *= .95 + .1 * nap;
-    } else if (pOuter == 3u) { pRough = .72; pSpec = .45; pF90 = .4; pSheen = .3; }
+    if (pCoat) {}
     else if (tk == 2u) { pRough = .46; pSpec = .9; pF90 = .8; pSheen = .15; }
     else if (tk == 1u) { pRough = .96; pSpec = .3; pF90 = .3; pSheen = .6; }
   }
@@ -2168,16 +2154,24 @@ const peopleFabric = `
     float ang = atan(r.x, r.z);
     pBump += .004 * sin(ang * 11. + vPInfo.z * 2.) * smoothstep(.15, 1., vPInfo.z) * (pUp > .5 ? .5 : 1.);
     pBump -= .0008 * smoothstep(.97, 1., vPInfo.z);
-    if (pUp > .5 && pOuter == 2u && pOpen < .5) {
-      float q = fract((r.y - .9) / .075);
+  }
+  if (pCoat) {
+    // The coat's own cloth: wool with a soft nap, mottled, its fibres
+    // catching the light; a down jacket's glossy nylon puffed between
+    // stitched baffles (closer on the sleeves); a tailored jacket's twill.
+    if (pOuter == 2u) {
+      float k = pZ == 2 ? .065 : .075, q = fract((r.y - .9) / k);
       pRough = .32; pSpec = 1.25; pF90 = 1.; pSheen = .12;
-      pBump += .006 * (1. - pow(2. * q - 1., 2.));
+      pBump += .08 * k * (1. - pow(2. * q - 1., 2.));
       pCol *= .74 + .26 * smoothstep(.0, .3, min(q, 1. - q));
-    } else if (pUp > .5 && pOuter == 1u && pOpen < .5) {
+    } else if (pOuter == 1u) {
       float nap = pNoise(r * vec3(380., 300., 380.));
       pRough = .93; pSpec = .35; pF90 = .3; pSheen = .6;
       pBump += .0004 * (nap - .5) * fine;
       pCol *= .95 + .1 * nap;
+    } else {
+      pRough = .72; pSpec = .45; pF90 = .4; pSheen = .3;
+      pBump += .00018 * sin((r.y + r.x * .5) * 1500.) * fine;
     }
   }
   if (pZ == 5) {
@@ -2229,6 +2223,7 @@ const peopleLights = () =>
 		vec3 pWrap = clamp( ( vec3( pNL ) + vec3( .3, .14, .09 ) ) / vec3( 1.3, 1.14, 1.09 ), 0., 1. );
 		pIrr = mix( pIrr, pWrap * directLight.color, pSkinW );
 	}
+#ifdef PEOPLE_NEAR
 	if ( pHairW > 0. ) {
 		vec3 pH = normalize( directLight.direction + geometryViewDir );
 		vec3 pT1 = normalize( pHairT + geometryNormal * .14 ), pT2 = normalize( pHairT - geometryNormal * .12 );
@@ -2237,12 +2232,15 @@ const peopleLights = () =>
 		reflectedLight.directSpecular += directLight.color * pHairW * pHairS * smoothstep( -.2, .4, pNL ) * ( .055 * pS1 + .2 * pS2 * ( material.diffuseColor * 1.6 + .012 ) );
 		pIrr = mix( pIrr, directLight.color * clamp( pNL * .62 + .38, 0., 1. ) * smoothstep( -.4, .1, pNL ), pHairW * .55 );
 	}
+#endif
+#ifndef PEOPLE_FAR
 	if ( pSheen > 0. ) {
 		// Cloth's fibres light up toward its edges, round past the light's
 		// terminator a little.
 		float pNV = saturate( dot( geometryNormal, geometryViewDir ) );
 		reflectedLight.directDiffuse += directLight.color * smoothstep( -.25, .5, pNL ) * pSheen * pow( 1. - pNV, 4. ) * BRDF_Lambert( material.diffuseColor * 1.6 + .015 );
-	}`,
+	}
+#endif`,
     )
     .replace(
       'reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );\n}',
@@ -2287,7 +2285,8 @@ const peopleSkyGlint = `
 function peopleMaterial(lod = 1) {
   const m = new T.MeshStandardMaterial({ roughness: 0.82, metalness: 0 }),
     lit = typeof localLighting === 'object',
-    near = lod === 0;
+    near = lod === 0,
+    far = lod === 2;
   m.alphaToCoverage = near;
   m.userData.lod = { value: new T.Vector4(0, 1e9, 0, 1e4) };
   m.onBeforeCompile = (shader) => {
@@ -2303,7 +2302,7 @@ function peopleMaterial(lod = 1) {
       .replace('#include <beginnormal_vertex>', peopleVertex)
       .replace('#include <begin_vertex>', 'vec3 transformed = pWorld;');
     shader.fragmentShader =
-      (near ? '#define PEOPLE_NEAR\n' : '') +
+      (near ? '#define PEOPLE_NEAR\n' : far ? '#define PEOPLE_FAR\n' : '') +
       (lit ? '#define PEOPLE_FIELD\nuniform vec2 streetCenter;\nuniform float lampPower;\nuniform sampler2D streetField;\n' : '') +
       peopleFragmentHead +
       shader.fragmentShader
@@ -2326,7 +2325,7 @@ function peopleMaterial(lod = 1) {
         .replace('#include <lights_fragment_end>', peopleSkyGlint + '#include <lights_fragment_end>')
         .replace('#include <opaque_fragment>', peopleFragmentLight + '#include <opaque_fragment>');
   };
-  m.customProgramCacheKey = () => 'people' + (lit ? 1 : 0) + (near ? 'n' : 'm');
+  m.customProgramCacheKey = () => 'people' + (lit ? 1 : 0) + (near ? 'n' : far ? 'f' : 'm');
   return m;
 }
 // The bicycles' material: frame paint per bicycle, wheels and cranks turned

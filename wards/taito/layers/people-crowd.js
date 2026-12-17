@@ -781,6 +781,7 @@ function crowdSpawn(rnd, far) {
       agent.spread = Math.max(agent.spread, size === 2 ? 0.4 : 0.62);
     }
     agent.v0 = bike ? (place === CROWD_STREET ? 2.2 + rnd() * 0.7 : 2.6 + rnd() * 1.1) : slowest * (size > 1 ? 0.92 : 1) * (place === CROWD_TEMPLE ? 0.88 : 1);
+    agent.cart = agent.members.some((m) => m.data[27] & (1 << (PEOPLE_ZONES.walker - 8)));
     if (bike) agent.members[0].phase = rnd();
     // Some mean to cross the street at the zebra by its far end.
     agent.zeb = crowdZebraIntent(agent, id, dir > 0 ? e.b : e.a, 0.25);
@@ -876,6 +877,14 @@ function crowdPlace(a, dt) {
       z += (cz - z) * a.blend;
       const toward = Math.atan2(a.x - cx, -(a.z - cz));
       mh = mh + crowdAngle(toward - mh) * a.blend;
+    }
+    // Nobody in a group (a child trailing in single file, say) steps into
+    // the walker: their place keeps 0.6 m off.
+    if (n > 1) {
+      const px = x - player.x,
+        pz = z - player.z,
+        pd = Math.hypot(px, pz);
+      if (pd < 0.6 && pd > 1e-3) (x += (px * (0.6 - pd)) / pd), (z += (pz * (0.6 - pd)) / pd);
     }
     // Never into anything: a member whose place is blocked waits a moment
     // and falls in behind.
@@ -1256,8 +1265,11 @@ function crowdWalk(a, dt, E, cells) {
       // Close ahead: fall into single file and get out of the way sooner.
       if (along < 4) a.squeeze = 0.8;
       // Right in front: a quick step to the side.
-      if (along < 1.6 && Math.abs(lat) < 0.75 && dt > 0) {
-        const side = Math.min(dt, 0.75 - Math.abs(lat)),
+      // (A wide group, a family hand in hand, or a walker pushed ahead
+      // needs more room.)
+      const clear = Math.max(0.75, 0.45 + a.spread);
+      if (along < 1.6 + (a.cart ? 0.8 : 0) && Math.abs(lat) < clear && dt > 0) {
+        const side = Math.min(dt, clear - Math.abs(lat)),
           nx = a.x + hz * away * side,
           nz = a.z - hx * away * side;
         if (crowdOpen(nx, nz, 0.3 + a.spread)) {

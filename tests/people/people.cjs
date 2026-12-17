@@ -19,6 +19,9 @@
 //     green, and those on the carriageway keep to the stripes;
 //   - at Ueno Park people sit on benches and the fountain's rim: seated,
 //     at a seat's height, feet where the walker could stand, and still;
+//   - at Ueno Park groups of two or three walk together, and children walk
+//     beside a parent holding hands: both hands reach for one point, within
+//     each one's reach, side by side;
 //   - with "Moving people and traffic" unticked, nobody moves, turns or
 //     takes a step between drawn frames while the walker looks about, and
 //     the life clock stands still.
@@ -111,6 +114,57 @@ window.people = {
   },
   // Everyone seated, as [x, z, heading, seat height, pose, 1 if clear() at their feet].
   seated() { return crowd.agents.filter((a) => a.on && a.state === 3).flatMap((a) => a.members.map((m) => [m.x, m.z, m.h, m.data[23], m.pose, clear(m.x, m.z) ? 1 : 0])); },
+  // Groups walking together and children holding a parent's hand, over
+  // crowd time sampled every half second: the widest walking group (the
+  // greatest distance between two of its members), the families seen, how
+  // often a child walking beside a parent held hands, and, while holding,
+  // how far apart the two hands' targets were (people-crowd.js crowdHold,
+  // in each one's own body) and how far beyond arm's reach of a shoulder.
+  groups(seconds) {
+    const mover = lifeMovers.find((m) => m.people), r1 = new Float32Array(40), r2 = new Float32Array(40);
+    const out = { groups: new Set(), widest: 0, families: new Set(), children: new Set(), beside: 0, holding: 0, apart: 0, beyond: -Infinity, gap: 0, talking: new Set() };
+    const hand = (m, r) => {
+      const hs = m.data[0] / 1.7, c = Math.cos(m.h), s = Math.sin(m.h), x = r[37] * hs, z = r[39] * hs;
+      return [m.x - c * x + s * z, r[38] * hs, m.z - s * x - c * z];
+    };
+    const shoulder = (m, r) => {
+      const hs = m.data[0] / 1.7, side = r[37] > 0 ? 1 : -1, c = Math.cos(m.h), s = Math.sin(m.h), x = side * 0.175 * hs;
+      return [m.x - c * x, 1.375 * hs, m.z - s * x];
+    };
+    for (let t = 0; t < seconds; t += 0.5) {
+      for (let k = 0; k < 15; k++) mover.move(1 / 30, (lifeTime.value += 1 / 30));
+      for (const a of crowd.agents) {
+        if (!a.on || a.bike || a.members.length < 2) continue;
+        if (a.state === 0 && Math.hypot(a.x - player.x, a.z - player.z) < 150) {
+          out.groups.add(a);
+          for (const m of a.members) {
+            if (m.talk) out.talking.add(a);
+            for (const n of a.members) out.widest = Math.max(out.widest, Math.hypot(m.x - n.x, m.z - n.z));
+          }
+        }
+        for (const m of a.members) {
+          if (m.kind !== 'child' || !m.hold) continue;
+          const p = m.hold;
+          out.families.add(a);
+          out.children.add(m);
+          if (a.state !== 0 || (m.sq ?? 1) < 0.85 || (p.sq ?? 1) < 0.85) continue;
+          out.beside++;
+          crowdHold(m, a, r1);
+          crowdHold(p, a, r2);
+          if (!r1[38] || !r2[38]) continue;
+          out.holding++;
+          out.gap = Math.max(out.gap, Math.hypot(m.x - p.x, m.z - p.z));
+          const h1 = hand(m, r1), h2 = hand(p, r2);
+          out.apart = Math.max(out.apart, Math.hypot(h1[0] - h2[0], h1[1] - h2[1], h1[2] - h2[2]));
+          for (const [q, r, h] of [[m, r1, h1], [p, r2, h2]]) {
+            const S = shoulder(q, r);
+            out.beyond = Math.max(out.beyond, Math.hypot(h[0] - S[0], h[1] - S[1], h[2] - S[2]) - 0.615 * (q.data[0] / 1.7));
+          }
+        }
+      }
+    }
+    return { groups: out.groups.size, widest: out.widest, families: out.families.size, children: out.children.size, beside: out.beside, holding: out.holding, apart: out.apart, beyond: out.beyond, gap: out.gap, talking: out.talking.size };
+  },
   get time() { return lifeTime.value; },
   get at() { return [player.x, player.z, player.yaw]; },
   untick() { const box = document.getElementById('movingLife'); box.checked = false; box.onchange(); return look.life; },
@@ -193,6 +247,23 @@ fs.writeFileSync(copy, html);
   const stirred = seated.filter((p) => !still.some((q) => q.every((v, k) => v === p[k])));
   assert(!stirred.length, `${stirred.length} seated people moved over 20 s`);
   console.log(`Ueno Park: ${seated.length} people sat on benches and the fountain's rim, still for 20 s`);
+
+  // Groups and families at Ueno Park: walking together, hand in hand.
+  await page.evaluate(() => people.go(9));
+  const g = await page.evaluate(() => people.groups(30));
+  console.log(
+    `Ueno Park: in 30 s ${g.groups} groups walked together (${g.talking} talking), at most ${g.widest.toFixed(2)} m between two of a group; ` +
+      `${g.children} children walked with a parent in ${g.families} families and held hands ${g.holding} of ${g.beside} times side by side, ` +
+      `hands at most ${(g.apart * 100).toFixed(1)} cm apart and ${(Math.max(0, g.beyond) * 100).toFixed(1)} cm beyond reach, ${g.gap.toFixed(2)} m apart`,
+  );
+  assert(g.groups >= 10, `Expected groups walking together at Ueno Park, found ${g.groups}`);
+  assert(g.talking >= 3, `Expected friends talking as they walk, found ${g.talking}`);
+  assert(g.widest < 2.4, `A walking group spread ${g.widest.toFixed(2)} m apart`);
+  assert(g.families >= 2, `Expected families with children at Ueno Park, found ${g.families}`);
+  assert(g.beside >= 20 && g.holding >= g.beside * 0.9, `Children held a parent's hand ${g.holding} of ${g.beside} times`);
+  assert(g.apart < 0.01, `A child's hand and the parent's reached for points ${(g.apart * 100).toFixed(1)} cm apart`);
+  assert(g.beyond < 0.06, `A hand reached ${(g.beyond * 100).toFixed(1)} cm beyond the arm`);
+  assert(g.gap < 1.1, `A child and the parent holding hands walked ${g.gap.toFixed(2)} m apart`);
 
   // "Moving people and traffic" off: look about; nobody moves.
   await page.evaluate(() => people.go(1));
