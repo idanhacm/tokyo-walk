@@ -3,15 +3,22 @@
 // Fair-weather cumulus stand in a layer from 1.45 km to 4.4 km as a field of
 // density that is marched along each view. A weather map made once at load
 // (20 km a side, tiled) says where clouds stand, how tall each grows and where
-// thinner layers drift; tileable 3D noise drawn on the GPU at load shapes them
-// (billowed Perlin-Worley for the body, Worley octaves that erode its edges).
-// Every step is lit by the sun, dimmed by the cloud on the way to it
-// (Beer-Lambert), scattered forward more than back (two Henyey-Greenstein
-// lobes, the silver lining toward the sun) and again in weaker, broader
-// octaves for light scattered many times, so a thick cloud stays white inside
-// instead of turning grey. The sky lights the clouds from above and the ground
-// (the city at night) from below, and the haze takes the distant ones into
-// the horizon. A thin layer of altocumulus floats higher up in patches.
+// thinner layers drift; tileable 3D noise drawn on the GPU at load shapes them.
+// Each cumulus is a dome over its footprint with a flat base at the
+// condensation level, carved into rounded heaps by Worley cells (finer for
+// smaller clouds) with still smaller billows on the heaps and ragged wisps
+// along the base, and crisp edges. The march takes coarse steps until it
+// meets a cloud's heaps, then short steps of about the same size on screen at
+// any distance. Every step is lit by the sun, dimmed by the cloud on the way
+// to it (Beer-Lambert; the first steps toward the sun see the billows, so
+// each heap shades the next), scattered forward more than back (two
+// Henyey-Greenstein lobes, the silver lining toward the sun) and again in
+// weaker, broader octaves for light scattered many times, so a thick cloud
+// stays white inside instead of turning grey. The sky lights the clouds from
+// above, less under a heap or in a crevice, and the ground (the city at night)
+// from below, and the haze takes the distant ones into the horizon. A thin
+// layer of altocumulus floats higher up in patches. The clouds shade the city
+// too: see cloudShade.
 // The clouds settle into an image at half resolution, made before the main
 // view: each frame marches one pixel of every block of two by two, in turn
 // and shifted a little each round, and the rest comes from the frames before.
@@ -35,8 +42,10 @@ const cloudUniforms = {
   cloudShape: { value: null },
   cloudDetail: { value: null },
   cloudWeather: { value: null },
-  // Drift of the whole field with the wind, in metres.
-  cloudOffset: { value: new T.Vector3() },
+  // Drift of the whole field with the wind, in metres. It starts where the
+  // stops most often photographed stand in sunshine by day and at golden
+  // hour, with cloud shadows on other streets.
+  cloudOffset: { value: new T.Vector3(6400, 0, 16640) },
   // Sunlight on the clouds, and the haze per metre at the ground for their
   // aerial perspective.
   cloudSun: { value: new T.Vector4() },
@@ -134,65 +143,77 @@ float cloudTall(vec4 w) {
   return (120. + 2800. * w.g) * sqrt(w.r);
 }
 // Density of cumulus at q (east, altitude, south in metres) in weather w,
-// 0 to 1; fine adds the erosion of the edges. The cover and the height
-// profile set how strong the body noise must be for cloud to form: all of it
-// over a cloud's core above its flat base, only its strongest heaps toward
-// the outline and the crown, which makes the crown a heap of turrets.
-float cloudDensity(vec3 q, vec4 w, float tall, bool fine) {
-  float hf = (q.y - CLOUD_BASE) / tall;
+// 0 to 1. Each cloud is a dome over its footprint with a flat base at the
+// condensation level, drawn in toward its crown (taller clouds keep their
+// width higher, as towers). Heaps of 300 and 150 m are carved out of it where
+// Worley cells are weak, so its outline is a pile of rounded heaps, and a
+// slow Perlin-Worley swell keeps the domes from looking alike. fine adds the
+// smallest billows (170 to 40 m) on top of the heaps, which near the base
+// turn into ragged wisps where the cloud is still forming. The density rises
+// steeply inside the outline: cumulus have crisp edges. bulk asks instead
+// for the cloud's bulk, soft at the edges, for the long steps toward the sun:
+// a long step that point-sampled a crisp edge would light the cloud in
+// contours.
+float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
+  float y = q.y - CLOUD_BASE, hf = y / tall;
   if (hf <= 0. || hf >= 1.) return 0.;
-  float profile = smoothstep(0., .06, hf) * (1. - smoothstep(.35, 1., hf));
-  // Over a cloud's core the room exceeds 1, which fills it solid.
-  float room = w.r * cloudLook.y * 1.3 * profile;
-  if (room < .02) return 0.;
-  float body = textureLod(cloudShape, q * CLOUD_SHAPE, 0.).r;
-  float c = (body - 1. + room) / room;
-  if (c <= 0. || !fine) return clamp(c * 2., 0., 1.);
-  // Erosion: wisps low down where the cloud is still forming, billows above.
-  float detail = textureLod(cloudDetail, q * CLOUD_DETAIL, 0.).r;
-  detail = mix(detail, 1. - detail, clamp(hf * 4., 0., 1.));
-  c = (c - detail * .4) / (1. - detail * .4);
-  // Sharp outlines on the heaps above, softer wisps along the base.
-  return clamp(c * mix(1.6, 5., smoothstep(.04, .3, hf)), 0., 1.);
+  float env = w.r * cloudLook.y * (1. - pow(hf, 2.2 + 1.5 * w.g)) * smoothstep(0., 45., y);
+  if (env < .02) return 0.;
+  // Smaller clouds take finer heaps: a cumulus's heaps are about a quarter
+  // of its size, whatever its size.
+  vec3 at = q * mix(2.1, 1., sqrt(w.g));
+  vec4 n = textureLod(cloudShape, at * CLOUD_SHAPE, 0.);
+  float heaps = n.b * .6 + n.a * .4;
+  float c = env + (n.r - .5) * .3 - (1. - heaps) * .6;
+  if (c <= 0.) return 0.;
+  float sharp = 12. * mix(.35, 1., smoothstep(0., .25, hf));
+  if (!fine) return clamp(c * (bulk ? 2.5 : sharp), 0., 1.);
+  float detail = textureLod(cloudDetail, at * CLOUD_DETAIL, 0.).r;
+  c -= mix(detail, 1. - detail, smoothstep(0., .18, hf)) * .4;
+  return clamp(c * sharp, 0., 1.);
 }
-// Optical depth toward the sun from q, in up to six steps that lengthen
-// as they go, so the far ones cover a cloud's whole bulk.
-float cloudSunDepth(vec3 q, float steps) {
-  const float len[6] = float[6](36., 64., 110., 190., 330., 620.);
+// Optical depth toward the sun from q, in up to six steps that lengthen as
+// they go, so the far ones cover a cloud's whole bulk; the first two see the
+// crisp heaps, so each heap shades the next. jitter (.35 to .65) shifts the
+// samples within their steps, a different way for each sample the settled
+// image averages. The first step, a few metres off, keeps q's weather wq.
+float cloudSunDepth(vec3 q, vec4 wq, float steps, float jitter) {
+  const float len[6] = float[6](30., 100., 300., 450., 650., 900.);
   float od = 0., at = 0.;
   for (int j = 0; j < 6; j++) {
     if (float(j) >= steps) break;
-    at += .5 * len[j];
-    vec3 p = q + hazeSun.xyz * at;
-    at += .5 * len[j];
+    vec3 p = q + hazeSun.xyz * (at + len[j] * jitter);
+    at += len[j];
     if (p.y > CLOUD_TOP) break;
-    vec4 w = cloudMap(p.xz);
-    if (w.r > .01) od += cloudDensity(p, w, cloudTall(w), false) * len[j];
+    vec4 w = j == 0 ? wq : cloudMap(p.xz);
+    if (w.r > .01) od += cloudDensity(p, w, cloudTall(w), false, j > 1) * len[j];
   }
   return od * cloudLook.x;
 }
+// Optical depth straight up from q over about 250 m: how little of the open
+// sky a point under a heap or deep in a crevice sees.
+float cloudSkyDepth(vec3 q, vec4 w) {
+  return cloudDensity(q + vec3(0., 90., 0.), w, cloudTall(w), false, true) * 250. * cloudLook.x;
+}
 // Light a point of cloud scatters toward the eye: sunlight through od of
 // cloud, in octaves that each scatter more evenly and fade less with depth
-// (light that has scattered many times), and the light of the sky above and
-// the ground below, which reaches the upper parts more than the lower.
-vec3 cloudLight(float od, float mu, float hf, float dens) {
-  float s = 0., a = 1., b = 1., g = 1.;
-  for (int i = 0; i < 4; i++) {
-    float phase = mix(cloudPhase(mu, .82 * g), cloudPhase(mu, -.3 * g), .28);
-    // Light scattered many times builds up only inside the cloud: at its
-    // very edge it is dimmer, which darkens creases facing the sun.
-    float built = i == 0 ? 1. : 1. - cloudLook.w * exp(-1.5 * od);
-    s += b * phase * exp(-od * a) * built;
-    a *= .3;
-    b *= .5 * cloudLook.z;
-    g *= .55;
-  }
-  // The base faces the ground and sees the sky above only through the
-  // cloud; the crown faces the open sky. With the sun low and red (golden
-  // hour) the light under the clouds runs pink: the sun's red bounced up from
-  // the city and the warm haze, with the blue of the sky.
+// (light that has scattered many times), and the light of the sky above
+// (through up of cloud) and the ground below.
+// The phase of each octave toward the eye, for the view's angle to the sun.
+vec3 cloudPhases(float mu) {
+  return vec3(mix(cloudPhase(mu, .8), cloudPhase(mu, -.3), .3), mix(cloudPhase(mu, .44), cloudPhase(mu, -.165), .3),
+    mix(cloudPhase(mu, .242), cloudPhase(mu, -.091), .3));
+}
+vec3 cloudLight(float od, float up, vec3 phase, float hf) {
+  // Light scattered many times builds up only inside the cloud: at its very
+  // edge it is dimmer, which darkens creases facing the sun.
+  float built = 1. - cloudLook.w * exp(-1.5 * od), b = .6 * cloudLook.z;
+  float s = phase.x * exp(-od) + (b * phase.y * exp(-od * .2) + b * b * phase.z * exp(-od * .04)) * built;
+  // With the sun low and red (golden hour) the light under the clouds runs
+  // pink: the sun's red bounced up from the city and the warm haze.
   float dusk = smoothstep(1.6, 2.6, cloudSun.r / max(cloudSun.b, 1e-4));
-  vec3 sky = cloudSky.rgb * mix(.12, 1., hf);
+  float open = exp(-up * .06);
+  vec3 sky = cloudSky.rgb * mix(.18, 1., open) * mix(.45, 1., hf);
   vec3 ground = cloudGround.rgb * (1. - hf) * mix(vec3(1.), CLOUD_DUSK, dusk);
   return cloudSun.rgb * s + sky + ground;
 }
@@ -205,43 +226,80 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
   float t0 = cloudReach(CLOUD_BASE, h, d.y, k);
   if (t0 > 70000.) return vec4(0., 0., 0., 1.);
   float t1 = min(cloudReach(CLOUD_TOP, h, d.y, k), t0 + 30000.);
-  // Coarse steps through clear air; at the first cloud, back up and take
-  // quarter steps, which find its edge four times as closely, until the
-  // view has been clear for a while again.
-  float dt = (t1 - t0) / steps, t = t0 + dt * jitter, T = 1., depth = 0., weight = 0., fine = 1., missed = 0.;
+  vec3 phase = cloudPhases(mu);
+  // Coarse steps cross the layer in about \`steps\` steps, testing only the
+  // heaps; at the first sign of cloud the march backs up a step and walks in
+  // with short steps, about the same size on screen at any distance, until
+  // a coarse step's length has passed clear again.
+  float coarse = (t1 - t0) / steps, t = t0 + coarse * jitter, T = 1., depth = 0., weight = 0., clear = 0.;
+  bool fine = false;
+  // A view that enters a cloud through its flat base walks in from the base
+  // with short steps at once: the first coarse step could pass right through
+  // the corner of a base seen almost edge-on, and the clouds' lower outlines
+  // would come and go from frame to frame.
+  float tb = t0 + 40. / max(d.y, .03);
+  vec3 qb = vec3(eye.x + d.x * tb, h + (d.y + k * tb) * tb, eye.z + d.z * tb) + cloudOffset;
+  vec4 wb = cloudMap(qb.xz);
+  if (wb.r > .01 && cloudDensity(qb, wb, cloudTall(wb), false, false) > 0.) {
+    fine = true;
+    t = t0;
+    clear = tb + coarse;
+  }
   vec3 L = vec3(0.);
-  for (int i = 0; i < 160; i++) {
-    if (float(i) >= steps + 24. || t > t1 || T < .01) break;
+  for (int i = 0; i < 200; i++) {
+    if (float(i) >= steps + 40. || t > t1 || T < .1) break;
     vec3 q = vec3(eye.x + d.x * t, h + (d.y + k * t) * t, eye.z + d.z * t) + cloudOffset;
     vec4 w = cloudMap(q.xz);
-    float tall = cloudTall(w), dens = 0.;
-    if (w.r > .01 && q.y < CLOUD_BASE + tall) dens = cloudDensity(q, w, tall, true);
+    float tall = cloudTall(w);
+    bool inside = w.r > .01 && q.y < CLOUD_BASE + tall;
+    if (!fine) {
+      if (inside && cloudDensity(q, w, tall, false, false) > 0.) {
+        // Halve the step back twice to find where the heaps begin.
+        fine = true;
+        clear = t + coarse;
+        float lo = t - coarse, hi = t;
+        for (int b = 0; b < 2; b++) {
+          float mid = .5 * (lo + hi);
+          vec3 m = vec3(eye.x + d.x * mid, h + (d.y + k * mid) * mid, eye.z + d.z * mid) + cloudOffset;
+          vec4 wm = cloudMap(m.xz);
+          if (wm.r > .01 && cloudDensity(m, wm, cloudTall(wm), false, false) > 0.) hi = mid;
+          else lo = mid;
+        }
+        t = max(lo, t0);
+      } else t += coarse;
+      continue;
+    }
+    float dl = clamp(t * .0115, 16., coarse), dens = inside ? cloudDensity(q, w, tall, true, false) : 0.;
     if (dens > .002) {
-      if (fine > .5) {
-        fine = .25;
-        t -= .75 * dt;
-        continue;
-      }
-      float od = cloudSunDepth(q, lightSteps), hf = (q.y - CLOUD_BASE) / tall;
-      float pass = exp(-dens * cloudLook.x * dt * fine), took = T * (1. - pass);
-      L += took * cloudLight(od, mu, hf, dens);
+      // Deeper samples, mostly hidden already, take a shorter march.
+      bool front = T > .45;
+      float hf = (q.y - CLOUD_BASE) / tall, od = cloudSunDepth(q, w, front ? lightSteps : lightSteps - 1., .35 + .3 * fract(jitter + float(i) * .618034));
+      float up = T > .7 && lightSteps > 2.5 ? cloudSkyDepth(q, w) : 20.;
+      float pass = exp(-dens * cloudLook.x * dl), took = T * (1. - pass);
+      L += took * cloudLight(od, up, phase, hf);
       depth += took * t;
       weight += took;
       T *= pass;
-      missed = 0.;
-    } else if (fine < .5 && ++missed > 8.) fine = 1.;
-    t += dt * fine;
+      clear = t + .45 * coarse;
+    } else if (t > clear) fine = false;
+    t += dl;
+  }
+  // A view that gave up behind the last tenth of the light lets what it saw
+  // stand for the rest.
+  if (T < .1) {
+    L /= 1. - T;
+    T = 0.;
   }
   // Aerial perspective: the haze between the eye and the clouds, thinner
   // with height (the same law as on the buildings), takes them toward the
   // clear sky behind (found only where some cloud needs it).
-  vec3 clear = vec3(-1.);
+  vec3 sky = vec3(-1.);
   if (weight > 0.) {
-    clear = skyClear(d);
+    sky = skyClear(d);
     float far = depth / weight, rise = (h + (d.y + k * far) * far - h) / cloudSky.w;
     float shape = rise > 1e-3 ? (1. - exp(-rise)) / rise : 1.;
     float air = exp(-cloudSun.w * far * shape);
-    L = L * air + clear * (1. - T) * (1. - air);
+    L = L * air + sky * (1. - T) * (1. - air);
   }
   // Altocumulus: a thin sheet of small cells in patches, high above, behind
   // the cumulus.
@@ -251,7 +309,7 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
       vec2 xz = eye.xz + d.xz * tm + cloudOffset.xz;
       float sheet = cloudMap(xz).b * cloudGround.w;
       if (sheet > .01) {
-        if (clear.r < 0.) clear = skyClear(d);
+        if (sky.r < 0.) sky = skyClear(d);
         // Cells of a few hundred metres, which far off blur into a veil
         // rather than speckle.
         vec4 cell = textureLod(cloudDetail, vec3(xz.x, 140., xz.y) * (CLOUD_DETAIL * .45), 0.);
@@ -261,7 +319,7 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
         float hide = 1. - exp(-thick);
         vec3 lit = cloudSun.rgb * (mix(cloudPhase(mu, .7), 1., .55) * exp(-body * 1.2)) + cloudSky.rgb * 1.1;
         float air = exp(-cloudSun.w * tm * cloudSky.w / CLOUD_MID);
-        L += T * hide * mix(clear, lit, air);
+        L += T * hide * mix(sky, lit, air);
         T *= 1. - hide;
       }
     }
@@ -527,6 +585,137 @@ function cloudWeatherMap(N = 512) {
   return map;
 }
 
+// Cloud shadows on the city. Each cumulus shades the ground where it stands
+// between the ground and the sun: a map of the sunlight that gets through
+// the cloud layer, 512 texels over 16 km around the walker, is marched on the
+// GPU when the light changes (or after a long walk) and read back once into
+// a texture that every lit material shares (cloudShadeChunks). A point of
+// the city finds its texel where its ray toward the sun crosses the cloud
+// base, so tall buildings are shaded at their own height, and the map moves
+// with the drifting clouds.
+const cloudShade = {
+  // Shared by reference with every lit material: the map, the sun's slope
+  // per metre of height (x, z), the cloud base and the strength of the
+  // shadow; the map's corner less the drift, and one over its size.
+  texture: null,
+  slope: { x: 0, y: 0, z: CLOUD_BASE, w: 0 },
+  at: { x: 0, y: 0, z: 1 / 16384, w: 0 },
+  size: 16384,
+  res: 512,
+  // The map's corner on the drifting cloud field, and whether it is due.
+  corner: new T.Vector2(),
+  due: true,
+  pass: null,
+  target: null,
+};
+// Every three.js material lit by the sun dims the sun's light by the cloud
+// shadow, before any material compiles: the map and its placement are shared
+// by reference (a texture uniform is cloned when a material compiles, unless
+// its clone is itself).
+function cloudShadeChunks() {
+  const C = T.ShaderChunk,
+    sun = 'light.color = directionalLight.color;';
+  if (C.lights_pars_begin.includes('cloudShadeAt') || !C.lights_pars_begin.includes(sun)) return;
+  C.lights_pars_begin =
+    `#ifdef CLOUD_SHADE
+uniform sampler2D cloudShadow;
+uniform vec4 cloudShadowSlope, cloudShadowAt;
+// The share of sunlight that reaches this point through the clouds.
+float cloudShadeAt() {
+	vec3 site = cameraPosition - vViewPosition * mat3( viewMatrix );
+	vec2 uv = ( site.xz + cloudShadowSlope.xy * ( cloudShadowSlope.z - site.y ) - cloudShadowAt.xy ) * cloudShadowAt.z;
+	vec2 rim = abs( uv - .5 ) * 2.;
+	float lit = mix( texture2D( cloudShadow, uv ).r, 1., smoothstep( .8, 1., max( rim.x, rim.y ) ) );
+	return 1. - cloudShadowSlope.w * ( 1. - lit );
+}
+#endif
+` + C.lights_pars_begin.replace(sun, sun + '\n\t\t#ifdef CLOUD_SHADE\n\t\tlight.color *= cloudShadeAt();\n\t\t#endif');
+  const data = new Uint8Array(cloudShade.res * cloudShade.res * 4).fill(255),
+    map = new T.DataTexture(data, cloudShade.res, cloudShade.res, T.RGBAFormat, T.UnsignedByteType);
+  map.magFilter = map.minFilter = T.LinearFilter;
+  map.needsUpdate = true;
+  map.clone = () => map;
+  cloudShade.texture = map;
+  for (const lib of Object.values(T.ShaderLib))
+    if (lib.uniforms && 'directionalLights' in lib.uniforms && /varying vec3 vViewPosition;/.test(lib.fragmentShader)) {
+      lib.fragmentShader = '#define CLOUD_SHADE\n' + lib.fragmentShader;
+      lib.uniforms.cloudShadow = { value: map };
+      lib.uniforms.cloudShadowSlope = { value: cloudShade.slope };
+      lib.uniforms.cloudShadowAt = { value: cloudShade.at };
+    }
+}
+// The shadow map's march: from each texel on the cloud base up toward the sun
+// through the bulk of the clouds.
+function cloudShadeShader() {
+  return `
+uniform vec3 skyAway, skyDepth, skyDepthNorm;
+uniform vec4 hazeToward, hazeSun, skyGlow, skyAureole, cloudFrame;
+${skyClearGlsl}
+${cloudGlsl}
+void main() {
+  vec2 xz = cloudFrame.xy + gl_FragCoord.xy * cloudFrame.z;
+  float dl = (CLOUD_TOP - CLOUD_BASE) / max(hazeSun.y, .1) / 40., od = 0.;
+  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+  for (int i = 0; i < 40; i++) {
+    vec3 q = vec3(xz.x, CLOUD_BASE, xz.y) + hazeSun.xyz * ((float(i) + j) * dl);
+    vec4 w = cloudMap(q.xz);
+    if (w.r > .01) od += cloudDensity(q, w, cloudTall(w), false, true) * dl;
+  }
+  gl_FragColor = vec4(vec3(exp(-od * cloudLook.x * .05)), 1.);
+}`;
+}
+// Marches the shadow map around the walker's place on the cloud field and
+// reads it into the shared texture.
+function cloudShadeMake(eye) {
+  const c = cloudShade,
+    sun = skyHaze.sun,
+    s = cloudState,
+    up = Math.max(sun.y, 0.1),
+    offset = cloudUniforms.cloudOffset.value;
+  c.due = false;
+  c.slope.x = sun.x / up;
+  c.slope.y = sun.z / up;
+  c.slope.w = sun.y > 0.05 ? [0.88, 0.85, 0.6][mode] || 0.85 : 0;
+  c.corner.set(eye.x + c.slope.x * CLOUD_BASE + offset.x - c.size / 2, eye.z + c.slope.y * CLOUD_BASE + offset.z - c.size / 2);
+  if (!c.pass) {
+    c.target = new T.WebGLRenderTarget(c.res, c.res, { depthBuffer: false, generateMipmaps: false });
+    c.pass = new T.ShaderMaterial({
+      vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+      fragmentShader: cloudShadeShader(),
+      uniforms: {
+        ...cloudUniforms,
+        skyAway: skyUniforms.skyAway,
+        skyDepth: skyUniforms.skyDepth,
+        skyDepthNorm: skyUniforms.skyDepthNorm,
+        hazeToward: skyUniforms.hazeToward,
+        hazeSun: skyUniforms.hazeSun,
+        skyGlow: skyUniforms.skyGlow,
+        skyAureole: skyUniforms.skyAureole,
+        cloudFrame: { value: new T.Vector4() },
+      },
+      depthTest: false,
+      depthWrite: false,
+    });
+  }
+  c.pass.uniforms.cloudFrame.value.set(c.corner.x, c.corner.y, c.size / c.res, 0);
+  const before = renderer.getRenderTarget();
+  s.screen.material = c.pass;
+  renderer.setRenderTarget(c.target);
+  renderer.render(s.scene, s.camera);
+  renderer.readRenderTargetPixels(c.target, 0, 0, c.res, c.res, c.texture.image.data);
+  renderer.setRenderTarget(before);
+  c.texture.needsUpdate = true;
+  cloudShadeFollow();
+}
+// The map's corner less the drift, so the shadows move with the clouds.
+function cloudShadeFollow() {
+  const c = cloudShade,
+    offset = cloudUniforms.cloudOffset.value;
+  c.at.x = c.corner.x - offset.x;
+  c.at.y = c.corner.y - offset.z;
+  c.at.z = 1 / c.size;
+}
+
 // The march at half resolution, and the blend with the frames before.
 const cloudVertex = 'varying vec2 vUv;\nvoid main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}';
 function cloudMarchShader() {
@@ -665,6 +854,7 @@ function cloudSetup() {
   gl.finish();
   s.pace = performance.now() - drawing > 30 ? 100 : 0;
   cloudUniforms.cloudWeather.value = cloudWeatherMap();
+  cloudShadeChunks();
   // Light values above 1 need float targets; without them the march stores a
   // quarter of its light.
   const half = renderer.extensions.has('EXT_color_buffer_float');
@@ -687,7 +877,7 @@ function cloudSetup() {
       cloudInverse: { value: new T.Matrix4() },
       cloudEye: { value: new T.Vector4() },
       cloudJitter: { value: new T.Vector4() },
-      cloudPass: { value: new T.Vector4(32, 4, 0, 0) },
+      cloudPass: { value: new T.Vector4(22, 3, 0, 0) },
       cloudGrid: { value: s.grid },
       cloudStride: s.stride,
     },
@@ -714,6 +904,7 @@ function cloudSetup() {
 }
 // Forget the frames before: the light changed or the eye jumped.
 function cloudReset() {
+  cloudShade.due = true;
   cloudState.frames = 0;
   cloudState.wanted = CLOUD_SETTLE;
   // The settled image shows the old light or place until the next march.
@@ -743,6 +934,18 @@ function cloudPass(view) {
   const gap = (now - s.drawn) / 1000;
   s.drawn = now;
   if (gap > 0 && gap < 0.1) cloudUniforms.cloudOffset.value.x += 4 * gap;
+  // The cloud shadows: a new map after a change of light, or once the walker
+  // or the drift has carried the view a quarter of the way to its edge.
+  const c = cloudShade,
+    offset = cloudUniforms.cloudOffset.value,
+    reach = c.size / 4;
+  if (
+    c.due ||
+    Math.abs(view.position.x + c.slope.x * CLOUD_BASE + offset.x - c.corner.x - c.size / 2) > reach ||
+    Math.abs(view.position.z + c.slope.y * CLOUD_BASE + offset.z - c.corner.y - c.size / 2) > reach
+  )
+    cloudShadeMake(view.position);
+  else cloudShadeFollow();
   // Rotation-only view-projection: the clouds are as good as at infinity.
   s.previous.copy(s.view);
   s.view.multiplyMatrices(view.projectionMatrix, s.rotation.makeRotationFromQuaternion(view.quaternion).invert());
@@ -755,9 +958,11 @@ function cloudPass(view) {
   s.calm = moved || turned ? 0 : s.calm + 1;
   s.eye.copy(view.position);
   s.quaternion.copy(view.quaternion);
-  // Which pixel of each block to march, in turn; a sub-pixel shift of it on
-  // the R2 sequence (in clip space, where a pixel is 2 / width); and the step
-  // offsets turned by the golden ratio: each pixel's samples spread evenly.
+  // Which pixel of each block to march, in turn; a shift of it within the
+  // middle half of the pixel on the R2 sequence (in clip space, where a pixel
+  // is 2 / width: wider shifts only add grain where the clouds are crisp); and
+  // the step offsets turned by the golden ratio: each pixel's samples spread
+  // evenly.
   // k counts the samples of the pixels marched this frame: all of them in the
   // first frame, then one more each round of four frames, so the four pixels
   // of a block take the same shifts in the same order.
@@ -775,11 +980,11 @@ function cloudPass(view) {
   s.grid.y = oy;
   s.stride.value = full ? 1 : 2;
   m.cloudInverse.value.copy(s.inverse);
-  m.cloudJitter.value.set(2 * jx * s.grid.z, 2 * jy * s.grid.w, (k * 0.618034) % 1, k % 64);
+  m.cloudJitter.value.set(jx * s.grid.z, jy * s.grid.w, (k * 0.618034) % 1, k % 64);
   m.cloudEye.value.set(view.position.x, view.position.y, view.position.z, n);
   // The first frame after a jump is all there is until the next frames
   // refine it, so it takes half again as many steps.
-  m.cloudPass.value.x = full ? 48 : 32;
+  m.cloudPass.value.x = full ? 33 : 22;
   m.cloudPass.value.z = s.scale;
   s.screen.material = s.marchPass;
   renderer.setRenderTarget(march);
