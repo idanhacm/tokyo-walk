@@ -39,6 +39,8 @@ const homeCells = {
   ivy1: [132, 836, 120, 184],
   kawara: [260, 836, 248, 40],
   solar: [260, 884, 248, 136],
+  punched: [516, 836, 248, 184],
+  ribbed: [772, 836, 248, 184],
 };
 // Painted windows of the ground storey, as the façade shader draws them:
 // each wall repeats its cell max(1, round(w / 5)) times, two bays per cell.
@@ -1342,6 +1344,44 @@ const homePainters = {
       c.fillStyle = '#7a746b';
       c.fillRect(-4, y, w + 8, 2);
     }
+  },
+  punched(c, w, h) {
+    // Perforated steel sheet for balcony fronts (towers-relief.js): round
+    // holes on a staggered grid, the shade of the balcony behind in each.
+    c.fillStyle = '#b4b5b1';
+    c.fillRect(-4, -4, w + 8, h + 8);
+    c.fillStyle = '#3a3b3c';
+    for (let j = 0, y = -1; y < h + 4; j++, y += 6.5)
+      for (let x = j % 2 ? -0.5 : -4; x < w + 4; x += 7) {
+        c.beginPath();
+        c.arc(x, y, 2.1, 0, 2 * PI);
+        c.fill();
+      }
+    homeGrain(c, w, h, 600, 71, '#ffffff18', '#00000012');
+  },
+  ribbed(c, w, h) {
+    // Painted steel sheet with standing ribs for balcony fronts, in a light
+    // neutral grey for each building's paint to tint, with rain streaks run
+    // down from the rail.
+    c.fillStyle = '#d9d9d5';
+    c.fillRect(-4, -4, w + 8, h + 8);
+    for (let x = -4; x < w + 4; x += 20.67) {
+      c.fillStyle = '#f2f2ef';
+      c.fillRect(x, -4, 3, h + 8);
+      c.fillStyle = '#b4b4b0';
+      c.fillRect(x + 3, -4, 5, h + 8);
+    }
+    const r = random(83);
+    for (let i = 0; i < 26; i++) {
+      const x = r() * w,
+        len = 20 + r() * h * 0.8,
+        g = c.createLinearGradient(0, 0, 0, len);
+      g.addColorStop(0, '#5a524830');
+      g.addColorStop(1, '#5a524800');
+      c.fillStyle = g;
+      c.fillRect(x, -4, 2 + r() * 4, len);
+    }
+    homeGrain(c, w, h, 500, 84, '#ffffff14', '#00000010');
   },
   tin(c, w, h) {
     for (let x = -4; x < w + 4; x += 8) {

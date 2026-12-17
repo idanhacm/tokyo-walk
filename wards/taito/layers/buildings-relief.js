@@ -64,7 +64,7 @@ function reliefLedge(x0, x1, y0, y1, z0, z1, tint, skip = '') {
 // Relief on the upper storeys of one wall, in the wall frame of house().
 // clear(x0, x1, y0, y1) says whether a span of wall is free of signs.
 // Returns true when the wall got columns at its bay lines (reliefColumns).
-function reliefWindows(w, h, first, floors, f, front, clear, tint, base = false) {
+function reliefWindows(w, h, first, floors, f, front, clear, tint, base = false, seed = 0) {
   if (floors < 2) return false;
   const cell = f >= 6 ? f - 6 : -1,
     bays = Math.max(1, Math.round(w / 3.6)),
@@ -83,7 +83,7 @@ function reliefWindows(w, h, first, floors, f, front, clear, tint, base = false)
     // Mansion balconies run up the whole front, open corridors along the back.
     const deep = cell === facadeCell.balcony || cell === facadeCell.railing || cell === facadeCell.corridor;
     if ((front || cell === facadeCell.corridor) && typeof towerRelief === 'function')
-      towerRelief(w, h, first, floors, cell, clear, front ? from : 0, deep ? floors - 1 : top, storey, lo, hi);
+      towerRelief(w, h, first, floors, cell, clear, front ? from : 0, deep ? floors - 1 : top, storey, lo, hi, seed);
     return columns;
   }
   if (cell === facadeCell.curtain) {
