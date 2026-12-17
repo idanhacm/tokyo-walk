@@ -11,8 +11,8 @@
 // at a place is made from seeds, so arriving there twice gives the same
 // first view. Nobody blocks the walker: people are not obstacles.
 const PEOPLE_RANGE = 165,
-  PEOPLE_NEAR = 16,
-  PEOPLE_MID = 52,
+  PEOPLE_NEAR = 12,
+  PEOPLE_MID = 42,
   PEOPLE_MARGIN = 8,
   PEOPLE_AGENTS = 250,
   PEOPLE_CAP = 420,
@@ -514,7 +514,7 @@ function crowdSpawn(rnd, far) {
       d = Math.hypot(x - player.x, z - player.z);
     if (d > PEOPLE_RANGE - 3 || d < (far ? 40 : 3)) continue;
     if (far && d < 95 && crowdSeen(x, z)) continue;
-    if (!clear(x, z, 0.36 + spread) || crowdSolid(x, z)) continue;
+    if (!crowdOpen(x, z, 0.36 + spread)) continue;
     const free = crowd.members.filter((m) => !m.on).length;
     if (free < size) return false;
     Object.assign(agent, {
@@ -582,7 +582,7 @@ function crowdStand(a, rnd, time) {
     for (let i = 0, n = a.members.length; i < n; i++) {
       const ang = (i / n) * 2 * PI + a.seed,
         r = n === 2 ? 0.42 : 0.5;
-      if (!clear(a.x + Math.sin(ang) * r, a.z - Math.cos(ang) * r, 0.25)) a.stand = 0;
+      if (!crowdClear(a.x + Math.sin(ang) * r, a.z - Math.cos(ang) * r, 0.25)) a.stand = 0;
     }
   if (browse) {
     // Toward the outer edge, facing the shops on that side.
@@ -701,18 +701,73 @@ function crowdPlan(a) {
   else a.no = side * Math.min(Math.max(f.hi - a.spread, 0.1), e.lo > 0 ? f.hi * (0.4 + 0.5 * frac) : Math.abs(a.ot));
 }
 
-// Buildings, stalls, walls and street furniture at a spot, as clear()
-// tests them, without the border and the water (which only the look ahead
-// needs, the walk graph being inside the one and off the other): cheap
-// enough to test every step.
-function crowdSolid(x, z, r = 0.21) {
-  for (const path of solids.get(hash(x, z)) || [])
-    if (solidAt(x, z, path) || solidAt(x - r, z, path) || solidAt(x + r, z, path) || solidAt(x, z + r, path) || solidAt(x, z - r, path)) return true;
+// clear() (src/engine.js) for the crowd, with the same answers but cheap
+// enough for every step of a few hundred people: each outline's bounds are
+// checked before the outline, and the ward's border is looked up by 16 m
+// cell (a cell that no border edge comes near is all inside or all out).
+const crowdBounds = new WeakMap(),
+  crowdBorderCells = new Map(),
+  crowdNone = [];
+function crowdBox(path) {
+  let b = crowdBounds.get(path);
+  if (!b) {
+    b = [Infinity, -Infinity, Infinity, -Infinity];
+    for (let i = 0; i < path.length; i += 2) {
+      b[0] = Math.min(b[0], path[i]);
+      b[1] = Math.max(b[1], path[i]);
+      b[2] = Math.min(b[2], path[i + 1]);
+      b[3] = Math.max(b[3], path[i + 1]);
+    }
+    crowdBounds.set(path, b);
+  }
+  return b;
+}
+function crowdInBorder(x, z) {
+  const B = data.border,
+    cx = Math.floor(x / 16),
+    cz = Math.floor(z / 16),
+    key = cx * 100003 + cz;
+  let c = crowdBorderCells.get(key);
+  if (c === undefined) {
+    const x0 = cx * 16,
+      z0 = cz * 16;
+    c = inside(x0 + 8, z0 + 8, B) ? 1 : 0;
+    for (let i = 0, j = B.length - 2; i < B.length; j = i, i += 2)
+      if (Math.max(B[i], B[j]) >= x0 && Math.min(B[i], B[j]) <= x0 + 16 && Math.max(B[i + 1], B[j + 1]) >= z0 && Math.min(B[i + 1], B[j + 1]) <= z0 + 16) {
+        c = -1;
+        break;
+      }
+    crowdBorderCells.set(key, c);
+  }
+  return c < 0 ? inside(x, z, B) : c === 1;
+}
+function crowdWet(x, z) {
+  for (const w of data.water) {
+    const b = crowdBox(w[0]);
+    if (x < b[0] || x > b[1] || z < b[2] || z > b[3] || !inside(x, z, w[0])) continue;
+    let hole = false;
+    for (let k = 1; k < w.length && !hole; k++) hole = inside(x, z, w[k]);
+    if (!hole) return true;
+  }
   return false;
 }
+// Buildings, stalls, walls and street furniture at the walker's test points
+// round a spot (and at a second radius r2, if given).
+function crowdSolid(x, z, r = 0.21, r2 = 0) {
+  const R = Math.max(r, r2);
+  for (const path of solids.get(hash(x, z)) || crowdNone) {
+    const b = crowdBox(path);
+    if (x + R < b[0] || x - R > b[1] || z + R < b[2] || z - R > b[3]) continue;
+    if (solidAt(x, z, path) || solidAt(x - r, z, path) || solidAt(x + r, z, path) || solidAt(x, z + r, path) || solidAt(x, z - r, path)) return true;
+    if (r2 && (solidAt(x - r2, z, path) || solidAt(x + r2, z, path) || solidAt(x, z + r2, path) || solidAt(x, z - r2, path))) return true;
+  }
+  return false;
+}
+// Where the walker could stand (clear(x, z, r)).
+const crowdClear = (x, z, r = 0.21) => crowdInBorder(x, z) && !crowdSolid(x, z, r) && !crowdWet(x, z);
 // Room for a person to stand: clear at a body's width and at the walker's
 // own test points (a thin post can slip between the one set of points).
-const crowdOpen = (x, z, r = 0.3) => clear(x, z, r) && !crowdSolid(x, z);
+const crowdOpen = (x, z, r = 0.3) => crowdInBorder(x, z) && !crowdSolid(x, z, 0.21, r) && !crowdWet(x, z);
 // One step of the crowd.
 function crowdUpdate(dt) {
   const E = crowd.edges,
@@ -898,7 +953,7 @@ function crowdWalk(a, dt, E, cells) {
       tx = a.x + (cx - a.x) / look * reach,
       tz = a.z + (cz - a.z) / look * reach,
       r = 0.3 + a.spread;
-    if (!clear(tx, tz, r)) {
+    if (!crowdClear(tx, tz, r)) {
       let found = null;
       const sgn = Math.sign(a.ot) || 1,
         lo = e.lo > 0 ? Math.max(0.35, widths[e.k] / 2 - 0.9) : 0,
@@ -908,7 +963,7 @@ function crowdWalk(a, dt, E, cells) {
         if (e.lo > 0 && (o * sgn < lo || o * sgn > hi)) continue;
         if (!(e.lo > 0) && Math.abs(o) > hi) continue;
         const [qx, qz] = crowdPoint(e, a.dir, a.s + reach, o);
-        if (clear(qx, qz, r)) {
+        if (crowdClear(qx, qz, r)) {
           found = o;
           break;
         }
@@ -935,7 +990,7 @@ function crowdWalk(a, dt, E, cells) {
     a.timer -= 0.3;
     if (a.timer <= 0 && !a.bike && a.members[0].kind !== 'jogger') {
       const rnd = random(a.seed++);
-      if (rnd() < (a.place === CROWD_TEMPLE || a.place === CROWD_MARKET ? 0.45 : a.place === CROWD_STREET && shoppingArea(a.x, a.z) ? 0.35 : 0.12) && clear(a.x, a.z, 0.4 + a.spread)) {
+      if (rnd() < (a.place === CROWD_TEMPLE || a.place === CROWD_MARKET ? 0.45 : a.place === CROWD_STREET && shoppingArea(a.x, a.z) ? 0.35 : 0.12) && crowdClear(a.x, a.z, 0.4 + a.spread)) {
         crowdStand(a, rnd);
         return;
       }
@@ -959,7 +1014,7 @@ function crowdWalk(a, dt, E, cells) {
     a.gone = (a.gone || 0) + step;
     const ax = nx + Math.sin(a.h) * 0.35,
       az = nz - Math.cos(a.h) * 0.35;
-    if (crowdSolid(nx, nz) || crowdSolid(nx, nz, 0.27) || (a.gone >= 0.3 && !clear(ax, az, 0.3))) {
+    if (crowdSolid(nx, nz, 0.21, 0.27) || (a.gone >= 0.3 && !crowdClear(ax, az, 0.3))) {
       a.v = 0;
       a.check = 0;
     } else {
@@ -969,7 +1024,7 @@ function crowdWalk(a, dt, E, cells) {
         if (a.members.length > 1) {
           const lx = Math.cos(a.h),
             lz = Math.sin(a.h);
-          for (const m of a.members) m.room = clear(ax + lx * m.lat, az + lz * m.lat, 0.26) ? 1 : 0;
+          for (const m of a.members) m.room = crowdClear(ax + lx * m.lat, az + lz * m.lat, 0.26) ? 1 : 0;
         }
       }
       a.x = nx;
