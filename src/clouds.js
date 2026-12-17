@@ -680,7 +680,10 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
         wx = x + sample(warp, x / 4, y / 4, G, 2, 0),
         wy = y + sample(warp, x / 4, y / 4, G, 2, 1),
         // Cirrus: long trails bent by a slow warp, over part of the sky,
-        // combed into fine fibres that a quicker warp kinks into hooks.
+        // combed into fine fibres that a quicker warp kinks into hooks. The
+        // trails stay narrow and the comb leaves gaps between the fibres:
+        // wider, evenly filled trails read as airbrushed swirls at golden
+        // hour, when the sky lights them brightest.
         w = fbm(u, v, 4, 4, 2, 29) - 0.5,
         hook = fbm(u, v, 16, 16, 2, 67) - 0.5,
         fibre = fbm(u + 0.08 * w, v + 0.35 * w, 4, 16, 4, 41),
@@ -705,7 +708,7 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
       out[4 * i + 1] = Math.round(255 * clamp(Math.sqrt(top / 3200), 0, 1));
       out[4 * i + 2] = Math.round(255 * mid);
       out[4 * i + 3] = Math.round(
-        255 * clamp((fibre - 0.47) * 4, 0, 1) * (0.45 + 0.55 * clamp((comb - 0.4) * 3, 0, 1)) * clamp((spread - kind.cirrus) * 5, 0, 1),
+        255 * clamp((fibre - 0.5) * 4, 0, 1) * (0.2 + 0.8 * clamp((comb - 0.4) * 3, 0, 1)) * clamp((spread - kind.cirrus) * 5, 0, 1),
       );
     }
   const map = new T.DataTexture(out, N, N, T.RGBAFormat, T.UnsignedByteType);
