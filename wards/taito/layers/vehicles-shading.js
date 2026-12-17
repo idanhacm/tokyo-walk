@@ -39,8 +39,11 @@ const vehicleCabinUniforms = {
 // GLSL before main(): the mirror (sky, and the street within reach) and the
 // cabin. near: the cabin and the street are traced (near versions only).
 function vehicleShadingHead(near) {
-  const street = near && typeof roomStreetGlsl === 'string' && typeof localLighting === 'object';
-  return `${street ? '#define VEHICLE_STREET\nfloat roomHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}\n' + roomStreetGlsl : ''}
+  // The street mirrored in façade glass (rooms-interiors.js), if it is there
+  // with the signature this was written against.
+  const street = near && typeof roomStreetGlsl === 'string' && typeof localLighting === 'object' && roomStreetGlsl.includes('vec4 roomStreet(vec3 r,vec3 p,vec3 n,vec3 amb,vec3 sun)'),
+    hash = street && !roomStreetGlsl.includes('float roomHash(') ? 'float roomHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}\n' : '';
+  return `${street ? '#define VEHICLE_STREET\n' + hash + roomStreetGlsl : ''}
 vec3 vehicleSky(vec3 r){
   #ifdef ENVMAP_TYPE_CUBE_UV
     return textureCubeUV(envMap,envMapRotation*r,0.).rgb;
