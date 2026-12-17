@@ -29,11 +29,15 @@ function hedgeMass(x, z, w, d, h) {
       [D, y0, 1, 0.15, 0.62],
     ],
     segments = Math.max(1, Math.round((2 * L) / 1.1)),
+    // The clipped top stirs a little in the wind; the kerb holds the foot.
+    // The phase runs on along the hedge, so its pieces move as one.
     vertex = (p, n, u, v, lit) => {
       leaves.p.push(...p);
       leaves.n.push(...n);
       leaves.u.push(u, v);
       leaves.c.push(tint.r * lit, tint.g * lit, tint.b * lit);
+      if (typeof windSet === 'function')
+        windSet(leaves, leaves.p.length / 3 - 1, 0, 0, ((((p[0] + p[2]) * 0.21) % 1) + 1) % 1, 0.13 * Math.max(0, Math.min(1, (p[1] - y0) / (h - y0 + 0.07))));
     };
   if (!leaves.n) leaves.n = [];
   // Opaque rows of the azalea cell run from v 0.64 to 1; the rim from 0.5.
@@ -94,6 +98,7 @@ function treeShrub(X, Z) {
   return [x, z, r, 0.5 + R() * 0.35, a];
 }
 function azaleaDome([x, z, r, h, phase]) {
+  if (typeof windSpot === 'function') windSpot(x, h / 2, z, r, 30);
   const leaves = buf('foliage'),
     tint = color(0xeef4e8),
     sides = 7,
@@ -124,6 +129,7 @@ function azaleaDome([x, z, r, h, phase]) {
         leaves.n.push(n[0] / l, n[1] / l, n[2] / l);
         leaves.u.push(u, 1 - 0.34 * ((j + dj) / (rings.length - 1)));
         leaves.c.push(tint.r * lit, tint.g * lit, tint.b * lit);
+        if (typeof windSet === 'function') windSet(leaves, leaves.p.length / 3 - 1, 0, 0, phase / (2 * PI), 0.12 * Math.max(0, g));
       }
       leaves.i.push(n0, n0 + 1, n0 + 2, n0, n0 + 2, n0 + 3);
     }

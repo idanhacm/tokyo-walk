@@ -418,7 +418,9 @@ function frontLantern(x, y, z, radius, height, i) {
       [0.86, 0.92],
       [1, 0.66],
     ],
-    [px, py, pw, ph] = frontRect('lantern', i);
+    [px, py, pw, ph] = frontRect('lantern', i),
+    g = buf('frontAtlas'),
+    from = g.p.length / 3;
   for (let j = 0; j < 4; j++) {
     const [t0, r0] = rings[j],
       [t1, r1] = rings[j + 1];
@@ -431,8 +433,21 @@ function frontLantern(x, y, z, radius, height, i) {
       quad(ring(a0, r1, t1), ring(a1, r1, t1), ring(a1, r0, t0), ring(a0, r0, t0), white, 'frontAtlas', u, v, ou, ov);
     }
   }
-  pole(x, y - 0.01, z, radius * 0.68, 0.06, dark, 6);
-  pole(x, y - height - 0.05, z, radius * 0.68, 0.06, dark, 6);
+  // The black rims are drawn on the plain margin of a dark painted board on
+  // the sheet, so that they swing with the paper on the lantern's cord.
+  const rim = from + n * 4 * 4,
+    [bx, by] = frontSignRect('izakaya', 0);
+  for (const top of [y - 0.01, y - height - 0.05]) pole(x, top, z, radius * 0.68, 0.06, white, 6, radius * 0.68, 'frontAtlas');
+  for (let k = rim * 2; k < g.u.length; k += 2) {
+    g.u[k] = (bx + 24) / 1024;
+    g.u[k + 1] = 1 - (by + 32) / 1024;
+  }
+  if (typeof windSet === 'function') {
+    const [wx, , wz] = pos(x, 0, z),
+      sway = windPhase(x, z);
+    windMarkFrom(g, from, (px, py) => [clamp((y + 0.06 - py) / (height + 0.2), 0, 1), sway, windKind.lantern, (height + 0.2) / 2]);
+    windSpot(wx, y - height / 2, wz, height, 40);
+  }
   box(x, y + 0.05, z / 2, 0.025, 0.025, z, dark);
   box(x, y, z, 0.012, 0.06, 0.012, dark);
 }
@@ -447,8 +462,16 @@ function frontNoren(x0, x1, y, z, design, panels) {
       b = x0 + (i + 1) * w - 0.012,
       lean = 0.025 * ((i % 2) * 2 - 1);
     const [u, v, ou, ov] = frontCell(rect[0] + (rect[2] * i) / panels, rect[1], rect[2] / panels, rect[3], 0.5);
-    quad(pos(a, y - drop, z + 0.03 + lean), pos(b, y - drop, z + 0.03 - lean), pos(b, y, z), pos(a, y, z), white, 'frontAtlas', u, v, ou, ov);
+    if (typeof windSheet !== 'function') {
+      quad(pos(a, y - drop, z + 0.03 + lean), pos(b, y - drop, z + 0.03 - lean), pos(b, y, z), pos(a, y, z), white, 'frontAtlas', u, v, ou, ov);
+      continue;
+    }
+    // Each panel hangs from the rod and swings in the wind, its hem the most.
+    const sway = windPhase(a, z, i);
+    windSheet('frontAtlas', [a, y, z], [b - a, 0, 0], [0, -drop, 0], 2, 3, [ou, ov + v, ou + u, ov], white,
+      (s, t) => [t ** 1.3, sway, windKind.curtain, drop / 2], (s, t) => [0, 0, t * (0.03 + lean * (1 - 2 * s))]);
   }
+  if (typeof windSpot === 'function') windSpot(...pos((x0 + x1) / 2, y - drop / 2, z), 1.2, 40);
 }
 // A retractable striped awning on the bay, its fixing rail at height y.
 function frontAwning(x0, x1, y, colourway) {
@@ -461,7 +484,12 @@ function frontAwning(x0, x1, y, colourway) {
   box((x0 + x1) / 2, y - 0.03, 0.08, w, 0.1, 0.12, 0xd8d6d0);
   const [u, v, ou, ov] = frontCell(rect[0], rect[1], rect[2] * cut[1], rect[3]);
   quad(pos(x0, y - drop, out), pos(x1, y - drop, out), pos(x1, y, 0.12), pos(x0, y, 0.12), white, 'frontAtlas', u, v, ou, ov);
-  frontPanel(x0, y - drop - valance, x1, y - drop, out, rect, 'frontAtlas', 0xe8e4dc, cut);
+  if (typeof windSheet === 'function') {
+    // The valance hangs from the front bar and ripples in the wind.
+    const [cu, cv, cou, cov] = frontCell(rect[0] + rect[2] * cut[0], rect[1], rect[2] * (cut[1] - cut[0]), rect[3]);
+    windSheet('frontAtlas', [x0, y - drop, out], [w, 0, 0], [0, -valance, 0], Math.max(2, Math.round(w / 0.45)), 1, [cou, cov + cv, cou + cu, cov], 0xe8e4dc,
+      (s, t) => [t, windPhase(x0, out), windKind.curtain, 0.2]);
+  } else frontPanel(x0, y - drop - valance, x1, y - drop, out, rect, 'frontAtlas', 0xe8e4dc, cut);
   box((x0 + x1) / 2, y - drop - 0.02, out - 0.02, w, 0.04, 0.04, 0x8d8f91);
   for (const x of [x0 + 0.12, x1 - 0.12]) strut([x, y - 0.16, 0.1], [x, y - drop - 0.03, out - 0.05], 0.035, 0x77797c);
 }

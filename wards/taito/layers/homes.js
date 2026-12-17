@@ -423,9 +423,13 @@ function homeBalcony(plan, first, r) {
     for (let x = x0 + 0.25; x < x1 - 0.42; x += 0.3 + r() * 0.24)
       if (r() < 0.82) {
         const cw = 0.24 + r() * 0.28,
-          ch = 0.35 + r() * 0.5;
-        wall(x + cw / 2, y - 0.04 - ch, 0.56, cw, ch, laundryColors[Math.floor(r() * 8)]);
+          ch = 0.35 + r() * 0.5,
+          tint = laundryColors[Math.floor(r() * 8)];
+        // Clothes on hangers swing in the wind (wind.js).
+        if (typeof windLinen === 'function') windLinen(x + cw / 2, y - 0.04 - ch, 0.56, cw, ch, tint, windPhase(x, y));
+        else wall(x + cw / 2, y - 0.04 - ch, 0.56, cw, ch, tint);
       }
+    if (typeof windSpot === 'function') windSpot(...pos(cx, y - 0.4, 0.56), len / 2, 40);
   } else {
     const fw = Math.min(len - 0.3, 1 + r() * 0.5),
       tint = [0xf1eee6, 0xe7c9c4, 0xc9d6e6, 0xe9dfc2][Math.floor(r() * 4)];

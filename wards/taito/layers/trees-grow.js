@@ -62,13 +62,21 @@ const treeMath = {
   cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
   mix: (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t],
 };
-// Tools shared by every tree of a batch: tubes of bark and leaf cards.
+// Tools shared by every tree of a batch: tubes of bark and leaf cards. sway
+// holds the wind marks (wind.js) of what is pushed next: the tree's height,
+// stiffness and phase, the limb's phase, and how freely it moves (free, or
+// from free at the start of a tube to free1 at its end).
 function treeKit(R, barkColor, tintColor) {
   const { norm, cross } = treeMath,
     leaves = buf('foliage'),
     bark = buf('bark_willow_02'),
     barkTint = color(barkColor),
-    tint = color(tintColor);
+    tint = color(tintColor),
+    sway = { H: 10, stiff: 1, tree: 0, limb: 0, free: 0, free1: 0 },
+    mark = (g, y, free) => {
+      const t = Math.min(1, Math.max(0, y / sway.H));
+      if (typeof windSet === 'function') windSet(g, g.p.length / 3 - 1, t * t * Math.min(1, sway.H / 16) * sway.stiff, sway.tree, sway.limb, free * sway.stiff);
+    };
   if (!leaves.n) leaves.n = [];
   // A tube along [x, y, z, radius] points with rings square to the path. The
   // first ring of a trunk swells into buttresses (flare).
@@ -92,6 +100,7 @@ function treeKit(R, barkColor, tintColor) {
           s = Math.sin(q),
           rr = r * (1 + swell * Math.max(0, Math.cos(5 * q + turn)) ** 2);
         bark.p.push(px + rr * (c * n1[0] + s * n2[0]), py + rr * (c * n1[1] + s * n2[1]), pz + rr * (c * n1[2] + s * n2[2]));
+        mark(bark, py, sway.free + (sway.free1 - sway.free) * (j / Math.max(1, path.length - 1)));
         // Bark darkens towards the ground and in the buttress folds.
         const dim = (0.84 + 0.16 * Math.min(1, py / 1.5)) * (1 - 0.2 * swell * (1 - Math.max(0, Math.cos(5 * q + turn)) ** 2));
         bark.c.push(barkTint.r * dim, barkTint.g * dim, barkTint.b * dim);
@@ -134,6 +143,7 @@ function treeKit(R, barkColor, tintColor) {
         const q = [p[0] + dir[0] * k, p[1] + dir[1] * k, p[2] + dir[2] * k],
           [n, lit, hue] = shade(q);
         leaves.p.push(...q);
+        mark(leaves, q[1], sway.free);
         leaves.n.push(...n);
         leaves.u.push(u, v);
         leaves.c.push(tint.r * lit * hue[0], tint.g * lit * hue[1], tint.b * lit * hue[2]);
@@ -144,7 +154,7 @@ function treeKit(R, barkColor, tintColor) {
     ])
       leaves.i.push(n0 + a, n0 + b, n0 + b + 1, n0 + a, n0 + b + 1, n0 + a + 1);
   }
-  return { tube, card, leaves, bark };
+  return { tube, card, leaves, bark, sway };
 }
 // The crown's shading at a point: an ellipsoid around C with radii A (across)
 // and B (up), a clump around P of radius s. Deep and low points are darker.
@@ -164,13 +174,16 @@ function crownShade(C, A, B, P, s, tone, hue) {
   };
 }
 // detail 1 builds the full tree, 0 the distant one. Planted trees come from
-// landmarks through tree(); park trees from the sector loader.
-function growTree(x, z, h, detail = 1, planted = true) {
+// landmarks through tree(); park trees from the sector loader. shape, for a
+// tree in a tight spot, may name its kind, narrow its crown (narrow), keep
+// its leaves above a height (clear), move the crown's centre by a local
+// offset (shift) and leave out the tufts at its foot (bare).
+function growTree(x, z, h, detail = 1, planted = true, shape = null) {
   foliageMaterial();
   const { norm, cross, mix } = treeMath,
     [X, Z] = world(x, z),
     R = random(Math.abs(Math.floor(X * 321 + Z * 123)) + 7),
-    kind = treeKinds[treeSpecies(X, Z, R(), planted)],
+    kind = treeKinds[shape?.kind || treeSpecies(X, Z, R(), planted)],
     H = Math.max(kind === treeKinds.pine ? 4.2 : 5, h * kind.scale * (0.88 + 0.24 * R())),
     // Keep the trunk inside the obstacle tree() registered for this height.
     girth = Math.min(H * 0.032, 0.03 * h + 0.09),
@@ -180,17 +193,27 @@ function growTree(x, z, h, detail = 1, planted = true) {
     treeHue = [1 + warm, 1, 1 - 1.6 * warm],
     treeTone = 0.9 + 0.2 * R(),
     kit = treeKit(R, kind.bark, kind.tint),
-    { tube, card } = kit;
-  if (kind === treeKinds.pine) return pineTree(X, Z, H, girth, R, detail, phase, kit, treeHue, treeTone);
+    { tube, card, sway } = kit,
+    // Wind phases come from a sequence of their own, so trees keep their shapes.
+    gust = random(Math.abs(Math.floor(X * 97 + Z * 131)) + 11);
+  Object.assign(sway, { H, stiff: kind === treeKinds.pine ? 0.55 : 1, tree: gust(), free: 0, free1: 0, gust });
+  sway.limb = sway.tree;
+  if (kind === treeKinds.pine) {
+    if (typeof windSpot === 'function') windSpot(X, H * 0.65, Z, H * 0.45);
+    return pineTree(X, Z, H, girth, R, detail, phase, kit, treeHue, treeTone);
+  }
   const [cyF, axF, ayF] = kind.crown,
-    A = H * axF * (0.85 + 0.3 * R()),
+    A = H * axF * (0.85 + 0.3 * R()) * (shape?.narrow || 1),
     B = H * ayF * (0.9 + 0.2 * R()),
     // Lift the crown so no leaf hangs into a walker's eye line.
-    lift = Math.max(0, 2.75 - (H * cyF - B * 0.92)),
-    C = [X + (R() - 0.5) * 0.06 * H, H * cyF + lift, Z + (R() - 0.5) * 0.06 * H],
+    lift = Math.max(0, (shape?.clear || 2.75) - (H * cyF - B * 0.92)),
+    [SX, SZ] = shape?.shift ? world(x + shape.shift[0], z + shape.shift[1]) : [X, Z],
+    C = [SX + (R() - 0.5) * 0.06 * H, H * cyF + lift, SZ + (R() - 0.5) * 0.06 * H],
     fork = [X + (C[0] - X) * 0.6, H * kind.fork + lift * 0.6, Z + (C[2] - Z) * 0.6],
     top = kind.leader ? [C[0], C[1] + B * 0.92, C[2]] : [fork[0], fork[1] + girth * 2.5, fork[2]],
     // Where a ray from p along unit v leaves the crown ellipsoid scaled by k.
+    // How freely a point of the crown moves: least by the trunk, most out at the rim.
+    freedom = (p) => Math.min(1, Math.max(0.3, 0.3 + 0.7 * Math.hypot(p[0] - X, p[2] - Z) / A + 0.15 * Math.max(0, (p[1] - C[1]) / B))),
     exit = (p, v, k = 1) => {
       const o = [(p[0] - C[0]) / A, (p[1] - C[1]) / B, (p[2] - C[2]) / A],
         w = [v[0] / A, v[1] / B, v[2] / A],
@@ -199,6 +222,7 @@ function growTree(x, z, h, detail = 1, planted = true) {
         c = o[0] * o[0] + o[1] * o[1] + o[2] * o[2] - k * k;
       return Math.max(0.2, (-b + Math.sqrt(Math.max(0, b * b - 4 * a * c))) / (2 * a));
     };
+  if (typeof windSpot === 'function') windSpot(X, C[1], Z, Math.max(A, B) + 0.5);
   // The trunk, flared at the foot and bending a little on its way up.
   const sides = detail ? 8 : 4,
     bow = [(R() - 0.5) * 0.1 * H, 0, (R() - 0.5) * 0.1 * H];
@@ -250,7 +274,12 @@ function growTree(x, z, h, detail = 1, planted = true) {
     mid[1] += span * (kind.droop ? 0.2 : 0.1);
     if (kind.droop) end[1] -= span * 0.06;
     const r0 = girth * (kind.leader ? 0.36 - 0.2 * t : Math.min(0.7, 1.9 / Math.sqrt(kind.limbs))),
-      limb = [[...start, r0], [...mid, r0 * 0.62], [...end, r0 * 0.3]];
+      limb = [[...start, r0], [...mid, r0 * 0.62], [...end, r0 * 0.3]],
+      limbPhase = gust(),
+      limbFree = freedom(end) * 0.85;
+    sway.limb = limbPhase;
+    sway.free = 0.03;
+    sway.free1 = limbFree;
     if (detail) tube(limb, kind.leader ? 4 : 5);
     // The axis of this limb's share of the crown, in the crown's unit sphere.
     const w = norm([(end[0] - C[0]) / A, (end[1] - C[1]) / B, (end[2] - C[2]) / A]),
@@ -265,12 +294,14 @@ function growTree(x, z, h, detail = 1, planted = true) {
         size = H * kind.clump * (0.75 + 0.5 * R()),
         P = [C[0] + u[0] * A * f, Math.max(2.4 + size * 0.6, C[1] + u[1] * B * f), C[2] + u[2] * A * f];
       group.push([P, size]);
-      clumps.push([P, size, 0.92 + 0.16 * R()]);
+      clumps.push([P, size, 0.92 + 0.16 * R(), limbPhase, freedom(P)]);
       // A twig from the limb's outer half towards some of the clumps.
       if (detail && R() < 0.45) {
         const g = 0.5 + 0.5 * R(),
           from = g < 0.45 ? mix(start, mid, g / 0.45) : mix(mid, end, (g - 0.45) / 0.55),
           rb = r0 * 0.3 * (1.2 - 0.5 * g);
+        sway.free = 0.03 + (limbFree - 0.03) * g;
+        sway.free1 = freedom(P) * 0.9;
         tube([[...from, rb], [...mix(from, P, 0.82), rb * 0.35]], 3);
       }
     }
@@ -283,8 +314,10 @@ function growTree(x, z, h, detail = 1, planted = true) {
       base = leafMeans[leafCells.crown],
       hue = mean && base ? [0, 1, 2].map((k) => (treeHue[k] * mean[k]) / Math.max(1e-4, base[k])) : treeHue,
       shadeAt = (P, s) => crownShade(C, A, B, P, s, treeTone, hue);
-    for (const group of groups) {
+    for (const [i, group] of groups.entries()) {
       if (!group.length) continue;
+      sway.limb = clumps[i * perLimb]?.[3] ?? sway.tree;
+      sway.free = 0.6;
       const P = [0, 0, 0];
       for (const [q] of group) for (let k = 0; k < 3; k++) P[k] += q[k] / group.length;
       let extent = 0;
@@ -294,6 +327,8 @@ function growTree(x, z, h, detail = 1, planted = true) {
         size = Math.min(extent * 2, Math.max(A, B) * 1.6);
       card([P[0], P[1] - size * 0.5, P[2]], [0, 1, 0], across, size, size, leafCells.crown, shadeAt(P, size * 0.5));
     }
+    sway.limb = sway.tree;
+    sway.free = 0.25;
     for (let i = 0; i < 2; i++) {
       const a = phase + (i * PI) / 2,
         across = [Math.cos(a), 0, Math.sin(a)];
@@ -310,6 +345,8 @@ function growTree(x, z, h, detail = 1, planted = true) {
       P = [C[0] + Math.cos(a) * Math.cos(e) * A * k, C[1] + Math.sin(e) * B * k, C[2] + Math.sin(a) * Math.cos(e) * A * k],
       size = H * kind.clump * 1.9,
       shade = crownShade(C, A, B, P, size, treeTone * 0.85, treeHue);
+    sway.limb = gust();
+    sway.free = 0.22;
     for (let j = 0; j < 2; j++) {
       const b = a + j * 1.57 + R() * 0.5,
         across = [Math.cos(b), 0, Math.sin(b)];
@@ -318,7 +355,9 @@ function growTree(x, z, h, detail = 1, planted = true) {
   }
   // Each clump: spray cards turned every way about the clump's outward
   // direction, their twigs entering from the crown side.
-  for (const [P, size, tone] of clumps) {
+  for (const [P, size, tone, limbPhase, free] of clumps) {
+    sway.limb = limbPhase;
+    sway.free = free;
     const out = norm([(P[0] - C[0]) / (A * A), (P[1] - C[1]) / (B * B) + 0.4 / (B * B), (P[2] - C[2]) / (A * A)]),
       hue = [treeHue[0] * (1 + (R() - 0.5) * 0.08), treeHue[1], treeHue[2] * (1 + (R() - 0.5) * 0.1)],
       shade = crownShade(C, A, B, P, size, treeTone * tone, hue);
@@ -333,11 +372,11 @@ function growTree(x, z, h, detail = 1, planted = true) {
       card([P[0] - dir[0] * len * 0.42, P[1] - dir[1] * len * 0.42, P[2] - dir[2] * len * 0.42], dir, across, len, len * (0.85 + 0.25 * R()), kind.cell, shade);
     }
   }
-  groundTufts(X, Z, girth, R);
+  if (!shape?.bare) groundTufts(X, Z, girth, R);
 }
 // Clipped black pine: an S-bent trunk with branches ending in cloud pads, each
 // pad a ring of needle cards round a flattened dome, dark beneath.
-function pineTree(X, Z, H, girth, R, detail, phase, { tube, card }, treeHue, treeTone) {
+function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, sway }, treeHue, treeTone) {
   const { norm } = treeMath,
     lean = [Math.cos(phase), 0, Math.sin(phase)],
     bend = (y) => {
@@ -363,6 +402,10 @@ function pineTree(X, Z, H, girth, R, detail, phase, { tube, card }, treeHue, tre
       A = size * 0.85,
       B = size * 0.36,
       shade = (tone) => crownShade(C, A, B, C, size, treeTone * tone, treeHue);
+    // Each branch and its pad sway as one, more the further out it reaches.
+    sway.limb = sway.gust();
+    sway.free = 0.05;
+    sway.free1 = 0.45 + reach / H;
     if (reach)
       tube(
         [
@@ -373,6 +416,7 @@ function pineTree(X, Z, H, girth, R, detail, phase, { tube, card }, treeHue, tre
         detail ? 4 : 3,
       );
     // A ring of needle cards leaning out over the pad, and a dark one beneath.
+    sway.free = sway.free1;
     const cards = detail ? 5 : 2;
     for (let i = 0; i < cards; i++) {
       const a = az + (i * 2 * PI) / cards + R() * 0.5,
@@ -408,6 +452,8 @@ function groundTufts(X, Z, girth, R) {
         const lit = j < 2 ? 0.55 : 0.95;
         leaves.n.push(0, 1, 0);
         leaves.c.push(tuftTint.r * lit, tuftTint.g * lit, tuftTint.b * lit);
+        // The blades' tips sway; where they spring from stays put.
+        if (typeof windSet === 'function') windSet(leaves, n0 + j, 0, 0, (((x * 0.37 + z * 0.23) % 1) + 1) % 1, j < 2 ? 0 : 0.5);
       }
       leaves.u.push(0.503, 0.997, 0.747, 0.997, 0.747, 0.503, 0.503, 0.503);
       leaves.i.push(n0, n0 + 1, n0 + 2, n0, n0 + 2, n0 + 3);
