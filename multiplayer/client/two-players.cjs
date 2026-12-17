@@ -85,17 +85,29 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(2500);
   await b.page.keyboard.up('KeyS');
   await sleep(800);
-  // Each WebGL screenshot costs tens of seconds in CI's software renderer, so
-  // take each view once, and A's own view only when a frames folder is given.
-  const before = await view(b);
+  // In CI's software renderer each page takes seconds to draw a frame: A sends
+  // its new pose a frame after it moves, and B draws it a frame or two after it
+  // arrives. So B's view is taken once it has come to rest (two views alike),
+  // and again until it changes, rather than after fixed sleeps. A's own view is
+  // taken only when a frames folder is given.
+  let before = await view(b);
+  for (let i = 0; i < 20; i++) {
+    await sleep(1000);
+    const again = await view(b);
+    if (Buffer.compare(before, again) === 0) break;
+    before = again;
+  }
   fs.writeFileSync(path.join(out, 'b-before.jpg'), before);
   await a.page.locator('#view').focus();
   const sent = Date.now();
   await a.page.keyboard.down('KeyW');
   await sleep(2500);
   await a.page.keyboard.up('KeyW');
-  await sleep(800);
-  const after = await view(b);
+  let after = before;
+  for (let i = 0; i < 20 && Buffer.compare(before, after) === 0; i++) {
+    await sleep(1000);
+    after = await view(b);
+  }
   fs.writeFileSync(path.join(out, 'b-after.jpg'), after);
   if (process.argv[3]) fs.writeFileSync(path.join(out, 'a-after.jpg'), await view(a));
   if (Buffer.compare(before, after) === 0) problems.push('The idle viewer B did not see A move');
