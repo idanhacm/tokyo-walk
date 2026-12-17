@@ -396,10 +396,12 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
     }
     sway.limb = sway.tree;
     sway.free = 0.25;
-    for (let i = 0; i < 2 && share >= 1 && !blooming; i++) {
+    for (let i = 0; i < 2 && share >= 1; i++) {
       const a = phase + (i * PI) / 2,
         across = [Math.cos(a), 0, Math.sin(a)];
-      card([C[0], C[1] - B * 0.95, C[2]], [0, 1, 0], across, B * 1.9, A * 1.8, leafCells.crown, shadeAt(C, Math.max(A, B)));
+      // A cherry in flower fills out with its own blossom sprays.
+      if (blooming) card([C[0], C[1] - B * 0.8, C[2]], [0, 1, 0], across, B * 1.6, A * 1.6, kind.cell, crownShade(C, A, B, C, Math.max(A, B), treeTone, treeHue));
+      else card([C[0], C[1] - B * 0.95, C[2]], [0, 1, 0], across, B * 1.9, A * 1.8, leafCells.crown, shadeAt(C, Math.max(A, B)));
     }
     return;
   }
@@ -408,7 +410,8 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
   // no broad card shows its plane.
   // A thinning crown has no dense core left, and one in autumn colour tints
   // the shared clump to its species' leaves as painted today.
-  const fill = blooming ? 0 : share < 1 ? (share > 0.75 ? Math.round((kind.dense ? 9 : 5) * share * share) : 0) : kind.dense ? 9 : 5,
+  // A cherry in flower fills its core with blossom sprays instead.
+  const fill = share < 1 ? (share > 0.75 ? Math.round((kind.dense ? 9 : 5) * share * share) : 0) : kind.dense ? 9 : 5,
     turned = share < 1 || season?.turn > 0.02 || season?.fresh > 0.02,
     mean = turned && leafMeans[kind.cell],
     base = turned && leafMeans[leafCells.crown],
@@ -419,13 +422,13 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
       k = 0.3 + 0.32 * R(),
       P = [C[0] + Math.cos(a) * Math.cos(e) * A * k, C[1] + Math.sin(e) * B * k, C[2] + Math.sin(a) * Math.cos(e) * A * k],
       size = H * kind.clump * 1.25,
-      shade = crownShade(C, A, B, P, size, treeTone * 0.85, fillHue);
+      shade = crownShade(C, A, B, P, size, treeTone * (blooming ? 1 : 0.85), blooming ? treeHue : fillHue);
     sway.limb = gust();
     sway.free = 0.22;
     for (let j = 0; j < 2; j++) {
       const b = a + j * 1.57 + R() * 0.5,
         across = [Math.cos(b), 0, Math.sin(b)];
-      card([P[0], P[1] - size * 0.6, P[2]], norm([(R() - 0.5) * 0.8, 1, (R() - 0.5) * 0.8]), across, size * 1.2, size * 1.4, leafCells.crown, shade);
+      card([P[0], P[1] - size * 0.6, P[2]], norm([(R() - 0.5) * 0.8, 1, (R() - 0.5) * 0.8]), across, size * 1.2, size * 1.4, blooming ? kind.cell : leafCells.crown, shade);
     }
   }
   // Bare twigs take the bark's colour, lit from outside the crown like the
