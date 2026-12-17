@@ -45,7 +45,7 @@ const birdSitesPlan = [
   ['ground', -2035, -598, 8, 12, 'pigeon', 15],
   ['ground', -1880, -820, 8, 10, 'pigeon', 16],
   ['ground', -2284, -184, 5, 10, 'pigeon', 17],
-  ['ground', -1957, -676, 6, 3, 'crow', 18],
+  ['ground', -1966, -656, 4, 3, 'crow', 18],
   ['ground', -1996, -640, 5, 9, 'sparrow', 21],
   ['ground', 212, -52, 5, 8, 'sparrow', 22],
   ['ground', -2205, -236, 5, 7, 'sparrow', 23],

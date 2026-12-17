@@ -446,7 +446,8 @@ void birdPose(vec3 p, vec3 q) {
     float k2 = cn / .1;
     vec3 folded = vec3(xf, yt - .006 - cn * .62, side * (max(zw * (1. - .5 * k2 * k2), .006) + (q.y > 0. ? .0045 : .003)));
     folded = B_BODY + (folded - B_BODY) * bodyK;
-    vec3 fn = normalize(vec3(0., .35, side)) * (q.y > 0. ? 1. : -1.);
+    // Rounded over the flank: facing up along the top, out and down below.
+    vec3 fn = normalize(vec3(0., mix(.75, -.25, clamp(k2, 0., 1.)), side)) * (q.y > 0. ? 1. : -1.);
     float k = fold * fold * (3. - 2. * fold);
     o = mix(spread, folded, k);
     n = normalize(mix(sn, fn, k));
@@ -665,8 +666,10 @@ function birdMaterial(shapes, far) {
       .replace(
         '#include <aomap_fragment>',
         `#include <aomap_fragment>
-  reflectedLight.indirectSpecular *= birdSheen;
-  reflectedLight.directSpecular *= .5 + .5 * birdSheen;`,
+  // Feathers scatter what a smooth coat would mirror at a glance.
+  float birdFacing = abs(dot(normal, normalize(vViewPosition)));
+  reflectedLight.indirectSpecular *= birdSheen * birdFacing;
+  reflectedLight.directSpecular *= birdSheen * birdFacing;`,
       )
       .replace(
         '#include <emissivemap_fragment>',
