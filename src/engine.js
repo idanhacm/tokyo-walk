@@ -605,8 +605,55 @@ function combine(build) {
   const old = batch;
   batch = new Map();
   build();
+  const made = batch;
+  batch = old;
+  let group;
+  for (const steps = combineMeshes(made); ; ) {
+    const r = steps.next();
+    if (r.done) {
+      group = r.value;
+      break;
+    }
+  }
+  scene.add(group);
+  return group;
+}
+// combine() a piece at a time, for the city streaming in while you walk:
+// steps is an iterator whose every step adds a piece to the batch (a house,
+// a road), and the meshes are made one material at a time after them. The
+// batch is current only while a step runs, so other work can go on between
+// steps; the group joins the scene, the same as combine() makes it, once
+// the last mesh is made.
+function* combineSteps(steps) {
+  const made = new Map();
+  for (;;) {
+    const old = batch;
+    batch = made;
+    let r;
+    try {
+      r = steps.next();
+    } finally {
+      batch = old;
+    }
+    if (r.done) break;
+    yield;
+  }
+  const group = yield* combineMeshes(made);
+  scene.add(group);
+  return group;
+}
+// The meshes of a batch (made: key → buffers), one material at a time.
+function* combineMeshes(made) {
+  const old = batch;
+  batch = made;
+  let shared;
+  try {
+    shared = combineShared();
+  } finally {
+    batch = old;
+  }
   const group = new T.Group();
-  for (const [key, b] of combineShared()) {
+  for (const [key, b] of shared) {
     let g = new T.BufferGeometry();
     for (let [name, a, n] of [
       ['position', b.p, 3],
@@ -615,9 +662,9 @@ function combine(build) {
     ])
       g.setAttribute(name, new T.Float32BufferAttribute(a, n));
     g.setIndex(b.i);
-    g.computeVertexNormals();
     // Foliage brings normals bent out of each crown.
     if (b.n) g.setAttribute('normal', new T.Float32BufferAttribute(b.n, 3));
+    else g.computeVertexNormals();
     if (b.l) g.setAttribute('layer', new T.Float32BufferAttribute(b.l, 1));
     // Whatever sways in the wind brings how freely each vertex moves (wind.js).
     if (typeof windAttribute === 'function') windAttribute(g, b, key);
@@ -628,9 +675,8 @@ function combine(build) {
     if (m.castShadow && typeof reflectWard === 'function') m.layers.enable(1);
     m.receiveShadow = true;
     group.add(m);
+    yield;
   }
-  batch = old;
-  scene.add(group);
   return group;
 }
 // Keys that name one opaque material (facade4 is facade0, for instance)

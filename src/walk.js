@@ -425,6 +425,7 @@ function* journey([name, area, x, z, yaw, pitch]) {
   Object.assign(player, { x: p[0], z: p[1], yaw, pitch });
   bob = stride = 0;
   menu();
+  cityStop();
   yield* cityWork(true);
   const adjusted = safe(...p) || p;
   player.x = lastX = adjusted[0];
@@ -899,6 +900,7 @@ function dynamicResScale(now, since) {
   return d.scales[d.level];
 }
 function tick(now) {
+  const entered = performance.now();
   // The refresh interval, from ticks that drew nothing before them.
   const gap = now - dynamicRes.tick;
   if (dynamicRes.idle && gap > 2 && gap < 50)
@@ -928,15 +930,21 @@ function tick(now) {
   // Only frames where the view itself moves may draw at a smaller scale.
   const moved = player.x !== x0 || player.z !== z0 || player.yaw !== yaw0 || player.pitch !== pitch0 || bob !== bob0;
   if (lifeStep(now, moved, since, drewLastTick)) dirty = true;
+  // After each 25 m walked the city streams in and out around you, a piece
+  // at a time between frames (cityStep in src/city.js) rather than all of it
+  // in one frame: a fifth of the time between frames, from 4 to 12 ms, and no
+  // more than leaves this tick's script within about 22 ms with the frame's
+  // own. A view at rest draws once more when the work is done.
+  if (!cityJob && Math.hypot(player.x - lastX, player.z - lastZ) > 25) {
+    cityStart();
+    lastX = player.x;
+    lastZ = player.z;
+  }
+  const room = 22 - dynamicRes.script - (performance.now() - entered);
+  if (cityJob && !cityStep(clamp(Math.min((life.pace || 1000 / 60) * 0.2, room), 4, 12))) dirty = true;
   // A view drawn at a smaller scale draws again at full scale once it rests.
   const rest = !dirty && dynamicRes.drawn < 1;
   if (dirty || rest) {
-    const { x, z } = player;
-    if (Math.hypot(x - lastX, z - lastZ) > 25) {
-      updateCity();
-      lastX = x;
-      lastZ = z;
-    }
     const begun = performance.now();
     placeCamera();
     shadow();

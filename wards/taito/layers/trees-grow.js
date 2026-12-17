@@ -578,26 +578,33 @@ function groundTufts(X, Z, girth, R) {
 // Park trees load with their sector as distant trees, and swap to full trees
 // once the sector is close. Their meshes join the sector group, so the
 // loader disposes of them with it.
-function sectorTrees(s, distance) {
+// A generator: updateCity runs it through, and while you walk it grows the
+// trees a tree at a time between frames (cityWork in src/city.js).
+function* sectorTrees(s, distance) {
   if (s.treeHost !== s.group) {
     s.treeHost = s.group;
     s.treeFar = s.treeNear = null;
   }
   if (!s.trees.length) return;
   s.shrubs ||= s.trees.map(([x, z]) => treeShrub(x, z)).filter(Boolean);
-  const adopt = (detail) => {
-    const g = combine(() => {
-        s.trees.forEach(([x, z, h]) => growTree(x, z, h, detail, false));
-        if (detail) s.shrubs.forEach(azaleaDome);
-      }),
+  const adopt = function* (detail) {
+    const g = yield* combineSteps(
+        (function* () {
+          for (const [x, z, h] of s.trees) {
+            growTree(x, z, h, detail, false);
+            yield;
+          }
+          if (detail) s.shrubs.forEach(azaleaDome);
+        })(),
+      ),
       meshes = [...g.children];
     scene.remove(g);
     for (const m of meshes) s.group.add(m);
     return meshes;
   };
   const near = distance < (s.treeNear ? 172 : 136);
-  if (!s.treeFar) s.treeFar = adopt(0);
-  if (near && !s.treeNear) s.treeNear = adopt(1);
+  if (!s.treeFar) s.treeFar = yield* adopt(0);
+  if (near && !s.treeNear) s.treeNear = yield* adopt(1);
   if (!near && s.treeNear) {
     for (const m of s.treeNear) {
       s.group.remove(m);

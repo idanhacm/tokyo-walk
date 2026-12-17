@@ -727,19 +727,25 @@ function kerbAdd(map, u, v, item) {
   map.get(id).push(item);
 }
 // Hooks called by updateCity for each sector: the city layer, then the
-// shorter-range detail layer.
-function streetSector(s) {
+// shorter-range detail layer. Generators: updateCity runs them through, and
+// while you walk they yield between their layers (cityWork in src/city.js).
+function* streetSector(s) {
   kerbAtlas();
   kerbPlan();
   const id = hash(s.x, s.z, size);
   if (typeof utilityPoles === 'function') utilityPoles(id);
+  yield;
   if (typeof furnitureSector === 'function') furnitureSector(id, false);
+  yield;
   if (typeof edgeExtras === 'function') edgeExtras(s, false);
 }
-function streetSectorDetail(s) {
+function* streetSectorDetail(s) {
   const id = hash(s.x, s.z, size);
   if (typeof utilityWires === 'function') utilityWires(id);
+  yield;
   if (typeof furnitureSector === 'function') furnitureSector(id, true);
+  yield;
   if (typeof viaductDetail === 'function') viaductDetail(s);
+  yield;
   if (typeof edgeDetail === 'function') edgeDetail(s);
 }
