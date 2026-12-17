@@ -27,7 +27,11 @@ const lifeTime = { value: 0 },
   lifeMovers = [];
 const textures = {},
   materials = {},
-  colors = new Map();
+  colors = new Map(),
+  // Keys whose pictures are layers of one texture array: key → [the array
+  // material's key, the picture's index]. Their batches draw as one
+  // (combineShared()).
+  layerKeys = new Map();
 function color(c) {
   if (!colors.has(c)) colors.set(c, new T.Color(c));
   return colors.get(c);
@@ -170,6 +174,15 @@ async function setup() {
     antialias: true,
     powerPreference: 'high-performance',
   });
+  // Opaque meshes draw grouped by material in the order the materials were
+  // made, as three.js draws them, except that a material standing for several
+  // (layered() in a ward's materials) draws where the first of them did
+  // (userData.drawOrder). Where two faces nearly coincide, such as a sign a
+  // few millimetres off its board seen from afar, the same face wins as before.
+  const order = (m) => m.userData.drawOrder ?? m.id;
+  renderer.setOpaqueSort(
+    (a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || order(a.material) - order(b.material) || a.z - b.z || a.id - b.id,
+  );
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
@@ -510,7 +523,9 @@ void main() {
 // Static geometry is combined by material inside each walkable sector.
 // Plan coordinates are east and south in metres, with clockwise bearings from north.
 let batch,
-  frame = [0, 0, 1, 0];
+  frame = [0, 0, 1, 0],
+  // True while box() adds its faces (closedFaces()).
+  boxing = false;
 function at(x, z, angle, fn) {
   const prev = frame,
     [u, v] = world(x, z),
@@ -544,8 +559,10 @@ function combine(build) {
     g.computeVertexNormals();
     // Foliage brings normals bent out of each crown.
     if (b.n) g.setAttribute('normal', new T.Float32BufferAttribute(b.n, 3));
+    if (b.l) g.setAttribute('layer', new T.Float32BufferAttribute(b.l, 1));
     // Whatever sways in the wind brings how freely each vertex moves (wind.js).
     if (typeof windAttribute === 'function') windAttribute(g, b, key);
+    if (b.k && !b.n) closedFaces(g, b.k);
     g.computeBoundingSphere();
     const m = new T.Mesh(g, materials[key]);
     m.castShadow = combineCasts(key);
@@ -560,10 +577,25 @@ function combine(build) {
 // Keys that name one opaque material (facade4 is facade0, for instance)
 // draw as one mesh: the same picture in one draw call instead of two. Each
 // key keeps its own vertices, so the normals come out the same.
+// Pictures that differ only in their texture (layerKeys) draw as one batch
+// too: each keeps its vertices, and its index goes with them as the
+// attribute 'layer', which their material reads as the picture (layered()
+// in a ward's materials).
 function combineShared() {
   const first = new Map(),
     out = new Map();
   for (const [key, b] of batch) {
+    const [into, index] = layerKeys.get(key) || [];
+    if (into && materials[into] && !b.n && !b.w) {
+      if (!out.has(into)) out.set(into, { p: [], u: [], c: [], i: [], l: [] });
+      const t = out.get(into),
+        n = t.p.length / 3;
+      for (const k of ['p', 'u', 'c']) for (const v of b[k]) t[k].push(v);
+      for (const i of b.i) t.i.push(i + n);
+      for (let j = b.p.length / 3; j > 0; j--) t.l.push(index);
+      if (b.k) for (const v of b.k) (t.k ||= []).push(v + n);
+      continue;
+    }
     const m = materials[key],
       same = m && !m.transparent && first.get(m);
     if (same && combineCasts(same) === combineCasts(key) && !batch.get(same).n === !b.n) {
@@ -571,6 +603,7 @@ function combineShared() {
         n = into.p.length / 3;
       for (const k of ['p', 'u', 'c', 'n']) if (b[k]) for (const v of b[k]) into[k].push(v);
       for (const i of b.i) into.i.push(i + n);
+      if (b.k) for (const v of b.k) (into.k ||= []).push(v + n);
       continue;
     }
     if (m && !first.has(m)) first.set(m, key);
@@ -592,6 +625,37 @@ function combineCasts(key) {
     'tactile',
   ].includes(key) && !materials[key]?.userData.noShadow;
 }
+// The faces of a closed solid (box()) that face away from the camera are
+// hidden behind its other faces, yet a double-sided material shades them
+// wherever they are drawn first. Each such face carries its plane in its
+// normal: one unit normal at all four corners, scaled to 8192 plus the
+// plane's distance from the origin in metres. Every shader normalizes its
+// normals, so the scale changes no shading; the lit materials of a ward drop
+// a face whose plane the camera is behind (closedFaceCull in materials.js).
+// All four corners read the same numbers, so a face is dropped or kept whole.
+// Faces that sway in the wind (wind.js) keep plain normals. starts: the
+// first vertex of each such face in the batch.
+function closedFaces(g, starts) {
+  const n = g.attributes.normal.array,
+    p = g.attributes.position.array,
+    uv = g.attributes.uv.array,
+    wind = g.attributes.wind?.array;
+  for (const v of starts) {
+    if (uv[2 * v] < -9000 || uv[2 * v + 2] < -9000 || uv[2 * v + 4] < -9000 || uv[2 * v + 6] < -9000) continue;
+    if (wind && wind.subarray(4 * v, 4 * v + 16).some((w) => w)) continue;
+    const x = n[3 * v],
+      y = n[3 * v + 1],
+      z = n[3 * v + 2];
+    if (Math.abs(x * x + y * y + z * z - 1) > 1e-3) continue;
+    const l = 8192 + x * p[3 * v] + y * p[3 * v + 1] + z * p[3 * v + 2];
+    if (l < 2048) continue;
+    for (let i = 3 * v; i < 3 * v + 12; i += 3) {
+      n[i] = x * l;
+      n[i + 1] = y * l;
+      n[i + 2] = z * l;
+    }
+  }
+}
 function buf(key) {
   if (!batch.has(key)) batch.set(key, { p: [], u: [], c: [], i: [] });
   return batch.get(key);
@@ -612,6 +676,7 @@ function quad(a, b, c, d, tint, key = 'plain', u = 1, v = 1, ox = 0, oy = 0) {
     n = g.p.length / 3,
     col = color(tint),
     { r, g: G, b: B } = col;
+  if (boxing) (g.k ||= []).push(n);
   // Corners are [x, y, z] arrays: pushed one by one, as spreading them costs
   // more than the rest of the quad while a ward is built.
   if (a.length === 3 && b.length === 3 && c.length === 3 && d.length === 3)
@@ -659,12 +724,26 @@ function box(x, y, z, w, h, d, tint, key) {
     Q = pos(b, t, r),
     S = pos(b, t, l),
     U = pos(a, t, l);
+  // Six faces wound outwards close the box when it has a size along each axis.
+  const was = boxing;
+  boxing = w > 0 && h > 0 && d > 0;
   quad(p, q, Q, P, tint, key);
   quad(q, s, S, Q, tint, key);
   quad(s, u, U, S, tint, key);
   quad(u, p, P, U, tint, key);
   quad(P, Q, S, U, tint, key);
   quad(u, s, q, p, tint, key);
+  boxing = was;
+}
+// The quads that fn builds close a solid with others, wound outwards: a
+// building's walls, which its roof and the ground close from above and
+// below. Like a box's faces they carry their plane (closedFaces()) and are
+// dropped while the camera stands behind it, where they cannot show.
+function closing(fn) {
+  const was = boxing;
+  boxing = true;
+  fn();
+  boxing = was;
 }
 function pole(x, y, z, r, h, tint, n = 10, top = r, key) {
   for (let j = 0; j < n; j++) {

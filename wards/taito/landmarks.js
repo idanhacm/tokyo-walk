@@ -569,23 +569,24 @@ async function landmarks() {
     }),
   );
   const gap = (i) => i < 0 || i >= 50 || [12, 13, 25, 26, 34, 35, 39, 40].includes(i);
-  for (let n = 0; n < 5; n++)
-    combine(() =>
-      at(-24.3, -52, 0.076, () => {
-        for (let i = n * 10; i < (n + 1) * 10; i++) {
-          const z = -16 - 5 * i;
-          if (i % 6 === 1) marketSpan(z, i);
-          if (gap(i)) continue;
-          for (const s of [-1, 1]) {
-            const k = i + (s > 0 ? 6 : 1);
-            at(s * 3.86, z, (s * PI) / 2, () => (s < 0 && i === 9 ? teaStall() : stall(k, true)));
-            for (const end of [-1, 1])
-              if (gap(i - end))
-                at(s * 5.86, z + end * 2.5, end > 0 ? 0 : PI, () => nakamiseEnd(s * end, k % 6, i === 0));
-          }
+  // The whole street is one batch per material: the street is seen whole from
+  // either end, and five 50 m batches cost some 180 more draws a frame there.
+  combine(() =>
+    at(-24.3, -52, 0.076, () => {
+      for (let i = 0; i < 50; i++) {
+        const z = -16 - 5 * i;
+        if (i % 6 === 1) marketSpan(z, i);
+        if (gap(i)) continue;
+        for (const s of [-1, 1]) {
+          const k = i + (s > 0 ? 6 : 1);
+          at(s * 3.86, z, (s * PI) / 2, () => (s < 0 && i === 9 ? teaStall() : stall(k, true)));
+          for (const end of [-1, 1])
+            if (gap(i - end))
+              at(s * 5.86, z + end * 2.5, end > 0 ? 0 : PI, () => nakamiseEnd(s * end, k % 6, i === 0));
         }
-      }),
-    );
+      }
+    }),
+  );
   await loadPause();
   hozomon(axis(-341), -341, 0.076);
   mainHall(8, -453, 0.08);

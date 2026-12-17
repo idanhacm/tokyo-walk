@@ -542,16 +542,22 @@ function kerbSleeve(x, y, z, r, h, name, turn = 0, n = 8) {
 }
 // World-space tests. Only the snapshot of footprints and landmarks taken
 // before any sector loads, plus the plan's own props, count as occupied.
+// The snapshot's outlines in each 16 m cell, in the order of solids, kept
+// once the snapshot is taken (it does not change after).
+const kerbStill = new Map();
+function kerbStillIn(id) {
+  let list = kerbStill.get(id);
+  if (!list) {
+    list = (solids.get(id) || []).filter((p) => kerb.still.has(p));
+    if (kerb.ready) kerbStill.set(id, list);
+  }
+  return list;
+}
 function kerbCellsAround(u, v, r) {
+  const ids = new Set([hash(u, v), hash(u - r, v - r), hash(u + r, v - r), hash(u + r, v + r), hash(u - r, v + r)]);
+  if (ids.size === 1) return kerbStillIn(hash(u, v));
   const found = new Set();
-  for (const [a, b] of [
-    [0, 0],
-    [-r, -r],
-    [r, -r],
-    [r, r],
-    [-r, r],
-  ])
-    for (const p of solids.get(hash(u + a, v + b)) || []) if (kerb.still.has(p)) found.add(p);
+  for (const id of ids) for (const p of kerbStillIn(id)) found.add(p);
   return found;
 }
 function kerbBuilt(u, v, r = 0) {

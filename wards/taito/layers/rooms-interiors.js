@@ -66,7 +66,10 @@ function roomLights(n) {
   roomShared.roomHome.value.set(...[[0.085, 0], [0.04, 0.75], [0.006, 1.6]][n], 0, 0);
 }
 // The cache key of a material that the room shader changes, or null.
+// shopLayers draws every shop picture from one texture array (layered() in
+// materials.js), each with its own kind's room.
 function roomKey(key) {
+  if (key === 'shopLayers') return 'roomShopLayers';
   const m = /^shop\d+$/.test(key) && materials[key];
   return m && m.userData.roomKind < roomKinds.length ? 'roomShop' : null;
 }
@@ -161,12 +164,37 @@ function roomShader(shader, key) {
     shader.fragmentShader = shader.fragmentShader.replace('void main() {', roomHead + 'void main() {');
     return;
   }
-  const m = materials[key],
-    k = roomKinds[m.userData.roomKind],
+  if (shop === 'roomShopLayers') {
+    Object.assign(shader.uniforms, roomLayerUniforms());
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        'void main() {',
+        roomHead +
+          `uniform vec4 roomSeedA[4];uniform vec2 roomShelfA[${roomKinds.length}];uniform vec3 roomWallA[${roomKinds.length}];` +
+          `uniform vec4 roomRectA[${roomKinds.length}],roomGoodsA[${roomKinds.length}],roomShowA[${roomKinds.length}],roomFloorA[${roomKinds.length}],` +
+          `roomCounterA[${roomKinds.length}],roomTopA[${roomKinds.length}],roomTintA[${roomKinds.length}];\nvoid main() {`,
+      )
+      .replace('#include <opaque_fragment>', roomLayersGlsl + '\n#include <opaque_fragment>');
+    return;
+  }
+  const m = materials[key];
+  Object.assign(shader.uniforms, roomUniforms(m.userData.roomKind, m.userData.roomVariant, m.map));
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      'void main() {',
+      roomHead +
+        'uniform float roomSeed;uniform vec2 roomShelf;uniform vec3 roomWall;uniform vec4 roomRect,roomGoods,roomShow,roomFloor,roomCounter,roomTop,roomTint;\nvoid main() {',
+    )
+    .replace('#include <opaque_fragment>', roomShopGlsl + '\n#include <opaque_fragment>');
+}
+// The room uniforms of a shop picture: its kind's values, and a seed of its
+// own for the pictures that repeat a kind.
+function roomUniforms(kind, variant, map) {
+  const k = roomKinds[kind],
     floor = roomLinear(k.floor),
     top = roomLinear(k.top),
     light = roomLinear(k.light);
-  Object.assign(shader.uniforms, {
+  return {
     roomRect: { value: new T.Vector4(...k.rect) },
     roomGoods: { value: new T.Vector4(...k.goods) },
     roomShow: { value: new T.Vector4(...(k.show || [0, 0, 1, 1])) },
@@ -175,16 +203,25 @@ function roomShader(shader, key) {
     roomCounter: { value: new T.Vector4(...k.counter) },
     roomTop: { value: new T.Vector4(top.r, top.g, top.b, k.show ? 1 : 0) },
     roomTint: { value: new T.Vector4(light.r, light.g, light.b, k.tubes) },
-    roomSeed: { value: m.userData.roomVariant * 0.37 + m.userData.roomKind * 0.11 },
-    roomWall: { value: roomAverage(m.map, k.rect) },
-  });
-  shader.fragmentShader = shader.fragmentShader
-    .replace(
-      'void main() {',
-      roomHead +
-        'uniform float roomSeed;uniform vec2 roomShelf;uniform vec3 roomWall;uniform vec4 roomRect,roomGoods,roomShow,roomFloor,roomCounter,roomTop,roomTint;\nvoid main() {',
-    )
-    .replace('#include <opaque_fragment>', roomShopGlsl + '\n#include <opaque_fragment>');
+    roomSeed: { value: variant * 0.37 + kind * 0.11 },
+    roomWall: { value: roomAverage(map, k.rect) },
+  };
+}
+// The same uniforms as arrays: each kind's values at its layer of the shop
+// texture array (the layers are the kinds), and the seeds by picture, four
+// to a vector (shop9 to shop15 repeat the kinds 0 to 6 with seeds of their
+// own). Made once, at the first compile.
+let roomLayerValues = null;
+function roomLayerUniforms() {
+  if (!roomLayerValues) {
+    const kinds = roomKinds.map((_, i) => roomUniforms(i, 0, materials['shop' + i].map)),
+      seeds = [];
+    for (let i = 0; i < 16; i++) seeds.push(materials['shop' + i].userData.roomVariant * 0.37 + materials['shop' + i].userData.roomKind * 0.11);
+    roomLayerValues = { roomSeedA: { value: [0, 4, 8, 12].map((i) => new T.Vector4(...seeds.slice(i, i + 4))) } };
+    for (const name of ['roomRect', 'roomGoods', 'roomShow', 'roomFloor', 'roomShelf', 'roomCounter', 'roomTop', 'roomTint', 'roomWall'])
+      roomLayerValues[name + 'A'] = { value: kinds.map((u) => u[name].value) };
+  }
+  return roomLayerValues;
 }
 // One bay: glass from 2 % to 98 % across and from 5 % to 80 % up.
 const roomShopGlsl = `
@@ -282,6 +319,22 @@ const roomShopGlsl = `
     float pane = step(.02, ruv.x) * step(ruv.x, .98) * step(.05, ruv.y) * step(ruv.y, .8) * step(0., facing);
     outgoingLight = mix(outgoingLight, glass, pane);
   }`;
+
+// roomShopGlsl for shopLayers: the kind is the picture's layer (vLayerMap),
+// whose values it takes from the arrays, and it reads the layer for the
+// picture. The last kind has no room, as its own material has none.
+const roomLayersGlsl = roomShopGlsl
+  .replace(
+    'if (roomOn > .5) {',
+    `if (roomOn > .5 && vLayerMap < ${roomKinds.length - 0.5}) {
+    int rk = int(vLayerMap + .5), rp = int(vLayer + .5);
+    float roomSeed = roomSeedA[rp / 4][rp % 4];
+    vec4 roomRect = roomRectA[rk], roomGoods = roomGoodsA[rk], roomShow = roomShowA[rk], roomFloor = roomFloorA[rk],
+      roomCounter = roomCounterA[rk], roomTop = roomTopA[rk], roomTint = roomTintA[rk];
+    vec2 roomShelf = roomShelfA[rk];
+    vec3 roomWall = roomWallA[rk];`,
+  )
+  .replace('texture2D(map, fuv,', 'texture(layerArray, vec3(fuv, vLayerMap),');
 
 // The room behind a façade pane, found by one ray-box intersection: the bay
 // is the room's front, its depth 3.2 to 4.8 m. Walls, floor and ceiling

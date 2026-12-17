@@ -64,7 +64,9 @@ const localLighting = {
 function lightShader(mat, key) {
   const facade = key.startsWith('facade');
   const asphalt = key === 'worn_asphalt' || key === 'paving' || key === 'water';
+  const layers = layerMaps.get(key);
   mat.onBeforeCompile = (shader) => {
+    if (layers) layeredShader(shader, layers);
     shader.uniforms.streetCenter = localLighting.center;
     shader.uniforms.lampPower = localLighting.amount;
     shader.uniforms.streetField = localLighting.field;
@@ -102,10 +104,82 @@ function lightShader(mat, key) {
     if (typeof roomShader === 'function') roomShader(shader, key);
     if (key === 'paving') pavingShader(shader);
     if (asphalt) reflectionShader(shader, key === 'water');
+    closedFaceCull(shader);
   };
   const own = asphalt || (typeof surfaceKey === 'function' && surfaceKey(key)),
     room = typeof roomKey === 'function' && roomKey(key);
-  mat.customProgramCacheKey = () => room || (facade ? (key === 'facadeMix' ? key : 'apartment') : own ? key : 'street');
+  mat.customProgramCacheKey = () => (layers ? key : room || (facade ? (key === 'facadeMix' ? key : 'apartment') : own ? key : 'street'));
+}
+// Pictures that differ only in their texture draw as one batch per sector:
+// their material reads each picture from its layer of one texture array, the
+// same pixels in one draw call instead of one per picture. The vertices of
+// the picture keys[i] carry i as their attribute 'layer' (combineShared in
+// src/engine.js), and layers[i] is its layer. The array material copies the
+// first picture's and keeps its texture as map, so the shader has its uv.
+const layerMaps = new Map();
+function layered(into, keys, layers = keys.map((_, i) => i)) {
+  const maps = [];
+  keys.forEach((k, i) => (maps[layers[i]] ||= materials[k].map));
+  const { width: w, height: h } = maps[0].image,
+    data = new Uint8Array(w * h * 4 * maps.length);
+  maps.forEach((map, l) => {
+    const px = map.image.getContext('2d').getImageData(0, 0, w, h).data;
+    // Rows from the bottom up, as three.js turns a canvas over to send it.
+    for (let y = 0; y < h; y++) data.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), (l * h + y) * w * 4);
+  });
+  const array = new T.DataArrayTexture(data, w, h, maps.length);
+  Object.assign(array, {
+    colorSpace: T.SRGBColorSpace,
+    wrapS: T.RepeatWrapping,
+    wrapT: T.RepeatWrapping,
+    magFilter: T.LinearFilter,
+    minFilter: T.LinearMipmapLinearFilter,
+    generateMipmaps: true,
+    anisotropy: maps[0].anisotropy,
+    needsUpdate: true,
+  });
+  // Once sent, the pixels live on the GPU, and the canvases keep the pictures.
+  array.onUpdate = () => (array.image.data = null);
+  const m = materials[keys[0]].clone();
+  // Drawn where the first picture's material was (src/engine.js).
+  m.userData = { drawOrder: materials[keys[0]].id + 0.5 };
+  materials[into] = m;
+  layerMaps.set(into, { array: { value: array }, layers: { value: layers.map(Number) }, count: keys.length });
+  keys.forEach((k, i) => layerKeys.set(k, [into, i]));
+}
+// Reads map and emissiveMap from the layer of each vertex's picture: vLayer
+// is the picture, vLayerMap its layer.
+function layeredShader(shader, { array, layers, count }) {
+  shader.uniforms.layerArray = array;
+  shader.uniforms.layerOf = layers;
+  shader.vertexShader =
+    `attribute float layer;\nuniform float layerOf[${count}];\nflat varying float vLayer;\nflat varying float vLayerMap;\n` +
+    shader.vertexShader.replace(
+      '#include <uv_vertex>',
+      '#include <uv_vertex>\n  vLayer = layer;\n  vLayerMap = layerOf[int(layer + .5)];',
+    );
+  const read = (uv) => `texture(layerArray, vec3(${uv}, vLayerMap))`;
+  shader.fragmentShader =
+    'uniform highp sampler2DArray layerArray;\nflat varying float vLayer;\nflat varying float vLayerMap;\n' +
+    shader.fragmentShader
+      .replace('#include <map_fragment>', `diffuseColor *= ${read('vMapUv')};`)
+      .replace('#include <emissivemap_fragment>', `#ifdef USE_EMISSIVEMAP\n  totalEmissiveRadiance *= ${read('vEmissiveMapUv')}.rgb;\n#endif`);
+}
+// Drops the faces of closed solids that face away from the camera: each
+// carries its plane in its normal (closedFaces() in src/engine.js). Only in
+// lit materials that shade both sides of opaque faces and cut no holes, where
+// such a face can never show; the shadow maps draw every face as before.
+function closedFaceCull(shader) {
+  if (!shader.doubleSided || !shader.opaque || shader.alphaTest || shader.alphaHash || shader.alphaToCoverage) return;
+  if (!['lambert', 'phong', 'physical'].includes(shader.shaderID) || /\bdiscard\b/.test(shader.fragmentShader)) return;
+  shader.vertexShader = shader.vertexShader.replace(
+    '#include <project_vertex>',
+    `#include <project_vertex>
+  if (dot(objectNormal, objectNormal) > 4e6) {
+    float closedL = length(objectNormal);
+    if (dot(objectNormal / closedL, cameraPosition) < closedL - 8192.) gl_Position = vec4(0., 0., 2., 1.);
+  }`,
+  );
 }
 const fixtures = new Map();
 function luminaire(x, z, power = 1, height = 3.55) {
@@ -213,6 +287,10 @@ async function configureWard() {
   if (typeof prepareSurfaces === 'function') prepareSurfaces();
   await loadPause();
   if (typeof detailMaterials === 'function') detailMaterials();
+  // Shop pictures 9 to 15 show the storefronts of 0 to 6 with their own room
+  // lighting (rooms-interiors.js); the vertical signs are 16 pictures.
+  layered('shopLayers', Array.from({ length: 16 }, (_, i) => 'shop' + i), Array.from({ length: 16 }, (_, i) => (i < 9 ? i : i - 9)));
+  layered('signvLayers', Array.from({ length: 16 }, (_, i) => 'signv' + i));
   await loadPause();
   const field = paint(1024, 1024, () => {});
   field.generateMipmaps = false;
