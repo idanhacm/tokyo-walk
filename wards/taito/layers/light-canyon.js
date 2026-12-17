@@ -167,14 +167,14 @@ void main() {
   float F = U > .3 ? 0. : H, S = H;
   vec2 toward = sunDir.xy / CANYON_MAP;
   float s = .5;
-  for (int k = 0; k < 36; k++) {
+  for (int k = 0; k < 28; k++) {
     vec2 at = uv + toward * s;
     if (any(lessThan(at, vec2(0.))) || any(greaterThan(at, vec2(1.)))) break;
     vec4 o = texture2D(heights, at);
     float oH = o.r * 64., oU = night > .5 ? 0. : o.b * 16., up = F + s * sunDir.z;
     if (oU > .3) { if (up > oU - .3 && up < oH + .3) S = max(S, F + 1.); }
     else S = max(S, oH - s * sunDir.z);
-    s += max(.6, s * .13);
+    s += max(.6, s * .17);
   }
   // The colour of one texel, unfiltered: by day it packs two values.
   gl_FragColor = vec4(H / 64., S / 64., texelFetch(heights, ivec2(gl_FragCoord.xy) * 2 + 1, 0).g, here.b);
@@ -275,7 +275,7 @@ void main() {
       }
       // Past the first wall, nothing further can rise above the horizon.
       if (hit && tallest - y < t * s) break;
-      s += max(.6, s * .15);
+      s += max(.7, s * .19);
     }
     // The sky shows between the walls' horizon and the covers' band, and
     // above the band; a little of what a cover hides comes back off its
@@ -305,10 +305,16 @@ void main() {
     }
     // The wall shows below the covers' band and above it.
     wb = max(wb, wa);
-    float wb1 = clamp(c, wa, wb), wa2 = clamp(ch, wa, wb);
-    float fromWall = wallR * (sideBand(wa, wb1) + sideBand(wa2, wb)), fromFloor = floorR * sideBand(-.5 * PI, foot);
-    bUp += wallR * (upBand(wa, wb1) + upBand(wa2, wb));
-    bDown += floorR * downBand(-.5 * PI, foot) + wallR * (downBand(wa, wb1) + downBand(wa2, wb));
+    float wb1 = clamp(c, wa, wb), down = downBand(-.5 * PI, foot);
+    float fromWall = wallR * sideBand(wa, wb1), fromFloor = floorR * sideBand(-.5 * PI, foot);
+    bUp += wallR * upBand(wa, wb1);
+    bDown += floorR * down + wallR * downBand(wa, wb1);
+    if (ch < wb) {
+      float wa2 = max(ch, wa);
+      fromWall += wallR * sideBand(wa2, wb);
+      bUp += wallR * upBand(wa2, wb);
+      bDown += wallR * downBand(wa2, wb);
+    }
     if (hit && dark && hitH > 3.6) {
       // The signs above the shops: a softer glow up to the fourth floor.
       float sa = wb, sb = atan((min(hitH, 13.) - y) / hitD), sg = hitG * .3;
@@ -319,7 +325,6 @@ void main() {
     side[i] = fromWall + fromFloor;
     wallShare[i] = fromWall;
     warmth[i] = hitW;
-    float down = downBand(-.5 * PI, foot);
     litSum += floorLit * down;
     litW += down;
     if (hit && hitD < near) {
@@ -332,7 +337,8 @@ void main() {
   for (int i = 0; i < 8; i++) {
     float a = float(i) * PI * .25 + spin;
     float w = max(dot(vec2(cos(a), sin(a)), face), 0.);
-    vSide += w * (sideBand(horizon[i], .5 * PI) - (1. - COVER_LIGHT) * sideBand(coverLo[i], coverHi[i]));
+    vSide += w * sideBand(horizon[i], .5 * PI);
+    if (coverHi[i] > coverLo[i]) vSide -= w * (1. - COVER_LIGHT) * sideBand(coverLo[i], coverHi[i]);
     wSum += w;
     bSide += w * side[i];
     bWall += w * wallShare[i];
@@ -496,7 +502,7 @@ function canyonSetup() {
         night: { value: 0 },
         tallest: { value: 64 },
       },
-      { CANYON_STEPS: 22, CANYON_SHADE: canyon.shadeRes.toFixed(1), COVER_LIGHT: 0.25 },
+      { CANYON_STEPS: 18, CANYON_SHADE: canyon.shadeRes.toFixed(1), COVER_LIGHT: 0.25 },
       true,
     );
     const shape = new T.BufferGeometry();
