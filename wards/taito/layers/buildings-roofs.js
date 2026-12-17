@@ -47,7 +47,10 @@ function parapet(w, h, look) {
   if (look.pitched) return;
   const cut = look.cut,
     edge = cut ? massingEdge(cut) : -1;
-  if (edge < 0) return parapetSpan(-w / 2, w / 2, h, 0, look.parapet, look);
+  if (edge < 0) {
+    parapetSpan(-w / 2, w / 2, h, 0, look.parapet, look);
+    return cornice(w, h, look);
+  }
   const [x0, x1, z] = massingSpan(cut, edge),
     rail = Math.max(0.95, look.parapet);
   if (cut.d[edge] > 0) parapetSpan(-w / 2, w / 2, cut.hs, 0, rail, look);
@@ -57,6 +60,73 @@ function parapet(w, h, look) {
     if (x1 < w / 2 - 0.05) parapetSpan(x1, w / 2, cut.hs, 0, rail, look);
   }
   if (x1 - x0 > 0.3) parapetSpan(x0, x1, h, z, look.parapet, look);
+}
+// The cornice of a flat-roofed block, if any (corniceStyle): a slab standing
+// out under the coping, a band round the roof slab's edge, or both. Its ends
+// are mitred to the walls either side, so the cornices of a block meet at
+// the corners.
+function cornice(w, h, look) {
+  const c = look.cornice;
+  if (!c || !look.outline) return;
+  const p = look.outline,
+    n = p.length / 2,
+    [fx, fz, cs, sn] = frame,
+    next = (k, s) => {
+      // The nearest corner from k in the direction s that is not k itself.
+      for (let i = 1; i < n; i++) {
+        const m = (k + s * i + n * n) % n;
+        if (Math.abs(p[2 * m] - p[2 * k]) + Math.abs(p[2 * m + 1] - p[2 * k + 1]) > 0.01) return m;
+      }
+      return k;
+    },
+    // How far the outer edge runs past the wall's end, per metre of depth,
+    // where the wall from corner a to corner b meets it.
+    mitre = (a, b) => {
+      const dx = p[2 * b] - p[2 * a],
+        dz = p[2 * b + 1] - p[2 * a + 1],
+        len = Math.hypot(dx, dz) || 1,
+        mx = -dz / len,
+        mz = dx / len,
+        u = cs * mx + sn * mz,
+        v = -sn * mx + cs * mz;
+      return clamp(u / Math.max(0.2, 1 + v), -1.6, 1.6);
+    };
+  for (let i = 0; i < n; i++) {
+    const j = next(i, -1);
+    if (Math.abs((p[2 * i] + p[2 * j]) / 2 - fx) + Math.abs((p[2 * i + 1] + p[2 * j + 1]) / 2 - fz) > 0.02) continue;
+    // The wall runs from corner i (x = -w / 2) to corner j (x = w / 2).
+    const kl = mitre(next(i, 1), i),
+      kr = mitre(j, next(j, -1)),
+      slab = (y0, y1, d) => {
+        const L = -w / 2,
+          R = w / 2,
+          l = L + d * kl,
+          r = R + d * kr,
+          z = 0.03;
+        quad(pos(L, y0, z), pos(R, y0, z), pos(r, y0, d), pos(l, y0, d), look.wall);
+        quad(pos(l, y1, d), pos(r, y1, d), pos(R, y1, z), pos(L, y1, z), look.wall);
+        quad(pos(l, y0, d), pos(r, y0, d), pos(r, y1, d), pos(l, y1, d), look.wall);
+      };
+    if (c.top) slab(h + look.parapet - 0.08 - c.top[1], h + look.parapet - 0.08, c.top[0]);
+    if (c.band) slab(h - c.band[1] * 0.6, h + c.band[1] * 0.4, c.band[0]);
+    return;
+  }
+}
+// Which cornice a block wears, kept on its look: about half the flat-roofed
+// blocks of three floors and up that are not glass offices, corrugated
+// sheds or stepped back, with depths of 0.2 to 0.55 m.
+function corniceStyle(b, look) {
+  if (look.cornice !== undefined) return look.cornice;
+  const r = random((b.seed ^ 0x1b873593) >>> 0),
+    v = r(),
+    plain = look.pitched || look.siding || look.cut || look.crown || b.floors < 3 || ['curtain', 'office', 'ribbon'].includes(look.kind);
+  let style = null;
+  if (!plain && v < 0.55) {
+    const top = v < 0.25 || v >= 0.45 ? [0.26 + r() * 0.29, 0.14 + r() * 0.1] : null,
+      band = v >= 0.25 ? [0.18 + r() * 0.17, 0.24 + r() * 0.16] : null;
+    style = { top, band };
+  }
+  return (look.cornice = style);
 }
 // A parapet of height t over the wall from x0 to x1 at depth z, from y up.
 function parapetSpan(x0, x1, y, z, t, look) {
@@ -75,6 +145,7 @@ function buildingTop(b, look) {
   look.outline = b.p;
   look.seed = b.seed;
   look.sector = typeof farSector === 'function' ? farSector(b.x, b.z) : -1;
+  corniceStyle(b, look);
   roofNear(b, look);
   if (!look.pitched) roofFar(look.cut ? roofRing(b, look) : b, look);
 }
