@@ -955,6 +955,13 @@ function vehicleEnds(g, body, s) {
           [z0, z1] = E.reflector.z;
         vehicleDecal(g, body, 2, 1, (u, v) => vehicleAlong(body, dir, y0 + (y1 - y0) * v, k * (z0 + (z1 - z0) * u)), 'tailPlain', vehicleWhite, 0.004, false);
       }
+    // Glass in a slab back: the windows of the rear doors, split by the
+    // doors' shut line.
+    if (E.window) {
+      const [y0, y1, zt, zb] = E.window;
+      vehicleFront(g, body, dir, y0, y1, zt, zb, 'glass', s.privacyTint || vehicleWhite, 0.004, fine ? 4 : 1, 1);
+      if (fine) vehicleFront(g, body, dir, y0 - 0.02, y1 + 0.02, 0.012, 0.012, 'trim', vehicleWhite, 0.005, 1, 1);
+    }
     if (E.stop) {
       const [y0, y1, hw] = E.stop;
       vehicleFront(g, body, dir, y0, y1, hw, hw, 'stop', vehicleWhite, 0.006, fine ? 4 : 1, 1);
@@ -1130,7 +1137,7 @@ function vehicleSpecs() {
       glass: [[2.18, 1.0]], pillar: 'trim', frame: 'trim', rearGlass: true,
       rim: 'van', mirror: [2.0, 1.17], seams: [1.04, 0.92, -0.36], handles: [1.1, 0.8], handleCell: 'trim', noRepeater: true,
       front: { lamp: { y: [0.66, 0.8, 0.66, 0.82], t: [-10, 52] }, grille: { y: [0.66, 0.8], z: [0.42, 0.42], frame: 'trim' }, bar: [0.22, 0.54, 0.8], barIntake: [0.28, 0.4, 0.42], plate: [0.4, P.green] },
-      rear: { lamp: { y: [0.62, 0.98, 0.62, 0.98], t: [0, 44] }, amber: { y: [0.62, 0.7, 0.62, 0.7], t: [2, 42] }, bar: [0.2, 0.42, 0.8], plate: [0.66, P.green], stop: [1.9, 1.93, 0.18], wiper: [1.42, 0.42] },
+      rear: { lamp: { y: [0.62, 0.98, 0.62, 0.98], t: [0, 44] }, amber: { y: [0.62, 0.7, 0.62, 0.7], t: [2, 42] }, bar: [0.2, 0.42, 0.8], plate: [0.66, P.green], stop: [1.9, 1.93, 0.18], wiper: [1.42, 0.42], window: [1.24, 1.8, 0.68, 0.7] },
       rail: [0.9, -0.4, 1.1], van: true, header: 0.09, mirrorCell: 'trim',
     },
   };

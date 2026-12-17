@@ -131,7 +131,7 @@ function vehicleSheet() {
   // Tail lamp: a red lens over darker cells, a clear reversing lamp inboard.
   {
     // Tail lamp: a deep red lens over a reflector, a brighter core where
-    // the lamps sit (a band along the middle and a ring at the outer end),
+    // the lamps sit (a band along the middle, light guides along the edges),
     // fine ribs in the lens, and the white of the reversing lamp inboard.
     const [x, y, w, h] = cell('tail', '#8a1410', 0.08, 0.25);
     const g = alb.createLinearGradient(0, y, 0, y + h);
@@ -146,11 +146,9 @@ function vehicleSheet() {
     core.addColorStop(1, 'rgba(214,40,28,0)');
     alb.fillStyle = core;
     alb.fillRect(x + w * 0.18, y + h * 0.32, w * 0.8, h * 0.36);
-    alb.strokeStyle = '#d42a1e';
-    alb.lineWidth = h * 0.09;
-    alb.beginPath();
-    alb.arc(x + w * 0.8, y + h * 0.5, h * 0.27, 0, 2 * PI);
-    alb.stroke();
+    alb.fillStyle = '#c8261b';
+    alb.fillRect(x + w * 0.2, y + h * 0.12, w * 0.76, h * 0.07);
+    alb.fillRect(x + w * 0.2, y + h * 0.81, w * 0.76, h * 0.06);
     for (let i = 4; i < w; i += 7) {
       alb.fillStyle = 'rgba(20,0,0,0.22)';
       alb.fillRect(x + i, y, 1.5, h);
@@ -218,15 +216,23 @@ function vehicleSheet() {
     // Four large digits as two pairs with a dash between: the strokes of a
     // pressed figure each, a soft mark of the right size.
     c2.lineWidth = 0.034 * w;
+    // Each figure a soft mark of strokes in no figure's shape: a frame
+    // open on a random side with a stroke across it at a random height.
     const digit = (cx) => {
-      const k = Math.floor(r() * 4),
-        X = (u) => (cx + u * 0.1) * w,
-        Y = (v) => (0.45 + v * 0.42) * h;
+      const X = (u) => (cx + u * 0.1) * w,
+        Y = (v) => (0.45 + v * 0.42) * h,
+        open = Math.floor(r() * 4),
+        across = 0.3 + 0.4 * r();
+      const corners = [[0.15, 0], [0.85, 0], [0.85, 1], [0.15, 1]];
       c2.beginPath();
-      if (k === 0) c2.ellipse(X(0.5), Y(0.5), 0.045 * w, 0.19 * h, 0, 0, 2 * PI);
-      else if (k === 1) (c2.moveTo(X(0.3), Y(0.15)), c2.lineTo(X(0.6), Y(0)), c2.lineTo(X(0.6), Y(1)));
-      else if (k === 2) (c2.moveTo(X(0.1), Y(0.15)), c2.quadraticCurveTo(X(0.5), Y(-0.1), X(0.85), Y(0.3)), c2.lineTo(X(0.1), Y(1)), c2.lineTo(X(0.9), Y(1)));
-      else (c2.ellipse(X(0.5), Y(0.26), 0.038 * w, 0.1 * h, 0, 0, 2 * PI), c2.moveTo(X(0.92), Y(0.74)), c2.ellipse(X(0.5), Y(0.74), 0.042 * w, 0.11 * h, 0, 0, 2 * PI));
+      for (let i = 0; i < 4; i++) {
+        if (i === open) continue;
+        const [a, b] = [corners[i], corners[(i + 1) % 4]];
+        c2.moveTo(X(a[0]), Y(a[1]));
+        c2.lineTo(X(b[0]), Y(b[1]));
+      }
+      c2.moveTo(X(0.15), Y(across));
+      c2.lineTo(X(0.85), Y(across + 0.1 * (r() - 0.5)));
       c2.stroke();
     };
     for (const cx of [0.24, 0.37, 0.6, 0.73]) digit(cx);

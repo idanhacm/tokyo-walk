@@ -87,36 +87,59 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
   if(vehicleStreetOn.x<=0.||h<.03)return vec4(0.);
   bool night=vehicleStreetNight.w>.5;
   vec2 d=r.xz/h;
-  float k=r.y/h,sg=k<-1e-4?p.y/-k:1e4,s=.3,sp=0.,fp=1.,hit=-1.,shade=0.;
+  float k=r.y/h,sg=k<-1e-4?p.y/-k:1e4,s=.3,sp=0.,hit=-1.,shade=0.;
   for(int i=0;i<26;i++){
     if(s>sg)break;
     vec2 uv=vehicleStreetUv(p.xz+d*s);
     if(any(lessThan(uv,vec2(.003)))||any(greaterThan(uv,vec2(.997)))){sg=1e4;break;}
     vec4 t=texture2D(vehicleStreetMap,uv);
     float y=p.y+k*s,f=y-t.r*64.;
-    if(f<0.&&y>(night?0.:t.a*16.)){hit=sp+(s-sp)*clamp(fp/max(fp-f,1e-3),0.,1.);break;}
+    // Only what stands over 2.5 m counts as a wall: rails, kerbs and stalls
+    // are too thin for the stride and would flicker in and out.
+    if(f<0.&&y>(night?0.:t.a*16.)&&t.r>.04){
+      // Walls are steps in the heights: find the face between the last two
+      // samples by halving, so neighbouring rays meet it at the same place.
+      float lo=sp,hi=s;
+      for(int j=0;j<5;j++){
+        float m=(lo+hi)*.5;
+        if(p.y+k*m<texture2D(vehicleStreetMap,vehicleStreetUv(p.xz+d*m)).r*64.)hi=m;else lo=m;
+      }
+      hit=hi;
+      break;
+    }
     if(y>66.){sg=1e4;break;}
     sp=s;
-    fp=max(f,.02);
     shade=t.g*64.;
-    s+=max(.45,s*.21);
+    s+=max(.45,s*.17);
   }
   vec3 c;
   if(hit>0.){
     // The wall: its face from the heights round the crossing.
     float y=p.y+k*hit;
     vec2 q=p.xz+d*(hit+.3);
-    float e=.9;
+    float e=1.6;
     vec2 g=vec2(texture2D(vehicleStreetMap,vehicleStreetUv(q-vec2(e,0.))).r-texture2D(vehicleStreetMap,vehicleStreetUv(q+vec2(e,0.))).r,
       texture2D(vehicleStreetMap,vehicleStreetUv(q-vec2(0.,e))).r-texture2D(vehicleStreetMap,vehicleStreetUv(q+vec2(0.,e))).r);
     vec2 n=dot(g,g)>1e-7?normalize(g):-d;
     if(dot(n,d)>0.)n=-d;
     vec4 t=texelFetch(vehicleStreetMap,ivec2(clamp(vehicleStreetUv(q),0.,.999)*${res.toFixed(1)}),0);
-    float tag=floor(t.b*255.+.5),seed=vehicleHash(floor(q*.125)+tag);
+    // By day the map's blue is the wall's colour, the same over a building,
+    // and seeds its windows; by night it is the light of the shop fronts,
+    // which changes from metre to metre, so the windows go by 8 m blocks.
+    float tag=night?0.:floor(t.b*255.+.5),seed=vehicleHash(floor(q*.125)+tag);
     // Windows: storeys of 3 to 3.5 m, bays of 1.8 to 3 m, along the face.
     vec2 cell=vec2(mix(1.8,3.,seed),mix(3.,3.5,fract(seed*7.3)));
-    vec2 gp=vec2(dot(q,vec2(-n.y,n.x))/cell.x,(y-.4)/cell.y);
-    vec2 gw=fw*vec2(hit/cell.x,hit/cell.y)+1e-3;
+    // Along the face: the world axis it runs nearest to. A coordinate from
+    // the face's normal would swing by metres from pixel to pixel this far
+    // from the origin as the normal wavers, scrambling the windows.
+    vec2 gp=vec2((abs(n.x)>abs(n.y)?q.y:q.x)/cell.x,(y-.4)/cell.y);
+    // The footprint, widened with distance, where the march's stride makes
+    // neighbouring rays meet different walls.
+    // Faces met at a glancing angle or far off show only their average:
+    // the march's stride and the map's metre texels cannot place their
+    // windows from one pixel to the next.
+    float cosA=abs(dot(d,n));
+    vec2 gw=fw*hit/(cell*max(cosA,.1))*1.5+(1.-smoothstep(.3,.65,cosA))*.8+smoothstep(8.,28.,hit)*.8+1e-3;
     float win=vehiclePulse(gp.x,.16,.84,gw.x)*vehiclePulse(gp.y,.32,.86,gw.y)*step(3.4,y);
     float shop=1.-smoothstep(3.1,3.5,y);
     if(!night){
@@ -135,11 +158,13 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
       // the signs above them in the light the canyon map holds for them.
       float on=vehicleHash(floor(gp)+tag*.37);
       vec3 lamp=mix(vec3(1.,.7,.42),vec3(.75,.85,1.),step(.7,fract(on*9.7)));
-      float lw=mix(.3,step(.62,on),clamp(1.-max(gw.x,gw.y),0.,1.));
-      c=vec3(.012)*amb+win*lamp*lw*.55;
-      c+=shop*vehicleStreetNight.rgb*t.b*.22*vec3(1.,.86,.7);
-      float sign=(1.-shop)*(1.-smoothstep(9.,12.,y))*t.a;
-      vec3 hue=.5+.5*cos(6.283*(vehicleHash(vec2(floor(gp.x*.7),tag))+vec3(0.,.33,.67)));
+      float lw=mix(.3,step(.62,on),clamp(1.-max(gw.x,gw.y)*1.5,0.,1.));
+      c=vec3(.012)*amb+win*lamp*lw*.45;
+      // The light of shop fronts and signs, smoothly between the map's metres.
+      vec4 tl=texture2D(vehicleStreetMap,vehicleStreetUv(q));
+      c+=shop*vehicleStreetNight.rgb*tl.b*.22*vec3(1.,.86,.7);
+      float sign=(1.-shop)*(1.-smoothstep(9.,12.,y))*tl.a;
+      vec3 hue=mix(.5+.5*cos(6.283*(vehicleHash(vec2(floor(gp.x*.7),tag))+vec3(0.,.33,.67))),vec3(.8,.72,.62),smoothstep(.3,.8,gw.x));
       c+=sign*mix(vec3(1.,.9,.75),hue,.7)*1.6*vehiclePulse(gp.x*.7,.2,.6,gw.x*.7);
     }
   }else if(sg<1e3){
