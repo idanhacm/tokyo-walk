@@ -1356,7 +1356,9 @@ if (pZone == 6 && ((pFlags >> 2u) & 1u) == 1u && pAux.w > 0.) {
 }
 // Hair falls in locks: each person's own clumps lift its surface and leave
 // the ends at different lengths, so the outline is broken; most men keep
-// the back and sides short, close to the head below the top's volume.
+// the back and sides short, close to the head below the top's volume. (Too
+// small to see on the far figure.)
+#ifndef PEOPLE_FAR
 if (pZone == 6 || pZone == 7 || pZone == 8) {
   vec3 hd = v - vec3(0., 1.585, -.005);
   vec3 hn = hd / max(length(hd), 1e-4);
@@ -1374,6 +1376,7 @@ if (pZone == 6 || pZone == 7 || pZone == 8) {
     v.y -= (pZone == 7 ? .007 : .022) * (.5 + .5 * lump) * smoothstep(.7, 1., hv);
   }
 }
+#endif
 vec3 pAxis = vec3(0.);
 if (pArmBone) {
   float side = pBone <= 4 ? 1. : -1.;
@@ -1393,12 +1396,14 @@ if (pZone == 10) {
   // The cloth hangs in soft folds that deepen toward the hem, each person's
   // own (a school skirt in knife pleats, a coat in fewer, stiffer ones), and
   // the hem swings with the stride, a little behind the hips and the knees.
+#ifndef PEOPLE_FAR
   bool pleats = ((uint(pExtra.x + .5) >> ${PEOPLE_F2.pleats}u) & 1u) == 1u;
   float fa = atan(position.x, position.z), fk = pleats ? 20. : 8. + floor(fract(pL * 3.7) * 4.);
   float fold = pleats ? abs(fract(fa * fk / 6.2832 + pL) - .5) * 4. - 1. : .7 * sin(fa * fk + pL * 40.) + .3 * sin(fa * fk * 1.7 - pL * 23.);
   float depth = (pleats ? .008 : .004 + .026 * pLook.y) * smoothstep(.12, 1., u) * (pStyle.y < 0. ? .65 : 1.) * (pSit ? .4 : 1.);
   v.xz += normalize(v.xz + vec2(0., 1e-4)) * depth * fold;
   v.y += .005 * fold * u * u;
+#endif
   float sw = pWalk * u * u * (pStyle.y < 0. ? 1.3 : 1.) * (.6 + .4 * pLook.y / .45);
   v.x += sw * .026 * sin(6.2832 * (pPhase - .14));
   v.z += sw * (.016 * cos(12.566 * (pPhase - .1)) - .012);
