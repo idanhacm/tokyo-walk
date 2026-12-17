@@ -1323,10 +1323,11 @@ if (pCull(pMove.xyz, 1.3 * pHs + (pCycle ? .7 : pSit ? .5 : 0.) + (pCase || pCar
 int pZone = int(pSkin.z + .5);
 if (pZone >= 7 && pZone != 16 && pZone < 31 && (((pZone < 20 ? pFlags >> uint(pZone) : pF3 >> uint(pZone - 8)) & 1u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
 // What the right hand carries (PEOPLE_F2 item: 1 a shopping bag, 2 a cup),
-// not on a seat or a bicycle; goods in the left hand of one who browses a
-// stall with that hand up (no tote in it).
+// not on a bicycle; on a seat the bag stands beside the hips and the cup
+// stays in the hand unless it holds a phone. Goods in the left hand of one
+// who browses a stall with that hand up (no tote in it).
 uint pItem = (uint(pExtra.x + .5) >> ${PEOPLE_F2.item}u) & 3u;
-if (pZone >= 31 && (pSit || pCycle || (pZone == 33 ? abs(pParam - 2.) > .5 || pGait.y > .235 || ((pFlags >> 15u) & 1u) == 1u : pItem != uint(pZone - 30)))) { gl_Position = vec4(0., 0., -2., 1.); return; }
+if (pZone >= 31 && (pCycle || (pSit && (pZone == 33 || (pZone == 32 && abs(pParam - 1.) < .5))) || (pZone == 33 ? abs(pParam - 2.) > .5 || pGait.y > .235 || ((pFlags >> 15u) & 1u) == 1u : pItem != uint(pZone - 30)))) { gl_Position = vec4(0., 0., -2., 1.); return; }
 // A phone shows while it is held (reading one, or on a seat), unless the
 // hand holds something else.
 if (pZone == 16 && !((pPhone || (pSit && abs(pParam - 1.) < .5)) && ((pFlags >> 17u) & 1u) == 0u && ((pF3 >> 16u) & 15u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
@@ -1638,7 +1639,11 @@ if (pZone == 24) {
   if (t < 1.5) { pLocal = mix(tip, hand, t) + vec3(position.x, 0., position.z); pNl = normalize(vec3(position.x, 0., position.z)); }
   else { pLocal = hand + (t < 2.5 ? vec3(0., .03, -.012) : t < 3.5 ? vec3(0., .048, .03) : vec3(0., .034, .078)) + vec3(position.x, position.z, 0.); pNl = normalize(vec3(position.x, position.z, 0.)); }
 }
-if (pZone == 31) {
+if (pZone == 31 && pSit) {
+  // Set down on the seat against the right hip, upright, its handles up.
+  pLocal = v + vec3(-.04, pExtra.w / pHs - .32, -.44 / pHs);
+  pNl = normal;
+} else if (pZone == 31) {
   // The shopping bag hangs from the grip, upright with the hips, and swings
   // a little behind the arm, its foot clear of the leg.
   vec3 G = vec3(-.168, .712, 0.);
