@@ -69,10 +69,26 @@ function fit() {
   camera.updateProjectionMatrix();
   // At most 2.4 million pixels: on a very sharp screen more resolution is
   // hard to see through the multisampling, yet the GPU pays for it in every
-  // pass and every effect.
-  renderer.setPixelRatio(Math.min(2, devicePixelRatio, Math.sqrt(2400000 / innerWidth / innerHeight)));
+  // pass and every effect. Without a GPU every pixel is shaded on the CPU,
+  // where a phone's view at twice its size takes seconds a frame: there the
+  // view draws one pixel per CSS pixel at most (softwareRendered()).
+  renderer.setPixelRatio(
+    Math.min(softwareRendered() ? 1 : 2, devicePixelRatio, Math.sqrt(2400000 / innerWidth / innerHeight)),
+  );
   renderer.setSize(innerWidth, innerHeight, false);
   dirty = true;
+}
+// Whether WebGL runs on a software renderer (SwiftShader, as on headless test
+// runners and machines whose GPU is blocked, or Mesa's llvmpipe) rather than
+// a GPU. Asked once.
+let softwareGl;
+function softwareRendered() {
+  if (softwareGl === undefined) {
+    const gl = renderer.getContext(),
+      info = gl.getExtension('WEBGL_debug_renderer_info');
+    softwareGl = /swiftshader|llvmpipe|softpipe/i.test(String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+  }
+  return softwareGl;
 }
 // The loading card names each step and fills its bar by the step's share of
 // the whole load. Shares are the time each step took in a headless,
