@@ -91,7 +91,8 @@ let skyDome = null,
   skyComposite = null,
   skyDirect = null,
   farMaterial = null,
-  farLoadedSig = '';
+  farLoadedSig = '',
+  farLoadedQuick = [0, 0, -1];
 
 // GLSL shared by the haze and the sky: the colour of the horizon seen in
 // direction d (away from the sun it is the fog colour), and the plain sky
@@ -870,8 +871,12 @@ function farSync(renderer, scene, camera) {
   const eye = camera.position;
   for (const child of scene.children) {
     // Only static batches from combine(): moving figures keep their own state.
-    if (!child.isGroup || child.position.lengthSq() || !child.children.every((m) => m.isMesh)) continue;
-    for (const m of child.children) {
+    if (!child.isGroup || child.position.lengthSq()) continue;
+    const list = child.children;
+    let batches = true;
+    for (let i = 0; i < list.length && batches; i++) batches = list[i].isMesh;
+    if (!batches) continue;
+    for (const m of list) {
       const sphere = m.geometry.boundingSphere;
       if (sphere) m.visible = sphere.distanceToPoint(eye) < 640;
     }
@@ -879,6 +884,22 @@ function farSync(renderer, scene, camera) {
   for (const m of farNear) m.visible = m.geometry.boundingSphere.distanceToPoint(eye) < 380;
   const map = farUniforms.farSectors.value;
   if (!map) return;
+  // The streamed sectors and which have their detail, as two running hashes
+  // and a count: every render asks, so no string is built until they change.
+  let h1 = 0,
+    h2 = 0,
+    n = 0;
+  for (const s of loaded) {
+    const k = (s.x * 73856093) ^ (s.z * 19349663) ^ (s.detailGroup ? 83492791 : 0);
+    h1 = (h1 + k) | 0;
+    h2 = (h2 + Math.imul(k, 2654435761) + (k >>> 7)) | 0;
+    n++;
+  }
+  const q = farLoadedQuick;
+  if (h1 === q[0] && h2 === q[1] && n === q[2]) return;
+  q[0] = h1;
+  q[1] = h2;
+  q[2] = n;
   let sig = '';
   for (const s of loaded) sig += s.x + ',' + s.z + (s.detailGroup ? 'd;' : ';');
   if (sig === farLoadedSig) return;

@@ -412,7 +412,8 @@ void main(){
     float ao=dot(w,vec4(a.x,e.x,g.x,h.x))/max(dot(w,vec4(1.)),1e-6);
     c*=mix(1.,ao,occlude*(1.-.7*smoothstep(.25,1.2,luma(c)*exposure)));
   }
-  c+=texture2D(shafts,vUv).rgb*shaftTint;
+  // The shafts are drawn only while the sun is in or near the view.
+  if(shaftTint!=vec3(0.))c+=texture2D(shafts,vUv).rgb*shaftTint;
   // The lens scatters a share of the light wide: of all of it by day, a
   // faint veil, and at night of the light above the threshold, a broad low
   // glow round lamps and signs. Each pixel gives up the share it scatters,

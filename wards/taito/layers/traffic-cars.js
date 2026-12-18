@@ -13,7 +13,9 @@
 const TRAFFIC_R = 180,
   TRAFFIC_LANE = 85,
   TRAFFIC_NEAR = 42,
-  TRAFFIC_FAR = 170;
+  TRAFFIC_FAR = 170,
+  // Milliseconds a tick for the walk's refresh of the lanes in reach.
+  TRAFFIC_STEP_MS = 2.5;
 // Desired speed by road rank (m/s) and vehicles per metre of lane.
 const trafficSpeed = [0, 4.7, 9.4, 12.2, 13.6],
   trafficDensity = [0, 1 / 320, 1 / 46, 1 / 33, 1 / 34];
@@ -28,6 +30,7 @@ const traffic = {
   active: [],
   centre: null,
   last: null,
+  job: null,
   frame: 0,
   next: 1,
   rnd: random(90211),
@@ -41,6 +44,7 @@ const traffic = {
   lit: -1,
   q: [0, 0, 0, 0],
   r: [0, 0, 0, 0],
+  limit: { c: null, v0: 0, acc: Infinity },
 };
 // Everything the cars need: the network, the models and the meshes.
 function trafficStart() {
@@ -369,7 +373,8 @@ function trafficNodePrep(node) {
   if (node.major === undefined) node.major = Math.max(0, ...node.arms.filter((A) => A.link.drive).map((A) => A.k));
   if (node.frame !== traffic.frame) {
     node.frame = traffic.frame;
-    node.near = [];
+    if (node.near) node.near.length = 0;
+    else node.near = [];
   }
 }
 // How far ahead (from the front bumper) the walker stands in the car's way.
@@ -404,7 +409,8 @@ function trafficWalker(c, ahead) {
 // to the far side, with the zebra's width. Read only; anything not as
 // expected counts as no one crossing.
 function trafficCrossers() {
-  const out = traffic.crossers || (traffic.crossers = []);
+  const out = traffic.crossers || (traffic.crossers = []),
+    pool = traffic.crosserPool || (traffic.crosserPool = []);
   out.length = 0;
   if (typeof crowd !== 'object' || !crowd || !Array.isArray(crowd.agents)) return out;
   for (const a of crowd.agents) {
@@ -414,7 +420,18 @@ function trafficCrossers() {
       uz = C.fz - C.wz,
       len = Math.hypot(ux, uz);
     if (len < 1) continue;
-    out.push({ x: a.x, z: a.z, r: 0.3 + (a.spread || 0), wx: C.wx, wz: C.wz, ux: ux / len, uz: uz / len, len, half: Math.max(1.5, (C.z?.wide || 4) / 2) });
+    // The records are kept from tick to tick, not made anew.
+    const p = pool[out.length] || (pool[out.length] = {});
+    p.x = a.x;
+    p.z = a.z;
+    p.r = 0.3 + (a.spread || 0);
+    p.wx = C.wx;
+    p.wz = C.wz;
+    p.ux = ux / len;
+    p.uz = uz / len;
+    p.len = len;
+    p.half = Math.max(1.5, (C.z?.wide || 4) / 2);
+    out.push(p);
   }
   return out;
 }
@@ -527,16 +544,23 @@ function trafficYield(c, P, front) {
   // Those coming the other way: on that lane, and those about to go onto it
   // from its junction box or the lanes into the box (their fronts short of
   // its start, so negative).
-  const coming = Q.cars.map((o) => [o, o.s + o.len / 2]),
+  // Each one and where its front is, in two lists kept from call to call.
+  const coming = traffic.coming || (traffic.coming = []),
+    fronts = traffic.fronts || (traffic.fronts = []),
     start = Q.startNode;
-  for (const o of start.box) if (o.path === o.boxTurn && o.boxTurn.to === Q) coming.push([o, o.s + o.len / 2 - o.path.len]);
-  for (const o of start.frame === traffic.frame ? start.near : [])
-    if (o.exit === Q && o.path.endNode === start && !o.path.turn) coming.push([o, o.s + o.len / 2 - o.path.len - o.turn.len]);
+  coming.length = fronts.length = 0;
+  for (const o of Q.cars) coming.push(o), fronts.push(o.s + o.len / 2);
+  for (const o of start.box) if (o.path === o.boxTurn && o.boxTurn.to === Q) coming.push(o), fronts.push(o.s + o.len / 2 - o.path.len);
+  if (start.frame === traffic.frame && start.near)
+    for (const o of start.near)
+      if (o.exit === Q && o.path.endNode === start && !o.path.turn) coming.push(o), fronts.push(o.s + o.len / 2 - o.path.len - o.turn.len);
   if (!coming.length) return Infinity;
   for (const [s0, s1, over] of trafficNarrow(P, c.hw)) {
     if (over < -0.75 || s1 + 10 < front - c.len || s0 - 8 > front + 40 || front > s0 - 7.5) continue;
     const mine = s0 - 7.5 - front;
-    for (const [o, of] of coming) {
+    for (let n = 0; n < coming.length; n++) {
+      const o = coming[n],
+        of = fronts[n];
       // Where it eases out over against our stretch (in its own lane's
       // terms), else our stretch mirrored with it keeping its lane.
       let zone = null,
@@ -551,6 +575,14 @@ function trafficYield(c, P, front) {
     }
   }
   return Infinity;
+}
+// Lowers the acceleration of the car in hand (traffic.limit, set by
+// trafficStep) to what the driver model asks for to stop short of something
+// g ahead moving at u.
+function trafficLimit(g, u) {
+  const lim = traffic.limit,
+    a = trafficIdm(lim.c, g, u, lim.v0);
+  if (a < lim.acc) lim.acc = a;
 }
 function trafficStep(dt, time) {
   traffic.frame++;
@@ -571,12 +603,11 @@ function trafficStep(dt, time) {
   for (const c of cars) {
     const P = c.path,
       front = c.s + c.len / 2;
-    let v0 = c.v0,
-      acc = Infinity;
-    const limit = (g, u) => {
-      const a = trafficIdm(c, g, u, v0);
-      if (a < acc) acc = a;
-    };
+    // The firmest of the accelerations each limit asks for (trafficLimit).
+    const lim = traffic.limit;
+    lim.c = c;
+    lim.v0 = c.v0;
+    lim.acc = Infinity;
     // The car ahead: on this path, else on the way on.
     const i = P.cars.indexOf(c);
     let lead = i >= 0 && i + 1 < P.cars.length ? P.cars[i + 1] : null,
@@ -611,13 +642,13 @@ function trafficStep(dt, time) {
             if (g < gap) (lead = o), (gap = g);
           }
     }
-    if (P.turn) v0 = Math.min(v0, P.vmax);
+    if (P.turn) lim.v0 = Math.min(lim.v0, P.vmax);
     else if (c.turn) {
       const d = Math.max(0, P.len - front);
-      v0 = Math.min(v0, Math.sqrt(c.turn.vmax ** 2 + 2 * 1.4 * d));
+      lim.v0 = Math.min(lim.v0, Math.sqrt(c.turn.vmax ** 2 + 2 * 1.4 * d));
     }
-    if (lead) limit(gap, lead.v);
-    else acc = trafficIdm(c, 1e4, 0, v0);
+    if (lead) trafficLimit(gap, lead.v);
+    else lim.acc = trafficIdm(c, 1e4, 0, lim.v0);
     // Stop lines, markings and the junction box.
     if (!P.turn) {
       const node = P.endNode,
@@ -636,13 +667,13 @@ function trafficStep(dt, time) {
         // line before red.
         else if (state === 1 && !c.committed && c.v > 3 && toLine < (c.v * c.v) / 7 + 1 && toLine / c.v < trafficLight(sig, sig.group.get(P.endArm), time)[1]) c.committed = true;
         if (!c.committed && state !== 0) {
-          limit(Math.max(toLine, 0.05), 0);
+          trafficLimit(Math.max(toLine, 0.05), 0);
           hold = true;
         }
       } else if (node.arms.length > 2 && (P.k < node.major || (node.major <= 1 && P.k <= 1))) {
         // Minor roads come to a stop at the marking first.
         if (c.stopped < 0.8 && toLine > -0.5) {
-          limit(Math.max(toLine + 0.3, 0.05), 0);
+          trafficLimit(Math.max(toLine + 0.3, 0.05), 0);
           hold = true;
           if (toLine < 1.2 && c.v < 0.3) c.stopped += dt;
         }
@@ -654,7 +685,7 @@ function trafficStep(dt, time) {
       if (P.zebra === undefined) P.zebra = !!(sig && node.arms.length > 2 && trafficPlanArm(node, P.endArm)?.cross);
       const atLine = P.zebra && toLine > Math.max(0.3, (c.v * c.v) / 10),
         to = atLine ? toLine : toEnd;
-      if (!c.turn) limit(Math.max(toEnd, 0.05), 0);
+      if (!c.turn) trafficLimit(Math.max(toEnd, 0.05), 0);
       else if (
         !hold &&
         to < Math.max(6, (c.v * c.v) / 3 + 3) &&
@@ -663,21 +694,21 @@ function trafficStep(dt, time) {
           (c.exit && trafficYield(c, c.exit, front - P.len - c.turn.len) < Infinity) ||
           (c.after && trafficYield(c, c.after.exit, front - P.len - c.turn.len - c.exit.len - c.after.turn.len) < Infinity))
       )
-        limit(Math.max(to, 0.05), 0);
+        trafficLimit(Math.max(to, 0.05), 0);
       // Parked cars: wait for the other way to clear before easing out.
       const y = trafficYield(c, P, front);
-      if (y < Infinity) limit(Math.max(y, 0.05), 0);
+      if (y < Infinity) trafficLimit(Math.max(y, 0.05), 0);
     }
     // The walker.
     const ahead = 6 + (c.v * c.v) / 3;
     const w = trafficWalker(c, ahead + 4);
-    if (w < Infinity) limit(Math.max(w - 1.4, 0.05), 0);
+    if (w < Infinity) trafficLimit(Math.max(w - 1.4, 0.05), 0);
     // People crossing at a zebra.
-    const was = acc,
+    const was = lim.acc,
       zc = crossers.length ? trafficCrossing(c, ahead + 4, crossers) : Infinity;
-    if (zc < Infinity) limit(Math.max(zc + 1.2, 0.05), 0);
-    c.zebra = acc < was;
-    c.a = clamp(acc, -8, 3);
+    if (zc < Infinity) trafficLimit(Math.max(zc + 1.2, 0.05), 0);
+    c.zebra = lim.acc < was;
+    c.a = clamp(lim.acc, -8, 3);
     const v = Math.max(0, c.v + c.a * dt);
     let ds = (c.v + v) * 0.5 * dt;
     // Never closer than half a metre to the car ahead.
@@ -702,6 +733,13 @@ function trafficStep(dt, time) {
 }
 // Where each car is and which way it points: its middle on the path, eased
 // round parked cars, and the line from a point behind to one ahead.
+// The lane point s along the car's path, or past its end on the way on.
+function trafficAhead(c, s) {
+  const P = c.path;
+  if (s <= P.len) return trafficAt(P, s, traffic.r);
+  const next = P.turn ? c.exit : c.turn;
+  return next ? trafficAt(next, s - P.len, traffic.r) : trafficAt(P, s, traffic.r);
+}
 function trafficPlace(c) {
   const q = traffic.q,
     P = c.path,
@@ -709,16 +747,11 @@ function trafficPlace(c) {
   trafficAt(P, c.s, q);
   let x = q[0],
     z = q[1];
-  const ahead = (s) => {
-    if (s <= P.len) return trafficAt(P, s, traffic.r);
-    const next = P.turn ? c.exit : c.turn;
-    return next ? trafficAt(next, s - P.len, traffic.r) : trafficAt(P, s, traffic.r);
-  };
-  const behind = (s) => (s >= 0 || !c.prev ? trafficAt(P, s, traffic.r) : trafficAt(c.prev, c.prev.len + s, traffic.r));
-  const f = ahead(c.s + off),
+  const f = trafficAhead(c, c.s + off),
     fx = f[0],
     fz = f[1],
-    b = behind(c.s - off);
+    sb = c.s - off,
+    b = sb >= 0 || !c.prev ? trafficAt(P, sb, traffic.r) : trafficAt(c.prev, c.prev.len + sb, traffic.r);
   let hx = fx - b[0],
     hz = fz - b[1];
   const hl = Math.hypot(hx, hz);
@@ -734,13 +767,17 @@ function trafficPlace(c) {
   c.hz = hz;
   // The front wheels follow the lane's direction at the front axle: about
   // twice the turn between the body and that point (+ to the right).
-  const a = ahead(c.s + c.len * 0.3),
+  const a = trafficAhead(c, c.s + c.len * 0.3),
     cross = hx * a[3] - hz * a[2];
   c.aim = clamp(2 * Math.asin(clamp(cross, -1, 1)), -0.6, 0.6);
 }
 // Region: the lanes in reach of the walker, refreshed every 20 m walked.
-function trafficRegion(x, z, fresh) {
-  traffic.centre = [x, z];
+// While walking the refresh runs a lane at a time between frames, a few
+// milliseconds a tick (trafficRegionStep), as the city streams in (cityStep
+// in src/city.js), so no frame pays for it whole; the lanes of the last
+// refresh carry the traffic meanwhile. After a travel or a load it runs at
+// once (trafficRegion).
+function* trafficRegionWork(x, z, fresh) {
   const active = [],
     q = traffic.q;
   for (const link of trafficLinksNear(x, z, TRAFFIC_R)) {
@@ -772,10 +809,30 @@ function trafficRegion(x, z, fresh) {
         path.radius = r;
         active.push(path);
         if (fresh || !path.filled) trafficFill(path, fresh);
+        yield;
       }
   }
-  for (const P of traffic.active) if (!active.includes(P)) P.filled = false;
+  const kept = new Set(active);
+  for (const P of traffic.active) if (!kept.has(P)) P.filled = false;
   traffic.active = active;
+}
+function trafficRegion(x, z, fresh) {
+  traffic.centre = [x, z];
+  traffic.job = null;
+  for (const _ of trafficRegionWork(x, z, fresh));
+}
+// Runs the walk's refresh for about budget ms; true while some is left.
+function trafficRegionStep(budget) {
+  const job = traffic.job;
+  if (!job) return false;
+  const end = performance.now() + budget;
+  do {
+    if (job.next().done) {
+      traffic.job = null;
+      return false;
+    }
+  } while (performance.now() < end);
+  return true;
 }
 // Seeds a lane with vehicles in its reach, the same on every visit: queued
 // at a red light, spaced out elsewhere. A walk only fills lanes out of sight.
@@ -829,15 +886,19 @@ function trafficFrustum() {
 // Keeps each lane near its share of vehicles: new ones join out of sight at
 // the far end of the lane's reach, cars that drive out of reach leave.
 function trafficSpawn(dt) {
-  const { x, z } = player;
-  traffic.cars = traffic.cars.filter((c) => {
-    const d = Math.hypot(c.x - x, c.z - z),
+  const { x, z } = player,
+    cars = traffic.cars;
+  // In place: no new list each tick.
+  let kept = 0;
+  for (let i = 0; i < cars.length; i++) {
+    const c = cars[i],
+      d = Math.hypot(c.x - x, c.z - z),
       r = c.path.k >= 2 || (c.path.turn && c.exit && c.exit.k >= 2) ? TRAFFIC_R : TRAFFIC_LANE,
       gone = d > r + 25 || (!c.turn && !c.path.turn && c.s >= c.path.len - c.len / 2 - 0.5 && c.wait > 2) || c.wait > 150;
-    if (!gone || (d < 150 && c.seen)) return true;
-    trafficLeave(c);
-    return false;
-  });
+    if (!gone || (d < 150 && c.seen)) cars[kept++] = c;
+    else trafficLeave(c);
+  }
+  cars.length = kept;
   traffic.spawnClock += dt;
   if (traffic.spawnClock < 0.35) return;
   traffic.spawnClock = 0;
@@ -881,7 +942,9 @@ function trafficSpawn(dt) {
 function trafficReset(x, z) {
   for (const c of traffic.cars) trafficLeave(c);
   traffic.cars = [];
-  for (const P of traffic.active) P.filled = false;
+  // Lanes a walk's refresh in hand had filled count as empty again too.
+  if (traffic.job) for (const P of trafficNet.paths.values()) P.filled = false;
+  else for (const P of traffic.active) P.filled = false;
   traffic.active = [];
   trafficSort();
   trafficRegion(x, z, true);
@@ -973,8 +1036,14 @@ function trafficMove(dt, time) {
   const { x, z } = player;
   trafficFrustum();
   if (!traffic.last || Math.hypot(x - traffic.last[0], z - traffic.last[1]) > 60) trafficReset(x, z);
-  else if (Math.hypot(x - traffic.centre[0], z - traffic.centre[1]) > 20) trafficRegion(x, z, false);
-  traffic.last = [x, z];
+  else if (!traffic.job && Math.hypot(x - traffic.centre[0], z - traffic.centre[1]) > 20) {
+    traffic.centre[0] = x;
+    traffic.centre[1] = z;
+    traffic.job = trafficRegionWork(x, z, false);
+  }
+  if (traffic.job) trafficRegionStep(TRAFFIC_STEP_MS);
+  if (traffic.last) (traffic.last[0] = x), (traffic.last[1] = z);
+  else traffic.last = [x, z];
   trafficStep(dt, time);
   trafficSpawn(dt);
   return trafficDraw(time);
