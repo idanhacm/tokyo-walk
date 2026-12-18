@@ -521,14 +521,14 @@ function peopleBody(level) {
     // with a person's prominence, jaw width and softness.
     // A column runs down the middle of the face and the back of the head,
     // so the profile keeps the nose's ridge, the lips and the chin.
-    const n = lod ? 12 : lite ? 26 : 40,
+    const n = lod ? 12 : lite ? 26 : 52,
       ys = lod
         ? [1.452, 1.475, 1.5, 1.52, 1.54, 1.56, 1.58, 1.6, 1.625, 1.655, 1.685, 1.701]
         : lite
         ? [1.452, 1.466, 1.477, 1.487, 1.497, 1.506, 1.514, 1.522, 1.53, 1.538, 1.546, 1.555, 1.565, 1.575, 1.585, 1.593, 1.601, 1.609, 1.618, 1.632, 1.654, 1.68, 1.701]
-        : [1.452, 1.459, 1.466, 1.472, 1.477, 1.482, 1.487, 1.492, 1.497, 1.502, 1.506, 1.51, 1.514, 1.518, 1.522, 1.526, 1.53, 1.534, 1.538, 1.542, 1.546, 1.55, 1.555, 1.56, 1.565, 1.57, 1.575, 1.58, 1.585, 1.589, 1.593, 1.597, 1.601, 1.605, 1.609, 1.613, 1.618, 1.624, 1.632, 1.642, 1.654, 1.667, 1.68, 1.691, 1.701],
+        : [1.452, 1.459, 1.466, 1.472, 1.477, 1.482, 1.487, 1.492, 1.497, 1.502, 1.506, 1.51, 1.514, 1.518, 1.522, 1.526, 1.53, 1.534, 1.538, 1.542, 1.546, 1.55, 1.555, 1.56, 1.565, 1.57, 1.575, 1.58, 1.585, 1.589, 1.593, 1.597, 1.601, 1.605, 1.609, 1.613, 1.618, 1.624, 1.631, 1.638, 1.645, 1.652, 1.659, 1.666, 1.673, 1.68, 1.686, 1.692, 1.697, 1.701, 1.704],
       e = 2 / 2.05,
-      k0 = lod ? 0.55 : 0.3,
+      k0 = lod ? 0.55 : lite ? 0.3 : 0.42,
       first = P.length / 3;
     for (const y of ys) {
       const [hw, rf, rb, cz] = peopleSkull(y);
@@ -1380,11 +1380,20 @@ float pKimono = float((pFlags >> 12u) & 1u), pUmb = float((pFlags >> 17u) & 1u);
 // turned out, the width of the step and the lean.
 float pL = pLook.w;
 float pStrideK = .93 + .14 * fract(pL * 13.7);
-float pSwingK = .7 + .6 * fract(pL * 7.13);
+float pSwingK = .55 + .9 * fract(pL * 7.13);
 float pElbowK = fract(pL * 3.31);
 float pToe = .04 + .18 * fract(pL * 5.77);
 float pWidthK = (.85 + .3 * fract(pL * 9.41)) * (.94 + .55 * max(pBody.y - 1., 0.));
 float pLeanK = -.012 + .05 * fract(pL * 2.39);
+// And how much the body bounces and the knees give as each heel takes the
+// weight (less with age), how far the hips sway and drop, how far the
+// shoulders turn and rock against them, and how far the back rounds (a
+// slouch, the head brought forward to look ahead).
+float pBounceK = (.55 + .9 * fract(pL * 19.31)) * (((uint(pExtra.x + .5) >> ${PEOPLE_F2.age}u) & 3u) > 1u ? .55 : 1.);
+float pHipK = (.7 + .7 * fract(pL * 8.73)) * (1. + .3 * pBody.z);
+float pTwistK = 1.3 + .7 * fract(pL * 15.17);
+float pRockK = .5 + fract(pL * 4.43);
+float pSlouch = .1 * pow(fract(pL * 27.1), 2.) + (abs(pKind - 1.) < .5 ? .05 : 0.);
 float pWalk = pCycle || pSit ? 0. : smoothstep(.05, .42, pSpeed);
 float pRun = smoothstep(1.9, 2.7, pSpeed);
 float pIdle = 1. - pWalk;
@@ -1511,8 +1520,39 @@ if (pZone == 10) {
   float sw = pWalk * u * u * (pStyle.y < 0. ? 1.3 : 1.) * (.6 + .4 * pLook.y / .45);
   v.x += sw * .026 * sin(6.2832 * (pPhase - .14));
   v.z += sw * (.016 * cos(12.566 * (pPhase - .1)) - .012);
+  v.y += .008 * pWalk * u * u * sin(12.566 * pPhase - 2.4);
 }
 if (pZone == 13 && (pFlags & (1u << 20u)) != 0u) v.x = -v.x;
+// What hangs or lies loose answers the walk a beat late, as a damped spring
+// driven by the stride would once it has settled into it: it swings with
+// the hips' sway (once a stride) and bounces with each step (twice), its
+// phase behind the body's by the spring's own lag. A shoulder bag swings
+// forward and back on its strap and kicks out off the thigh; a backpack
+// rides up and down; a scarf's ends lift off the chest and swing; hair
+// swings at its ends and a ponytail from its tie (below, in the head's
+// frame); a coat's hem bounces (above).
+float pK2 = pWalk * (1. - pRun);
+if (pK2 > 0. && pZone >= 13 && pZone <= 21) {
+  float sway = sin(6.2831853 * pPhase - 2.2), bob = sin(12.566371 * pPhase - 2.5);
+  if (pZone == 13) {
+    vec3 piv = vec3(sign(v.x) * .2, 1.1, .03);
+    v = piv + pRx(.09 * pK2 * sin(6.2831853 * pPhase - 2.1)) * pRz(sign(v.x) * .05 * pK2 * (.6 + .4 * bob)) * (v - piv);
+    v.y += .01 * pK2 * pBounceK * bob;
+  } else if (pZone == 14) v.y += .007 * pK2 * pBounceK * bob;
+  else if (pZone == 21) {
+    float t = clamp((1.43 - v.y) / .4, 0., 1.);
+    v.z += t * t * .02 * pK2 * (.6 + .4 * bob);
+    v.x += t * t * .02 * pK2 * sway;
+  } else if (pZone == 19) {
+    vec3 piv = vec3(0., 1.605, -.118);
+    float w = smoothstep(1.6, 1.5, v.y);
+    v = piv + pRz(.22 * pK2 * sway * w) * pRx(-.1 * pK2 * bob * w) * (v - piv);
+  } else if (pZone == 7 || pZone == 8) {
+    float w = pZone == 8 ? smoothstep(1.52, 1.22, v.y) : smoothstep(1.57, 1.475, v.y);
+    v.x += (pZone == 8 ? .014 : .005) * pK2 * w * sway;
+    v.y += .004 * pK2 * w * bob;
+  }
+}
 // Winter layers swell the clothed body along its normals; what lies on
 // them (a scarf, a hood, a collar, bags, a camera) moves out with them.
 if (pBulk > 0.) {
@@ -1526,6 +1566,21 @@ if (pBulk > 0.) {
   else if (pZone == 13) v.x += sign(v.x) * pBulk * .9;
 }
 if (pBone == 2) v = vec3(0., 1.5, 0.) + (v - vec3(0., 1.5, 0.)) * pBody.w;
+// Fingers curl toward the palm as a relaxed hand's do, the little finger
+// most, and close round a handle, a cup or a phone: each finger bends along
+// an arc from its knuckle (the close figure's fingers each their own, the
+// others' hands as one). The rest position (vPRest) stays straight, so the
+// nails and creases keep their places.
+vec3 pN0 = normal;
+if (pZone == 3 && v.y < .752) {
+  float sd = sign(v.x);
+  bool grip = pCart || pCycle || (sd < 0. ? pItem != 0u || pUmb > .5 || ((pF3 >> 16u) & 3u) != 0u || pCase || pPhone : ((pFlags >> 15u) & 1u) == 1u);
+  float curl = grip ? 1.7 : .75 + .4 * fract(pL * 5.1 + sd * .3);
+  float k = curl / .072 * (peopleLevel < .5 ? .85 + .15 * clamp(floor((.0384 - v.z) / .0173), 0., 3.) : .8);
+  float a = k * (.752 - v.y), ca = cos(a), sa = sin(a), ox = v.x - sd * .172;
+  v.xy = vec2(sd * .172 - sd * (1. - ca) / k + ox * ca, .752 - sa / k - sd * ox * sa);
+  pN0.xy = vec2(pN0.x * ca + sd * pN0.y * sa, -sd * pN0.x * sa + pN0.y * ca);
+}
 // Feet: where each ankle is and how the foot is pitched.
 vec4 fL, fR;
 float pTilt, pLean, pHip;
@@ -1538,6 +1593,25 @@ float pc = cos(6.2831853 * pPhase), ps = sin(6.2831853 * pPhase);
 float pLookYaw = clamp(pAct.x, -.75, .75);
 // Talking: a friend in a group speaks now and then, with a hand.
 float pTalk = abs(pParam - 4.) < .5 ? smoothstep(.15, .75, sin(pT * .41 + pL * 30.)) : 0.;
+// Standing still is never frozen. The weight moves from one leg to the
+// other every few seconds, now and then onto both (pRest: 1 on the left
+// leg, -1 on the right); the head turns to look about and holds; and in
+// their own time a person puts their hands in their pockets, folds their
+// arms or clasps them, straightens the collar or a strap, or looks at the
+// time (pGest, eased in and out by pGenv). Each person keeps their own
+// rhythm, from their look.
+float pStand = pIdle * float(!pSit && !pCycle);
+float pRest = 0., pLookAbout = 0., pGest = 1., pGenv = 0., pGive = 0.;
+if (pStand > 0.) {
+  float wp = pT / (4. + 5. * fract(pL * 3.9)) + pL * 11., wc = floor(wp);
+  pRest = pStand * mix(pShift(wc - 1., pL), pShift(wc, pL), smoothstep(0., .16, fract(wp)));
+  float hp = pT / (2.5 + 3. * fract(pL * 6.7)) + pL * 5., hc = floor(hp);
+  pLookAbout = mix(pLookAt(pHash(hc - 1. + pL * 17.)), pLookAt(pHash(hc + pL * 17.)), smoothstep(0., .12, fract(hp)));
+  float gl = 8. + 8. * fract(pL * 2.3), gp = pT / gl + pL * 3., gt = fract(gp) * gl;
+  pGest = pHash(floor(gp) + pL * 13.);
+  // A brief gesture lasts two or three seconds, a hold its whole while.
+  pGenv = pGest > .55 && pGest < .73 ? smoothstep(.3, .9, gt) * smoothstep(3.3, 2.6, gt) : smoothstep(.3, 1.2, gt) * smoothstep(gl - .2, gl - 1.1, gt);
+}
 if (pCycle) {
   // Pedals turn with the phase; the hips sit on the saddle.
   float a = 6.2831853 * pPhase;
@@ -1565,35 +1639,43 @@ if (pCycle) {
 } else {
   fL = pFoot(pPhase, pS, pBeta, pWidthK, pWalk, pSpeed, pRun);
   fR = pFoot(fract(pPhase + .5), pS, pBeta, -pWidthK, pWalk, pSpeed, pRun);
-  // Standing, the weight rests on one leg now and then, the other knee
-  // eased.
-  float rest = pIdle * smoothstep(-.3, .6, sin(pT * .13 + pL * 17.)) * (fract(pL * 6.1) < .5 ? 1. : -1.);
-  fL.z += .05 * max(-rest, 0.);
-  fR.z += .05 * max(rest, 0.);
-  pSway = .022 * ps * pWalk * (1. - pRun) * (1. + .5 * pFem + .8 * max(pBuild - 1., 0.)) + pIdle * (.02 * sin(pT * .42) + .028 * rest);
+  // Standing, the free leg eases: it steps a little forward and out, its
+  // heel lifts and its knee bends.
+  float freeL = max(-pRest, 0.), freeR = max(pRest, 0.);
+  fL += vec4(.03, .022, .075, -.2) * freeL;
+  fR += vec4(-.03, .022, .075, -.2) * freeR;
+  // The body sways over the stance foot, each person by their own hips;
+  // standing, it rides over the leg that bears the weight and balances.
+  float pHeavy = smoothstep(1.02, 1.2, pBuild);
+  pSway = .02 * pHipK * ps * pWalk * (1. - pRun) * (1. + .6 * max(pBuild - 1., 0.)) + pIdle * (.045 * pRest + .006 * sin(pT * .83 + pL * 20.) + .004 * sin(pT * 1.9 + pL * 7.));
   // The pelvis turns with the swing leg and drops on its side; a heavier
   // build rolls more over each step.
-  float pHeavy = smoothstep(1.02, 1.2, pBuild);
-  pYaw = -.085 * pc * pWalk * (.7 + .3 * min(pSpeed, 1.6));
-  pRoll = .055 * (1. + .25 * pFem + .5 * pHeavy) * sin(6.2831853 * (pPhase + .06)) * pWalk * (1. - .5 * pRun) + pIdle * (.035 * sin(pT * .42) + .04 * rest);
+  pYaw = -(.065 + .045 * fract(pL * 2.71)) * pc * pWalk * (.7 + .3 * min(pSpeed, 1.6));
+  pRoll = .05 * pHipK * (1. + .5 * pHeavy) * sin(6.2831853 * (pPhase + .06)) * pWalk * (1. - .5 * pRun) + pIdle * (.085 * pRest + .012 * sin(pT * .83 + pL * 20.));
   pTilt = .05 + .04 * pWalk + .08 * pRun;
-  pLean = .03 + .045 * pWalk * min(pSpeed, 1.6) + .1 * pRun + .01 * sin(pT * 1.55) + pLook.z + pLeanK + (pCart ? .12 : 0.);
+  pLean = .03 + .045 * pWalk * min(pSpeed, 1.6) + .1 * pRun + .012 * sin(pT * 1.55) + pLook.z + pLeanK + pSlouch + (pCart ? .12 : 0.);
   // The stance legs hold the hips up as far as they reach: the body rises
-  // over a straight leg and dips between steps.
+  // over a straight leg and dips between steps. A springy walker's knees
+  // give as each heel takes the weight, the body dropping into the step; a
+  // flat one keeps the knees a little bent throughout.
   float Lm = .796;
   float cL = fL.y + sqrt(max(Lm * Lm - pow(fL.x - .085 - pSway, 2.) - fL.z * fL.z, 1e-4));
   float cR = fR.y + sqrt(max(Lm * Lm - pow(fR.x + .085 - pSway, 2.) - fR.z * fR.z, 1e-4));
-  pHip = pSmin(.872 - .035 * pRun - .004 * pIdle * (1. + sin(pT * .42)), pSmin(cL, cR, .03), .025);
+  pHip = pSmin(.872 - .035 * pRun - .004 * pIdle * (1. + sin(pT * .42)) - .03 * max(.9 - pBounceK, 0.) * pWalk, pSmin(cL, cR, .03), .025);
+  float d1 = fract(pPhase + .42) - .5, d2 = fract(pPhase + .92) - .5;
+  pGive = (exp(-d1 * d1 / .0049) + exp(-d2 * d2 / .0049)) * pWalk * (1. - pRun);
+  pHip -= .022 * pBounceK * pGive;
   pHip += .045 * pRun * max(0., -cos(12.566371 * pPhase));
   oP = vec3(pSway, pHip, 0.);
-  // Standing: now and then a look around.
-  pHeadTurn = pIdle * .55 * sin(pT * .23) * smoothstep(.2, .7, sin(pT * .11 + 1.3)) * (1. - pTalk) + pLookYaw;
+  // Standing: a look about now and then.
+  pHeadTurn = pLookYaw + (pParam < .5 && !pPhone ? pStand * pLookAbout : 0.);
 }
 Rp = pRy(pYaw) * pRz(pRoll) * pRx(pTilt);
 if (pPhone || (pSit && abs(pParam - 1.) < .5)) pHeadDown = .45;
 else if (pSit) pHeadDown = .1;
 if (pIdle > .5 && !pSit && pParam > .5 && pParam < 2.5) pHeadDown += .18;
 pHeadDown += .045 * sin(pT * 4.3) * pTalk;
+if (pStand > 0. && pParam < .5 && pGest > .65 && pGest < .73) pHeadDown += .32 * pGenv;
 vec3 pivot = vec3(0., .88, 0.), pivotQ = pivot;
 // How far the joints of this part bend, for the creases the fragment shader
 // draws: the waist's forward lean; an arm's elbow and how far the upper arm
@@ -1603,7 +1685,7 @@ mat3 Rb = Rp, Rq = Rp;
 vec3 ob = oP, oq = oP;
 float pW = pSkin.y;
 if (pSit && pZone == 10) pW = .75 * (1. - smoothstep(0., .45, pSkin.w));
-mat3 Rc = Rp * pRy(-1.6 * pYaw) * pRz(-.8 * pRoll) * pRx(pLean);
+mat3 Rc = Rp * pRy(-pTwistK * pYaw) * pRz(-(pRockK + .7 * pStand) * pRoll) * pRx(pLean);
 vec3 oC = Rp * vec3(0., .14, 0.) + oP;
 if (pBone == 13) {
   // Carried on the ground with the walker (suitcase, walker): no bone.
@@ -1611,8 +1693,8 @@ if (pBone == 13) {
 } else if (pBone >= 1 && pBone <= 6) {
   if (pBone == 1) { Rb = Rc; ob = oC; pivot = vec3(0., 1.02, 0.); }
   else if (pBone == 2) {
-    float hPitch = -(pTilt + pLean) * .75 + pHeadDown;
-    Rb = Rc * pRy(.85 * .6 * pYaw + pHeadTurn) * pRx(hPitch);
+    float hPitch = -(pTilt + pLean) * .75 - .25 * pSlouch + pHeadDown + .022 * pGive;
+    Rb = Rc * pRy(.85 * (pTwistK - 1.) * pYaw + pHeadTurn) * pRz(.8 * (pRockK + .7 * pStand - 1.) * pRoll) * pRx(hPitch);
     ob = Rc * vec3(0., .48, 0.) + oC;
     pivot = vec3(0., 1.5, 0.);
     Rq = Rc; oq = oC; pivotQ = vec3(0., 1.02, 0.);
@@ -1621,8 +1703,8 @@ if (pBone == 13) {
     float lag = 6.2831853 * (pPhase - .05);
     float amp = (.27 + .12 * pRun) * pWalk * (.55 + .45 * min(pSpeed, 1.6)) * mix(1., .45, pKimono) * pSwingK;
     float swing = .04 - side * amp * cos(lag) + pIdle * .03 * sin(pT * .42 + side);
-    float elbow = .1 + .22 * pElbowK + .38 * max(swing, 0.) + .06 * pIdle + 1.25 * pRun;
-    float abd = .085 + .03 * pBuild + 2.2 * pBulk, twist = 0.;
+    float elbow = .14 + .24 * pElbowK + .6 * max(.04 - side * amp * cos(lag - .5), 0.) + .06 * pIdle + 1.25 * pRun;
+    float abd = .085 + .03 * pBuild + 2.2 * pBulk - .3 * max(swing - .04, 0.) * pWalk, twist = 0.;
     bool stick = ((pF3 >> 16u) & 1u) == 1u, folded = ((pF3 >> 17u) & 1u) == 1u, handBag = ((pFlags >> 15u) & 1u) == 1u;
     // Clear of a skirt, a dress or a coat.
     if (((pFlags >> 10u) & 1u) == 1u) abd += .04 + .22 * pLook.y;
@@ -1650,7 +1732,7 @@ if (pBone == 13) {
       twist = mix(twist, .35, k);
     }
     mat3 Ru = Rc * pRz(side * abd) * pRx(-swing) * pRy(-side * twist), Rf = Ru * pRx(-elbow);
-    vec3 sh = vec3(side * .175 * pShoulder, 1.375 + .01 * pBulk / .03, -.01);
+    vec3 sh = vec3(side * .175 * pShoulder, 1.375 + .01 * pBulk / .03, -.01 + .15 * pSlouch);
     vec3 oS = Rc * (sh - vec3(0., 1.02, 0.)) + oC;
     // Hands that reach for something: a walker's handlebar, a suitcase's
     // handle, a child's (or a parent's) hand, the coat's pockets, the other
@@ -1658,23 +1740,50 @@ if (pBone == 13) {
     bool hold = abs(pAct.y) > .01 && side * pAct.y > 0.;
     bool free = !hold && !pCart && !pCycle && !pSit && pKimono < .5 && pRun < .5 && pTalk * float(side < 0.) < .1 &&
       (side > 0. ? !handBag && pParam < 1.5 : !pPhone && pUmb < .5 && !stick && !folded && !pCase && !carry);
-    float idleArm = fract(pL * 17.3);
+    // Standing, the hands change what they do now and then (pGest): into
+    // the pockets, arms folded (behind the back with a stoop) or clasped in
+    // front, a hand to the collar, the wrist up to read the time; each eased
+    // in from the hanging arm and back. Walking, some hold their bag's strap
+    // or both straps of a backpack.
     bool standing = pIdle > .5 && !pSit && !pCycle && pParam < .5;
+    float idleArm = standing ? pGest : fract(pL * 17.3);
+    bool pockets = ((pF3 >> 10u) & 1u) == 1u, mirror = (pFlags & (1u << 20u)) != 0u;
+    bool strap = pWalk > .5 && fract(pL * 41.7) < .4;
     vec3 tgt = vec3(0.), pole = vec3(side * .45, -.2, -1.);
-    bool ik = true;
-    if (pCart) { tgt = vec3(side * .17, .86, .3); pole = vec3(side * .7, -.4, -1.); }
-    else if (pCase && side < 0.) tgt = vec3(-.25, .767, -.248);
-    else if (hold) tgt = pAct.yzw;
-    else if (free && (((pF3 >> 10u) & 1u) == 1u || (standing && idleArm < .3 && pOuter != 0u))) {
+    bool ik = true, ease = standing;
+    if (pCart) { tgt = vec3(side * .17, .86, .3); pole = vec3(side * .7, -.4, -1.); ease = false; }
+    else if (pCase && side < 0.) { tgt = vec3(-.25, .767, -.248); ease = false; }
+    else if (hold) { tgt = pAct.yzw; ease = false; }
+    else if (free && (pockets || (standing && idleArm < .3 && pOuter != 0u))) {
       tgt = Rp * (vec3(side * (.13 + .6 * pBulk), .9, .075 + 1.2 * pBulk) - vec3(0., .88, 0.)) + oP;
       pole = vec3(side * .35, -.2, -1.);
-    } else if (free && standing && idleArm < .42 && pLook.z < .05) {
+      ease = ease && !pockets;
+    } else if (free && standing && idleArm >= .3 && idleArm < .42 && pLook.z < .05) {
       tgt = Rc * (vec3(-side * .1, 1.1 - .015 * side, .135 + pBulk) - vec3(0., 1.02, 0.)) + oC;
       pole = vec3(side * .8, -1., .1);
-    } else if (free && standing && idleArm < .55 && pLook.z >= .05) {
+    } else if (free && standing && idleArm >= .3 && idleArm < .42) {
       tgt = Rp * (vec3(side * .035, .97, -.14 - pBulk) - vec3(0., .88, 0.)) + oP;
       pole = vec3(side, -.3, .4);
+    } else if (free && standing && idleArm >= .42 && idleArm < .55) {
+      tgt = Rp * (vec3(side * .03, .935, .125 + 1.3 * pBulk) - vec3(0., .88, 0.)) + oP;
+      pole = vec3(side * .5, -.3, -1.);
+    } else if (free && standing && idleArm >= .55 && idleArm < .65 && side < 0.) {
+      tgt = Rc * (vec3(.06, 1.325 + .01 * sin(pT * 5.3), .115 + 1.2 * pBulk) - vec3(0., 1.02, 0.)) + oC;
+      pole = vec3(side * .8, -1., .2);
+    } else if (free && standing && idleArm >= .65 && idleArm < .73 && side > 0.) {
+      tgt = Rc * (vec3(.03, 1.14, .27 + pBulk) - vec3(0., 1.02, 0.)) + oC;
+      pole = vec3(side * .9, -1., -.1);
+    } else if (free && strap && ((pFlags >> 13u) & 1u) == 1u && side == (mirror ? 1. : -1.)) {
+      tgt = Rc * (vec3(mirror ? -.02 : .02, 1.18, .12 + 1.2 * pBulk) - vec3(0., 1.02, 0.)) + oC;
+      pole = vec3(side * .6, -1., -.3);
+    } else if (free && strap && fract(pL * 41.7) < .3 && ((pFlags >> 14u) & 1u) == 1u) {
+      tgt = Rc * (vec3(side * .085, 1.25, .115 + 1.2 * pBulk) - vec3(0., 1.02, 0.)) + oC;
+      pole = vec3(side * .7, -1., -.2);
     } else ik = false;
+    if (ik && ease) {
+      if (pGenv < .01) ik = false;
+      else tgt = mix(oS - Ru[1] * .3 - Rf[1] * .315, tgt, pGenv);
+    }
     if (ik) pArm(oS, tgt, Rc * normalize(pole), Ru, Rf);
     vec3 pUa = transpose(Rc) * -Ru[1];
     pBendA = vec2(acos(clamp(dot(Ru[1], Rf[1]), -1., 1.)), atan(pUa.z, -pUa.y));
@@ -1706,7 +1815,7 @@ if (pBone == 13) {
   }
 }
 vec3 pLocal = mix(Rb * (v - pivot) + ob, Rq * (v - pivotQ) + oq, pW);
-vec3 pNl = normalize(mix(Rb * normal, Rq * normal, pW));
+vec3 pNl = normalize(mix(Rb * pN0, Rq * pN0, pW));
 if (pZone == 24) {
   // The stick: from the hand down to its tip, which is set down with the
   // other foot and lifted as it steps; the crook curls forward over the hand.
@@ -1715,6 +1824,15 @@ if (pZone == 24) {
   float t = position.y;
   if (t < 1.5) { pLocal = mix(tip, hand, t) + vec3(position.x, 0., position.z); pNl = normalize(vec3(position.x, 0., position.z)); }
   else { pLocal = hand + (t < 2.5 ? vec3(0., .03, -.012) : t < 3.5 ? vec3(0., .048, .03) : vec3(0., .034, .078)) + vec3(position.x, position.z, 0.); pNl = normalize(vec3(position.x, position.z, 0.)); }
+}
+if (pZone == 15 && !pCycle && !pSit) {
+  // A tote hangs from the hand, upright with the hips, and swings a little
+  // behind the arm.
+  vec3 G = vec3(.19, .735, 0.);
+  float bs = -.5 * (.27 + .12 * pRun) * pWalk * (.55 + .45 * min(pSpeed, 1.6)) * pSwingK * .5 * cos(6.2831853 * (pPhase - .17));
+  mat3 Rh = Rp * pRx(-bs) * pRz(.05);
+  pLocal = Rb * (G - pivot) + ob + Rh * (v - G);
+  pNl = Rh * normal;
 }
 if (pZone == 31 && pSit) {
   // Set down on the seat against the right hip, upright, its handles up.
@@ -1853,6 +1971,12 @@ varying vec2 vPHair;
 flat varying vec4 vPX;
 varying vec3 vPSun;
 uniform vec3 peopleSun;
+float pHash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+// The leg a standing person rests on in their c-th while: the other one each
+// time, now and then both (pRest).
+float pShift(float c, float l) { float h = pHash(c + l * 31.); return (mod(c, 2.) < .5 ? 1. : -1.) * (h < .2 ? .15 : .65 + .35 * h); }
+// Where a standing person looks in a while: ahead, or off to a side.
+float pLookAt(float h) { return h < .4 ? 0. : (h - .7) * 2.; }
 float pSmin(float a, float b, float k) {
   float h = clamp(.5 + .5 * (b - a) / k, 0., 1.);
   return mix(b, a, h) - k * h * (1. - h);
