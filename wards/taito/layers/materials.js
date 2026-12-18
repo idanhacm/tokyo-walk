@@ -82,9 +82,14 @@ function lightShader(mat, key) {
         '#include <opaque_fragment>',
         `
     vec2 fieldUV=(site.xz-streetCenter)/96.+.5;
-    vec3 field=texture2D(streetField,clamp(fieldUV,0.,1.)).rgb;
     // Allow for 12 m of travel inside the 48 m half-field.
     float nearField=1.-smoothstep(24.,35.,distance(site.xz,cameraPosition.xz));
+    // The field adds nothing beyond 35 m, nor above the foot of the walls
+    // while the lamps are out: read only where it counts (the same picture,
+    // a texture read less for most pixels by day). Level 0, as the field has
+    // no mipmaps.
+    vec3 field=vec3(0.);
+    if(nearField>0.&&(lampPower>0.||site.y<1.15))field=textureLod(streetField,clamp(fieldUV,0.,1.),0.).rgb;
     float wallAO=1.-.33*exp(-max(site.y,0.)*2.25);
     float ao=mix(wallAO,field.r,(1.-smoothstep(.0,1.15,site.y))*nearField);
     float lamp=lampPower*.88*nearField*field.g*exp(-abs(site.y-2.5)*.38);
