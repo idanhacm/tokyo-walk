@@ -231,16 +231,15 @@ function crownShade(C, A, B, P, s, tone, hue) {
       e = [q[0] - P[0], q[1] - P[1], q[2] - P[2]],
       el = Math.hypot(e[0], e[1], e[2]) || 1,
       n = norm([g[0] * 0.68 + (e[0] / el) * 0.32, g[1] * 0.68 + (e[1] / el) * 0.32 + 0.12, g[2] * 0.68 + (e[2] / el) * 0.32]),
-      inner = 0.5 + 0.5 * Math.min(1, Math.max(0, (depth - 0.2) / 0.8)) ** 1.2,
+      inner = 0.6 + 0.4 * Math.min(1, Math.max(0, (depth - 0.2) / 0.8)) ** 1.2,
       low = 0.86 + 0.14 * Math.min(1, Math.max(0, (d[1] + 1) / 2)),
-      under = 0.7 + 0.3 * Math.min(1, Math.max(0, (0.8 * e[1]) / s + 0.55));
+      under = 0.78 + 0.22 * Math.min(1, Math.max(0, (0.8 * e[1]) / s + 0.55));
     return [n, inner * low * under * tone, hue];
   };
 }
-// Inner masses in full crowns (growTree), held back until near crowns are full
-// on their own: a park's distant trees still draw over its near ones, since
-// farSync in src/sky.js shows every batch within 640 m, and the masses of
-// both levels close a crown seen from beneath.
+// Inner masses in full crowns (growTree), held back: seen from beneath, or
+// close by in a shaded street, a mass reads as a dark lid with no sky through
+// it, where the filled card crowns read as leaves from every side.
 const crownMasses = false;
 // detail 1 builds the full tree, 0 the distant one. Planted trees come from
 // landmarks through tree(); park trees from the sector loader. shape, for a
@@ -590,12 +589,17 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
   // Within the outer layer, cards of the shared dense clump fill the crown,
   // turned every way and darker the deeper they lie: through the gaps of the
   // outer leaves the eye meets shaded leaves, not sky, except near the rim,
-  // and from beneath they make the crown's dim ceiling of leaves.
+  // and from beneath they make the crown's ceiling of leaves. They stay
+  // inside the outer layer, and are painted lighter than its clumps, as the
+  // leaves within take the sky's light through the leaves above them, so a
+  // crown in a shaded street stays green, not a black lid.
   // A thinning crown has no dense core left, and one in autumn colour tints
   // the shared clump to its species' leaves as painted today.
   // A cherry in flower fills its core with blossom sprays instead.
   growLobes(6);
-  const inner = Math.round(want * kind.fill),
+  // A street tree stands in the shade of the buildings, where a full core
+  // would read as a dark mass against the walls: it keeps a lighter one.
+  const inner = Math.round(want * kind.fill * (planted ? 0.4 : 1)),
     fill = lobes.length ? 0 : share < 1 ? (share > 0.75 ? Math.round(inner * share * share) : 0) : inner,
     turned = share < 1 || season?.turn > 0.02 || season?.fresh > 0.02,
     mean = turned && leafMeans[kind.cell],
@@ -603,10 +607,10 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
     fillHue = mean && base ? [0, 1, 2].map((k) => (treeHue[k] * mean[k]) / Math.max(1e-4, base[k])) : treeHue;
   for (let i = 0; i < fill; i++) {
     const u = norm([D() - 0.5, (D() - 0.4) * 0.9, D() - 0.5]),
-      k = 0.3 + 0.5 * D(),
+      k = 0.3 + 0.42 * D(),
       size = H * kind.clump * kind.leaf * (0.95 + 0.4 * D()),
       P = [C[0] + u[0] * A * k, Math.max(2.6 + size * 0.7, C[1] + u[1] * B * k), C[2] + u[2] * A * k],
-      shade = crownShade(C, A, B, P, size, treeTone * (blooming ? 1 : 0.85 * (kind.fillLit ?? 1)), blooming ? treeHue : fillHue),
+      shade = crownShade(C, A, B, P, size, treeTone * (blooming ? 1 : 1.2), blooming ? treeHue : fillHue),
       dir = norm([D() - 0.5, D() - 0.35, D() - 0.5]),
       across = norm(cross(dir, norm([D() - 0.5, D() - 0.5, D() - 0.5])));
     sway.limb = gust();
@@ -674,9 +678,10 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
           roll = (D() - 0.5) * 0.9;
         across = norm(side.map((s, k) => s * Math.cos(roll) + lift[k] * Math.sin(roll)));
       } else {
-        // Standing out of the crown, turned about the outward direction.
+        // Standing out of the crown, turned about the outward direction, a
+        // little shorter, so the rim is ragged rather than spiky.
         dir = norm([out[0] * 0.75 + v[0], out[1] * 0.75 + v[1] + 0.2, out[2] * 0.75 + v[2]]);
-        l = len * (kind.standLen ?? 1);
+        l = len * 0.85;
         const face = norm(cross(dir, out)),
           roll = (D() - 0.5) * 1.4,
           up = cross(face, dir);
