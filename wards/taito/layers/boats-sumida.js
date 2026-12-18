@@ -485,6 +485,7 @@ function boatsPlace(t) {
     m = boats.m,
     counts = { bus: 0, launch: 0 };
   let wakes = 0,
+    waking = 0,
     seen = false;
   const W = boats.wake,
     info = W.geometry.attributes.wakeInfo.array;
@@ -510,26 +511,28 @@ function boatsPlace(t) {
       boats.v.set(out[0], bob, out[1]);
       m.compose(boats.v, boats.q, boats.one);
       mesh.setMatrixAt(counts[kind]++, m);
-      // The wake, from the stern, as long as the boat is fast.
+      // The wake is drawn on the water (surfaces-water.js): the stern, the
+      // heading, the speed and the water run since setting out.
       const L = kind === 'bus' ? 70 : 38,
-        Wd = kind === 'bus' ? 16 : 9,
-        stern = kind === 'bus' ? 15 : 4;
-      if (wakes < W.instanceMatrix.count) {
-        const sx = out[0] - Math.cos(heading) * stern,
-          sz = out[1] - Math.sin(heading) * stern;
-        boats.e.set(0, -heading + PI, 0, 'YXZ');
-        boats.q.setFromEuler(boats.e);
-        boats.v.set(sx, 0.02, sz);
-        m.compose(boats.v, boats.q, boats.sc.set(L, 1, Wd / 2));
-        W.setMatrixAt(wakes, m);
-        info[wakes * 4] = 1;
-        info[wakes * 4 + 1] = i * 1.7;
-        wakes++;
+        stern = kind === 'bus' ? 14 : 3.8;
+      if (typeof waterLane === 'object' && waking < 6) {
+        const c = Math.cos(heading),
+          s = Math.sin(heading),
+          reach = Math.min(run, kind === 'bus' ? 340 : 200),
+          mid = stern + reach / 2;
+        // Only a wake in view and near enough for its waves to show.
+        boats.sphere.center.set(out[0] - c * mid, 0, out[1] - s * mid);
+        boats.sphere.radius = 0.66 * reach + 6;
+        if (Math.hypot(boats.sphere.center.x - x, boats.sphere.center.z - z) < 700 + boats.sphere.radius && boats.frustum.intersectsSphere(boats.sphere)) {
+          waterLane.wakes.value[waking].set(out[0] - c * stern, out[1] - s * stern, c, s);
+          waterLane.wakeRuns.value[waking++].set(v, reach, kind === 'bus' ? 1 : 0.55, 0);
+        }
       }
       boats.sphere.center.set(out[0], 1.5, out[1]);
       boats.sphere.radius = L;
       if (boats.frustum.intersectsSphere(boats.sphere)) seen = true;
     });
+  if (typeof waterLane === 'object') waterLane.wakeCount.value = waking;
   for (const kind of ['bus', 'launch']) {
     const mesh = boats[kind],
       n = counts[kind];
