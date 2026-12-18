@@ -615,9 +615,11 @@ function at(x, z, angle, fn) {
 function world(x, z) {
   return [frame[0] + frame[2] * x - frame[3] * z, frame[1] + frame[3] * x + frame[2] * z];
 }
+// world() with the height between, in one array: every corner of the static
+// geometry passes through here.
 function pos(x, y, z) {
-  const [a, b] = world(x, z);
-  return [a, y, b];
+  const f = frame;
+  return [f[0] + f[2] * x - f[3] * z, y, f[1] + f[3] * x + f[2] * z];
 }
 function combine(build) {
   const old = batch;
