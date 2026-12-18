@@ -369,7 +369,8 @@ function house(building, details) {
           box(0, first - 0.07, 0.26, w, 0.18, 0.67, seed % 2 ? wood : dark);
           if (seed % 5 === 0 && w > 5.5) vending(w * 0.5 - 0.67, 0.39, k);
           if (w > 4.5 && rand() < 0.67)
-            at(-w * 0.42, 0.42, PI / 2, () => {
+            if (typeof shopBlade === 'function') shopBlade(-w * 0.42, k, seed);
+            else at(-w * 0.42, 0.42, PI / 2, () => {
               box(0, 3.4, 0, 0.81, 2.8, 0.16, dark);
               for (let s of [-1, 1])
                 at(0, 0, s < 0 ? PI : 0, () => wall(0, 3.43, 0.086, 0.77, 2.74, white, 'signv' + k));
