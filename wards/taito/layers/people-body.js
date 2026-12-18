@@ -2080,7 +2080,9 @@ if (pZ == 0) {
     float scalp = clamp(smoothstep(hl - .004, hl + .03, r.y) + 1.2 * hn * smoothstep(hl - .006, hl + .004, r.y) * smoothstep(hl + .045, hl + .012, r.y), 0., 1.);
     float thin = (1. - step(.5, pFem)) * smoothstep(.1, .2, vPColB.g) * step(fract(vPX.x * .618), .6) * smoothstep(1.655, 1.69, r.y);
     float bald = ((pF2 >> ${PEOPLE_F2.bald}u) & 1u) == 1u ? smoothstep(1.64, 1.675, r.y + .02 * smoothstep(.0, .08, r.z) - .03 * smoothstep(.03, .06, ax)) : 0.;
-    pCol = mix(pCol, vPColB * .78, scalp * .9 * (1. - .7 * thin) * (1. - .92 * bald));
+    // Grey hair's fine roots barely show against the skin.
+    float greyRoot = smoothstep(.12, .25, vPColB.g) * (1. - smoothstep(.14, .3, (vPColB.r - vPColB.b) / max(vPColB.r, .001)));
+    pCol = mix(pCol, vPColB * .78, scalp * .9 * (1. - .7 * thin) * (1. - .92 * bald) * (1. - .6 * greyRoot));
     pSkinW *= 1. - scalp * (1. - bald);
     // A bare scalp shines.
     pRough -= .2 * bald;
@@ -2205,8 +2207,8 @@ if (pZ == 0) {
     pCol *= 1. - .1 * ageL * crow * mix(.4, 1., detail);
     float bag = exp(-pow((r.y - 1.5835 + .0035 * (1. - exn * exn)) / .0012, 2.)) * smoothstep(ew + .002, ew * .3, abs(ex));
     pCol *= 1. - .14 * ageL * bag;
-    float fh = .5 + .5 * sin(r.y * 1650. + sin(r.x * 70.) * 1.5);
-    pCol *= 1. - .07 * old * smoothstep(.45, 1., fh) * smoothstep(1.625, 1.635, r.y) * smoothstep(1.66, 1.645, r.y) * mix(.5, 1., detail);
+    float fh = .5 + .5 * sin(r.y * 1650. + sin(r.x * 70. + ph * 6.) * 2.2 + 9. * r.x * r.x / .002);
+    pCol *= 1. - .05 * old * smoothstep(.55, 1., fh) * smoothstep(1.625, 1.635, r.y) * smoothstep(1.66, 1.645, r.y) * smoothstep(.05, .03, ax) * mix(.5, 1., detail);
     float mar = exp(-pow((ax - .026 - .1 * (1.518 - r.y)) / .0018, 2.)) * smoothstep(1.518, 1.512, r.y) * smoothstep(1.484, 1.498, r.y);
     pCol *= 1. - .1 * old * mar;
     // Freckles and age spots on some.
