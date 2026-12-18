@@ -694,6 +694,25 @@ function vehicleMaterial(map, surface, far, { near = !far, driver = false, reach
   m.customProgramCacheKey = () => 'vehicle' + (lit ? 1 : 0) + (near ? 'n' : 'f') + (driver ? 'd' : '');
   return m;
 }
+// Small two-wheelers cast too small a shadow to see from afar: the near
+// shadow map (±49 m, redrawn every 12 m walked) draws only those that may
+// stand within VEHICLE_SHADOW_REACH m of the walker until its next redraw,
+// so every shadow within 60 m stays as it was. list: [distance, ...] sorted
+// near to far when the instances were laid (refilled every 10 m walked);
+// the far map, redrawn every 48 m, keeps them all.
+const VEHICLE_SHADOW_REACH = 60 + 12 + 10 + 4;
+function vehicleShadowReach(mesh, list) {
+  let n = 0;
+  while (n < list.length && list[n][0] < VEHICLE_SHADOW_REACH) n++;
+  mesh.userData.shadowCount = Math.min(n, mesh.count);
+  if (mesh.userData.shadowReach) return;
+  mesh.userData.shadowReach = true;
+  mesh.onBeforeShadow = (r, o, cam, shadowCam) => {
+    o.userData.shadowKeep = o.count;
+    if (shadowCam === sun.shadow.camera) o.count = o.userData.shadowCount;
+  };
+  mesh.onAfterShadow = (r, o) => (o.count = o.userData.shadowKeep);
+}
 function vehicleInstanced(geo, material, cap, far) {
   geo.setAttribute('vehicleTint', new T.InstancedBufferAttribute(new Float32Array(cap * 3), 3));
   geo.setAttribute('vehicleFinish', new T.InstancedBufferAttribute(new Float32Array(cap * 2), 2));
@@ -822,6 +841,7 @@ function vehicleStream() {
       mesh.visible = n > 0;
       mesh.instanceMatrix.needsUpdate = tint.needsUpdate = fin.needsUpdate = true;
       if (n) mesh.computeBoundingSphere();
+      if (mesh === m.farMesh && m.spec.bike) vehicleShadowReach(mesh, list);
     }
   });
   if (shade) vehicleShadowDone(shade, shaded);
