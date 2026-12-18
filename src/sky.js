@@ -886,7 +886,9 @@ function farSync(renderer, scene, camera) {
     if (!batches) continue;
     for (const m of list) {
       const sphere = m.geometry.boundingSphere;
-      if (sphere) m.visible = sphere.distanceToPoint(eye) < 640;
+      // A batch its owner has set aside (a park's distant trees once its
+      // near ones are built) stays hidden.
+      if (sphere && !m.userData.setAside) m.visible = sphere.distanceToPoint(eye) < 640;
     }
   }
   for (const m of farNear) m.visible = m.geometry.boundingSphere.distanceToPoint(eye) < 380;

@@ -762,5 +762,10 @@ function* sectorTrees(s, distance) {
     }
     s.treeNear = null;
   }
-  for (const m of s.treeFar) m.visible = !s.treeNear;
+  // The distant trees are set aside while the near ones stand, so farSync
+  // (src/sky.js) leaves them hidden instead of showing every batch in reach.
+  for (const m of s.treeFar) {
+    m.userData.setAside = !!s.treeNear;
+    m.visible = !s.treeNear;
+  }
 }
