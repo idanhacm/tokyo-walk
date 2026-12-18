@@ -176,13 +176,20 @@ function treeKit(R, barkColor, tintColor) {
           ce = Math.cos(e) * k;
         return [L[0] + Math.cos(a) * ce * rx, L[1] + Math.sin(e) * ry * (e < 0 ? 0.8 : 1) * k, L[2] + Math.sin(a) * ce * rx];
       },
-      put = (q, u, v) => {
-        const [n, c] = shade(q);
-        g.p.push(...q);
-        g.n.push(...n);
-        g.c.push(...c);
+      // A corner's place, normal, colour and sway, worked out once however
+      // many quads share it.
+      corner = (a, e) => {
+        const q = at(a, e),
+          [n, c] = shade(q);
+        return [q, n, c, free(q)];
+      },
+      grid = els.map((e) => Array.from({ length: seg }, (_, i) => corner((i / seg) * 2 * PI + turn, e))),
+      put = ([q, n, c, f], u, v) => {
+        g.p.push(q[0], q[1], q[2]);
+        g.n.push(n[0], n[1], n[2]);
+        g.c.push(c[0], c[1], c[2]);
         g.u.push(u, v);
-        mark(g, q[1], free(q));
+        mark(g, q[1], f);
       };
     if (!g.n) g.n = [];
     for (let b = 0; b < els.length - 1; b++)
@@ -194,7 +201,7 @@ function treeKit(R, barkColor, tintColor) {
           [1, 1],
           [0, 1],
         ])
-          put(at(((i + di) / seg) * 2 * PI + turn, els[b + db]), di ? u1 : u0, (b + db) % 2 ? v1 : v0);
+          put(grid[b + db][(i + di) % seg], di ? u1 : u0, (b + db) % 2 ? v1 : v0);
         g.i.push(n0, n0 + 2, n0 + 1, n0, n0 + 3, n0 + 2);
       }
     // The underside, a shallow fan to its lowest point, drawn from a disc of
@@ -202,10 +209,10 @@ function treeKit(R, barkColor, tintColor) {
     const n0 = g.p.length / 3;
     const cu = (u0 + u1) / 2,
       cv = (v0 + v1) / 2;
-    put(at(0, -PI / 2), cu, cv);
+    put(corner(0, -PI / 2), cu, cv);
     for (let i = 0; i < seg; i++) {
       const a = (i / seg) * 2 * PI;
-      put(at(a + turn, els[0]), cu + 0.47 * (u1 - u0) * Math.cos(a), cv + 0.47 * (v1 - v0) * Math.sin(a));
+      put(grid[0][i], cu + 0.47 * (u1 - u0) * Math.cos(a), cv + 0.47 * (v1 - v0) * Math.sin(a));
     }
     for (let i = 0; i < seg; i++) g.i.push(n0, n0 + 1 + i, n0 + 1 + ((i + 1) % seg));
   }
