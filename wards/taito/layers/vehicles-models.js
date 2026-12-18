@@ -1349,6 +1349,9 @@ function vehicleSides(g, body, s) {
 
 // The whole car-type vehicle from a spec: body, wheels and details.
 function vehicleCarModel(s, fine) {
+  // A far version may keep its own outline (s.far), so that reshaping the
+  // near one adds no triangles out there.
+  if (!fine && s.far) s = { ...s, ...s.far };
   const g = vehicleGeo(),
     body = vehicleLoft(g, s, fine);
   for (const a of s.axles)
@@ -1472,6 +1475,10 @@ function vehicleSpecs() {
       front: { lamp: { y: [0.66, 0.8, 0.66, 0.82], t: [-10, 52], proj: [[0.3, 0.5, 1.3, 1]] }, grille: { y: [0.66, 0.8], z: [0.42, 0.42], frame: 'trim' }, bar: [0.22, 0.54, 0.8], barIntake: [0.28, 0.4, 0.42], plate: [0.4, P.green] },
       rear: { lamp: { y: [0.62, 0.98, 0.62, 0.98], t: [0, 44] }, amber: { y: [0.62, 0.7, 0.62, 0.7], t: [2, 42] }, bar: [0.2, 0.42, 0.8], plate: [0.66, P.green], stop: [1.9, 1.93, 0.18], wiper: [1.42, 0.42], window: [1.24, 1.8, 0.68, 0.7] },
       rail: [0.9, -0.4, 1.1], van: true, header: 0.09, mirrorCell: 'trim',
+      far: {
+        top: [[2.3475, 0.56], [2.342, 0.71], [2.325, 0.85], [2.28, 0.98], [2.18, 1.08], [1.64, 1.92], [1.3, 1.97], [-2.3, 1.98], [-2.335, 1.92], [-2.3475, 1.84], [-2.3475, 1.0]],
+        belt: [[2.18, 1.1], [-2.34, 1.1]], xc: 2.18, xf: 1.64, glass: [[2.18, 1.0]],
+      },
     },
   };
 }
