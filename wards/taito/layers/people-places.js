@@ -98,7 +98,13 @@ function crowdCross(a, dt) {
   const tx = C.go ? C.fx : C.wx,
     tz = C.go ? C.fz : C.wz,
     d = Math.hypot(tx - a.x, tz - a.z),
-    round = C.go ? crowdRound(a, tx, tz) : null,
+    blocker = C.go ? crowdRound(a, tx, tz) : null;
+  // A car on the stripes in the way: wait for it to drive on, as people do,
+  // and step round it, off the stripes, only once it has stood there a while
+  // (held in a queue over the zebra).
+  C.held = blocker ? (C.held || 0) + dt : 0;
+  const yielding = !!blocker && C.held < 4,
+    round = yielding ? null : blocker,
     dx = (round ? round[0] : tx) - a.x,
     dz = (round ? round[1] : tz) - a.z,
     dm = Math.hypot(dx, dz);
@@ -107,7 +113,7 @@ function crowdCross(a, dt) {
     if (C.phone && a.members.length === 1) a.members[0].pose = 1;
   }
   const waiting = C.at && !C.go,
-    vt = C.go ? a.v0 * (light === 0 ? 1.05 : 1.3) : waiting ? 0 : Math.min(a.v0, 0.25 + d * 1.2);
+    vt = yielding ? 0 : C.go ? a.v0 * (light === 0 ? 1.05 : 1.3) : waiting ? 0 : Math.min(a.v0, 0.25 + d * 1.2);
   a.vt = vt;
   a.v += clamp(vt - a.v, -2.2 * dt, 1.2 * dt);
   const want = waiting || dm < 0.05 ? C.face : Math.atan2(dx, -dz);

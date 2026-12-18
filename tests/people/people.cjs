@@ -14,9 +14,10 @@
 //     obstacles), and people coming the other way step aside;
 //   - right after each travel nobody stands within 3 m in front of the
 //     walker;
-//   - at a junction with signalised zebras, over 90 s some people wait at
-//     the kerb and some cross; nobody steps off unless their walk light is
-//     green, and those on the carriageway keep to the stripes;
+//   - at a junction with signalised zebras, over 90 s of crowd and traffic
+//     time some people wait at the kerb and some cross; nobody steps off
+//     unless their walk light is green, and those on the carriageway keep
+//     to the stripes;
 //   - at Ueno Park people sit on benches and the fountain's rim: seated,
 //     at a seat's height, feet where the walker could stand, and still;
 //   - at Ueno Park groups of two or three walk together, and children walk
@@ -89,12 +90,16 @@ window.people = {
   },
   // Crowd time at zebra crossings: groups that waited at the kerb, groups
   // that crossed, those that stepped off without a green walk light, and how
-  // far beyond the stripes anyone on the carriageway walked.
+  // far beyond the stripes anyone on the carriageway walked. The traffic moves
+  // with the crowd, as in the game: people step round a car left standing on
+  // the stripes (people-places.js crowdRound), so with the cars held still
+  // one caught on a zebra would stay there and send everyone round it.
   crossings(seconds, dt = 1 / 30) {
-    const mover = lifeMovers.find((m) => m.people), waited = new Set(), crossed = new Set();
+    const mover = lifeMovers.find((m) => m.people), cars = lifeMovers.find((m) => m.move === trafficMove), waited = new Set(), crossed = new Set();
     let red = 0, off = -Infinity;
     for (let t = 0; t < seconds; t += dt) {
       mover.move(dt, (lifeTime.value += dt));
+      cars.move(dt, lifeTime.value);
       for (const a of crowd.agents) {
         if (!a.on || a.state !== 2) continue;
         const C = a.cx, Z = C.z, V = crowd.nodes[Z.node];
@@ -225,8 +230,10 @@ fs.writeFileSync(copy, html);
   console.log('On arrival at each stop nobody stood within 3 m in front of the walker');
 
   // A junction with signalised zebras at Kappabashi: waiting on red,
-  // crossing on green, on the stripes.
-  assert(await page.evaluate(() => people.place(-759, 22, Math.PI)), 'The spot by the Kappabashi junction is not clear');
+  // crossing on green, on the stripes. The walker watches from the pavement
+  // by the junction (standing out on the zebra, the cars would stop for them
+  // on the stripes and the people would walk round the cars).
+  assert(await page.evaluate(() => people.place(-768.5, 22, Math.PI)), 'The spot by the Kappabashi junction is not clear');
   const zebra = await page.evaluate(() => people.crossings(90));
   console.log(`Kappabashi: in 90 s ${zebra.waited} groups waited at a zebra and ${zebra.crossed} crossed, ${zebra.red} without a green walk light, at most ${Math.max(0, zebra.off).toFixed(2)} m beyond the stripes`);
   assert(zebra.waited >= 3, `Expected people waiting at the zebras, found ${zebra.waited}`);
