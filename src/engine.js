@@ -789,10 +789,15 @@ function closedFaces(g, starts) {
 // (g.p.push, g.p.length) gets plain arrays: the first such access copies
 // what quad() wrote into them, and that batch goes on in arrays.
 const batchSpare = new Map();
+// The spare arrays' bytes, kept under a budget (done()).
+let batchSpareBytes = 0;
+const batchBytes = (f) => f.p.byteLength + f.u.byteLength + f.c.byteLength + f.i.byteLength + (f.l ? f.l.byteLength : 0);
 class BatchBuffers {
   constructor(key) {
     this.key = key;
-    this.f = batchSpare.get(key)?.pop() || { p: new Float32Array(192), u: new Float32Array(128), c: new Float32Array(192), i: new Uint32Array(96), l: null };
+    const spare = batchSpare.get(key)?.pop();
+    if (spare) batchSpareBytes -= batchBytes(spare);
+    this.f = spare || { p: new Float32Array(192), u: new Float32Array(128), c: new Float32Array(192), i: new Uint32Array(96), l: null };
     // Vertices and indices written, and the arrays once anything reads them.
     this.v = 0;
     this.x = 0;
@@ -894,13 +899,19 @@ class BatchBuffers {
     if (typed) b.done();
   }
   // Gives the typed arrays back for the next batch of this key.
-  // Past four million floats (16 MB) an array is left to the collector.
+  // A batch of over a million floats of corners (a ward-wide one, built
+  // once at load) is left to the collector, as are batches past 48 MB of
+  // spares in all: a sector's batches are far smaller.
   done() {
-    if (!this.f) return;
+    const f = this.f;
+    if (!f) return;
+    this.f = null;
+    const bytes = batchBytes(f);
+    if (f.p.length > 1 << 20 || batchSpareBytes + bytes > 48 << 20) return;
     let spare = batchSpare.get(this.key);
     if (!spare) batchSpare.set(this.key, (spare = []));
-    if (this.f.p.length <= 1 << 22) spare.push(this.f);
-    this.f = null;
+    spare.push(f);
+    batchSpareBytes += bytes;
   }
 }
 function buf(key) {
