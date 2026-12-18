@@ -124,6 +124,13 @@ const cloudState = {
   // one over that image's size.
   grid: new T.Vector4(),
   stride: { value: 2 },
+  // The street's mask (cloudHideShader), and whether the last frame drew
+  // the view with Rich effects (its depth is then still in their target),
+  // with the share of the target it drew.
+  hide: null,
+  hidePass: null,
+  depthOk: false,
+  depthFrom: new T.Vector2(),
   scene: new T.Scene(),
   camera: new T.OrthographicCamera(-1, 1, 1, -1, 0, 1),
 };
@@ -1370,21 +1377,71 @@ function cloudShadeFollow() {
 
 // The march at half resolution, and the blend with the frames before.
 const cloudVertex = 'varying vec2 vUv;\nvoid main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}';
+// Pixels of the settled image that the street hid in the last frame: a mask
+// at an eighth of the view, each texel 1 where some sky showed in its block
+// of 8 by 8 pixels (in sixteen taps of the view's depth, which keeps the far
+// plane only where nothing was drawn). Read three by three, it marks a
+// pixel hidden only where no sky showed within a block all round, wider than
+// the filter that lays the clouds over the sky and than what stands near
+// moves across the view from one frame to the next as the eye walks.
+const cloudHideShader = `
+uniform highp sampler2D depth;
+// The share of the view the last frame drew (dynamic resolution), and the
+// size of the depth texture.
+uniform vec4 hideFrom;
+void main() {
+  vec2 base = floor(gl_FragCoord.xy) * 8. + .5;
+  ivec2 top = ivec2(hideFrom.zw) - 1;
+  float sky = 0.;
+  for (int y = 0; y < 4; y++)
+    for (int x = 0; x < 4; x++)
+      sky = max(sky, step(1., texelFetch(depth, min(ivec2((base + vec2(x, y) * 2.) * hideFrom.xy), top), 0).r));
+  gl_FragColor = vec4(sky, 0., 0., 1.);
+}`;
 function cloudMarchShader() {
   return `
-uniform mat4 cloudInverse;
+uniform mat4 cloudInverse, cloudPrevious;
 uniform vec4 cloudEye, cloudJitter, cloudPass, cloudGrid;
 uniform float cloudStride;
 uniform vec3 skyAway, skyDepth, skyDepthNorm;
 uniform vec4 hazeToward, hazeSun, skyGlow, skyAureole;
+// The street's mask of the last frame (cloudHideShader); cloudHideAt: whether
+// to use it (x), which quarter of the hidden tiles marches this round (y)
+// and the mask's size (zw).
+uniform sampler2D cloudHide;
+uniform vec4 cloudHideAt;
 ${skyClearGlsl}
 ${cloudGlsl}
+// Whether view d was hidden in the last frame (cloudHideShader).
+bool cloudHidden(vec3 d) {
+  vec4 was = cloudPrevious * vec4(d, 0.);
+  vec2 uv = was.xy / max(was.w, 1e-6) * .5 + .5;
+  if (was.w <= 0. || any(lessThan(uv, vec2(0.))) || any(greaterThan(uv, vec2(1.)))) return false;
+  ivec2 c = ivec2(uv * cloudHideAt.zw), top = ivec2(cloudHideAt.zw) - 1;
+  float sky = 0.;
+  for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++) sky = max(sky, texelFetch(cloudHide, clamp(c + ivec2(x, y), ivec2(0), top), 0).r);
+  return sky < .5;
+}
 void main() {
   // This frame's pixel of each block of two by two in the settled image (or
   // every pixel, after a jump).
   vec2 cell = floor(gl_FragCoord.xy) * cloudStride + cloudGrid.xy + .5;
   vec4 far = cloudInverse * vec4(cell * cloudGrid.zw * 2. - 1. + cloudJitter.xy, 1., 1.);
   vec3 d = normalize(far.xyz / far.w);
+  // A pixel the street hid marches in one round of four, a quarter of the
+  // tiles of 16 by 16 at a time (so neighbouring pixels skip together), and
+  // its sample then counts four times in the settled image: it stays as
+  // fresh as the rest, should it come into view. Its light is marked by a
+  // transmittance stored as -1 - T, and a pixel that skips as -4.
+  bool hidden = cloudHideAt.x > 0. && d.y >= -.01 && cloudHidden(d);
+  if (hidden) {
+    vec2 tile = floor(gl_FragCoord.xy / 16.);
+    if (mod(tile.x + 2. * tile.y, 4.) != cloudHideAt.y) {
+      gl_FragColor = vec4(0., 0., 0., -4.);
+      return;
+    }
+  }
   // Interleaved gradient noise spreads the step offsets over neighbouring
   // pixels. For each sample a pixel takes (cloudJitter.w) the pattern moves
   // to another place, so the few samples a pixel averages are not the same
@@ -1393,6 +1450,7 @@ void main() {
   vec2 at = cell + cloudJitter.w * 5.588238;
   float j = fract(52.9829189 * fract(dot(at, vec2(.06711056, .00583715))) + cloudJitter.z);
   gl_FragColor = cloudTrace(cloudEye.xyz, d, j, cloudPass.x, cloudPass.y) * vec4(vec3(cloudPass.z), 1.);
+  if (hidden) gl_FragColor.a = -1. - gl_FragColor.a;
 }`;
 }
 const cloudResolveShader = `
@@ -1449,9 +1507,16 @@ void main() {
       // back far brighter than its neighbours settled: keep such a lone
       // sample from speckling the image while the average is still young.
       vec4 add = texture2D(current, at);
+      // A pixel the street hid (cloudMarchShader) takes its sample at four
+      // times the weight, or keeps its history where it did not march.
+      float blend = cloudBlend.z;
+      if (add.a < -.5) {
+        blend = add.a < -3. ? 0. : min(4. * blend, 1.);
+        add.a = -1. - add.a;
+      }
       float cap = 4. * cloudLuma(old) + .3 * cloudBright, lum = cloudLuma(add);
       if (lum > cap) add.rgb *= cap / lum;
-      old = mix(old, add, cloudBlend.z);
+      old = mix(old, add, blend);
     }
     gl_FragColor = old;
   } else if (cloudStride < 1.5) {
@@ -1472,9 +1537,22 @@ void main() {
     gl_FragColor = sum / total;
   } else {
     // Turned into view since the last frame: the new samples, interpolated
-    // with a tent over their neighbours (four bilinear taps).
-    gl_FragColor = (texture2D(current, at + vec2(-.5, -.5) * texel) + texture2D(current, at + vec2(.5, -.5) * texel) +
-      texture2D(current, at + vec2(-.5, .5) * texel) + texture2D(current, at + vec2(.5, .5) * texel)) * .25;
+    // with a tent over their neighbours (the weights of four bilinear taps
+    // half a sample either side), leaving out any that did not march.
+    ivec2 k0 = ivec2(floor(m)) - 1, top = textureSize(current, 0) - 1;
+    vec4 sum = vec4(0.);
+    float total = 0.;
+    for (int y = 0; y < 4; y++)
+      for (int x = 0; x < 4; x++) {
+        ivec2 k = k0 + ivec2(x, y);
+        vec2 o = vec2(k) - m, w = .5 * (max(1. - abs(o + .5), 0.) + max(1. - abs(o - .5), 0.));
+        vec4 tap = texelFetch(current, clamp(k, ivec2(0), top), 0);
+        if (tap.a < -3.) continue;
+        if (tap.a < -.5) tap.a = -1. - tap.a;
+        sum += tap * w.x * w.y;
+        total += w.x * w.y;
+      }
+    gl_FragColor = total > 0. ? sum / total : vec4(0., 0., 0., 1.);
   }
 }`;
 function cloudTarget(type) {
@@ -1527,15 +1605,36 @@ function cloudSetup() {
       skyGlow: skyUniforms.skyGlow,
       skyAureole: skyUniforms.skyAureole,
       cloudInverse: { value: new T.Matrix4() },
+      cloudPrevious: { value: s.previous },
       cloudEye: { value: new T.Vector4() },
       cloudJitter: { value: new T.Vector4() },
       cloudPass: { value: new T.Vector4(18, 3, 0, 0) },
       cloudGrid: { value: s.grid },
       cloudStride: s.stride,
+      cloudHide: { value: null },
+      cloudHideAt: { value: new T.Vector4() },
     },
     depthTest: false,
     depthWrite: false,
   });
+  // The street's mask (cloudHideShader) needs the transmittance stored as
+  // is, below 0 too.
+  if (half) {
+    s.hide = new T.WebGLRenderTarget(1, 1, { depthBuffer: false, generateMipmaps: false });
+    s.hidePass = new T.ShaderMaterial({
+      vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+      fragmentShader: cloudHideShader,
+      uniforms: { depth: { value: null }, hideFrom: { value: new T.Vector4(1, 1, 1, 1) } },
+      depthTest: false,
+      depthWrite: false,
+    });
+    // Linked now, with the loading card up, rather than in the first frame
+    // that keeps a history.
+    s.screen.material = s.hidePass;
+    renderer.setRenderTarget(s.hide);
+    renderer.render(s.scene, s.camera);
+    renderer.setRenderTarget(null);
+  }
   s.resolvePass = new T.ShaderMaterial({
     vertexShader: cloudVertex,
     fragmentShader: cloudResolveShader,
@@ -1578,7 +1677,7 @@ function cloudResize() {
 // The clouds for the main view: march, then blend with the turned history.
 // Runs from the scene's onBeforeRender, ahead of the main view, and draws
 // through renderer.render so the frame readout counts it.
-function cloudPass(view) {
+function cloudPass(view, target) {
   const s = cloudState;
   cloudResize();
   const now = performance.now();
@@ -1642,6 +1741,25 @@ function cloudPass(view) {
   // layer up to CLOUD_TOP.
   m.cloudPass.value.x = full ? 27 : 18;
   m.cloudPass.value.z = s.scale;
+  // Pixels the street hid in the last frame march one round in four
+  // (cloudHideShader), once there is a history to keep them in.
+  const hideAt = m.cloudHideAt.value,
+    depth = s.hide && s.depthOk && !full && postFx.view && postFx.view.depthTexture;
+  hideAt.x = 0;
+  if (depth) {
+    const w = postFx.width,
+      h = postFx.height,
+      mw = Math.ceil(w / 8),
+      mh = Math.ceil(h / 8);
+    if (s.hide.width !== mw || s.hide.height !== mh) s.hide.setSize(mw, mh);
+    s.hidePass.uniforms.depth.value = depth;
+    s.hidePass.uniforms.hideFrom.value.set(s.depthFrom.x, s.depthFrom.y, w, h);
+    s.screen.material = s.hidePass;
+    renderer.setRenderTarget(s.hide);
+    renderer.render(s.scene, s.camera);
+    m.cloudHide.value = s.hide.texture;
+    hideAt.set(1, k % 4, mw, mh);
+  }
   // The angle a pixel of the settled image spans, for the level of detail.
   s.pixel = (2 * Math.tan((view.fov * Math.PI) / 360)) / s.history[0].height;
   cloudUniforms.cloudPixel.value = s.pixel;
@@ -1668,6 +1786,9 @@ function cloudPass(view) {
   renderer.render(s.scene, s.camera);
   s.front = 1 - s.front;
   s.frames++;
+  // This frame's view goes into the effects' target, at this share of it.
+  s.depthOk = target === postFx.view && !!target;
+  s.depthFrom.copy(postFx.shared.viewScale.value);
   cloudUniforms.cloudImage.value = into.texture;
   cloudUniforms.cloudReuseView.value.copy(s.view);
   s.valid = true;
@@ -1690,7 +1811,7 @@ function cloudBeforeRender(r, view, target) {
   const face = r.getActiveCubeFace(),
     level = r.getActiveMipmapLevel();
   r.getCurrentViewport(s.viewport);
-  cloudPass(view);
+  cloudPass(view, target);
   r.setRenderTarget(target, face, level);
   skyDome.material = skyComposite;
   cloudUniforms.cloudScreen.value.set(1 / s.viewport.z, 1 / s.viewport.w, 1 / s.scale, 0);
