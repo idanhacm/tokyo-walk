@@ -900,7 +900,7 @@ function crowdStand(a, rnd, time) {
 // in a ring facing in when chatting, in a row facing the shops when
 // browsing. blend eases between the two.
 function crowdPlace(a, dt) {
-  if (a.state === 3) return;
+  if (a.state >= 3) return;
   const k = a.state === 1 && a.stand === 2 ? 1 : 0;
   a.blend += clamp(k - a.blend, -dt * 1.2, dt * 1.2);
   if (!dt) a.blend = k;
@@ -1124,6 +1124,11 @@ function crowdUpdate(dt) {
   }
   const tick = (crowd.tick = (crowd.tick || 0) + 1);
   crowd.t = (crowd.t || 0) + dt;
+  // Now and then someone goes to pray at Sensō-ji (people-places.js).
+  if (crowd.t - (crowd.prayT ?? -9) > 2) {
+    crowd.prayT = crowd.t;
+    crowdPrayers(false);
+  }
   for (const a of crowd.agents) {
     if (!a.on) continue;
     const d = crowdLen(a.x - wx, a.z - wz);
@@ -1142,6 +1147,7 @@ function crowdUpdate(dt) {
       if (a.state === 1) crowdStill(a, t);
       else if (a.state === 2) crowdCross(a, t);
       else if (a.state === 3) crowdSit(a, t);
+      else if (a.state === 4) crowdRite(a, t);
       else crowdWalk(a, t, E, cells);
       if (a.on) crowdPlace(a, t);
     }
@@ -1186,8 +1192,8 @@ function crowdHead(a, m, dt) {
 function crowdDrop(a) {
   a.on = false;
   if (a.seat) a.seat.busy = null;
-  a.seat = a.cx = a.zeb = a.zebNext = null;
-  for (const m of a.members) (m.on = false), (m.hold = null), (m.talk = false), (m.hy = 0);
+  a.seat = a.cx = a.zeb = a.zebNext = a.rite = null;
+  for (const m of a.members) (m.on = false), (m.hold = null), (m.talk = false), (m.hy = 0), (m.y = undefined);
   a.members.length = 0;
   a.lead = 0;
 }
@@ -1464,6 +1470,8 @@ function crowdPopulate(full) {
     // Some sit on benches and the fountain's rim; a few queue at shops.
     crowdSeatPeople(rnd, false);
     for (let i = 0, q = 0; i < 8 && q < 3; i++) if (crowdQueueUp(rnd)) q++;
+    // Some at prayer at Sensō-ji.
+    crowdPrayers(true);
     for (let i = 0; i < want * 1.3 && crowd.agents.filter((a) => a.on).length < want; i++) crowdSpawn(rnd, false);
     // Let the first moments play out unseen so groups have spread and
     // turned at corners, the same way every time.
@@ -1517,12 +1525,15 @@ function crowdLists() {
     dark = [0.6, 0.5, 0.36][mode];
   for (const l of L) l.count = 0;
   B0.count = B1.count = sh.count = 0;
+  // The crowd's time since the last lists (a new crowd: none, all at once).
+  const dt = crowd.listT === undefined || crowd.t < crowd.listT ? -1 : crowd.t - crowd.listT;
+  crowd.listT = crowd.t;
   for (const m of crowd.members) {
     if (!m.on) continue;
     const a = m.agent,
       d = crowdLen(m.x - c.x, m.z - c.z);
     if (d > PEOPLE_RANGE + 2) continue;
-    const y = crowdFloor(m.x, m.z),
+    const y = m.y ?? crowdFloor(m.x, m.z),
       kind = a.bike ? 2 : m.pose === 1 && ((m.data[20] >> PEOPLE_F2.item) & 3) !== 0 ? 0 : m.pose;
     row[0] = m.x;
     row[1] = y;
@@ -1532,10 +1543,11 @@ function crowdLists() {
     row[5] = a.bike ? a.v : m.speed;
     row[6] = kind;
     // Walking friends talk now and then (4: gestures and nods).
-    row[7] = a.bike ? a.lean : a.state === 1 || a.state === 3 ? m.param : m.talk ? 4 : 0;
+    // At prayer, the seconds into it.
+    row[7] = a.bike ? a.lean : a.state === 1 || a.state >= 3 ? m.param : m.talk ? 4 : 0;
     row.set(m.data, 8);
     row[36] = m.hy;
-    crowdHold(m, a, row);
+    crowdHold(m, a, row, dt);
     for (let i = 0; i < L.length; i++) if (d > bands[i][0] - PEOPLE_MARGIN && d < bands[i][1] + PEOPLE_MARGIN) write(L[i], row);
     // A sitter's shade lies under the seat, behind the feet.
     const back = a.state === 3 ? 0.28 : 0;
@@ -1581,12 +1593,25 @@ function crowdLists() {
 // them, a little toward the parent and ahead, at the height of the parent's
 // hanging hand; written as the target in each one's own body (pAct.yzw in
 // people-body.js), or zero, not holding, apart, in single file or a ring.
-function crowdHold(m, a, row) {
+// The hands go to the hold, and let go, over a quarter of a second (k, sent
+// with the head's turn in row 36); the hold point stays as it was while they
+// let go. Without dt (asked from outside the lists), as things are now.
+function crowdHold(m, a, row, dt) {
   const p = m.hold;
+  let on = !!p && p.on && p.agent === a && a.state !== 3 && !(a.blend > 0.2) && (m.sq ?? 1) >= 0.85 && (p.sq ?? 1) >= 0.85;
+  const gap = on ? crowdLen(p.x - m.x, p.z - m.z) : 0;
+  if (gap > 1.1 || gap < 0.3) on = false;
+  if (dt !== undefined) m.hk = dt < 0 ? +on : clamp((m.hk ?? 0) + (on ? 4 : -4) * dt, 0, 1);
+  if (on) crowdHoldAt(m, p, gap, (m.ht = m.ht || [0, 0, 0]));
+  const k = dt === undefined ? +on : m.hk;
   row[37] = row[38] = row[39] = 0;
-  if (!p || !p.on || p.agent !== a || a.state === 3 || a.blend > 0.2 || (m.sq ?? 1) < 0.85 || (p.sq ?? 1) < 0.85) return;
-  const gap = crowdLen(p.x - m.x, p.z - m.z);
-  if (gap > 1.1 || gap < 0.3) return;
+  if (!(k > 0) || !m.ht) return;
+  row[36] = clamp(m.hy ?? 0, -0.75, 0.75) + 2 * Math.max(1, Math.round(k * 20));
+  row[37] = m.ht[0];
+  row[38] = m.ht[1];
+  row[39] = m.ht[2];
+}
+function crowdHoldAt(m, p, gap, out) {
   const parent = m.kind === 'child' ? p : m,
     child = parent === m ? p : m,
     k = 0.04 / gap,
@@ -1597,9 +1622,9 @@ function crowdHold(m, a, row) {
     s = Math.sin(m.h),
     dx = px - m.x,
     dz = pz - m.z;
-  row[37] = (-c * dx - s * dz) / hs;
-  row[38] = (0.475 * parent.data[0]) / hs;
-  row[39] = (s * dx - c * dz) / hs;
+  out[0] = (-c * dx - s * dz) / hs;
+  out[1] = (0.475 * parent.data[0]) / hs;
+  out[2] = (s * dx - c * dz) / hs;
 }
 // True when anyone near enough to matter is in the camera's view.
 function crowdInView() {
