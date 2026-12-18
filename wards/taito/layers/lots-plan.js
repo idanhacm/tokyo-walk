@@ -832,16 +832,28 @@ function lotsBand(band) {
 }
 
 // Hooks from updateCity: the city layer, while the sector registers, and
-// the detail layer near the player.
-function lotsSector(s) {
-  for (const r of s.roads)
-    for (const side of [-1, 1])
-      for (const lot of lotsFront(r, side)) lotsItems(lot, false);
-  for (const rail of s.rail) for (const band of lotsDeck(rail)) lotsItems(band, false);
+// the detail layer near the player. Generators: updateCity runs them
+// through, and while you walk they yield after each road and rail (cityWork
+// in src/city.js).
+function* lotsSector(s) {
+  for (const r of s.roads) {
+    for (const side of [-1, 1]) for (const lot of lotsFront(r, side)) lotsItems(lot, false);
+    yield;
+  }
+  for (const rail of s.rail) {
+    for (const band of lotsDeck(rail)) lotsItems(band, false);
+    yield;
+  }
 }
-function lotsDetail(s) {
-  for (const r of s.roads) for (const side of [-1, 1]) for (const lot of lotsFront(r, side)) lotsItems(lot, true);
-  for (const rail of s.rail) for (const band of lotsDeck(rail)) lotsItems(band, true);
+function* lotsDetail(s) {
+  for (const r of s.roads) {
+    for (const side of [-1, 1]) for (const lot of lotsFront(r, side)) lotsItems(lot, true);
+    yield;
+  }
+  for (const rail of s.rail) {
+    for (const band of lotsDeck(rail)) lotsItems(band, true);
+    yield;
+  }
 }
 // Registers the solid items of a lot or band in the city layer, and hands
 // each item to the drawing layer. The ground is laid with the detail layer:

@@ -482,11 +482,15 @@ function dropDetail(s) {
   s.detailGroup = null;
 }
 function updateCity(force = false) {
+  cityStop();
   for (const _ of cityWork(force));
 }
 // The work of updateCity() in pieces. The loader pauses at each yield while
-// it builds the first city, so the page can paint between sectors; walking
-// runs it straight through.
+// it builds the first city, so the page can paint between sectors; a travel
+// runs it straight through. While you walk it runs a piece at a time between
+// frames (cityStep): a house, a road, a material's mesh. A piece inside a
+// sector or a detail layer yields 'mid'; cityStop() finishes such a piece of
+// work before it drops the rest.
 function* cityWork(force) {
   for (const s of loaded) {
     if (Math.hypot(s.x - player.x, s.z - player.z) < 379) continue;
@@ -496,20 +500,85 @@ function* cityWork(force) {
     s.group.children.forEach((m) => m.geometry.dispose());
     s.group = null;
     loaded.delete(s);
+    dirty = true;
   }
   for (const s of sectors.values()) {
     if (s.group || Math.hypot(s.x - player.x, s.z - player.z) > 312) continue;
-    registering = !s.registered;
-    s.group = combine(() => {
-      if (typeof streetSector === 'function') streetSector(s);
-      if (typeof lotsSector === 'function') lotsSector(s);
+    const group = yield* cityPieces(citySector(s), !s.registered);
+    s.group = group;
+    s.registered = true;
+    loaded.add(s);
+    dirty = true;
+    yield;
+  }
+  for (const s of loaded) {
+    const distance = Math.hypot(s.x - player.x, s.z - player.z);
+    if (typeof sectorTrees === 'function') {
+      // A ward's trees may come a piece at a time too (trees-grow.js).
+      const trees = sectorTrees(s, distance);
+      if (trees && typeof trees.next === 'function') yield* cityPieces(trees, false);
+    }
+    if (s.detailGroup && distance > 156) dropDetail(s);
+    if (!s.detailGroup && distance < 121 && (s.details.length || s.roads.length)) {
+      s.detailGroup = yield* cityPieces(
+        combineSteps(
+          (function* () {
+            for (const [a, b, c, d, ...args] of s.details) {
+              segment(a, b, c, d, (w) => buildingDetail(w, ...args));
+              yield;
+            }
+            if (typeof streetSectorDetail === 'function') {
+              const steps = streetSectorDetail(s);
+              if (steps && typeof steps.next === 'function') yield* steps;
+              yield;
+            }
+            if (typeof lotsDetail === 'function') {
+              const steps = lotsDetail(s);
+              if (steps && typeof steps.next === 'function') yield* steps;
+            }
+          })(),
+        ),
+        false,
+      );
+      dirty = true;
+      yield;
+    }
+  }
+  if (typeof vehicleStream === 'function') vehicleStream();
+  yield;
+  if (typeof peopleStream === 'function') peopleStream(force);
+  yield;
+  if (typeof birdsStream === 'function') birdsStream(force);
+  if (force) shadowX = Infinity;
+}
+// A sector's buildings, roads, trees and rail, a piece at a time, for
+// combineSteps(): the same calls in the same order as in one go.
+function citySector(s) {
+  return combineSteps(
+    (function* () {
+      if (typeof streetSector === 'function') {
+        const steps = streetSector(s);
+        if (steps && typeof steps.next === 'function') yield* steps;
+        yield;
+      }
+      if (typeof lotsSector === 'function') {
+        const steps = lotsSector(s);
+        if (steps && typeof steps.next === 'function') yield* steps;
+        yield;
+      }
       s.details = [];
-      s.buildings.forEach((building) => house(building, s.details));
-      s.roads.forEach((r) => road(...r));
+      for (const building of s.buildings) {
+        house(building, s.details);
+        yield;
+      }
+      for (const r of s.roads) {
+        road(...r);
+        yield;
+      }
       if (typeof sectorTrees !== 'function') s.trees.forEach((t) => tree(...t));
       else if (registering) for (const [x, z, h] of s.trees) obstacle(x, z, 0.06 * h, 0.06 * h);
       // A ward may build its own viaduct for each rail segment.
-      for (const [a, b, c, d] of s.rail)
+      for (const [a, b, c, d] of s.rail) {
         if (typeof railViaduct === 'function') railViaduct(a, b, c, d);
         else
           segment(a, b, c, d, (len) => {
@@ -517,30 +586,58 @@ function* cityWork(force) {
             for (let j = -len / 2; j < len / 2; j += 20) box(j, 0, 0, 1, 5.2, 1.1, 0x898782);
             for (let side of [-1, 1]) box(0, 6.4, side * 1.45, len, 0.62, 0.12, 0x46444a);
           });
-    });
-    s.registered = true;
-    registering = false;
-    loaded.add(s);
-    yield;
-  }
-  for (const s of loaded) {
-    const distance = Math.hypot(s.x - player.x, s.z - player.z);
-    if (typeof sectorTrees === 'function') sectorTrees(s, distance);
-    if (s.detailGroup && distance > 156) dropDetail(s);
-    if (!s.detailGroup && distance < 121 && (s.details.length || s.roads.length)) {
-      s.detailGroup = combine(() => {
-        for (const [a, b, c, d, ...args] of s.details)
-          segment(a, b, c, d, (w) => buildingDetail(w, ...args));
-        if (typeof streetSectorDetail === 'function') streetSectorDetail(s);
-        if (typeof lotsDetail === 'function') lotsDetail(s);
-      });
-      yield;
+        yield;
+      }
+    })(),
+  );
+}
+// Runs a piece of the city's work (an iterator) with the registering flag
+// as it holds for that work, restoring it between pieces, and yields 'mid'
+// between them; returns what the work returns.
+function* cityPieces(steps, reg) {
+  for (;;) {
+    const was = registering;
+    registering = reg;
+    let r;
+    try {
+      r = steps.next();
+    } finally {
+      registering = was;
     }
+    if (r.done) return r.value;
+    yield 'mid';
   }
-  if (typeof vehicleStream === 'function') vehicleStream();
-  if (typeof peopleStream === 'function') peopleStream(force);
-  if (typeof birdsStream === 'function') birdsStream(force);
-  if (force) shadowX = Infinity;
+}
+// While walking: the city's work after each 25 m, a piece at a time, and
+// whether the piece last run left a sector or a detail layer half made.
+let cityJob = null,
+  cityMid = false;
+function cityStart() {
+  cityStop();
+  cityJob = cityWork(false);
+}
+// Runs the city's work for about budget ms; true while some is left.
+function cityStep(budget) {
+  if (!cityJob) return false;
+  const end = performance.now() + budget;
+  do {
+    const r = cityJob.next();
+    if (r.done) {
+      cityJob = null;
+      cityMid = false;
+      return false;
+    }
+    cityMid = r.value === 'mid';
+  } while (performance.now() < end);
+  return true;
+}
+// Finishes the piece of work in hand (a sector or a detail layer begun)
+// and drops the rest, before a travel or a new walk's work.
+function cityStop() {
+  const job = cityJob;
+  cityJob = null;
+  if (job && cityMid) while (job.next().value === 'mid');
+  cityMid = false;
 }
 
 // Small street fixtures. All are batched with the surrounding block.

@@ -54,6 +54,11 @@ const canyon = {
   decks: new Map(),
   canvas: null,
   map: null,
+  // The height map's two targets, the one last drawn, and where it stands
+  // (texels east and south, and the light it was drawn for).
+  maps: null,
+  current: 0,
+  at: null,
   shade: null,
   target: null,
   passes: null,
@@ -436,12 +441,14 @@ function canyonSetup() {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = canyon.mapRes;
     canyon.canvas = canvas;
+    // The canvas is painted and sent into two targets in turn (canyonField).
     const map = new T.CanvasTexture(canvas);
     map.flipY = false;
     map.generateMipmaps = false;
     map.minFilter = map.magFilter = T.LinearFilter;
     map.colorSpace = T.NoColorSpace;
     canyon.map = map;
+    canyon.maps = tileTargets(canyon.mapRes);
     canyon.shade = new T.WebGLRenderTarget(canyon.shadeRes, canyon.shadeRes, {
       depthBuffer: false,
       generateMipmaps: false,
@@ -484,7 +491,7 @@ function canyonSetup() {
     const shadePass = pass(
       canyonShadeShader,
       {
-        heights: { value: map },
+        heights: { value: canyon.maps[0].texture },
         sunDir: { value: new T.Vector4() },
         texel: { value: new T.Vector2(1 / canyon.shadeRes, 1 / canyon.shadeRes) },
         night: { value: 0 },
@@ -520,8 +527,12 @@ function canyonSetup() {
   }
 }
 // Redraws the height map around (x, z) and the canyon map from it. Called by
-// lightNeighborhood() when the local field recentres.
-function canyonField(x, z) {
+// lightNeighborhood() when the local field recentres. After a walk, the part
+// of the height map that the old and new maps share moves across on the GPU
+// and only the strips that come into it are drawn (tileShift, tileStrips and
+// tileUpload in materials.js); a travel, a change of light and the first map
+// are drawn whole.
+function canyonField(x, z, whole = true) {
   if (!canyonSetup()) return;
   const { canvas, mapRes, mapSize, res, size, levels, top, passes } = canyon,
     c = canvas.getContext('2d'),
@@ -531,20 +542,7 @@ function canyonField(x, z) {
   // Whole metres, so the map's texels stay put as it moves.
   x = Math.round(x);
   z = Math.round(z);
-  c.resetTransform();
-  c.globalCompositeOperation = 'source-over';
-  c.fillStyle = '#000';
-  c.fillRect(0, 0, mapRes, mapRes);
-  c.scale(px, px);
-  c.translate(mapSize / 2 - x, mapSize / 2 - z);
   const reach = mapSize / 2 + 16,
-    within = (s) => s && s.x1 > x - reach && s.x0 < x + reach && s.z1 > z - reach && s.z0 < z + reach,
-    trace = (ring) => {
-      c.beginPath();
-      c.moveTo(ring[0], ring[1]);
-      for (let k = 2; k < ring.length; k += 2) c.lineTo(ring[k], ring[k + 1]);
-      c.closePath();
-    },
     seen = new Set(),
     built = [];
   for (let i = Math.floor((x - reach) / 16); i <= Math.floor((x + reach) / 16); i++)
@@ -556,84 +554,32 @@ function canyonField(x, z) {
         if (b) built.push(b);
       }
   let tallest = 8;
-  // Covers first, so that solid walls drawn after them win where they meet:
-  // the viaduct's deck, eaves, and the awnings along Ameyoko's shops. By
-  // night nothing is drawn for them: only walls give light then.
-  const shapes = canyonShapes().filter(within);
-  if (!dark) {
-    for (const p of data.rail || [])
-      edges(p, (a, b, cc, d) => {
-        if (Math.max(a, cc) < x - reach || Math.min(a, cc) > x + reach || Math.max(b, d) < z - reach || Math.min(b, d) > z + reach) return;
-        const deck = canyonDeck(a, b, cc, d);
-        if (!deck) return;
-        c.fillStyle = canyonPaint(deck.top, deck.under, deck.albedo, deck.warmth);
-        trace(deck.ring);
-        c.fill();
-      });
-    if (typeof marketStreet === 'function' && typeof marketStreets === 'object') {
-      c.lineJoin = 'round';
-      c.lineWidth = 3.5;
-      c.strokeStyle = canyonPaint(3.1, 2.65, 0.3, 0.6);
-      for (const b of built)
-        if (marketStreet(b.x, b.z, marketStreets.ameyoko, 22)) {
-          trace(b.p);
-          c.stroke();
-        }
+  for (const b of built) tallest = Math.max(tallest, b.height);
+  const shapes = canyonShapes().filter((s) => s && s.x1 > x - reach && s.x0 < x + reach && s.z1 > z - reach && s.z0 < z + reach);
+  for (const s of shapes) if (!(s.under > 0)) tallest = Math.max(tallest, s.top);
+  const i0 = x * px,
+    j0 = z * px,
+    di = canyon.at && canyon.at[2] === mode ? i0 - canyon.at[0] : Infinity,
+    dj = canyon.at && canyon.at[2] === mode ? j0 - canyon.at[1] : Infinity,
+    into = canyon.maps[1 - canyon.current];
+  if (whole || Math.abs(di) >= mapRes || Math.abs(dj) >= mapRes) {
+    canyonDraw(c, x, z, built, shapes);
+    tileUpload(canyon.map, into, 0, 0, mapRes, mapRes);
+  } else {
+    tileShift(canyon.maps[canyon.current], into, di, dj, mapRes);
+    for (const [x0, y0, x1, y1] of tileStrips(di, dj, mapRes)) {
+      canyonDraw(c, x, z, built, shapes, x0, y0, x1, y1);
+      tileUpload(canyon.map, into, x0, y0, x1, y1);
     }
-    for (const s of shapes)
-      if (s.under > 0) {
-        c.fillStyle = canyonPaint(s.top, s.under, s.albedo, s.warmth);
-        trace(s.ring);
-        c.fill();
-      }
   }
-  for (const b of built) {
-    const look = b.look,
-      hex = look && Number.isFinite(look.wall) ? look.wall : 0xcfc4b2,
-      r = ((hex >> 16) & 255) / 255,
-      g = ((hex >> 8) & 255) / 255,
-      bl = (hex & 255) / 255,
-      albedo = 0.2126 * canyonLinear(r) + 0.7152 * canyonLinear(g) + 0.0722 * canyonLinear(bl),
-      warmth = ((r - bl) / Math.max(r, 0.05)) * 3,
-      // By night the signs of busy streets glow above the shops.
-      signs = shoppingArea(b.x, b.z) ? 1 : look?.busy ? 0.7 : look?.road ? 0.45 : 0;
-    tallest = Math.max(tallest, b.height);
-    c.fillStyle = canyonPaint(b.height, dark ? signs : 0, albedo, warmth);
-    trace(b.p);
-    c.fill();
-  }
-  for (const s of shapes)
-    if (!(s.under > 0)) {
-      tallest = Math.max(tallest, s.top);
-      c.fillStyle = canyonPaint(s.top, 0, s.albedo, s.warmth);
-      trace(s.ring);
-      c.fill();
-    }
-  // By night the walls give the light of the fixtures that light their
-  // fronts: shop fronts, stalls and entrances (shop-fronts.js, landmarks.js
-  // and the like register them with luminaire()), added into green around
-  // each. Street lamps, higher up and off the walls, count for less.
-  if (dark) {
-    c.globalCompositeOperation = 'lighter';
-    for (const [u, v, p, h] of fixtures.values()) {
-      if (Math.abs(u - x) > reach || Math.abs(v - z) > reach) continue;
-      const r = 2.8,
-        k = Math.min(1, p * (h < 3.4 ? 0.95 : 0.3)),
-        glow = c.createRadialGradient(u, v, 0, u, v, r);
-      glow.addColorStop(0, `rgb(0,${Math.round(k * 255)},0)`);
-      glow.addColorStop(0.55, `rgb(0,${Math.round(k * 160)},0)`);
-      glow.addColorStop(1, 'rgb(0,0,0)');
-      c.fillStyle = glow;
-      c.fillRect(u - r, v - r, 2 * r, 2 * r);
-    }
-    c.globalCompositeOperation = 'source-over';
-  }
-  canyon.map.needsUpdate = true;
+  canyon.at = [i0, j0, mode];
+  canyon.current = 1 - canyon.current;
   // The sun: toward it across the ground (x, z), the rise per metre across
   // the ground, and the sine of its elevation.
   const [a, b, d] = shadowAim(),
     n = Math.hypot(a, b, d),
     k = Math.hypot(a, d);
+  passes.shadePass.uniforms.heights.value = into.texture;
   passes.shadePass.uniforms.sunDir.value.set(a / k, d / k, b / k, b / n);
   passes.shadePass.uniforms.night.value = dark ? 1 : 0;
   const m = passes.marchPass.uniforms;
@@ -660,6 +606,123 @@ function canyonField(x, z) {
   renderer.autoClear = clear;
   canyon.frame.value.set(x, z, 1 / size);
   canyon.look.value.x = 1;
+}
+// Draws the height map around (x, z) into the canvas, or only its texels
+// [x0, x1) × [y0, y1), from the footprints (built, in the order found from
+// the solids around the centre) and landmark shapes that reach into them.
+// Footprints are drawn in the same order either way, so where two meet the
+// same one ends on top.
+function canyonDraw(c, x, z, built, shapes, x0 = 0, y0 = 0, x1 = canyon.mapRes, y1 = canyon.mapRes) {
+  const { mapRes, mapSize } = canyon,
+    px = mapRes / mapSize,
+    dark = mode === 2,
+    u0 = x - mapSize / 2 + x0 / px - 2.5,
+    u1 = x - mapSize / 2 + x1 / px + 2.5,
+    v0 = z - mapSize / 2 + y0 / px - 2.5,
+    v1 = z - mapSize / 2 + y1 / px + 2.5,
+    within = (s) => s && s.x1 > u0 && s.x0 < u1 && s.z1 > v0 && s.z0 < v1,
+    trace = (ring) => {
+      c.beginPath();
+      c.moveTo(ring[0], ring[1]);
+      for (let k = 2; k < ring.length; k += 2) c.lineTo(ring[k], ring[k + 1]);
+      c.closePath();
+    };
+  c.save();
+  c.resetTransform();
+  c.beginPath();
+  c.rect(x0, y0, x1 - x0, y1 - y0);
+  c.clip();
+  c.globalCompositeOperation = 'source-over';
+  c.fillStyle = '#000';
+  c.fillRect(x0, y0, x1 - x0, y1 - y0);
+  c.scale(px, px);
+  c.translate(mapSize / 2 - x, mapSize / 2 - z);
+  const near = built.filter((b) => within(canyonBounds(b)));
+  // Covers first, so that solid walls drawn after them win where they meet:
+  // the viaduct's deck, eaves, and the awnings along Ameyoko's shops. By
+  // night nothing is drawn for them: only walls give light then.
+  if (!dark) {
+    for (const p of data.rail || [])
+      edges(p, (a, b, cc, d) => {
+        if (Math.max(a, cc) < u0 - 8 || Math.min(a, cc) > u1 + 8 || Math.max(b, d) < v0 - 8 || Math.min(b, d) > v1 + 8) return;
+        const deck = canyonDeck(a, b, cc, d);
+        if (!within(deck)) return;
+        c.fillStyle = canyonPaint(deck.top, deck.under, deck.albedo, deck.warmth);
+        trace(deck.ring);
+        c.fill();
+      });
+    if (typeof marketStreet === 'function' && typeof marketStreets === 'object') {
+      c.lineJoin = 'round';
+      c.lineWidth = 3.5;
+      c.strokeStyle = canyonPaint(3.1, 2.65, 0.3, 0.6);
+      for (const b of near)
+        if (marketStreet(b.x, b.z, marketStreets.ameyoko, 22)) {
+          trace(b.p);
+          c.stroke();
+        }
+    }
+    for (const s of shapes)
+      if (s.under > 0 && within(s)) {
+        c.fillStyle = canyonPaint(s.top, s.under, s.albedo, s.warmth);
+        trace(s.ring);
+        c.fill();
+      }
+  }
+  for (const b of near) {
+    const look = b.look,
+      hex = look && Number.isFinite(look.wall) ? look.wall : 0xcfc4b2,
+      r = ((hex >> 16) & 255) / 255,
+      g = ((hex >> 8) & 255) / 255,
+      bl = (hex & 255) / 255,
+      albedo = 0.2126 * canyonLinear(r) + 0.7152 * canyonLinear(g) + 0.0722 * canyonLinear(bl),
+      warmth = ((r - bl) / Math.max(r, 0.05)) * 3,
+      // By night the signs of busy streets glow above the shops.
+      signs = shoppingArea(b.x, b.z) ? 1 : look?.busy ? 0.7 : look?.road ? 0.45 : 0;
+    c.fillStyle = canyonPaint(b.height, dark ? signs : 0, albedo, warmth);
+    trace(b.p);
+    c.fill();
+  }
+  for (const s of shapes)
+    if (!(s.under > 0) && within(s)) {
+      c.fillStyle = canyonPaint(s.top, 0, s.albedo, s.warmth);
+      trace(s.ring);
+      c.fill();
+    }
+  // By night the walls give the light of the fixtures that light their
+  // fronts: shop fronts, stalls and entrances (shop-fronts.js, landmarks.js
+  // and the like register them with luminaire()), added into green around
+  // each. Street lamps, higher up and off the walls, count for less.
+  if (dark) {
+    const reach = mapSize / 2 + 16;
+    c.globalCompositeOperation = 'lighter';
+    for (const [u, v, p, h] of fixtures.values()) {
+      if (Math.abs(u - x) > reach || Math.abs(v - z) > reach) continue;
+      const r = 2.8;
+      if (u + r < u0 || u - r > u1 || v + r < v0 || v - r > v1) continue;
+      const k = Math.min(1, p * (h < 3.4 ? 0.95 : 0.3)),
+        glow = c.createRadialGradient(u, v, 0, u, v, r);
+      glow.addColorStop(0, `rgb(0,${Math.round(k * 255)},0)`);
+      glow.addColorStop(0.55, `rgb(0,${Math.round(k * 160)},0)`);
+      glow.addColorStop(1, 'rgb(0,0,0)');
+      c.fillStyle = glow;
+      c.fillRect(u - r, v - r, 2 * r, 2 * r);
+    }
+  }
+  c.restore();
+}
+// A footprint's extent, kept on it.
+function canyonBounds(b) {
+  if (!b.bounds) {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < b.p.length; i += 2) {
+      x0 = Math.min(x0, b.p[i]);
+      x1 = Math.max(x1, b.p[i]);
+      z0 = Math.min(z0, b.p[i + 1]);
+      z1 = Math.max(z1, b.p[i + 1]);
+    }
+    b.bounds = { x0, x1, z0, z1 };
+  }
+  return b.bounds;
 }
 // The height map's colour: the top of what stands there over 64 m (red),
 // the underside of a cover over 16 m, or by night the glow of signs (blue),
