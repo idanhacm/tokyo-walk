@@ -378,7 +378,9 @@ if (canyonLook.x > 0.) {
     float cY = cN.y * cN.y, cUp = cN.y > 0. ? cY : 0., cDown = cY - cUp, cSide = 1. - cY;
     vec3 cLight = canyonNight.rgb, cTint = vec3(1.);
     if (cDay) {
-      vec4 cSky = texture(canyonSky, cAt);
+      // Level 0 by name: the canyon's targets have no mipmaps, and a named
+      // level spares the derivatives a filtered read works out per pixel.
+      vec4 cSky = textureLod(canyonSky, cAt, 0.);
       // The sky's share of the ambient (the hemisphere's sky half and the
       // image light) dims by the sky the canyon hides. The ground's share
       // stands for light off the floor, which the bounce below now carries:
@@ -403,7 +405,7 @@ if (canyonLook.x > 0.) {
       cTint = mix(vec3(1.), canyonWallTint, cSky.a);
     }
     if (cNear > 0.) {
-      vec4 cSun = texture(canyonSun, cAt);
+      vec4 cSun = textureLod(canyonSun, cAt, 0.);
       cTint = mix(canyonFloorTint, cTint, cSun.a);
       reflectedLight.indirectDiffuse += cLight * cTint * (cSide * cSun.r * 2. + cUp * cSun.g + cDown * cSun.b)
         * (canyonLook.z * cNear) * BRDF_Lambert(material.diffuseColor);

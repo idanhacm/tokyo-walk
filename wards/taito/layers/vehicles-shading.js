@@ -73,6 +73,8 @@ uniform sampler2D vehicleStreetMap;
 uniform vec3 vehicleStreetFrame;
 uniform vec4 vehicleStreetOn,vehicleStreetNight;
 float vehicleHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}
+// The map has no mipmaps: every read names level 0, which spares the
+// derivatives (undefined anyway inside the march's loop).
 vec2 vehicleStreetUv(vec2 q){return (q-vehicleStreetFrame.xy)*${(1 / size).toFixed(8)}+.5;}
 // A pulse from a to b on the unit cell, averaged over the footprint w.
 float vehiclePulse(float x,float a,float b,float w){
@@ -92,7 +94,7 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
     if(s>sg)break;
     vec2 uv=vehicleStreetUv(p.xz+d*s);
     if(any(lessThan(uv,vec2(.003)))||any(greaterThan(uv,vec2(.997)))){sg=1e4;break;}
-    vec4 t=texture2D(vehicleStreetMap,uv);
+    vec4 t=textureLod(vehicleStreetMap,uv,0.);
     float y=p.y+k*s,f=y-t.r*64.;
     // Only what stands over 2.5 m counts as a wall: rails, kerbs and stalls
     // are too thin for the stride and would flicker in and out.
@@ -102,7 +104,7 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
       float lo=sp,hi=s;
       for(int j=0;j<5;j++){
         float m=(lo+hi)*.5;
-        if(p.y+k*m<texture2D(vehicleStreetMap,vehicleStreetUv(p.xz+d*m)).r*64.)hi=m;else lo=m;
+        if(p.y+k*m<textureLod(vehicleStreetMap,vehicleStreetUv(p.xz+d*m),0.).r*64.)hi=m;else lo=m;
       }
       hit=hi;
       break;
@@ -118,8 +120,8 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
     float y=p.y+k*hit;
     vec2 q=p.xz+d*(hit+.3);
     float e=1.6;
-    vec2 g=vec2(texture2D(vehicleStreetMap,vehicleStreetUv(q-vec2(e,0.))).r-texture2D(vehicleStreetMap,vehicleStreetUv(q+vec2(e,0.))).r,
-      texture2D(vehicleStreetMap,vehicleStreetUv(q-vec2(0.,e))).r-texture2D(vehicleStreetMap,vehicleStreetUv(q+vec2(0.,e))).r);
+    vec2 g=vec2(textureLod(vehicleStreetMap,vehicleStreetUv(q-vec2(e,0.)),0.).r-textureLod(vehicleStreetMap,vehicleStreetUv(q+vec2(e,0.)),0.).r,
+      textureLod(vehicleStreetMap,vehicleStreetUv(q-vec2(0.,e)),0.).r-textureLod(vehicleStreetMap,vehicleStreetUv(q+vec2(0.,e)),0.).r);
     vec2 n=dot(g,g)>1e-7?normalize(g):-d;
     if(dot(n,d)>0.)n=-d;
     vec4 t=texelFetch(vehicleStreetMap,ivec2(clamp(vehicleStreetUv(q),0.,.999)*${res.toFixed(1)}),0);
@@ -160,7 +162,7 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
       float lw=mix(.3,step(.62,on),clamp(1.-max(gw.x,gw.y)*1.5,0.,1.));
       c=vec3(.012)*amb+win*lamp*lw*.45;
       // The light of shop fronts and signs, smoothly between the map's metres.
-      vec4 tl=texture2D(vehicleStreetMap,vehicleStreetUv(q));
+      vec4 tl=textureLod(vehicleStreetMap,vehicleStreetUv(q),0.);
       c+=shop*vehicleStreetNight.rgb*tl.b*.22*vec3(1.,.86,.7);
       float sign=(1.-shop)*(1.-smoothstep(9.,12.,y))*tl.a;
       vec3 hue=mix(.5+.5*cos(6.283*(vehicleHash(vec2(floor(gp.x*.7),tag))+vec3(0.,.33,.67))),vec3(.8,.72,.62),smoothstep(.3,.8,gw.x));
@@ -169,7 +171,7 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
   }else if(sg<1e3){
     // The road, in the shadow the map holds, the lamps' pools by night.
     vec2 q=p.xz+d*sg;
-    vec4 t=texture2D(vehicleStreetMap,vehicleStreetUv(q));
+    vec4 t=textureLod(vehicleStreetMap,vehicleStreetUv(q),0.);
     float lit=night?0.:1.-smoothstep(.15,.8,t.g*64.);
     c=vec3(.085,.087,.09)*(amb+sunC*max(sunD.y,0.)*lit*.3183);
     #ifdef VEHICLE_LAMPS
