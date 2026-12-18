@@ -199,7 +199,7 @@ function vehicleFace(g, x, dir, z0, z1, y0, y1, cell, col = vehicleWhite) {
 function vehicleWheel(g, x, z, R, tw, side, rim, fine, both = false) {
   // Moving vehicles turn their wheels about the hub (traffic-cars.js).
   (g.wheels || (g.wheels = [])).push([g.p.length / 3, x, R, z]);
-  const n = fine ? 18 : 8,
+  const n = fine ? 20 : 8,
     ring = (r, dz, j) => {
       const a = (j * 2 * PI) / n;
       return [x + r * Math.cos(a), R + r * Math.sin(a), z + dz];
@@ -245,19 +245,34 @@ function vehicleWheel(g, x, z, R, tw, side, rim, fine, both = false) {
     const zin = -side * (tw / 2 - 0.004);
     for (let j = 0; j < n; j++) vehicleTri(g, [x, R, z + zin], ring(R - 0.05, zin, j), ring(R - 0.05, zin, j + 1), 'under', vehicleWhite, [0, 0, -side]);
   }
-  // The face: tyre sidewall ring and rim, dished towards the hub.
+  // The face: tyre sidewall ring and rim, dished towards the hub. Near: the
+  // sidewall bulges out to the bead, the rim's lip stands out of it and its
+  // barrel falls 3 cm into the dish; an alloy's spokes stand out of the
+  // dish as blades, a wheel cover domes out, a steel wheel has its centre
+  // cap; the nuts stand round the hub.
   const [w0, x0, w1, x1] = vehicleUV(rim),
     cu = (w0 + w1) / 2,
     cv = (x0 + x1) / 2,
     ru = (w1 - w0) / 2,
-    rv = (x1 - x0) / 2;
+    rv = (x1 - x0) / 2,
+    Rr = R * 0.62,
+    big = R > 0.33,
+    dish =
+      rim === 'steel'
+        ? [[Rr - 0.012, -0.014, 0.55], [Rr * 0.8, -0.004, 0.47], [R * 0.2, 0.01, 0.2], [0.02, 0.014, 0]]
+        : rim === 'van'
+          ? [[Rr - 0.012, -0.03, 0.55], [Rr * 0.8, -0.034, 0.47], [R * 0.3, -0.026, 0.3], [R * 0.22, -0.016, 0.21], [0.02, -0.004, 0]]
+          : [[Rr - 0.012, -0.03, 0.55], [Rr * 0.82, -0.034, 0.5], [R * 0.2, -0.022, 0.17], [0.02, -0.012, 0]];
   for (const s of both ? [-1, 1] : [side]) {
     const face = s * (tw / 2 - (fine ? 0.004 : 0)),
       rings = fine
         ? [
-            [R - 0.05, face, 0.8],
-            [R * 0.62, face - s * 0.012, 0.6],
-            [0.02, face - s * 0.03, 0],
+            [R - 0.05, face, 0.985],
+            [R - 0.05 - 0.35 * (R - 0.064 - Rr), face + s * 0.006, 0.86],
+            [Rr + 0.014, face + s * 0.002, 0.66],
+            [Rr + 0.006, face + s * 0.005, 0.61],
+            [Rr - 0.004, face + s * 0.003, 0.58],
+            ...dish.map(([r, dz, f]) => [r, face + s * dz, f]),
           ]
         : [
             [R, face, 1],
@@ -276,9 +291,64 @@ function vehicleWheel(g, x, z, R, tw, side, rim, fine, both = false) {
         let pts = [A, B, C, D],
           uvs = [ua, ub, uc, ud];
         if (s < 0) (pts = [A, D, C, B]), (uvs = [ua, ud, uc, ub]);
+        // Normals from the ring's slope (flat in the coarse version): across
+        // the slope of the profile, facing out of the wheel.
         const nz = [0, 0, s];
-        vehicleQuadN(g, pts, [nz, nz, nz, nz], uvs, vehicleWhite);
+        let ns = [nz, nz, nz, nz];
+        if (fine) {
+          const dr = rings[b + 1][0] - rings[b][0],
+            dzw = rings[b + 1][1] - rings[b][1],
+            sg = -dr * s < 0 ? -1 : 1,
+            N = (j2) => {
+              const a = (j2 * 2 * PI) / n;
+              return vehicleNorm([Math.cos(a) * dzw * sg, Math.sin(a) * dzw * sg, -dr * sg]);
+            };
+          ns = s < 0 ? [N(j), N(j + 1), N(j + 1), N(j)] : [N(j), N(j + 1), N(j + 1), N(j)];
+          if (s < 0) ns = [ns[0], ns[3], ns[2], ns[1]];
+        }
+        vehicleQuadN(g, pts, ns, uvs, vehicleWhite);
       }
+    if (!fine) continue;
+    const pt = (r, a, dz) => [x + r * Math.cos(a), R + r * Math.sin(a), face + s * dz],
+      tuv = (r, a) => {
+        const f = r < Rr * 0.82 ? 0.17 + ((0.5 - 0.17) * (r - R * 0.2)) / (Rr * 0.82 - R * 0.2) : 0.5;
+        return [cu + Math.cos(a) * ru * f, cv + Math.sin(a) * rv * f];
+      },
+      out = [0, 0, s];
+    if (rim === 'alloy')
+      // Five spokes standing out of the dish, where the sheet paints them.
+      for (let i = 0; i < 5; i++) {
+        const a = (i * 2 * PI) / 5 + PI / 2,
+          r0 = R * 0.2,
+          r1 = Rr - 0.014,
+          w = (r) => (r < r1 * 0.5 ? 0.019 : 0.019 + ((r - r1 * 0.5) / (r1 * 0.5)) * 0.008),
+          side2 = (r, k) => a + (k * w(r)) / r,
+          top = -0.008,
+          foot = (r) => (r < Rr * 0.82 ? -0.022 - ((r - r0) / (Rr * 0.82 - r0)) * 0.012 : -0.034);
+        for (let q = 0; q < 2; q++) {
+          const ra = r0 + ((r1 - r0) * q) / 2,
+            rb = r0 + ((r1 - r0) * (q + 1)) / 2,
+            P = [pt(ra, side2(ra, -1), top), pt(rb, side2(rb, -1), top - 0.004 * (q + 1)), pt(rb, side2(rb, 1), top - 0.004 * (q + 1)), pt(ra, side2(ra, 1), top)],
+            U = [tuv(ra, side2(ra, -1)), tuv(rb, side2(rb, -1)), tuv(rb, side2(rb, 1)), tuv(ra, side2(ra, 1))];
+          vehicleQuadOut(g, P, [out, out, out, out], U, vehicleWhite, out);
+          for (const k of [-1, 1]) {
+            const ang = side2(ra, k),
+              angb = side2(rb, k),
+              Q = [pt(ra, ang, top), pt(rb, angb, top - 0.004 * (q + 1)), pt(rb, angb, foot(rb)), pt(ra, ang, foot(ra))],
+              nk = vehicleNorm([-Math.sin(a) * k, Math.cos(a) * k, s * 0.3]);
+            vehicleQuadOut(g, Q, [nk, nk, nk, nk], [U[0], U[1], U[1], U[0]], [0.75, 0.75, 0.75], nk);
+          }
+        }
+      }
+    // The nuts round the hub: five on a car's alloy, six on a steel wheel
+    // and eight on a truck's.
+    const nuts = big ? 8 : rim === 'alloy' ? 5 : rim === 'van' ? 6 : 0,
+      rn = big ? R * 0.33 : rim === 'alloy' ? R * 0.16 : R * 0.3,
+      nz0 = rim === 'alloy' ? -0.02 : rim === 'van' ? -0.024 : 0;
+    for (let i = 0; i < nuts; i++) {
+      const a = (i * 2 * PI) / nuts + (rim === 'alloy' ? PI / 2 + PI / 5 : 0);
+      vehicleTube(g, pt(rn, a, nz0 - 0.004), pt(rn, a, nz0 + (big ? 0.02 : 0.013)), big ? 0.016 : 0.011, 6, 'chrome', vehicleTint(rim === 'van' ? 0x8f9499 : 0xa7acb1), true);
+    }
   }
   g.wheels[g.wheels.length - 1].push(g.p.length / 3);
 }
@@ -791,7 +861,16 @@ function vehicleLamp(g, body, dir, spec, cell, rim = true) {
     return vehicleRound(body, dir, lerp(yb, yt, v), lerp(t0 - grow * 140, t1 + grow * 140, u));
   };
   if (rim && fine) vehicleDecal(g, body, 8, 1, at(0.012), 'trim', vehicleDark, 0.004);
-  vehicleDecal(g, body, fine ? 8 : 2, fine ? 2 : 1, at(0), cell, vehicleWhite, fine ? 0.007 : 0.014);
+  if (!fine) return vehicleDecal(g, body, 2, 1, at(0), cell, vehicleWhite, 0.014);
+  // Near: the lens stands out of the bezel as a part with its own edge, and
+  // a head lamp shows its projector lenses in their reflectors.
+  const lift = rim ? (spec.lift ?? 0.012) : 0.013,
+    hits = vehicleDecal(g, body, 8, 2, at(0), cell, vehicleWhite, lift);
+  if (rim) vehicleWalls(g, hits, 8, 2, lift, 'trim', vehicleDark);
+  if (cell === 'head' && spec.proj !== false) {
+    const h = ((yt0 + yt1) / 2 - (yb0 + yb1) / 2) * 0.34;
+    for (const [u, v, k] of spec.proj || [[0.2, 0.45, 1], [0.47, 0.45, 0.88]]) vehicleProjector(g, body, at(0), u, v, h * k * 0.62, lift);
+  }
 }
 // A patch on the front or back between heights y0 and y1, half width zt at
 // the top and zb at the bottom, cast along the length.
@@ -814,7 +893,7 @@ function vehicleFront(g, body, dir, y0, y1, zt, zb, cell, col = vehicleWhite, li
 }
 // A plate on a bracket at height y on the front or back, in a recess, with
 // a lamp over the rear one.
-function vehiclePlate(g, body, dir, y, cell, recess = true) {
+function vehiclePlate(g, body, dir, y, cell, recess = true, out = 0) {
   const hit = vehicleCast(body, ...vehicleAlong(body, dir, y, 0));
   if (!hit) return;
   if (recess && body.fine) vehicleFront(g, body, dir, y - 0.1, y + 0.095, 0.2, 0.2, 'trim', [0.16, 0.165, 0.17], 0.002, 4, 1);
@@ -826,7 +905,7 @@ function vehiclePlate(g, body, dir, y, cell, recess = true) {
     // Up the plate's face, and out from it.
     ux = -ay * Math.sign(ax),
     uy = Math.abs(ax),
-    o = [p[0] + ax * 0.012, p[1] + ay * 0.012],
+    o = [p[0] + ax * (0.012 + out), p[1] + ay * (0.012 + out)],
     w = 0.165,
     h = 0.0825;
   const P = (a, b, out = 0) => [o[0] + ux * b + ax * out, o[1] + uy * b + ay * out, a];
@@ -881,6 +960,188 @@ function vehicleWrapLine(g, body, dir, y, x1, wide = 0.007) {
   if (dir * (x0 - x1) > 0.05) vehicleSideLine(g, body, [[x0, y], [x1, y]], wide);
   return s;
 }
+// A quad turned to face out (flipped if its winding faces the other way).
+function vehicleQuadOut(g, P, N, U, col, out) {
+  const f = vehicleCross(vehicleSub(P[2], P[0]), vehicleSub(P[3], P[1]));
+  if (f[0] * out[0] + f[1] * out[1] + f[2] * out[2] < 0) vehicleQuadN(g, [P[0], P[3], P[2], P[1]], [N[0], N[3], N[2], N[1]], [U[0], U[3], U[2], U[1]], Array.isArray(col[0]) ? [col[0], col[3], col[2], col[1]] : col);
+  else vehicleQuadN(g, P, N, U, col);
+}
+// The walls round the edge of a patch cast with vehicleDecal (its hits, nu x
+// nv): from the skin up to the patch lifted by lift, so a lens or a panel
+// stands out as a part with a thickness of its own. Both sides when mirror.
+function vehicleWalls(g, hits, nu, nv, lift, cell, col = vehicleDark, mirror = true) {
+  const H = (i, j) => hits[j * (nu + 1) + i],
+    loop = [];
+  for (let i = 0; i < nu; i++) loop.push([i, 0]);
+  for (let j = 0; j < nv; j++) loop.push([nu, j]);
+  for (let i = nu; i > 0; i--) loop.push([i, nv]);
+  for (let j = nv; j > 0; j--) loop.push([0, j]);
+  const all = hits.filter(Boolean);
+  if (all.length < 3) return;
+  const mid = [0, 1, 2].map((k) => all.reduce((s, h) => s + h[0][k], 0) / all.length);
+  const [u0, v0] = vehicleUV(cell);
+  for (const m of mirror ? [1, -1] : [1])
+    for (let q = 0; q < loop.length; q++) {
+      const a = H(...loop[q]),
+        b = H(...loop[(q + 1) % loop.length]);
+      if (!a || !b) continue;
+      const at = ([p, n], l) => [p[0] + n[0] * l, p[1] + n[1] * l, (p[2] + n[2] * l) * m];
+      const P = [at(a, 0.0005), at(b, 0.0005), at(b, lift), at(a, lift)],
+        e = vehicleSub(P[1], P[0]),
+        nn = [a[1][0] + b[1][0], a[1][1] + b[1][1], (a[1][2] + b[1][2]) * m];
+      let w = vehicleNorm(vehicleCross(e, nn));
+      const c = [(P[0][0] + P[1][0]) / 2 - mid[0], (P[0][1] + P[1][1]) / 2 - mid[1], (P[0][2] + P[1][2]) / 2 - mid[2] * m];
+      if (w[0] * c[0] + w[1] * c[1] + w[2] * c[2] < 0) w = [-w[0], -w[1], -w[2]];
+      vehicleQuadOut(g, P, [w, w, w, w], [[u0, v0], [u0, v0], [u0, v0], [u0, v0]], col, w);
+    }
+}
+// A flat ring (r0 inside, r1 outside) or disc (r0 0) about c, facing n.
+function vehicleRing(g, c, n, r0, r1, seg, cell, col = vehicleWhite) {
+  const ref = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0],
+    e1 = vehicleNorm(vehicleCross(n, ref)),
+    e2 = vehicleCross(n, e1),
+    [u0, v0, u1, v1] = vehicleUV(cell),
+    at = (r, j) => {
+      const a = (j * 2 * PI) / seg;
+      return [c[0] + (e1[0] * Math.cos(a) + e2[0] * Math.sin(a)) * r, c[1] + (e1[1] * Math.cos(a) + e2[1] * Math.sin(a)) * r, c[2] + (e1[2] * Math.cos(a) + e2[2] * Math.sin(a)) * r];
+    },
+    uv = (r, j) => {
+      const a = (j * 2 * PI) / seg,
+        f = r / Math.max(r1, 1e-6) / 2;
+      return [(u0 + u1) / 2 + Math.cos(a) * (u1 - u0) * f, (v0 + v1) / 2 + Math.sin(a) * (v1 - v0) * f];
+    };
+  for (let j = 0; j < seg; j++)
+    vehicleQuadOut(g, [at(r0, j), at(r1, j), at(r1, j + 1), at(r0, j + 1)], [n, n, n, n], [uv(r0, j), uv(r1, j), uv(r1, j + 1), uv(r0, j + 1)], col, n);
+}
+// A projector lens at the lamp's (u, v): a chrome reflector ring round a
+// glass dome of radius r, standing out of the lens along its normal.
+// Mirrored onto the left when mirror.
+function vehicleProjector(g, body, at, u, v, r, lift, mirror = true) {
+  const ray = at(u, v),
+    hit = ray && vehicleCast(body, ray[0], ray[1]);
+  if (!hit) return;
+  for (const m of mirror ? [1, -1] : [1]) {
+    const [p, n0] = hit,
+      n = [n0[0], n0[1], n0[2] * m],
+      c = [p[0], p[1], p[2] * m],
+      o = (l) => [c[0] + n[0] * l, c[1] + n[1] * l, c[2] + n[2] * l],
+      ref = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0],
+      a = vehicleNorm(vehicleCross(n, ref)),
+      b = vehicleCross(n, a);
+    // The reflector: a chrome cone from the bezel in to the lens.
+    vehicleBlob(g, [[...o(lift + 0.001), r * 1.75, r * 1.75], [...o(lift + 0.004), r * 1.45, r * 1.45], [...o(lift + 0.009), r * 1.06, r * 1.06], [...o(lift + 0.01), 0.004, 0.004]].map(([x, y, z, ra, rb]) => [x, y, z, ra, rb]), a, b, 14, 'chrome', vehicleTint(0xb4bcc4));
+    // The lens: a glass dome.
+    vehicleBlob(g, [[...o(lift + 0.008), r, r], [...o(lift + 0.008 + r * 0.3), r * 0.93, r * 0.93], [...o(lift + 0.008 + r * 0.5), r * 0.7, r * 0.7], [...o(lift + 0.008 + r * 0.6), r * 0.32, r * 0.32], [...o(lift + 0.008 + r * 0.62), 0.004, 0.004]], a, b, 14, 'headPlain');
+  }
+}
+// A bumper that stands out as a part of its own: a moulding swept round the
+// front (dir 1) or back (-1) from the middle, round the corner and along the
+// side to x1, between heights y0 and y1, proud of the skin by o.proud, its
+// top edge rounded and its foot tucked under, a dark shadow gap where it
+// meets the body. o.cell / o.col: unpainted resin (trim lightened) or paint.
+// Returns how far out its face stands (for the plate).
+function vehicleBumper(g, body, dir, y0, y1, x1, o = {}) {
+  const ym = (y0 + y1) / 2,
+    proud = o.proud ?? 0.035,
+    c = dir > 0 ? body.cf : body.cb,
+    xc = (dir > 0 ? body.xF : body.xB) - dir * c,
+    zc = body.W2 - c,
+    rays = [];
+  for (let i = 0; i <= 4; i++) rays.push(vehicleAlong(body, dir, ym, (zc * i) / 4.001));
+  for (let i = 1; i <= 6; i++) rays.push(vehicleRound(body, dir, ym, i * 15));
+  const run = dir * (xc - x1);
+  for (let i = 1; run > 0.02 && i <= Math.ceil(run / 0.12); i++) rays.push(vehicleAcross(xc - (dir * run * i) / Math.ceil(run / 0.12), ym));
+  const path = [];
+  for (const r of rays) {
+    const h = vehicleCast(body, r[0], r[1]);
+    if (!h) continue;
+    const l = Math.hypot(h[1][0], h[1][2]) || 1;
+    path.push([h[0], [h[1][0] / l, 0, h[1][2] / l]]);
+  }
+  if (path.length < 2) return proud;
+  // Section rows, top back to foot back: [out, y, shade].
+  const H = y1 - y0,
+    sec = [
+      [-0.004, y1 - 0.002, 0.25],
+      [proud * 0.55, y1, 1],
+      [proud - 0.006, y1 - 0.002, 1],
+      [proud, y1 - Math.min(0.014, H * 0.12), 1],
+      [proud + 0.004, y0 + H * 0.55, 1],
+      [proud, y0 + Math.min(0.03, H * 0.2), 1],
+      [proud - 0.018, y0 + 0.002, 0.8],
+      [0.004, y0 - 0.004, 0.4],
+    ],
+    tone = o.col || vehicleWhite;
+  const grid = path.map(([p, n]) => sec.map(([out, y]) => [p[0] + n[0] * out, y, p[2] + n[2] * out]));
+  // Normals: across the section from its own slope, along the path from the plan.
+  const norms = path.map(([, n], i) =>
+    sec.map(([, y], k) => {
+      const a = sec[Math.max(0, k - 1)],
+        b = sec[Math.min(sec.length - 1, k + 1)],
+        dy = b[1] - a[1],
+        dout = b[0] - a[0],
+        l = Math.hypot(dy, dout) || 1;
+      // Perpendicular to the section's tangent, pointing out.
+      const so = -dy / l,
+        sy = dout / l;
+      return vehicleNorm([n[0] * so, sy, n[2] * so]);
+    }),
+  );
+  const cell = o.cell || 'trim',
+    paintUV = (p) => {
+      const [u0, v0, u1, v1] = vehicleUV('paint');
+      return [u0 + ((u1 - u0) * (p[0] - (body.xB))) / Math.max(1, body.xF - body.xB), v0 + ((v1 - v0) * Math.min(p[1], 1.98)) / 2];
+    },
+    [cu0, cv0] = vehicleUV(cell);
+  for (const m of [1, -1])
+    for (let i = 0; i < path.length - 1; i++)
+      for (let k = 0; k < sec.length - 1; k++) {
+        const M = (q) => [q[0], q[1], q[2] * m],
+          P = [M(grid[i][k]), M(grid[i + 1][k]), M(grid[i + 1][k + 1]), M(grid[i][k + 1])],
+          N = [M(norms[i][k]), M(norms[i + 1][k]), M(norms[i + 1][k + 1]), M(norms[i][k + 1])],
+          U = cell === 'paint' ? P.map(paintUV) : [[cu0, cv0], [cu0, cv0], [cu0, cv0], [cu0, cv0]],
+          sh = [sec[k][2], sec[k][2], sec[k + 1][2], sec[k + 1][2]],
+          C = sh.map((s) => [tone[0] * s, tone[1] * s, tone[2] * s]),
+          out = [N[0][0] + N[2][0], N[0][1] + N[2][1], N[0][2] + N[2][2]];
+        vehicleQuadOut(g, P, N, U, C, out);
+      }
+  // The end on the side, closed by a cap.
+  const e = grid[grid.length - 1],
+    en = path[path.length - 1][1],
+    back = [-dir * Math.abs(en[2]) * 0 - dir, 0, 0];
+  for (const m of [1, -1]) {
+    const P = e.map((q) => [q[0], q[1], q[2] * m]);
+    for (let k = 1; k < sec.length - 2; k++) vehicleQuadOut(g, [P[0], P[k], P[k + 1], P[k + 1]], [back, back, back, back], [[cu0, cv0], [cu0, cv0], [cu0, cv0], [cu0, cv0]], [tone[0] * 0.7, tone[1] * 0.7, tone[2] * 0.7], back);
+  }
+  return proud;
+}
+// Grille slats: n bars across the grille between heights y0 and y1 (half
+// width z), each a blade standing out of the dark opening by depth, its top
+// catching the sky.
+function vehicleSlats(g, body, dir, y0, y1, z, n, depth, cell, col) {
+  const [u0, v0] = vehicleUV(cell);
+  for (let s = 0; s < n; s++) {
+    const y = y0 + ((y1 - y0) * (s + 0.5)) / n,
+      t = Math.min(0.012, ((y1 - y0) / n) * 0.42),
+      pts = [];
+    for (let i = 0; i <= 6; i++) {
+      const h = vehicleCast(body, ...vehicleAlong(body, dir, y, -z + (2 * z * i) / 6));
+      if (h) pts.push(h);
+    }
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [a, na] = pts[i],
+        [b, nb] = pts[i + 1],
+        o = (p, nn, l, dy) => [p[0] + nn[0] * l, p[1] + dy, p[2] + nn[2] * l],
+        up = [0, 1, 0],
+        fwd = [dir, 0, 0],
+        dn = [0, -1, 0];
+      // Top, front and underside of the blade.
+      vehicleQuadOut(g, [o(a, na, 0, t), o(b, nb, 0, t), o(b, nb, depth, t), o(a, na, depth, t)], [up, up, up, up], [[u0, v0], [u0, v0], [u0, v0], [u0, v0]], col, up);
+      vehicleQuadOut(g, [o(a, na, depth, t), o(b, nb, depth, t), o(b, nb, depth, -t), o(a, na, depth, -t)], [fwd, fwd, fwd, fwd], [[u0, v0], [u0, v0], [u0, v0], [u0, v0]], col, fwd);
+      vehicleQuadOut(g, [o(a, na, 0, -t), o(b, nb, 0, -t), o(b, nb, depth, -t), o(a, na, depth, -t)], [dn, dn, dn, dn], [[u0, v0], [u0, v0], [u0, v0], [u0, v0]], [col[0] * 0.5, col[1] * 0.5, col[2] * 0.5], dn);
+    }
+  }
+}
 // Door mirror: a housing on a short stalk from the foot of the side glass,
 // its glass facing back.
 function vehicleDoorMirror(g, body, x, y, cell = 'paint') {
@@ -915,20 +1176,42 @@ function vehicleEnds(g, body, s) {
     [F, 1],
     [B, -1],
   ]) {
+    let plateOut = 0;
     if (E.bar) {
       // A resin bumper standing proud of the body, the lamps' and plate's ground.
       const [y0, y1, hw] = E.bar,
         x = dir > 0 ? body.xF : body.xB,
         d = 0.035;
-      vehicleBox(g, dir > 0 ? x - 0.06 : x - d, y0, -hw, dir > 0 ? x + d : x + 0.06, y1, hw, E.barCell || 'trim', vehicleWhite, true);
-      if (fine && E.barIntake) vehicleFace(g, x + dir * (d + 0.002), dir, -E.barIntake[2], E.barIntake[2], E.barIntake[0], E.barIntake[1], 'honey');
+      if (!fine) vehicleBox(g, dir > 0 ? x - 0.06 : x - d, y0, -hw, dir > 0 ? x + d : x + 0.06, y1, hw, E.barCell || 'trim', vehicleWhite, true);
+      else {
+        // Near: a moulding wrapped round the corners to the wheel arch, in
+        // unpainted grey resin, with a shadow gap above it.
+        const arch = dir > 0 ? s.axles[0] + s.R + (s.gap ?? 0.05) + 0.03 : s.axles[s.axles.length - 1] - s.R - (s.gap ?? 0.05) - 0.03,
+          xc = (dir > 0 ? body.xF - body.cf : body.xB + body.cb),
+          x1 = dir > 0 ? Math.max(arch, xc - 0.25) : Math.min(arch, xc + 0.25);
+        const out = vehicleBumper(g, body, dir, y0, y1, x1, { cell: E.barCell || 'trim', col: E.barCol || [1.55, 1.55, 1.6], proud: d });
+        if (E.plate && E.plate[0] > y0 && E.plate[0] < y1) plateOut = out;
+        if (E.barIntake) {
+          const [iy0, iy1, iz] = E.barIntake;
+          vehicleFace(g, x + dir * (d + 0.0055), dir, -iz - 0.012, iz + 0.012, iy0 - 0.012, iy1 + 0.012, 'trim', [0.6, 0.6, 0.62]);
+          vehicleFace(g, x + dir * (d + 0.0062), dir, -iz, iz, iy0, iy1, 'honey');
+        }
+      }
     }
     if (fine && E.bumper && !E.bar) vehicleWrapLine(g, body, dir, E.bumper, dir > 0 ? s.axles[0] + s.R + 0.12 : s.axles[s.axles.length - 1] - s.R - 0.12);
     if (fine && E.grille) {
+      // The grille: a surround standing out of the face, the dark opening
+      // inside it and slats across it with depth, so the eye sees past them.
       const [y0, y1] = E.grille.y,
-        [zt, zb] = E.grille.z;
-      if (E.grille.frame) vehicleFront(g, body, dir, y0 - 0.018, y1 + 0.014, zt + 0.02, zb + 0.02, E.grille.frame, E.grille.frame === 'chrome' ? vehicleTint(0x9aa0a6) : vehicleDark, 0.003);
-      vehicleFront(g, body, dir, y0, y1, zt, zb, E.grille.cell || 'grille', vehicleWhite, 0.0045);
+        [zt, zb] = E.grille.z,
+        chrome = E.grille.frame === 'chrome';
+      if (E.grille.frame) {
+        const hits = vehicleFront(g, body, dir, y0 - 0.018, y1 + 0.014, zt + 0.02, zb + 0.02, E.grille.frame, chrome ? vehicleTint(0x9aa0a6) : vehicleDark, 0.009);
+        vehicleWalls(g, hits, 6, 2, 0.009, E.grille.frame, chrome ? vehicleTint(0x7d8288) : vehicleDark, false);
+      }
+      vehicleFront(g, body, dir, y0, y1, zt, zb, E.grille.cell || 'under', vehicleWhite, 0.0095);
+      const n = E.grille.slats ?? Math.max(2, Math.round((y1 - y0) / 0.034));
+      vehicleSlats(g, body, dir, y0, y1, Math.min(zt, zb) - 0.004, n, 0.024, chrome ? 'chrome' : 'trim', chrome ? vehicleTint(0x8d9399) : [1.25, 1.25, 1.3]);
     }
     if (fine && E.intake) {
       const [y0, y1] = E.intake.y,
@@ -948,7 +1231,7 @@ function vehicleEnds(g, body, s) {
     }
     // Indicators: an amber lens of their own.
     if (E.amber) vehicleLamp(g, body, dir, E.amber, 'amber', false);
-    if (E.plate) vehiclePlate(g, body, dir, E.plate[0], E.plate[1], !E.bar);
+    if (E.plate) vehiclePlate(g, body, dir, E.plate[0], E.plate[1], !E.bar, plateOut);
     if (fine && E.reflector)
       for (const k of [-1, 1]) {
         const [y0, y1] = E.reflector.y,

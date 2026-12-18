@@ -372,7 +372,7 @@ function vehicleShadingBody(near, driver, reach = 48) {
       }` : ''}
       outgoingLight=mix(vehIn*vec3(.74,.8,.79)*vColor,vehM,vehF)+reflectedLight.directSpecular;
     }else{
-      outgoingLight=mix(outgoingLight,vehM,vehF*vehiclePaint*(1.-vehicleGrime));
+      outgoingLight=mix(outgoingLight,vehM,vehF*(vehiclePaint*(1.-vehicleGrime)+vehicleLens*.85*vehicleLook.z));
     }
   }`;
 }
