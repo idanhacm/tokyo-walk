@@ -261,7 +261,9 @@ float roomLightAt(vec3 Q,vec3 n,float lid,float tubes){
     float la=length(a)+1e-4,lb=length(b)+1e-4;
     return 1.5*(max(dot(n,a/la),0.)/(la+.4)+max(dot(n,b/lb),0.)/(lb+.4));
   }
-  vec2 g=(floor(Q.xz/vec2(1.3,1.4))+.5)*vec2(1.3,1.4);
+  // The nearest downlight on the room's side of the surface (a wall's own
+  // cell can lie beyond it).
+  vec2 g=(floor((Q.xz+n.xz*.65)/vec2(1.3,1.4))+.5)*vec2(1.3,1.4);
   vec3 a=vec3(g.x-Q.x,lid-.05-Q.y,g.y-Q.z);
   float l=length(a)+1e-4;a/=l;
   return max(dot(n,a),0.)*a.y*a.y/(l*l+.3)*2.4+.16;
@@ -450,7 +452,7 @@ function roomShopGlsl(layered) {
     vec3 tv = (mix(lo, hi, step(0., d)) - P) * id;
     float t = min(min(tv.x, tv.y), tv.z);
     float ax = tv.z <= min(tv.x, tv.y) ? 2. : tv.x <= tv.y ? 0. : 1.;
-    vec3 Q = P + d * t;
+    vec3 Q = clamp(P + d * t, lo, hi);
     vec3 nrm = ax < .5 ? vec3(-sign(d.x), 0., 0.) : ax < 1.5 ? vec3(0., -sign(d.y), 0.) : vec3(0., 0., -sign(d.z));
     float fp = (dist + t) * pixA, sideId = step(0., d.x), up = step(0., d.y);
     // The one picture read: the back wall, or a crop of the picture on a wall.
