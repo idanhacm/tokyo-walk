@@ -1500,8 +1500,12 @@ if (pBone <= 1 && pZone != 13 && pZone != 14) {
 uint pF2v = uint(pExtra.x + .5);
 float pAge = float((pF2v >> ${PEOPLE_F2.age}u) & 3u);
 if (pBone == 2 && pZone == 0) {
-  v.z += pExtra.y * pAux.z - pFem * pAux.x;
+  v.z += 1.3 * pExtra.y * pAux.z - pFem * pAux.x;
   v.x += pExtra.z * pAux.w;
+  // Each face's own fullness of the cheeks and length of the lower face.
+  float pFr = smoothstep(.02, .06, v.z);
+  v.x *= 1. + .08 * (fract(pL * 17.31) - .5) * pFr * exp(-pow((v.y - 1.545) / .035, 2.));
+  v.y -= .009 * (fract(pL * 23.17) - .5) * pFr * smoothstep(1.54, 1.48, v.y);
   // A neck: thicker on a man, slimmer on a woman's figure, fuller with
   // the build; the throat and the muscles from behind the ears to the
   // breastbone stand out a little at the front.
