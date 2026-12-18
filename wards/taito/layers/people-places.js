@@ -385,7 +385,10 @@ function crowdQueueUp(rnd) {
 // from its centre and six steps of 0.48 m down from there; the places
 // before the box in a row across the porch, in the hall's own x, between
 // the box (its front 19.1 m out, hall-entrance.js) and the porch's edge.
-// The walker may not climb the steps, but those who come to pray do.
+// People stand only where the walker could, so while the walk map counts
+// the porch and the steps as solid, a place comes down the stair line to
+// the first open spot (today the foot of the steps, where they pray toward
+// the hall); opened to the walker, the same places stand on the porch.
 const crowdPrayer = {
   burner: { x: 3.1, z: -412, r: 1.5, n: 7 },
   hall: { x: 8, z: -453, a: 0.08 },
@@ -425,15 +428,23 @@ function crowdPrayerSlots() {
   }
   for (const lx of P.box.xs) {
     const [x, z] = crowdHallPoint(lx, P.box.lz);
-    out.push({ kind: 5, lx, x, z, h: P.hall.a, busy: null });
+    out.push({ kind: 5, lx, lz: P.box.lz, x, z, h: P.hall.a, busy: null });
   }
   return (P.slots = out);
+}
+// A place before the box, down the stair line to where one can stand.
+function crowdBoxPlace(S) {
+  for (let lz = crowdPrayer.box.lz; lz < 26; lz += 0.1) {
+    const [x, z] = crowdHallPoint(S.lx, lz);
+    if (crowdOpen(x, z)) return Object.assign(S, { x, z, lz });
+  }
+  return null;
 }
 // The way to a place and back: before the box up the steps from the court
 // and down again; at the burner in from a little further out and back.
 function crowdRitePath(S, out) {
   if (S.kind === 5) {
-    const zs = out ? [23.9, 26.5] : [26.5, 23.9, crowdPrayer.box.lz];
+    const zs = out ? [Math.max(S.lz + 0.3, 23.9), 26.5] : [26.5, Math.max(S.lz + 0.3, 23.9), S.lz];
     return zs.map((lz, i) => crowdHallPoint(S.lx + (out && i ? 0.4 * Math.sin(S.lx * 9) : 0), lz));
   }
   const B = crowdPrayer.burner,
@@ -519,7 +530,7 @@ function crowdPrayers(full) {
     for (let tries = 0; busy < want && tries < 4 && free.length; tries++) {
       const S = free.splice(Math.floor(rnd() * free.length), 1)[0],
         d = crowdLen(S.x - player.x, S.z - player.z);
-      if (kind === 4 && !crowdClear(S.x, S.z, 0.25)) continue;
+      if (kind === 4 ? !crowdOpen(S.x, S.z) : !crowdBoxPlace(S)) continue;
       if (full) {
         if (d > 2 && crowdRiteStart(rnd, S, null)) busy++;
         continue;
