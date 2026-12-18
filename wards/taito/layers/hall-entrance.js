@@ -7,8 +7,8 @@ function hallEntrance() {
     for (let j = 0; j < 3; j++) box(side * 13, 1 + j * 0.44, 20.5, 18, 0.125, 0.15, scarlet);
     for (const x of [side * 4, side * 8]) {
       pole(x, 1, 20.1, 0.65, 0.31, 0x898782, 16);
-      pole(x, 1.31, 20.1, 0.56, 0.35, dark, 16);
-      for (const y of [1.62, 7.01]) pole(x, y, 20.1, 0.56, 0.09, gold, 16);
+      templePole(x, 1.31, 20.1, 0.56, 0.35, dark, 20);
+      for (const y of [1.62, 7.01]) pole(x, y, 20.1, 0.575, 0.09, gold, 20);
       box(x, 7.1, 20.1, 1.34, 0.35, 1.29, wood);
       box(x, 7.45, 20.1, 2.14, 0.26, 1.22, scarlet);
       wall(x, 7.14, 20.76, 0.27, 0.27, white, 'medallion');

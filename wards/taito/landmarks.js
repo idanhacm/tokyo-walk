@@ -125,14 +125,23 @@ function roof(y, w, d, h, style = '') {
     });
   box(0, y + h, 0, w - d * 0.65, 0.42, 0.57, ridge);
   box(0, y + h + 0.38, 0, w - d * 0.61, 0.11, 0.66, tile);
-  for (let s of [-1, 1]) box(s * (w - d * 0.65) * 0.48, y + h, 0, 0.27, 0.63, 0.68, gold);
+  // Ridge-end tiles on the gates; the halls keep their gilt end caps.
+  for (let s of [-1, 1])
+    if (style === 'kaminarimon' || style === 'upper')
+      onigawara(s * (w - d * 0.65) * 0.5, y + h + 0.3, 0, -s * PI / 2, style === 'upper' ? 1.7 : 1.35, style === 'upper' ? 1.15 : 0.95);
+    else box(s * (w - d * 0.65) * 0.48, y + h, 0, 0.27, 0.63, 0.68, gold);
 }
 function lantern(y, r, h, label, carved = false) {
   const profile = [0.62, 0.76, 0.88, 0.95, 0.98, 1, 1, 1, 0.98, 0.95, 0.88, 0.76, 0.62],
     n = 48;
+  // The paper sags a little under its own weight: the rings crowd toward
+  // the foot and the body is fullest below its middle.
   function vertex(i, j) {
-    const a = (i / n - 0.25) * 2 * PI;
-    return pos(Math.sin(a) * r * profile[j], y + (h * j) / 12, Math.cos(a) * r * profile[j]);
+    const a = (i / n - 0.25) * 2 * PI,
+      t = j / 12,
+      bulge = Math.sin(PI * t),
+      R = r * profile[j] * (1 + 0.03 * bulge * (1 - t)) / 1.012;
+    return pos(Math.sin(a) * R, y + h * (t - 0.04 * bulge * (1 - t)), Math.cos(a) * R);
   }
   for (let i = 0; i < n; i++)
     for (let j = 0; j < 12; j++)
@@ -280,11 +289,11 @@ function gate(large) {
       for (let v of [-2, 2]) {
         const cx = side * u;
         pole(cx, 0, v, 0.49, 0.24, 0xc2bbb1, 12);
-        pole(cx, 0.22, v, 0.37, h - 0.17, scarlet, 20);
-        pole(cx, 0.23, v, 0.39, 0.69, dark, 20);
-        pole(cx, 0.91, v, 0.396, 0.039, gold, 20);
+        templePole(cx, 0.22, v, 0.37, h - 0.17, scarlet, 24);
+        templePole(cx, 0.23, v, 0.39, 0.69, dark, 24);
+        pole(cx, 0.91, v, 0.396, 0.039, gold, 24);
         for (const level of [0.29, 0.84, h - 1.36]) {
-          pole(cx, level, v, 0.397, 0.062, dark, 24);
+          templePole(cx, level, v, 0.397, 0.062, dark, 24);
           for (let j = 0; j < 12; j++)
             at(cx, v, (j * PI) / 6, () => box(0, level + 0.012, 0.395, 0.037, 0.037, 0.016, gold));
         }
@@ -462,7 +471,7 @@ function hall(x, z, a, w, d, h, label) {
       const inset = Math.abs(i) <= 2 ? recess : 0;
       box((i * w) / 11, 1, -inset / 2, 0.082 * w, h - 1.5, d - 2.65 - inset, i % 2 ? cream : 0x3d2927);
       if (temple && i === 0) continue;
-      pole((i * w) / 11, 0.94, d * 0.5 - 0.4, w * 0.012, h, red, 12);
+      templePole((i * w) / 11, 0.94, d * 0.5 - 0.4, w * 0.012, h, red, 20);
     }
     for (let i = -5; i < 5; i++) {
       const dx = ((i + 0.5) * w) / 11;
@@ -541,11 +550,13 @@ function arch(x, z, a, w, label) {
 // card repaint.
 async function landmarks() {
   inspectGateSigns();
+  templeMaterials();
+  templeLanterns();
   combine(waterfront);
   await loadPause();
   combine(plazaGardens);
   if (typeof waterEdges === 'function') waterEdges();
-  combine(() =>
+  templeFinish(combine(() =>
     at(-24.3, -52, 0.076, () => {
       gate(false);
       floor(0, 0.024, -180, 16, 392, 0xfff7ed, 'paving', 5.2);
@@ -567,11 +578,11 @@ async function landmarks() {
         }
       }
     }),
-  );
+  ));
   const gap = (i) => i < 0 || i >= 50 || [12, 13, 25, 26, 34, 35, 39, 40].includes(i);
   // The whole street is one batch per material: the street is seen whole from
   // either end, and five 50 m batches cost some 180 more draws a frame there.
-  combine(() =>
+  templeFinish(combine(() =>
     at(-24.3, -52, 0.076, () => {
       for (let i = 0; i < 50; i++) {
         const z = -16 - 5 * i;
@@ -586,20 +597,21 @@ async function landmarks() {
         }
       }
     }),
-  );
+  ));
   await loadPause();
   hozomon(axis(-341), -341, 0.076);
   mainHall(8, -453, 0.08);
-  combine(() => at(24, -401, 0.076, omizuya));
-  combine(() => {
+  templeLanterns();
+  templeFinish(combine(() => at(24, -401, 0.076, omizuya)));
+  templeFinish(combine(() => {
     pagoda(-56, -373);
     floor(3, 0.012, -386, 76, 94, white, 'paving', 7);
     for (let i = 0; i < 9; i++) {
       const z = -354 - i * 8;
       for (const s of [-1, 1]) at(axis(z) + s * 11, z, 0.076, courtLantern);
     }
-  });
-  combine(() => {
+  }));
+  templeFinish(combine(() => {
     hall(-2310, -170, -2.06, 16, 15, 7, 'benten');
     for (const args of [
       [-1982, 145, -0.13, 5.8, 'ame'],
@@ -611,7 +623,7 @@ async function landmarks() {
       [-261, 723, 0.49, 6, 'kuramae'],
     ])
       arch(...args);
-  });
+  }));
   combine(() => {
     // Bell-shaped paper lanterns over the market street.
     for (let j = 0; j < 7; j++)
