@@ -1525,6 +1525,9 @@ function crowdLists() {
     dark = [0.6, 0.5, 0.36][mode];
   for (const l of L) l.count = 0;
   B0.count = B1.count = sh.count = 0;
+  // The crowd's time since the last lists (a new crowd: none, all at once).
+  const dt = crowd.listT === undefined || crowd.t < crowd.listT ? -1 : crowd.t - crowd.listT;
+  crowd.listT = crowd.t;
   for (const m of crowd.members) {
     if (!m.on) continue;
     const a = m.agent,
@@ -1544,7 +1547,7 @@ function crowdLists() {
     row[7] = a.bike ? a.lean : a.state === 1 || a.state >= 3 ? m.param : m.talk ? 4 : 0;
     row.set(m.data, 8);
     row[36] = m.hy;
-    crowdHold(m, a, row);
+    crowdHold(m, a, row, dt);
     for (let i = 0; i < L.length; i++) if (d > bands[i][0] - PEOPLE_MARGIN && d < bands[i][1] + PEOPLE_MARGIN) write(L[i], row);
     // A sitter's shade lies under the seat, behind the feet.
     const back = a.state === 3 ? 0.28 : 0;
@@ -1590,12 +1593,24 @@ function crowdLists() {
 // them, a little toward the parent and ahead, at the height of the parent's
 // hanging hand; written as the target in each one's own body (pAct.yzw in
 // people-body.js), or zero, not holding, apart, in single file or a ring.
-function crowdHold(m, a, row) {
+// The hands go to the hold, and let go, over a quarter of a second (k, sent
+// with the head's turn in row 36); the hold point stays as it was while they
+// let go.
+function crowdHold(m, a, row, dt) {
   const p = m.hold;
+  let on = !!p && p.on && p.agent === a && a.state !== 3 && !(a.blend > 0.2) && (m.sq ?? 1) >= 0.85 && (p.sq ?? 1) >= 0.85;
+  const gap = on ? crowdLen(p.x - m.x, p.z - m.z) : 0;
+  if (gap > 1.1 || gap < 0.3) on = false;
+  m.hk = dt < 0 ? +on : clamp((m.hk ?? 0) + (on ? 4 : -4) * dt, 0, 1);
+  if (on) crowdHoldAt(m, p, gap, (m.ht = m.ht || [0, 0, 0]));
   row[37] = row[38] = row[39] = 0;
-  if (!p || !p.on || p.agent !== a || a.state === 3 || a.blend > 0.2 || (m.sq ?? 1) < 0.85 || (p.sq ?? 1) < 0.85) return;
-  const gap = crowdLen(p.x - m.x, p.z - m.z);
-  if (gap > 1.1 || gap < 0.3) return;
+  if (!(m.hk > 0) || !m.ht) return;
+  row[36] = clamp(m.hy, -0.75, 0.75) + 2 * Math.max(1, Math.round(m.hk * 20));
+  row[37] = m.ht[0];
+  row[38] = m.ht[1];
+  row[39] = m.ht[2];
+}
+function crowdHoldAt(m, p, gap, out) {
   const parent = m.kind === 'child' ? p : m,
     child = parent === m ? p : m,
     k = 0.04 / gap,
@@ -1606,9 +1621,9 @@ function crowdHold(m, a, row) {
     s = Math.sin(m.h),
     dx = px - m.x,
     dz = pz - m.z;
-  row[37] = (-c * dx - s * dz) / hs;
-  row[38] = (0.475 * parent.data[0]) / hs;
-  row[39] = (s * dx - c * dz) / hs;
+  out[0] = (-c * dx - s * dz) / hs;
+  out[1] = (0.475 * parent.data[0]) / hs;
+  out[2] = (s * dx - c * dz) / hs;
 }
 // True when anyone near enough to matter is in the camera's view.
 function crowdInView() {

@@ -1681,7 +1681,10 @@ float pYaw = 0., pRoll = 0., pSway = 0., pHeadTurn = 0., pHeadDown = 0.;
 float pc = cos(6.2831853 * pPhase), ps = sin(6.2831853 * pPhase);
 // Where the head turns, from the crowd (ahead into a turn, at the walker,
 // at a shop, at a friend).
-float pLookYaw = clamp(pAct.x, -.75, .75);
+// (pAct.x also carries, in steps of 2, how far a held hand has gone to its
+// hold, 20 steps to the whole way; none: all the way, as remote rows.)
+float pHoldQ = floor(pAct.x * .5 + .5), pHoldW = pHoldQ > .5 ? min(pHoldQ / 20., 1.) : 1.;
+float pLookYaw = clamp(pAct.x - 2. * pHoldQ, -.75, .75);
 // Talking: a friend in a group speaks now and then, with a hand.
 float pTalk = abs(pParam - 4.) < .5 && !pRite ? smoothstep(.15, .75, sin(pT * .41 + pL * 30.)) : 0.;
 // Standing still is never frozen. The weight moves from one leg to the
@@ -1880,7 +1883,7 @@ if (pBone == 13) {
     }
     else if (pCart) { tgt = vec3(side * .17, .86, .3); pole = vec3(side * .7, -.4, -1.); ease = false; }
     else if (pCase && side < 0.) { tgt = vec3(-.25, .767, -.248); ease = false; }
-    else if (hold) { tgt = pAct.yzw; ease = false; }
+    else if (hold) { tgt = mix(oS - Ru[1] * .3 - Rf[1] * .315, pAct.yzw, pHoldW); ease = false; }
     else if (free && (pockets || (standing && idleArm < .3 && pOuter != 0u))) {
       tgt = Rp * (vec3(side * (.13 + .6 * pBulk), .9, .075 + 1.2 * pBulk) - vec3(0., .88, 0.)) + oP;
       pole = vec3(side * .35, -.2, -1.);
@@ -1907,10 +1910,12 @@ if (pBone == 13) {
       tgt = Rc * (vec3(side * .085, 1.25, .115 + 1.2 * pBulk) - vec3(0., 1.02, 0.)) + oC;
       pole = vec3(side * .7, -1., -.2);
     } else ik = false;
-    if (ik && ease) {
-      if (pGenv < .01) ik = false;
-      else tgt = mix(oS - Ru[1] * .3 - Rf[1] * .315, tgt, pGenv);
-    }
+    // Each eases from the hanging arm, and back to it as a person starts or
+    // stops (gestures fade out as the walk sets in, a strap is taken once
+    // under way), so no hand jumps.
+    float k = ease ? pGenv * smoothstep(.5, .8, pIdle) : strap && ik && !hold && !pCart && !(pCase && side < 0.) && !(free && pockets) ? smoothstep(.5, .8, pWalk) : 1.;
+    if (ik && k < .01) ik = false;
+    else if (ik && k < 1.) tgt = mix(oS - Ru[1] * .3 - Rf[1] * .315, tgt, k);
     if (ik) pArm(oS, tgt, Rc * normalize(pole), Ru, Rf);
     vec3 pUa = transpose(Rc) * -Ru[1];
     pBendA = vec2(acos(clamp(dot(Ru[1], Rf[1]), -1., 1.)), atan(pUa.z, -pUa.y));
@@ -2399,6 +2404,8 @@ if (pZ == 0) {
     irisC = mix(irisC, irisIn * .25, smoothstep(irR - .0014, irR - .0002, ir));
     irisC = mix(irisC, vec3(.004), smoothstep(.0021, .0015, ir));
     vec3 eyeC = mix(sclera, irisC * (1. - .5 * smoothstep(.0022, -.0002, eu - ey)), smoothstep(irR + aa, irR - aa, ir));
+    // The pink of the inner corner.
+    eyeC = mix(eyeC, pCol * vec3(1.02, .7, .68), smoothstep(-.7, -.93, exn) * detail);
     // The sky in the wet eye, toward the light.
     eyeC = mix(eyeC, vec3(.9), .8 * smoothstep(.0011, .0005, length(ic - vec2(.0016 * sign(r.x), .0017))) * smoothstep(-.0004, .0008, eu - ey) * detail);
     pCol = mix(pCol, mix(pCol * .38, eyeC, detail), eye);
@@ -2413,10 +2420,31 @@ if (pZ == 0) {
     float liner = makeup ? 1.5 : 1.;
     float lash = smoothstep(.0012 * liner + aa * .5, 0., abs(ey - eu - .0003)) * smoothstep(ew + .0012 + .0018 * liner * step(0., ex), ew * .5, abs(ex)) * (.6 + .4 * smoothstep(-.6, .9, exn));
     pCol *= 1. - .78 * lash;
+    // Close by, the upper lid is a lid: its rim stands over the eye and
+    // catches the light above the lashes, its skin rolls back into the
+    // crease; the lashes come out over the rim as fine dark strokes, swept
+    // outward and longest at the outer corner, merging into a soft fringe
+    // where they are finer than a pixel.
+    float hU = ey - eu, lidSpan = smoothstep(ew + .001, ew * .4, abs(ex));
+    pBump += (.00055 * smoothstep(-.0003, .0011, hU) * smoothstep(.006, .0016, hU) - .0003 * exp(-pow((hU - .0045 + .0012 * float((pF2 >> ${PEOPLE_F2.lid}u) & 1u)) / .0012, 2.))) * lidSpan * pNear;
+    pCol *= 1. + .09 * exp(-pow((hU - .0012) / .0005, 2.)) * lidSpan * detail;
+    if (detail > 0. && hU > 0. && hU < .0024 && abs(ex) < ew + .0025) {
+      float oc = clamp(exn, -1., 1.), len = mix(.0009, .0017, smoothstep(-.3, .9, oc)) * (.85 + .3 * pFem) * liner;
+      float ex0 = ex - (.25 + .9 * max(oc, 0.)) * hU, sp = .00072, q = fract(ex0 / sp) - .5;
+      float stroke = smoothstep(.0001 + aa * .25, 0., abs(q) * sp - .00008 * (1. - hU / len)) * smoothstep(len, len * .35, hU);
+      float lashes = mix(.3 * smoothstep(len, 0., hU), stroke, pRes(sp)) * smoothstep(ew + .0025, ew * .3, abs(ex0));
+      pCol *= 1. - .7 * lashes * detail;
+    }
     pCol *= 1. - .14 * exp(-pow((ey - eu - .0024) / .0022, 2.)) * step(abs(ex), ew + .001);
     if (((pF2 >> ${PEOPLE_F2.lid}u) & 1u) == 1u) pCol *= 1. - .28 * smoothstep(.0008 + aa * .5, 0., abs(ey - eu - .0031 - .0004 * exn)) * smoothstep(ew, ew * .55, abs(ex));
     pCol = mix(pCol, pCol * vec3(1.05, .9, .9), .5 * smoothstep(.0007 + aa * .4, 0., abs(ey + el + .0003)) * step(abs(ex), ew * .9));
     pCol *= 1. - .12 * smoothstep(.0024, 0., abs(ey + el + .0018)) * step(abs(ex), ew);
+    // The lower lid's wet rim along the eye, catching the light, and its
+    // few short lashes below.
+    float rimL = smoothstep(.0005 + aa * .4, 0., abs(ey + el - .00025)) * step(abs(ex), ew * .85) * detail;
+    pRough = mix(pRough, .14, rimL);
+    pSpec = mix(pSpec, 1.1, rimL);
+    pCol *= 1. - .22 * smoothstep(.0006 + aa * .4, 0., abs(ey + el + .001)) * smoothstep(ew, ew * .3, abs(ex - .003)) * detail;
     // Eye shadow on some women.
     if (makeup) pCol *= mix(vec3(1.), vec3(.86, .78, .76), exp(-pow((ey - eu - .0035) / .003, 2.)) * smoothstep(ew + .002, ew * .4, abs(ex)) * step(0., ey - eu));
     // Brows: hairs that rise from the inner end and lie along the arch to
