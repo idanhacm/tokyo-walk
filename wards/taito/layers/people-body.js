@@ -1526,6 +1526,10 @@ else if (pSit) pHeadDown = .1;
 if (pIdle > .5 && !pSit && pParam > .5 && pParam < 2.5) pHeadDown += .18;
 pHeadDown += .045 * sin(pT * 4.3) * pTalk;
 vec3 pivot = vec3(0., .88, 0.), pivotQ = pivot;
+// How far the joints of this part bend, for the creases the fragment shader
+// draws: the waist's forward lean; an arm's elbow and how far the upper arm
+// swings forward; a leg's knee and how far the thigh comes forward.
+vec2 pBendA = vec2(pLean + pTilt, pYaw);
 mat3 Rb = Rp, Rq = Rp;
 vec3 ob = oP, oq = oP;
 float pW = pSkin.y;
@@ -1603,6 +1607,8 @@ if (pBone == 13) {
       pole = vec3(side, -.3, .4);
     } else ik = false;
     if (ik) pArm(oS, tgt, Rc * normalize(pole), Ru, Rf);
+    vec3 pUa = transpose(Rc) * -Ru[1];
+    pBendA = vec2(acos(clamp(dot(Ru[1], Rf[1]), -1., 1.)), atan(pUa.z, -pUa.y));
     if (pBone == 3 || pBone == 5) { Rb = Ru; ob = oS; pivot = sh; Rq = Rc; oq = oC; pivotQ = vec3(0., 1.02, 0.); }
     else {
       Rb = Rf;
@@ -1619,6 +1625,8 @@ if (pBone == 13) {
   vec3 knee, ankle;
   mat3 Rt, Rs;
   pLeg(h, f.xyz, normalize(vec3(side * (pCycle ? .25 : pSit ? .12 : .1), 0., 1.)), Rt, Rs, knee, ankle);
+  vec3 pUl = transpose(Rp) * -Rt[1];
+  pBendA = vec2(acos(clamp(dot(Rt[1], Rs[1]), -1., 1.)), atan(pUl.z, -pUl.y));
   if (pBone == 7 || pBone == 10) { Rb = Rt; ob = h; pivot = hipR; }
   else if (pBone == 8 || pBone == 11) { Rb = Rs; ob = knee; pivot = hipR - vec3(0., .4, 0.); Rq = Rt; oq = h; pivotQ = hipR; }
   else {
@@ -1733,7 +1741,8 @@ vPRest = position;
 vPSite = pWorld;
 vPRough = rough;
 vPFlags = float((pFlags >> 20u) * 4u + (pFlags & 3u));
-vPHair = pAux.xy;
+// Clothes on the body take the joints' bend where hair takes its strands.
+vPHair = pZone == 1 || pZone == 2 || pZone == 4 ? pBendA : pAux.xy;
 vPX = vec4(pExtra.x, pFem, pAux.z, pWear.w);
 `;
 // Helpers of the figure's vertex shader.
@@ -1881,6 +1890,46 @@ vec3 pPerturb(vec3 p, vec3 n, vec2 dH, float fd) {
   float l = dot(m, m);
   return l > 1e-26 ? m * inversesqrt(l) : n;
 }
+// The pixel's footprint on the body in metres (set per pixel): details are
+// drawn at their true size and fade into their average as they shrink, so
+// nothing shimmers far off.
+float pPx = .001;
+// Relief known by its slope along the body's height (the down jacket's
+// baffles): its screen gradient is the slope times the screen derivatives
+// of the rest height, which are smooth, where the derivatives of a height
+// come in 2 x 2 pixel blocks that glossy cloth shows up as a checker.
+vec2 pDy = vec2(0.), pBumpG = vec2(0.);
+// A line of half width w at distance d, kept at its true weight as it
+// narrows below a pixel: it neither shimmers nor vanishes with distance.
+float pLine(float d, float w) {
+  float h = max(w, pPx * .6);
+  return (1. - smoothstep(h - pPx * .5, h + pPx * .5, abs(d))) * min(1., w / h);
+}
+// How much of a pattern of this period shows: all while a period spans
+// three and a half pixels, none at two.
+float pRes(float period) { return smoothstep(2., 3.5, period / pPx); }
+// A row of stitches d away, a along it: dashes of thread that merge into a
+// fine line as they shrink.
+float pStitch(float d, float a) { return pLine(d, .00045) * mix(.6, step(.36, fract(a / .0034)), pRes(.0034)); }
+// A seam d away: x the shade of its groove, y its relief (the allowances
+// under the cloth raise it either side), z a row of top stitches off away.
+vec3 pSeam(float d, float a, float off) {
+  float g = pLine(d, .00065);
+  float ridge = (smoothstep(.007, .0022, abs(d)) - smoothstep(.0016, .0005, abs(d))) * pRes(.007);
+  return vec3(g, .00055 * ridge - .0004 * g * pRes(.003), off > 0. ? pStitch(abs(d) - off, a) : 0.);
+}
+void pSew(inout vec3 col, inout float bump, vec3 s, vec3 thread) {
+  col *= 1. - .45 * s.x;
+  bump += s.y;
+  col = mix(col, thread, .6 * s.z);
+}
+// A button r across at d from its middle: a domed disc, its rim catching
+// the light, four holes close by. x its cover, y its relief.
+vec2 pButton(vec2 d, float r) {
+  float l = length(d), c = 1. - smoothstep(r - pPx * .7, r + pPx * .7, l);
+  float holes = smoothstep(.0011, .0006, length(abs(d) - r * .28)) * pRes(r);
+  return vec2(c, c * (.0012 * (1. - l * l / (r * r)) + .0005 * smoothstep(r * .55, r * .85, l)) - .0008 * holes * c);
+}
 ${peopleDitherGlsl}
 `;
 // The figure's fragment shader: colour, face, hair, fabric, straps, mask.
@@ -1891,6 +1940,8 @@ float pUp = smoothstep(-pFw, pFw, vPInfo.x);
 vec3 pCol = mix(vPColA, vPColB, pUp);
 int pZ = int(vPInfo.y + .5);
 vec3 r = vPRest;
+pPx = max(length(dFdx(r)), length(dFdy(r))) + 1e-5;
+pDy = vec2(dFdx(r.y), dFdy(r.y));
 float pAo = vPInfo.z;
 float pRough = vPRough;
 uint pF2 = uint(vPX.x + .5), pF3 = uint(vPX.w + .5);
@@ -1905,8 +1956,8 @@ pSpec = .45; pF90 = .4; pSheen = .3;
 if (pZ == 10) pAo = 1. - .25 * smoothstep(.85, 1., vPInfo.z);
 if (pZ == 0) {
   pSkinW = 1.;
-  pRough = .56;
-  pSpec = .7; pF90 = .75; pSheen = 0.;
+  pRough = .6;
+  pSpec = .6; pF90 = .7; pSheen = 0.;
   if (r.y > 1.5) {
     // The scalp under the hair takes the hair's colour up from a soft
     // hairline, with a sideburn before each ear.
@@ -2000,6 +2051,10 @@ if (pZ == 0) {
     pCol *= 1. - .12 * exp(-pow((ax - .0235) / .0026, 2.) - pow((r.y - 1.5185) / .0022, 2.));
     // Some blush on the cheeks, more on women.
     pCol *= 1. + (.03 + .04 * step(.5, pFem)) * exp(-pow((ax - .046) / .014, 2.) - pow((r.y - 1.562) / .013, 2.)) * vec3(.6, -.4, -.4);
+    // The December cold: the nose's tip and wings and the cheeks flushed,
+    // more on some than others.
+    float cold = .5 + fract(vPColA.r * 53.7);
+    pCol *= 1. + cold * (.09 * exp(-pow(r.x / .014, 2.) - pow((r.y - 1.549) / .012, 2.)) + .06 * exp(-pow((ax - .047) / .017, 2.) - pow((r.y - 1.558) / .016, 2.))) * vec3(.55, -.32, -.3);
     if (((pF2 >> ${PEOPLE_F2.stubble}u) & 1u) == 1u)
       pCol *= mix(vec3(1.), vec3(.82, .84, .9), .5 * (1. - lip) * smoothstep(1.537, 1.527, r.y) * smoothstep(1.458, 1.475, r.y) * smoothstep(.065, .045, ax));
 #endif
@@ -2019,9 +2074,15 @@ if (pZ == 0) {
   }
   // Ears warmer, as the light comes through them; near by, skin is never
   // one flat tone.
-  if (abs(r.x) > .066 && r.y > 1.54 && r.y < 1.615 && abs(r.z + .012) < .032) pCol *= vec3(1.07, .95, .92);
+  if (abs(r.x) > .066 && r.y > 1.54 && r.y < 1.615 && abs(r.z + .012) < .032) pCol *= vec3(1.1, .93, .9);
 #ifdef PEOPLE_NEAR
-  pCol *= .985 + .03 * pNoise(r * 160. + vPColA * 7.);
+  // Close by, skin is never one flat tone or one gloss: a faint mottle of
+  // warmer and paler patches, its sheen varying with it.
+  {
+    float sn = pNoise(r * 160. + vPColA * 7.), sf = pNoise(r * 520. + vPColA * 3.);
+    pCol *= (.982 + .036 * sn) * mix(vec3(1.), vec3(1.035, .975, .965), (sf - .3) * pRes(.006));
+    pRough += .1 * (sf - .5) * pRes(.006) + .04 * (sn - .5);
+  }
 #endif
   // Blood under the skin: the shaded hollows redder and deeper.
   pCol *= mix(vec3(1.), vec3(1.07, .9, .85), clamp((1. - pAo) * 1.4, 0., .5));
@@ -2181,15 +2242,48 @@ if (pZ == 1 && pUp > .5 && r.z > 0. && pOuter != 0u) {
     pCol *= 1. - .3 * smoothstep(.004, .0, abs(abs(r.x + .005) - w));
     if (open > .5) { pSpec = .4; pF90 = .4; pSheen = .4; pRough = .9; }
   } else if (pFront == 3u) {
-    float zip = smoothstep(.0045, .0015, ax);
-    pCol = mix(pCol, pCol * .55, zip);
+    // A zip: its tape, the teeth catching the light, and the puller
+    // hanging from the slider under the chin.
+    float zip = pLine(r.x, .004);
+    pCol = mix(pCol, pCol * .5, zip);
     pRough = mix(pRough, .35, zip);
+    float teeth = step(.5, fract(r.y / .0026 + step(0., r.x) * .5)) * pLine(r.x, .0022) * pRes(.0026);
+    pCol = mix(pCol, pCol * 1.6 + .01, .5 * teeth);
     pBump += (.0016 * smoothstep(1.39, 1.41, r.y) - .0006 * zip) * pNear;
-  } else if (r.y > 1.0 && r.y < 1.35) {
-    float by = (fract((1.33 - r.y) / .095 + .5) - .5) * .095;
-    float b = smoothstep(.0075, .006, length(vec2(r.x - .004, by)));
-    pCol = mix(pCol, pCol * .55, b);
-    pBump += .0012 * b * pNear;
+    vec2 pq = vec2(r.x, r.y - 1.382);
+    float tab = 1. - smoothstep(-pPx * .6, pPx * .6, max(abs(pq.x) - .0048, abs(pq.y) - .015));
+    float slot = 1. - smoothstep(-pPx * .6, pPx * .6, max(abs(pq.x) - .0016, abs(pq.y + .003) - .0065));
+    pCol = mix(pCol, mix(vec3(.16, .16, .17), pCol * .4, slot * pRes(.005)), tab);
+    pRough = mix(pRough, .28, tab);
+    pSpec = mix(pSpec, 1.3, tab);
+    pBump += .0014 * tab * pNear;
+  } else {
+    // A closed coat: the left front lapping over the right, its edge
+    // stitched, and the buttons.
+    float ed = r.x - .03, top = pOuter == 2u ? 1.41 : 1.325;
+    pCol *= 1. - .35 * pLine(ed, .0009) * step(r.y, top);
+    pCol = mix(pCol, min(pCol * 1.45 + .014, vec3(.8)), .5 * pStitch(ed + .0065, r.y) * step(r.y, top));
+    pBump += .0009 * smoothstep(.0, -.003, ed) * smoothstep(-.03, -.006, ed) * step(r.y, top) * pNear;
+    if (pOuter != 2u) {
+      // Lapels lying on the chest, buttoned up to their foot: their rolled
+      // edges, stitched, the collar's notch, the cloth deeper between them.
+      vec2 a0 = vec2(.022, 1.325), ba = vec2(.066, .093), pa = vec2(ax, r.y) - a0;
+      float lt = dot(pa, ba) / dot(ba, ba), dl = dot(pa, normalize(vec2(ba.y, -ba.x)));
+      float on = step(0., lt) * step(lt, 1.);
+      float vee = smoothstep(.0, -.002, dl) * step(lt, 1.) * step(0., lt);
+      pCol = mix(pCol, vPInner * .85, vee);
+      pOpen = max(pOpen, vee);
+      pCol *= 1. - .38 * pLine(dl, .001) * on;
+      pCol = mix(pCol, min(pCol * 1.45 + .014, vec3(.8)), .45 * pStitch(dl - .006, r.y) * on);
+      pBump += (.0014 * smoothstep(.0, .004, dl) * smoothstep(.055, .035, dl) - .0005 * pLine(dl, .001)) * on * pNear;
+      pCol *= 1. - .35 * pLine(length(vec2(ax - .074, r.y - 1.392)) - .008, .0008) * step(ax, .074) * step(1.392, r.y) * step(.0, dl);
+    }
+    if (r.y > 1.0 && r.y < 1.35) {
+      float by = (fract((1.33 - r.y) / .095 + .5) - .5) * .095;
+      vec2 bt = pButton(vec2(r.x - .004, by), .0085);
+      pCol = mix(pCol, pCol * .42 + vec3(.012, .009, .006), bt.x);
+      pBump += bt.y * pNear;
+    }
   }
 }
 if (pZ == 10 && pUp > .5 && pOuter != 0u && r.z > 0.) {
@@ -2336,105 +2430,269 @@ const peopleFabric = `
 {
   float fine = 1. - smoothstep(2., 6., vPInfo.w);
   uint tk = pF2 & 3u, bk = (pF2 >> ${PEOPLE_F2.bottom}u) & 3u;
+  // A number of the person's own, for the choices that vary (cable or rib,
+  // tweed or melton, sole colours).
+  float pV = fract(dot(vPColA + vPColB * 1.7, vec3(91.7, 47.3, 23.9)));
+  // The joints' bend (the vertex shader's pBendA) on the torso, arms and legs.
+  vec2 bend = vPHair;
   // The outer layer's own cloth, where it shows (not through an open front).
   // The hood and the turned-up collar are the coat's own cloth too.
   bool pCoat = pUp > .5 && pOpen < .5 && pOuter != 0u && (pZ == 1 || pZ == 2 || (pZ == 10 && pOuter != 3u) || pZ == 30 || (pZ == 29 && !(((pF3 >> ${PEOPLE_F3.fur}u) & 1u) == 1u && vPHair.y < .3)));
+  vec3 thread = min(pCol * 1.45 + .014, vec3(.8));
+  bool denim = pZ == 4 && pUp > .5 && bk == 1u || pZ == 1 && pUp < .5 && bk == 1u;
+  if (denim) thread = vec3(.56, .37, .13);
   if (pZ == 1 || pZ == 11) {
-    float ang = atan(r.x, r.z + .01);
+    float ang = atan(r.x, r.z + .01), arc = ang * .15;
     if (pUp > .5 || pZ == 11) {
-      float seam = smoothstep(.0028, .0007, abs(abs(ang) - 1.5708) * .17);
-      pBump -= .0007 * seam;
-      pCol *= 1. - .07 * seam;
+      float off = pCoat ? .0055 : tk == 0u ? 0. : .004;
+      // Seams: down each side, over each shoulder, a coat's centre back and
+      // a shirt's or jacket's yoke across the back.
+      pSew(pCol, pBump, pSeam((abs(ang) - 1.5708) * .16, r.y, off), thread);
+      if (r.y > 1.35 && abs(r.x) > .05) pSew(pCol, pBump, pSeam(r.z + .006, r.x, off), thread);
+      if (pCoat && r.z < 0. && r.y < 1.4) pSew(pCol, pBump, pSeam(r.x, r.y, 0.), thread);
+      if ((tk == 3u || tk == 2u) && !pCoat && r.z < 0.) pSew(pCol, pBump, pSeam(r.y - 1.31, r.x, .004), thread);
+      // Drape below the chest, folds under the arms, the cloth gathering
+      // above the hem.
       pBump += .0016 * sin(ang * 9. + r.y * 7.) * smoothstep(1.26, 1.04, r.y);
       pBump += .0018 * sin((r.y + abs(r.x) * .8) * 150.) * smoothstep(.11, .16, abs(r.x)) * exp(-pow((r.y - 1.26) / .05, 2.));
       float above = vPInfo.x;
-      pBump += .0022 * sin(r.y * 170. + sin(ang * 3.) * 2.) * exp(-pow((above - .06) / .05, 2.)) * step(0., above);
+      if (!pCoat) pBump += .0018 * sin(r.y * 170. + sin(ang * 3.) * 2. + 1.8 * sin(ang * 7. + r.y * 40.)) * exp(-pow((above - .06) / .05, 2.)) * step(0., above) * pRes(.03);
       pBump -= .0012 * smoothstep(.012, .0, above);
+      // Bunching at the waist as the body bends forward.
+      float lean = smoothstep(.06, .3, bend.x), wf = sin(r.y * 210. + sin(ang * 4.) * 1.5);
+      float wz = exp(-pow((r.y - 1.02) / .07, 2.)) * smoothstep(-.2, .6, cos(ang));
+      wf = sin(r.y * 190. + 2.2 * sin(ang * 5. + r.y * 30.) + ang * 2.);
+      pBump += (pCoat ? .4 : 1.) * (.0006 + .003 * lean) * wz * wf * pRes(.03);
+      pAo *= 1. - .2 * lean * wz * max(-wf, 0.);
       if (pCoat) {
         // The coat's own cloth, below.
       } else if (tk == 3u) {
+        // A shirt: its collar standing off the neck with a stitched edge,
+        // the placket down the front with its buttons.
         float collar = smoothstep(1.392, 1.4, r.y + .03 * smoothstep(.05, .0, abs(r.x)) * step(0., r.z));
         pCol *= 1. + .06 * collar;
         pBump += .0016 * collar;
+        pCol = mix(pCol, thread, .5 * pStitch(r.y - 1.4 - .006, r.x) * step(0., r.z));
         float plack = step(0., r.z) * step(r.y, 1.405);
-        pBump -= .0006 * smoothstep(.0012, .0, abs(abs(r.x) - .011)) * plack;
+        pCol *= 1. - .3 * pLine(abs(r.x) - .011, .0005) * plack;
+        pBump -= .0005 * smoothstep(.0014, .0, abs(abs(r.x) - .011)) * plack;
         float by = (fract((1.385 - r.y) / .075 + .5) - .5) * .075;
-        float button = smoothstep(.0046, .0032, length(vec2(r.x, by))) * plack;
-        pCol *= 1. - .25 * button;
-        pBump += .001 * button;
+        vec2 bt = pButton(vec2(r.x, by), .0048) * plack;
+        pCol = mix(pCol, pCol * .82 + .03, bt.x);
+        pBump += bt.y;
         pRough = .74; pSpec = .5; pF90 = .45; pSheen = .25;
       } else if (tk == 2u) {
+        // A synthetic jacket zipped up: the zip's tape and teeth, a collar.
         pRough = .46; pSpec = .9; pF90 = .8; pSheen = .15;
         pBump += .0018 * smoothstep(1.395, 1.41, r.y);
-        float zip = smoothstep(.0016, .0004, abs(r.x)) * step(0., r.z);
-        pCol = mix(pCol, pCol * .6, zip);
+        float zip = pLine(r.x, .0035) * step(0., r.z);
+        pCol = mix(pCol, pCol * .55, zip);
         pRough -= .2 * zip;
+        pBump += .0004 * zip * (abs(fract(r.y / .0024) - .5) - .25) * pRes(.0024);
         if (((pF2 >> ${PEOPLE_F2.puffer}u) & 1u) == 1u) pBump += .0032 * sin(3.1416 * fract(r.y / .068));
       } else if (tk == 1u) {
-        pRough = .96; pSpec = .3; pF90 = .3; pSheen = .6;
-        pBump += .00035 * sin(ang * 260.) * fine;
-        pBump += .0008 * smoothstep(1.405, 1.415, r.y) * sin(ang * 140.);
-        pCol *= .97 + .05 * sin(ang * 260.) * fine;
+        // Knitwear: a rib, fine or chunky, cables down the front of some,
+        // the knit's loops close by; ribbed bands at the hem and the neck.
+        pRough = .96; pSpec = .3; pF90 = .3; pSheen = .65;
+        float rp = fract(pV * 7.) < .5 ? .0075 : .0045;
+        float band = smoothstep(.006, .0, above - .05) + smoothstep(1.4, 1.41, r.y);
+        float rib = sin(arc / (band > .5 ? .004 : rp) * 6.2832);
+        float cable = 0.;
+        if (fract(pV * 13.) < .35 && band < .5) {
+          float cu = fract(arc / .05 + .5) - .5, cv = r.y / .036;
+          float twist = .2 * sin(cv * 3.1416), over = step(0., cos(cv * 3.1416));
+          float rope = max(smoothstep(.16, .02, abs(cu - twist)) * mix(.6, 1., 1. - over), smoothstep(.16, .02, abs(cu + twist)) * mix(.6, 1., over));
+          float inC = smoothstep(.36, .3, abs(cu));
+          cable = rope * inC;
+          rib *= 1. - inC;
+          pAo *= 1. - .22 * inC * (1. - rope) * pRes(.02);
+        }
+        float rr = pRes(band > .5 ? .004 : rp);
+        pBump += .0006 * rib * rr + .0024 * cable * pRes(.02);
+        pCol *= 1. + .07 * rib * rr + .05 * cable * pRes(.02);
+        // The loops: a V in each rib, row above row.
+        pBump += .00025 * (abs(fract(r.y / (rp * .8) + abs(fract(arc / rp) - .5)) - .5) - .25) * pRes(rp * .8);
+        pCol *= 1. - .1 * pLine(above - .05, .0008) - .1 * pLine(r.y - 1.4, .0008);
+        pBump += .0009 * smoothstep(1.405, 1.415, r.y) * sin(ang * 140.) * pRes(.007);
       } else {
+        // A T-shirt's jersey: a ribbed crew neck, the hem stitched twice.
         pBump += .0009 * smoothstep(1.405, 1.418, r.y);
-        pCol *= 1. - .05 * smoothstep(.003, .0, abs(r.y - 1.408));
-        pCol *= 1. + .025 * sin(r.x * 900. + r.y * 40.) * sin(r.y * 860.) * fine;
+        pCol *= 1. - .08 * pLine(r.y - 1.407, .001);
+        pBump += .0004 * sin(arc / .003 * 6.2832) * smoothstep(1.405, 1.41, r.y) * pRes(.003);
+        pCol = mix(pCol, thread, .35 * (pStitch(above - .014, r.x) + pStitch(above - .02, r.x)));
+        pCol *= 1. + .025 * sin(r.x * 900. + r.y * 40.) * sin(r.y * 860.) * fine * pRes(.007);
       }
     } else {
-      // The trousers' top: waistband, fly and back pockets.
+      // The trousers' top: waistband with belt loops, a belt on some, the
+      // fly, pockets; on jeans the yoke across the back, rivets and the
+      // gold stitching.
       float top = -vPInfo.x;
+      float wb = step(0., top) * step(top, .035);
       pBump += .0012 * smoothstep(.03, .035, top) - .0006 * smoothstep(.004, 0., abs(top - .033));
-      pCol *= 1. - .1 * smoothstep(.004, 0., abs(top - .033));
-      if (bk == 2u || bk == 0u) pCol = mix(pCol, vec3(.02), smoothstep(.006, .0, top - .022) * step(.0, top) * .85);
-      float fly = smoothstep(.0012, .0, abs(r.x - .006)) * step(0., r.z) * step(.84, r.y);
+      pCol *= 1. - .14 * pLine(top - .034, .0008);
+      pCol = mix(pCol, thread, .5 * (pStitch(top - .029, r.x) + pStitch(top - .006, r.x)) * (denim ? 1. : .5));
+      bool belt = (bk == 2u || bk == 0u) && fract(pV * 5.) < .6;
+      if (belt) {
+        float bb = smoothstep(.006, .0, top - .025) * step(.004, top);
+        pCol = mix(pCol, vec3(.02, .016, .013), bb * .9);
+        pRough = mix(pRough, .35, bb);
+        // The buckle at the front.
+        float buckle = smoothstep(pPx, -pPx, max(abs(r.x - .004) - .018, abs(top - .0145) - .0115)) * step(0., r.z);
+        pCol = mix(pCol, vec3(.42, .4, .37), buckle * (1. - .7 * smoothstep(.004, .002, max(abs(r.x - .004) - .012, abs(top - .0145) - .006))));
+        pBump += .0012 * buckle;
+        pRough = mix(pRough, .25, buckle);
+      }
+      // Belt loops round the waistband, a band of cloth stitched down at both ends.
+      {
+        float la = abs(ang), lw = .0055;
+        float dl = min(min(abs(la - .55), abs(la - 1.5)), min(abs(la - 2.5), abs(la - 3.1416))) * .16;
+        float loop = (1. - smoothstep(lw - pPx * .5, lw + pPx * .5, dl)) * step(.001, top) * step(top, .036);
+        pBump += .0014 * loop * pRes(.01);
+        pCol *= 1. - .3 * pLine(dl - lw, .0007) * step(top, .036) * step(.001, top);
+        pCol = mix(pCol, pCol * 1.08, loop * (belt ? 0. : 1.));
+      }
+      float fly = pLine(r.x - .006, .0007) * step(0., r.z) * step(.84, r.y);
+      pCol *= 1. - .3 * fly;
       pBump -= .0006 * fly;
+      // The fly's stitched J.
+      float jx = r.x + .006 - .02, jy = top - .1;
+      float jd = r.y > .84 ? (top < .1 ? abs(jx + .004) : length(vec2(jx + .004 - .012, jy)) - .012) : 9.;
+      pCol = mix(pCol, thread, .55 * pStitch(jd, r.y + r.x) * step(0., r.z) * step(.04, top));
+      if (r.z > .02) {
+        // Front pockets: a curve from the waistband down to the side seam.
+        float ax = abs(r.x), pc = top - .035 - .085 * pow(clamp((ax - .06) / .09, 0., 1.), 1.6);
+        float pin = step(.06, ax) * step(ax, .16);
+        pCol *= 1. - .35 * pLine(pc, .0008) * pin;
+        pBump += .0005 * smoothstep(.0, -.004, pc) * pin * pRes(.008);
+        pCol = mix(pCol, thread, .55 * pStitch(pc + .006, ax) * pin * (denim ? 1. : .4));
+        if (denim) pCol = mix(pCol, vec3(.62, .45, .25), smoothstep(.0026, .0018, length(vec2(ax - .063, top - .04))) * .9);
+      }
       if (r.z < -.05) {
         vec2 pq = vec2(abs(r.x) - .072, r.y - .9);
-        float pocket = max(abs(pq.x) - .034, abs(pq.y) - .04);
-        pBump -= .0005 * smoothstep(.0014, .0, abs(pocket)) + .0004 * step(pocket, 0.);
-        if (bk == 1u) pCol = mix(pCol, vec3(.5, .33, .16), .35 * smoothstep(.0012, .0, abs(pocket + .003)));
+        float pocket = max(abs(pq.x) - .034 + pq.y * .12, abs(pq.y) - .04);
+        pCol *= 1. - .22 * pLine(pocket, .0007);
+        pBump -= .0004 * step(pocket, 0.) * pRes(.008);
+        if (denim) {
+          pCol = mix(pCol, thread, .6 * pStitch(pocket + .004, r.x + r.y));
+          // The yoke: a V across the back above the pockets.
+          float yk = r.y - .95 + .1 * abs(r.x) - .02;
+          pCol *= 1. - .3 * pLine(yk, .0007);
+          pCol = mix(pCol, thread, .6 * (pStitch(yk - .004, r.x) + pStitch(yk - .009, r.x)));
+        }
       }
     }
   }
   if (pZ == 2 && pUp > .5) {
     float side = r.x > 0. ? 1. : -1.;
-    float ang = atan(r.x - side * .175, r.z + .01);
-    pBump += .0024 * sin(r.y * 190. + sin(ang * 2.) * 1.5) * exp(-pow((r.y - 1.075) / .045, 2.)) * (.6 + .4 * cos(ang));
-    pBump += .0012 * sin(ang * 5. + r.y * 9.) * smoothstep(1.3, 1.12, r.y);
-    pBump -= .0006 * smoothstep(.003, .001, abs(r.x - side * .14) ) * step(abs(r.z + .01), .02);
+    float ang = atan(r.x - side * .175, r.z + .01), arc = ang * .042;
     float hem = vPInfo.x;
-    if (tk == 1u) pBump += .0004 * sin(ang * 120.) * smoothstep(.03, .02, hem) * fine;
-    pBump += .001 * smoothstep(.016, .012, hem) - .0008 * smoothstep(.003, .0, abs(hem - .014));
-    pCol *= 1. - .06 * smoothstep(.003, .0, abs(hem - .014));
+    // The sleeve's seams: round the top of the arm, under it, and down the
+    // back of a coat's two-piece sleeve.
+    float off = pCoat ? .005 : 0.;
+    pSew(pCol, pBump, pSeam(r.y - 1.352 + .014 * cos(ang), arc, off), thread);
+    pSew(pCol, pBump, pSeam((ang + side * 1.5708) * .042, r.y, 0.), thread);
+    if (pCoat && pOuter != 2u) pSew(pCol, pBump, pSeam((ang - side * 2.4) * .042, r.y, 0.), thread);
+    // Folds at the elbow, crowding into the inside of the bend as it bends,
+    // and gathered above the cuff.
+    float eb = smoothstep(.1, 1.3, bend.x), ey = r.y - 1.085;
+    float inner = .5 + .5 * cos(ang), ez = exp(-pow(ey / (.06 + .02 * eb), 2.));
+    float ef = sin(ey * (230. + 120. * eb) + ang * 1.3 - side * ang * .6 + 1.6 * sin(ang * 3. + ey * 90.));
+    pBump += (.0006 + .0036 * eb) * ez * (.35 + .65 * inner) * ef * pRes(.025);
+    pAo *= 1. - .3 * eb * ez * inner * max(-ef, 0.);
+    pBump += .0012 * sin(ang * 5. + r.y * 9.) * smoothstep(1.3, 1.12, r.y);
+    pBump += (pCoat ? .0009 : .0018) * sin(r.y * 150. + 2.5 * sin(ang * 3. + 1.) + ang * 2.) * smoothstep(.12, .03, hem) * pRes(.035);
+    // The upper arm swung forward: folds from the armpit across the front.
+    float sf = smoothstep(.2, .9, bend.y);
+    pBump += .0022 * sf * sin(r.y * 160. + ang * 2.) * exp(-pow((r.y - 1.29) / .045, 2.)) * smoothstep(-.3, .6, cos(ang + side * .8));
+    // Cuffs and hems.
+    if (pCoat && pOuter == 2u) {
+      // A down jacket's elastic cuff, darker and ribbed.
+      float cuff = smoothstep(.032 + pPx, .032 - pPx, hem);
+      pCol = mix(pCol, pCol * .45 + .006, cuff);
+      pBump += cuff * .0004 * sin(arc / .0035 * 6.2832) * pRes(.0035) + .0008 * smoothstep(.026, .036, hem) * smoothstep(.05, .036, hem);
+      pCol *= 1. - .25 * pLine(hem - .033, .001);
+    } else if (pCoat) {
+      // A coat's or jacket's sleeve: the hem turned up inside, stitched;
+      // buttons up the vent at the back.
+      pCol *= 1. - .25 * pLine(hem - .002, .0012);
+      pCol = mix(pCol, thread, .55 * pStitch(hem - .045, ang));
+      for (int k = 0; k < 3; k++) {
+        vec2 bt = pButton(vec2((ang - side * 2.35) * .042, hem - .03 - .02 * float(k)), .0055);
+        pCol = mix(pCol, pCol * .45 + .01, bt.x);
+        pBump += bt.y;
+      }
+    } else if (tk == 1u) {
+      // A knit's ribbed cuff.
+      float cuff = smoothstep(.055 + pPx, .055 - pPx, hem);
+      pBump += .0006 * cuff * sin(arc / .004 * 6.2832) * pRes(.004);
+      pCol *= 1. - .1 * pLine(hem - .055, .0008) + .06 * cuff * sin(arc / .004 * 6.2832) * pRes(.004);
+    } else if (tk == 3u) {
+      // A shirt's cuff with its button.
+      pCol *= 1. - .25 * pLine(hem - .06, .0008) - .2 * pLine(hem - .001, .001);
+      vec2 bt = pButton(vec2((ang - side * 2.6) * .042, hem - .03), .0045);
+      pCol = mix(pCol, pCol * .8 + .03, bt.x);
+      pBump += bt.y;
+    } else pCol = mix(pCol, thread, .3 * pStitch(hem - .015, ang));
     if (pCoat) {}
     else if (tk == 2u) { pRough = .46; pSpec = .9; pF90 = .8; pSheen = .15; }
-    else if (tk == 1u) { pRough = .96; pSpec = .3; pF90 = .3; pSheen = .6; }
+    else if (tk == 1u) {
+      pRough = .96; pSpec = .3; pF90 = .3; pSheen = .65;
+      pBump += .0005 * sin(arc / .006 * 6.2832) * pRes(.006) * smoothstep(.05, .06, hem);
+    }
   }
   if (pZ == 4) {
     float side = r.x > 0. ? 1. : -1.;
-    float ang = atan(r.x - side * .085, r.z);
+    float ang = atan(r.x - side * .085, r.z), arc = ang * .055;
     if (pUp > .5) {
-      pBump += .002 * sin(r.y * 150. + ang * 1.3) * exp(-pow((r.y - .48) / .05, 2.)) * (.5 + .5 * cos(ang));
-      pBump += .0013 * sin(ang * 4. + r.y * 11.) ;
       float above = vPInfo.x;
+      // Folds at the knee, behind it most as it bends; across the top of
+      // the thigh as it comes forward; stacked above the shoe.
+      float kb = smoothstep(.1, 1.1, bend.x), ky = r.y - .47, back = .5 - .5 * cos(ang);
+      float kz = exp(-pow(ky / (.055 + .02 * kb), 2.)), kf = sin(ky * (260. + 100. * kb) + ang * 1.4 + 1.5 * sin(ang * 3. - ky * 80.));
+      pBump += (.0011 + .0034 * kb) * kz * (.3 + .7 * back) * kf * pRes(.025);
+      pAo *= 1. - .28 * kb * kz * back * max(-kf, 0.);
+      float hf = smoothstep(.1, .8, bend.y), hz = exp(-pow((r.y - .82) / .06, 2.)) * smoothstep(-.3, .7, cos(ang + side * .4));
+      float hfold = sin(r.y * 200. - side * ang * 3.);
+      pBump += (.001 + .0026 * hf) * hz * hfold * pRes(.03);
+      pAo *= 1. - .16 * hf * hz * max(-hfold, 0.);
+      pBump += .0013 * sin(ang * 4. + r.y * 11.);
       pBump += .0025 * sin(r.y * 120. + ang * 2.) * smoothstep(.1, .02, above) * step(r.y, .2);
-      float outer = smoothstep(.0024, .0006, abs(side * ang - 1.5708) * .06);
-      float inner = smoothstep(.0024, .0006, abs(side * ang + 1.5708) * .06);
-      pBump -= .0006 * (outer + inner);
+      // The side seams, outside and in, and the hem.
+      float dOut = (side * ang - 1.5708) * .06, dIn = (side * ang + 1.5708) * .06;
+      pSew(pCol, pBump, pSeam(dOut, r.y, bk == 1u ? 0. : bk == 2u ? 0. : .004), thread);
+      pSew(pCol, pBump, pSeam(dIn, r.y, bk == 1u ? .003 : 0.), thread);
+      if (bk == 1u) pCol = mix(pCol, thread, .6 * pStitch(abs(dIn) - .009, r.y));
       pBump += .0008 * smoothstep(.012, .016, above) - .0006 * smoothstep(.003, .0, abs(above - .014));
+      pCol *= 1. - .1 * pLine(above - .001, .0012);
       if (bk == 1u) {
+        // Denim: indigo twill with slubs along the warp, faded where it
+        // wears (thighs, knees, the creases at the hips and behind the
+        // knees), roped along the outseam and the hem.
         pRough = .9; pSpec = .4; pF90 = .35; pSheen = .35;
-        pBump += .00025 * sin((r.y + ang * .06) * 1400.) * fine;
-        pCol *= 1. + .16 * exp(-pow((r.y - .62) / .12, 2.)) * smoothstep(-.2, .8, cos(ang)) + .1 * exp(-pow((r.y - .47) / .04, 2.)) * smoothstep(0., 1., cos(ang));
-        pCol = mix(pCol, vec3(.5, .33, .16), .4 * outer);
+        float slub = pNoise(vec3(arc * 700., r.y * 40., side * 3.)) - .5, mott = pNoise(vec3(arc * 150., r.y * 26., side * 5.)) - .5;
+        pCol *= 1. + .22 * slub * pRes(.003) + .12 * mott * pRes(.015);
+        pBump += .0002 * sin((r.y + arc * .5) / .0016 * 6.2832) * pRes(.0016);
+        float wear = .16 * exp(-pow((r.y - .62) / .12, 2.)) * smoothstep(-.2, .8, cos(ang)) + .14 * exp(-pow((r.y - .47) / .04, 2.)) * smoothstep(0., 1., cos(ang));
+        float whisk = smoothstep(.55, 1., sin(r.y * 180. - side * ang * 5.)) * exp(-pow((r.y - .8) / .05, 2.)) * smoothstep(-.2, .8, cos(ang + side * .6));
+        float comb = smoothstep(.5, 1., sin(r.y * 240. + abs(fract(arc / .025) - .5) * 30.)) * exp(-pow((r.y - .455) / .03, 2.)) * back;
+        float rope = (.5 + .5 * sin((r.y - abs(dOut) * 1.2) / .009 * 6.2832)) * smoothstep(.008, .002, abs(dOut)) + (.5 + .5 * sin((arc - above) / .012 * 6.2832)) * smoothstep(.02, .006, above);
+        float fade = clamp(wear + (.22 * whisk + .2 * comb) * pRes(.02) + .25 * rope * pRes(.012), 0., 1.);
+        pCol = mix(pCol, pCol * vec3(1.45, 1.55, 1.5) + vec3(.012, .016, .022), fade);
       } else if (bk == 2u) {
+        // Suit wool, pressed to a crease down the front.
         pRough = .72; pSpec = .45; pF90 = .4; pSheen = .3;
+        float cr = pLine(arc, .0012);
         pBump += .0007 * smoothstep(.05, .0, abs(ang));
+        pCol *= 1. + .12 * cr;
+        pCol *= 1. + .06 * (pNoise(vec3(arc * 600., r.y * 600., 1.)) - .5) * pRes(.003);
       } else if (bk == 3u) {
+        // Sportswear, a piped stripe down the outside.
         pRough = .55; pSpec = .8; pF90 = .7; pSheen = .2;
+        pCol = mix(pCol, vec3(.72), pLine(dOut, .0035));
       } else {
         pRough = .86;
-        pBump += .00018 * sin((r.y - ang * .05) * 1500.) * fine;
+        pBump += .00018 * sin((r.y - ang * .05) * 1500.) * fine * pRes(.004);
+        pCol *= 1. + .05 * (pNoise(vec3(arc * 300., r.y * 300., 2.)) - .5) * pRes(.006);
       }
     } else if (pSkinW < .5) pRough = .5;
   }
@@ -2442,41 +2700,135 @@ const peopleFabric = `
     float ang = atan(r.x, r.z);
     pBump += .004 * sin(ang * 11. + vPInfo.z * 2.) * smoothstep(.15, 1., vPInfo.z) * (pUp > .5 ? .5 : 1.);
     pBump -= .0008 * smoothstep(.97, 1., vPInfo.z);
+    if (pCoat) {
+      // A coat's skirt: its centre back seam and vent, side seams, the hem
+      // turned up and stitched.
+      pSew(pCol, pBump, pSeam(r.x, r.y, 0.), thread);
+      pSew(pCol, pBump, pSeam((abs(ang) - 1.5708) * .17, r.y, .0055), thread);
+      pCol *= 1. - .3 * pLine(r.x - .012, .0008) * step(r.z, 0.) * step(.55, vPInfo.z);
+      pCol = mix(pCol, thread, .5 * pStitch((1. - vPInfo.z) * .55 - .035, ang));
+    }
   }
   if (pCoat) {
-    // The coat's own cloth: wool with a soft nap, mottled, its fibres
-    // catching the light; a down jacket's glossy nylon puffed between
-    // stitched baffles (closer on the sleeves); a tailored jacket's twill.
+    // The coat's own cloth: wool with a soft nap, mottled and flecked, a
+    // herringbone on some, its fibres catching the light; a down jacket's
+    // glossy nylon puffed between stitched baffles (closer on the sleeves)
+    // that pinch in at their seams; a tailored jacket's twill.
+    float ax = abs(r.x);
     if (pOuter == 2u) {
-      float k = pZ == 2 ? .065 : .075, q = fract((r.y - .9) / k);
-      pRough = .32; pSpec = 1.25; pF90 = 1.; pSheen = .12;
-      pBump += .08 * k * (1. - pow(2. * q - 1., 2.));
-      pCol *= .74 + .26 * smoothstep(.0, .3, min(q, 1. - q));
+      float k = pZ == 2 ? .065 : .075, q = fract((r.y - .9) / k), d = min(q, 1. - q) * k;
+      // Puffed fuller toward the foot of each baffle, flat at the zip.
+      float flt = pZ == 1 && ((pF3 >> 2u) & 3u) == 3u ? smoothstep(.008, .02, ax) : 1.;
+      pRough = .4; pSpec = 1.05; pF90 = 1.; pSheen = .12;
+      {
+        float sq = max(sin(3.1416 * q), .04), w = 1. + .2 * (.5 - q);
+        float dhdq = k * .1 * (.8 * pow(sq, -.2) * cos(3.1416 * q) * 3.1416 * w - .2 * pow(sq, .8));
+        pBumpG += clamp(dhdq / k, -1.2, 1.2) * flt * pDy;
+      }
+      // The stitched seam pinches in: a dark crease, puckers either side.
+      float crease = exp(-pow(d / .0045, 2.));
+      pAo *= 1. - .5 * crease * flt;
+      pCol *= 1. - .35 * pLine(d, .0008) * flt;
+      float around = pZ == 2 ? atan(r.x - sign(r.x) * .175, r.z + .01) * .042 : atan(r.x, r.z + .01) * .15;
+      pBump += .0006 * sin(around / .011 * 6.2832 + q * 3.) * exp(-pow(d / .01, 2.)) * pRes(.016) * flt;
+      if (pZ == 1) {
+        float above = vPInfo.x;
+        // The hem's elastic binding, and pockets: a welt slanting down
+        // each side of the front.
+        float bind = smoothstep(.018 + pPx, .018 - pPx, above);
+        pCol = mix(pCol, pCol * .55 + .004, bind);
+        pRough = mix(pRough, .8, bind);
+        pCol *= 1. - .3 * pLine(above - .018, .001);
+        float pw = ax - .1 - (r.y - .93) * .22;
+        float pk = step(.93, r.y) * step(r.y, 1.06) * step(.0, r.z);
+        pCol *= 1. - .5 * pLine(pw, .0012) * pk;
+        pBump -= .0008 * smoothstep(.003, .0, abs(pw)) * pk;
+      }
     } else if (pOuter == 1u) {
-      float nap = pNoise(r * vec3(380., 300., 380.));
-      pRough = .93; pSpec = .35; pF90 = .3; pSheen = .6;
-      pBump += .0004 * (nap - .5) * fine;
-      pCol *= .95 + .1 * nap;
+      float nap = pNoise(r * vec3(380., 300., 380.)), fleck = pNoise(r * 1300.);
+      float mott = pNoise(r * vec3(90., 70., 90.));
+      pRough = .94; pSpec = .3; pF90 = .28; pSheen = .85;
+      pBump += .0004 * (nap - .5) * pRes(.006);
+      pCol *= (.94 + .12 * mott) * (1. + .14 * (nap - .5) * pRes(.006) + .18 * smoothstep(.82, .95, fleck) * pRes(.0025));
+      if (fract(pV * 11.) < .35) {
+        // Herringbone: twill whose slant turns every column.
+        float ang = pZ == 2 ? atan(r.x - sign(r.x) * .175, r.z + .01) * .042 : atan(r.x, r.z + .01) * .15;
+        float col = fract(ang / .014), dir = step(.5, col) * 2. - 1.;
+        float tw = sin((r.y + dir * (col - .5) * .014 * 1.6) / .0045 * 6.2832);
+        pCol *= 1. + .09 * tw * pRes(.0045);
+        pBump += .00025 * tw * pRes(.0045);
+      }
+      if (pZ == 1) {
+        // A short coat's pocket flaps at the hips.
+        float pk = max(abs(ax - .1) - .06, abs(r.y - .975) - .022);
+        pCol *= 1. - .35 * pLine(pk, .0008) * step(.0, r.z) * step(r.y - vPInfo.x, .93);
+        pAo *= 1. - .3 * smoothstep(.006, .0, abs(r.y - .953)) * step(abs(ax - .1), .06) * step(.0, r.z) * step(r.y - vPInfo.x, .93);
+        pCol = mix(pCol, thread, .4 * pStitch(pk + .005, r.x + r.y) * step(.0, r.z) * step(r.y - vPInfo.x, .93));
+      }
     } else {
       pRough = .72; pSpec = .45; pF90 = .4; pSheen = .3;
-      pBump += .00018 * sin((r.y + r.x * .5) * 1500.) * fine;
+      pBump += .00018 * sin((r.y + r.x * .5) * 1500.) * pRes(.0042);
+      pCol *= 1. + .05 * (pNoise(r * 500.) - .5) * pRes(.004);
+      if (pZ == 1) {
+        // A tailored jacket's breast pocket and flap pockets.
+        float wp = max(abs(r.x - .085) - .045, abs(r.y - 1.235 + (r.x - .085) * .12) - .008);
+        pCol *= 1. - .3 * pLine(wp, .0007) * step(.0, r.z);
+        float pk = max(abs(ax - .1) - .06, abs(r.y - .975) - .02);
+        pCol *= 1. - .3 * pLine(pk, .0007) * step(.0, r.z);
+        pAo *= 1. - .25 * smoothstep(.005, .0, abs(r.y - .955)) * step(abs(ax - .1), .06) * step(.0, r.z);
+      }
     }
   }
   if (pZ == 5) {
-    if (((pF2 >> ${PEOPLE_F2.leather}u) & 1u) == 1u) pRough = pUp > .5 ? .3 : .6;
-    else {
-      pRough = .72;
-      float lace = step(.055, r.y) * step(abs(abs(r.x) - .087), .02) * step(.03, r.z) * step(r.z, .13);
-      pBump += .0007 * lace * smoothstep(.3, .0, abs(fract(r.z / .014) - .5));
+    // Shoes: soles, laces, toe caps. A trainer's rubber sole stands up
+    // round the foot, white on most, with a line round it and a bumper over
+    // the toe; a leather shoe's thin sole has its welt stitched above it and
+    // a heel; laces cross between eyelets over the tongue.
+    float cx = r.x - sign(r.x) * .087, ax = abs(cx);
+    bool leather = ((pF2 >> ${PEOPLE_F2.leather}u) & 1u) == 1u;
+    vec3 shoe = vPColB;
+    float soleH = leather ? .016 : .024 + .012 * smoothstep(.17, .2, r.z);
+    float inSole = smoothstep(soleH + pPx * .6, soleH - pPx * .6, r.y);
+    vec3 soleC = leather ? vec3(.025, .02, .017) : fract(pV * 3.) < .72 ? vec3(.74, .72, .68) : dot(shoe, vec3(.33)) < .05 ? vec3(.02) : vec3(.35, .22, .1);
+    pCol = mix(shoe, soleC, inSole);
+    pCol *= 1. - .35 * pLine(r.y - soleH, .0008) - .2 * pLine(r.y - .006, .0008) * inSole;
+    if (leather) {
+      pRough = mix(.28 + .15 * smoothstep(.06, .1, r.y) * smoothstep(.0, .05, r.z), .6, inSole);
+      pSpec = 1.1; pF90 = 1.; pSheen = 0.;
+      pCol = mix(pCol, vec3(.3, .26, .2) * shoe * 3., .5 * pStitch(r.y - soleH - .003, r.z) * (1. - inSole));
+      // The toe cap's seam, creases across the vamp, the heel block.
+      pCol *= 1. - .3 * pLine(r.z - .145 - 8. * cx * cx, .0007) * step(.03, r.y);
+      pBump += .0004 * sin(r.z / .004 * 6.2832) * exp(-pow((r.z - .095) / .012, 2.)) * pRes(.004) * step(.05, r.y);
+      pCol *= 1. - .3 * step(r.z, -.03) * inSole;
+    } else {
+      pRough = mix(.75, .55, inSole); pSpec = mix(.5, .7, inSole); pF90 = .5; pSheen = mix(.35, .05, inSole);
+      pBump += .0007 * inSole * step(.17, r.z);
+      pCol *= 1. + .05 * (pNoise(r * vec3(900., 900., 900.)) - .5) * pRes(.003) * (1. - inSole);
+    }
+    // Laces: rows of eyelets either side of the tongue, the lace crossing
+    // between them.
+    float lz = (r.z - .012) / (leather ? .019 : .015), lu = cx / .019;
+    if (r.y > .04 && lz > 0. && lz < (leather ? 4.6 : 6.6) && ax < .024) {
+      vec3 laceC = leather ? vec3(.02) : fract(pV * 5.) < .25 ? shoe * .8 : vec3(.72, .71, .68);
+      float x1 = abs(fract(lz + lu * .5) - .5), x2 = abs(fract(lz - lu * .5) - .5);
+      float lace = max(smoothstep(.16, .08, x1), smoothstep(.16, .08, x2) * step(.5, fract(lz * .5 + .25))) * step(abs(lu), 1.05);
+      lace *= pRes(.012);
+      float eye = smoothstep(.0028, .0018, length(vec2(ax - .02, (fract(lz) - .5) * (leather ? .019 : .015))));
+      pCol = mix(pCol, pCol * .55, .7 * smoothstep(.9, 1.1, abs(lu)) * pRes(.012));
+      pCol = mix(pCol, laceC, lace * .9);
+      pCol = mix(pCol, leather ? pCol * .4 : vec3(.3, .3, .32), eye * pRes(.008));
+      pBump += .0008 * lace + .0004 * eye;
     }
   }
   if (pZ >= 13 && pZ <= 15) {
     vec3 c = pZ == 13 ? vec3(.205, .93, .03) : pZ == 14 ? vec3(0., 1.17, -.168) : vec3(.19, .53, .005);
     vec3 hs = pZ == 13 ? vec3(.0325, .095, .125) : pZ == 14 ? vec3(.14, .2, .065) : vec3(.035, .135, .16);
     vec3 q = abs(r - c) - hs;
-    float edge = smoothstep(.0012, .0, abs(max(q.y, max(q.x, q.z)) + .006)) * step(-.012, max(q.y, max(q.x, q.z)));
+    float e = max(q.y, max(q.x, q.z));
+    float edge = pLine(e + .006, .0006) * step(-.012, e);
     pBump -= .0004 * edge;
-    pCol *= 1. - .1 * edge;
+    pCol *= 1. - .14 * edge;
+    pCol = mix(pCol, min(pCol * 1.6 + .02, vec3(.7)), .4 * pStitch(e + .01, r.x + r.y + r.z));
     pRough = dot(pCol, vec3(.33)) < .05 ? .42 : .75;
     if (pZ == 14) pCol *= 1. - .3 * smoothstep(.0016, .0, abs(r.y - 1.355)) * step(abs(r.x), .12);
   }
@@ -2486,7 +2838,7 @@ const peopleFragmentNormal = `
 #include <normal_fragment_maps>
 #ifdef PEOPLE_NEAR
 {
-  vec2 pdH = vec2(dFdx(pBump), dFdy(pBump));
+  vec2 pdH = vec2(dFdx(pBump), dFdy(pBump)) + pBumpG;
   normal = pPerturb(-vViewPosition, normal, pdH, faceDirection);
   // The strand's direction, root to end, for the hair's highlight.
   vec3 pq0 = dFdx(-vViewPosition), pq1 = dFdy(-vViewPosition);
@@ -2508,7 +2860,7 @@ const peopleLights = () =>
 	vec3 pIrr = irradiance;
 	float pNL = dot( geometryNormal, directLight.direction );
 	if ( pSkinW > 0. ) {
-		vec3 pWrap = clamp( ( vec3( pNL ) + vec3( .3, .14, .09 ) ) / vec3( 1.3, 1.14, 1.09 ), 0., 1. );
+		vec3 pWrap = clamp( ( vec3( pNL ) + vec3( .36, .17, .1 ) ) / vec3( 1.36, 1.17, 1.1 ), 0., 1. );
 		pIrr = mix( pIrr, pWrap * directLight.color, pSkinW );
 	}
 #ifdef PEOPLE_NEAR
