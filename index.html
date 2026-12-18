@@ -3423,11 +3423,14 @@ vec3 skyClear(vec3 d) {
 // way. Shaders that skip opaque_fragment fall back to the fog chunk.
 function skyChunks() {
   const C = T.ShaderChunk;
-  C.fog_pars_vertex = '#ifdef USE_FOG\nvarying vec3 vHazeView;\n#endif';
-  C.fog_vertex = '#ifdef USE_FOG\nvHazeView = mvPosition.xyz;\n#endif';
+  // The world-space offset from the eye, turned out of the view per vertex
+  // rather than per pixel: it is linear across a triangle, so each pixel gets
+  // the same offset as before (the view rotation is orthonormal).
+  C.fog_pars_vertex = '#ifdef USE_FOG\nvarying vec3 vHazeRel;\n#endif';
+  C.fog_vertex = '#ifdef USE_FOG\nvHazeRel = mvPosition.xyz * mat3(viewMatrix);\n#endif';
   C.fog_pars_fragment = `#ifdef USE_FOG
 uniform vec3 fogColor;
-varying vec3 vHazeView;
+varying vec3 vHazeRel;
 #ifdef FOG_EXP2
 uniform float fogDensity;
 #else
@@ -3439,8 +3442,8 @@ uniform vec4 hazeSun;
 uniform vec4 hazeDome;
 ${skyHazeColor}
 vec3 hazeMix(vec3 color) {
-  // World-space offset from the eye: the view rotation is orthonormal.
-  vec3 rel = vHazeView * mat3(viewMatrix);
+  // World-space offset from the eye.
+  vec3 rel = vHazeRel;
   float dist = length(rel);
   #ifdef FOG_EXP2
   float scale = max(hazeToward.w, 1.);
@@ -4179,7 +4182,9 @@ function farSync(renderer, scene, camera) {
     if (!batches) continue;
     for (const m of list) {
       const sphere = m.geometry.boundingSphere;
-      if (sphere) m.visible = sphere.distanceToPoint(eye) < 640;
+      // A batch its owner has set aside (a park's distant trees once its
+      // near ones are built) stays hidden.
+      if (sphere && !m.userData.setAside) m.visible = sphere.distanceToPoint(eye) < 640;
     }
   }
   for (const m of farNear) m.visible = m.geometry.boundingSphere.distanceToPoint(eye) < 380;
@@ -5828,13 +5833,18 @@ function cloudShadeChunks() {
     `#ifdef CLOUD_SHADE
 uniform sampler2D cloudShadow;
 uniform vec4 cloudShadowSlope, cloudShadowAt;
-// The share of sunlight that reaches this point through the clouds.
+// The share of sunlight that reaches this point through the clouds, worked
+// out once for the pixel: the sun's light and the street canyon's bounce
+// (light-canyon.js) both ask for it.
+float cloudShadeKept = -1.;
 float cloudShadeAt() {
+	if ( cloudShadeKept >= 0. ) return cloudShadeKept;
 	vec3 site = cameraPosition - vViewPosition * mat3( viewMatrix );
 	vec2 uv = ( site.xz + cloudShadowSlope.xy * ( cloudShadowSlope.z - site.y ) - cloudShadowAt.xy ) * cloudShadowAt.z;
 	vec2 rim = abs( uv - .5 ) * 2.;
 	float lit = mix( texture2D( cloudShadow, uv ).r, 1., smoothstep( .8, 1., max( rim.x, rim.y ) ) );
-	return 1. - cloudShadowSlope.w * ( 1. - lit );
+	cloudShadeKept = 1. - cloudShadowSlope.w * ( 1. - lit );
+	return cloudShadeKept;
 }
 #endif
 ` + C.lights_pars_begin.replace(sun, sun + '\n\t\t#ifdef CLOUD_SHADE\n\t\tlight.color *= cloudShadeAt();\n\t\t#endif');
@@ -6953,6 +6963,7 @@ async function landmarks() {
       const z = -354 - i * 8;
       for (const s of [-1, 1]) at(axis(z) + s * 11, z, 0.076, courtLantern);
     }
+    if (typeof templeGrounds === 'function') templeGrounds();
   }));
   templeFinish(combine(() => {
     hall(-2310, -170, -2.06, 16, 15, 7, 'benten');
@@ -13780,6 +13791,7 @@ function hallEntrance() {
     box(x, 10.54, 20.31, 3.72, 2.13, 0.16, cream);
   }
 
+  offertoryBox();
   at(0, 18.23, 0, () => {
     hallLanternPaper();
     lantern(3.51, 1.94, 3.42, 'Blessing');
@@ -13789,6 +13801,51 @@ function hallEntrance() {
     box(0, 7.76, 0, 0.78, 0.36, 0.68, wood);
     luminaire(0, 0, 1.48, 5.22);
   });
+}
+
+// The offertory box (saisen-bako) on the porch floor (1 m up) under the
+// great lantern, at the top of the steps: a long chest of dark timber on an
+// iron-shod foot, bound at the corners in brass, its top a row of sloping
+// boards that coins slide between, the temple's crest on its front.
+// Visitors stand to pray between it and the porch's edge (z 19.2 to 20.5),
+// which is world (6.4, -433.3) at the middle, facing north.
+function offertoryBox() {
+  const y = 1,
+    z = 18.55,
+    w = 4.4,
+    d = 1.15,
+    h = 0.9,
+    top = y + h,
+    front = z + d / 2;
+  box(0, y, z, w + 0.06, 0.08, d + 0.06, dark);
+  box(0, y + 0.08, z, w, h - 0.08, d, 0x663321);
+  // Stiles and a rail divide the front into panels; brass binds the corners.
+  for (let i = -2; i <= 2; i++) box(i * 1.08, y + 0.08, front + 0.012, 0.1, h - 0.12, 0.03, wood);
+  box(0, y + h - 0.12, front + 0.012, w, 0.08, 0.035, wood);
+  box(0, y + 0.08, front + 0.012, w, 0.07, 0.035, wood);
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) {
+      box(sx * (w / 2 - 0.02), y + 0.08, z + sz * (d / 2 - 0.02), 0.065, h - 0.06, 0.065, gold);
+      box(sx * (w / 2 - 0.12), y + h - 0.1, z + sz * (d / 2 + 0.006), 0.22, 0.08, 0.012, gold);
+    }
+  wall(0, y + 0.24, front + 0.03, 0.46, 0.46, white, 'medallion');
+  // The rim round the top, then the boards: each pair slopes down to a slot.
+  for (const s of [-1, 1]) {
+    box(0, top, z + s * (d / 2 - 0.05), w + 0.04, 0.07, 0.1, wood);
+    box(s * (w / 2 - 0.05), top, z, 0.1, 0.07, d - 0.02, wood);
+  }
+  const boards = 6,
+    span = (d - 0.2) / boards;
+  for (let k = 0; k < boards; k++) {
+    const z0 = z - d / 2 + 0.1 + k * span,
+      ridge = (dz, dy) => [pos(-w / 2 + 0.1, top + dy, z0 + dz), pos(w / 2 - 0.1, top + dy, z0 + dz)];
+    const [a, b] = ridge(0.012, 0.055),
+      [c, e] = ridge(span / 2 - 0.012, -0.045),
+      [f, g] = ridge(span - 0.012, 0.055);
+    quad(a, b, e, c, wood);
+    quad(c, e, g, f, wood);
+    box(0, top - 0.07, z0 + span / 2, w - 0.2, 0.02, 0.02, dark);
+  }
 }
 
 function hallLanternPaper() {
@@ -13915,6 +13972,14 @@ function homeTiled(x0, y0, x1, y1, z, cell, cellW, cellH, tint = white) {
 }
 // A potted plant: the pot as a box and two crossed sprites of foliage.
 function homePot(x, z, s, kind, pot) {
+  // A turned pot with a rim, soil, a saucer and a plant (streets-life.js).
+  if (typeof lifePot === 'function') {
+    const [u, v] = world(x, z),
+      r = random(Math.abs(Math.floor(u * 131 + v * 71)) + 1),
+      R = 0.14 * s;
+    lifePot(x, z, R, R * (1.05 + r() * 0.4), (pot % 7) + kind, lifePickPlant(R, r), r);
+    return;
+  }
   const ph = 0.22 * s,
     pw = 0.26 * s;
   box(x, 0, z, pw, ph, pw, pot);
@@ -14294,6 +14359,12 @@ function homeShelf(plan, r) {
 }
 // A bonsai or small plant in a shallow glazed pot standing at height y.
 function homeBonsai(x, y, z, s, r) {
+  if (typeof lifePot === 'function') {
+    const R = 0.085 * s,
+      species = r() < 0.6 ? 'pine' : ['aspidistra', 'fern', 'pansy', 'grass'][Math.floor(r() * 4)];
+    lifePot(x, z, R, R * 0.75, 5 + Math.floor(r() * 3), [species, R * lifePlantSize[species] * 0.9], r, y, false);
+    return;
+  }
   const pot = [0x6a3f2c, 0x34495e, 0x8d6e4f, 0x2f3a33, 0xa8a49a][Math.floor(r() * 5)],
     size = 0.34 * s,
     kind = r() < 0.6 ? 3 : Math.floor(r() * 3);
@@ -14665,9 +14736,12 @@ function homeMaterials() {
   map.generateMipmaps = true;
   material('homeAtlas', map, { alphaTest: 0.5, emissive: 0xffffff, emissiveMap: glow, emissiveIntensity: 0 });
   map.wrapS = map.wrapT = T.ClampToEdgeWrapping;
+  // Street life's sheet (streets-life.js) shares this material's program.
+  if (typeof lifeMaterials === 'function') lifeMaterials();
 }
 function homeLights(n) {
   materials.homeAtlas.emissiveIntensity = [0.04, 0.7, 1.25][n];
+  if (typeof lifeLights === 'function') lifeLights(n);
 }
 // Canvas painters for the atlas cells, in cell pixels (y down).
 function homeGrain(c, w, h, n, seed, light, dark) {
@@ -19852,6 +19926,7 @@ function* lightRecentre(x, z, immediate) {
   localLighting.center.value.set(x, z);
   const close = [];
   for (const entry of fixtures.values()) {
+    if (entry[4]) continue; // lights the field only (lifeFixture, streets-life.js)
     const [u, v, p, h] = entry;
     const distance = Math.hypot(u - x, v - z);
     if (distance > 72) continue;
@@ -20589,6 +20664,8 @@ function pavingShader(shader) {
     .replace(
       '#include <map_fragment>',
       `${kinds}
+    // The normal map, read once for the stone's mineral flecks and its relief.
+    vec4 pavingNormalTex = texture2D(normalMap, vNormalMapUv);
     vec2 pavingTilt = vec2(0.);
     if (!sidewalk && !temple && !park) {
       #include <map_fragment>
@@ -20617,7 +20694,7 @@ function pavingShader(shader) {
       float grit = textureGrad(aggregate, uv + slab.xy, dFdx(uv), dFdy(uv)).g;
       float wear = texture2D(aggregate, mat2(.08, .05, -.05, .08) * p).g;
       // Fine mineral flecks follow the relief without repeating a painted stain.
-      vec2 mineral = texture2D(normalMap, vNormalMapUv).xy - .5;
+      vec2 mineral = pavingNormalTex.xy - .5;
       float value = .235 + .52 * grit + .30 * wear + .16 * (slab.z - .5)
                   + .28 * (mineral.x - mineral.y);
       // Granite from several quarries: grey, warm and a few darker blue stones.
@@ -20699,7 +20776,7 @@ function pavingShader(shader) {
     )
     .replace(
       '#include <normal_fragment_maps>',
-      `#include <normal_fragment_maps>
+      `${T.ShaderChunk.normal_fragment_maps.split('texture2D( normalMap, vNormalMapUv )').join('pavingNormalTex')}
     normal = normalize(mix(normal, nonPerturbedNormal, puddleMask * .9) + (tbn[0] * pavingTilt.x + tbn[1] * pavingTilt.y) * (1. - puddleMask));`,
     );
 }
@@ -21450,22 +21527,33 @@ function peopleBody(level) {
   // Skirt, dress or coat skirt: hips to a knee-length hem in the body; the
   // shader moves the hem per person (the occlusion slot carries how far down
   // the skirt a ring is) and flares it. Each side follows its thigh more
-  // toward the hem.
+  // toward the hem. It is open down the front (the strand slot runs from -1
+  // at the right front edge round the back to 1 at the left), where a long
+  // coat parts below its last button; the near figure lines it inside.
+  const seams = [];
   {
-    const us = lite ? [1, 0.75, 0.4, 0.18, 0] : [[1, 0.88, 0.75, 0.6, 0.4, 0.18, 0], [1, 0.6, 0.18, 0], [1, 0.4, 0]][lod];
-    loft(
-      us.map((u) => {
-        const y = 1.035 - u * (1.035 - 0.47),
-          hip = smooth(0, 0.18, u);
-        return [y, 0.156 + 0.024 * hip, 0.094 + 0.008 * hip, 0.092 + 0.036 * hip, 0, 0];
-      }),
-      n3(40, 14, 6),
-      (y, x) => {
-        const u = (1.035 - y) / (1.035 - 0.47);
-        return [x > 0 ? B.thighL : B.thighR, 1 - 0.62 * smooth(0.12, 1, u), Z.skirt, u];
-      },
-      { sq: 2.3 },
-    );
+    const us = lite ? [1, 0.75, 0.4, 0.18, 0] : [[1, 0.88, 0.75, 0.6, 0.4, 0.18, 0], [1, 0.6, 0.18, 0], [1, 0.4, 0]][lod],
+      n = n3(41, 15, 7);
+    for (const lining of lod ? [0] : [0, 1])
+      seams.push([
+        loft(
+          us.map((u) => {
+            const y = 1.035 - u * (1.035 - 0.47),
+              hip = smooth(0, 0.18, u),
+              k = lining * 0.004;
+            return [y, 0.156 + 0.024 * hip - k, 0.094 + 0.008 * hip - k, 0.092 + 0.036 * hip - k, 0, 0];
+          }),
+          n,
+          (y, x, z, a) => {
+            const u = (1.035 - y) / (1.035 - 0.47),
+              f = (a - 1.5 * PI) / PI;
+            return [f > 0 ? B.thighL : B.thighR, 1 - 0.62 * smooth(0.12, 1, u), Z.skirt, u, clamp(f, -1, 1), lining];
+          },
+          { sq: 2.3, arc: [PI / 2, PI / 2 + 2 * PI], flip: !!lining },
+        ),
+        us.length,
+        n,
+      ]);
   }
   // Obi bow at the back of the waist.
   rbox(0, 1.075, -0.12, 0.22, 0.11, 0.06, B.chest, 0.5, Z.obi);
@@ -21769,6 +21857,17 @@ function peopleBody(level) {
   g.setAttribute('pAux', new T.Float32BufferAttribute(AU, 4));
   g.setIndex(I);
   g.computeVertexNormals();
+  {
+    const N = g.attributes.normal.array;
+    for (const [first, rings, n] of seams)
+      for (let i = 0; i < rings; i++) {
+        const a = (first + i * n) * 3,
+          b = (first + i * n + n - 1) * 3,
+          m = [N[a] + N[b], N[a + 1] + N[b + 1], N[a + 2] + N[b + 2]],
+          l = Math.hypot(...m) || 1;
+        for (let k = 0; k < 3; k++) N[a + k] = N[b + k] = m[k] / l;
+      }
+  }
   // Light turns over the face as over one rounded form: its normals lean
   // toward those of an egg round the whole head, so a low sun shades the
   // cheeks smoothly rather than breaking along the mesh's planes; the nose,
@@ -22060,11 +22159,18 @@ uint pFlags = uint(pStyle.x);
 uint pF3 = uint(pWear.w + .5);
 float pPhase = pGait.x, pSpeed = pGait.y, pKind = pGait.z, pParam = pGait.w;
 bool pCycle = abs(pKind - 2.) < .5, pPhone = abs(pKind - 1.) < .5, pSit = abs(pKind - 3.) < .5;
+// At prayer (pParam the seconds since they began): 4 at the incense burner,
+// 5 before the offertory box.
+bool pWaft = abs(pKind - 4.) < .5, pPray = abs(pKind - 5.) < .5, pRite = pWaft || pPray;
 // A suitcase trails a metre behind, a walker goes ahead.
 bool pCase = ((pF3 >> 18u) & 1u) == 1u && !pSit, pCart = ((pF3 >> 19u) & 1u) == 1u && !pSit;
 if (pCull(pMove.xyz, 1.3 * pHs + (pCycle ? .7 : pSit ? .5 : 0.) + (pCase || pCart ? .8 : 0.))) { gl_Position = vec4(0., 0., -2., 1.); return; }
 int pZone = int(pSkin.z + .5);
-if (pZone >= 7 && pZone != 16 && pZone < 31 && (((pZone < 20 ? pFlags >> uint(pZone) : pF3 >> uint(pZone - 8)) & 1u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
+// A wool coat's or a tailored jacket's collar lies folded down round the
+// neck where it is not turned up (the collar's own zone, reshaped below),
+// unless a scarf or a hood is there.
+bool pFoldC = pZone == 30 && ((pF3 >> 22u) & 1u) == 0u && ((pF3 & 3u) == 1u || (pF3 & 3u) == 3u) && ((pF3 >> 12u) & 1u) == 0u && ((pF3 >> 21u) & 1u) == 0u;
+if (pZone >= 7 && pZone != 16 && pZone < 31 && !pFoldC && (((pZone < 20 ? pFlags >> uint(pZone) : pF3 >> uint(pZone - 8)) & 1u) == 0u)) { gl_Position = vec4(0., 0., -2., 1.); return; }
 // What the right hand carries (PEOPLE_F2 item: 1 a shopping bag, 2 a cup),
 // not on a bicycle; on a seat the bag stands beside the hips and the cup
 // stays in the hand unless it holds a phone. Goods in the left hand of one
@@ -22201,17 +22307,51 @@ if (pArmBone) {
   float side = pBone <= 4 ? 1. : -1.;
   pAxis = vec3(side * .175, 0., -.01);
   if (pZone == 2) v.xz = pAxis.xz + (v.xz - pAxis.xz) * (.86 + .14 * pBuild) * (v.y > pStyle.w ? 1.1 : 1.);
+  // A coat's sleeve hangs wide over the forearm to a cuff that stands off
+  // the wrist; a down jacket's sleeve puffs out above its elastic cuff.
+  if (pZone == 2 && pOuter != 0u && v.y > pStyle.w - .015) {
+    vec2 d = v.xz - pAxis.xz;
+    float r = length(d);
+    float rm = pOuter == 2u ? mix(.028, .045, smoothstep(.84, .9, v.y)) : mix(pOuter == 3u ? .038 : .043, .049, smoothstep(.86, 1.12, v.y));
+    v.xz = pAxis.xz + d * .5 * (r + rm + sqrt((r - rm) * (r - rm) + 1e-5)) / max(r, 1e-4);
+  }
   v.x += side * .175 * (pShoulder - 1.);
+}
+bool pLongCoat = pStyle.y < 0. && pLook.x > .7;
+// The skirt is open down the front (pAux.x runs from -1 at its right front
+// edge round the back to 1 at its left; pAux.y marks the lining, which only
+// the close and near figures have): a long coat's fronts part there near
+// by, each going with its own thigh; elsewhere, and on a coat zipped to
+// the hem (a long down coat), the two edges are one (both on the right
+// thigh, as the front was) and the lining is left out.
+bool pPart = pLongCoat && pNearL && !pSit && ((pF3 >> 2u) & 3u) != 3u;
+if (pZone == 10 && !pPart) {
+  if (pAux.y > .5) { gl_Position = vec4(0., 0., -2., 1.); return; }
+  if (pAux.x > .999) pBone = 10;
 }
 if (pZone == 4) {
   float side = pBone <= 9 ? 1. : -1.;
-  v.xz = vec2(side * .085, 0.) + (v.xz - vec2(side * .085, 0.)) * (.84 + .16 * pBuild + .04 * pFem) * (v.y > pStyle.z && ((pFlags >> 10u) & 1u) == 0u ? 1.13 : 1.);
+  vec2 c0 = vec2(side * .085, 0.), d = (v.xz - c0) * (.84 + .16 * pBuild + .04 * pFem);
+  // Trousers (not tights, bare legs or a skirt; under a long coat, yes) are
+  // cut wider than the leg and fall straight from the knee to a hem that
+  // stands off the ankle, each cut its own width (jeans and sportswear
+  // slimmer, suit trousers widest), and break where they rest on the shoe.
+  if (v.y > pStyle.z && pStyle.z < .3 && (((pFlags >> 10u) & 1u) == 0u || pLongCoat) && ((pF2v >> ${PEOPLE_F2.bare}u) & 1u) == 0u) {
+    d *= 1.13;
+    uint bk = (pF2v >> ${PEOPLE_F2.bottom}u) & 3u;
+    float rh = (bk == 1u ? .045 : bk == 3u ? .042 : bk == 2u ? .056 : .052) * (1. - .08 * pFem) * (.88 + .12 * pBuild);
+    float r = length(d), rm = rh * mix(1., 1.1, smoothstep(.1, .47, v.y));
+    d *= .5 * (r + rm + sqrt((r - rm) * (r - rm) + 1e-5)) / max(r, 1e-4);
+    v.y -= .009 * smoothstep(.12, .076, v.y) * smoothstep(-.3, .8, d.y / max(length(d), 1e-4));
+  }
+  v.xz = c0 + d;
 }
 if (pZone == 10) {
   float hem = abs(pStyle.y), u = pSkin.w;
   float flare = 1. + max(u - .18, 0.) / .82 * pLook.y * (pSit ? .3 : 1.);
   v.y = 1.035 - u * (1.035 - hem);
-  v.xz *= flare * vec2(pBuild, .6 + .4 * pBuild);
+  // A long coat hangs as front and back panels, flaring less at the sides.
+  v.xz *= vec2(pLongCoat ? 1. + (flare - 1.) * .55 : flare, flare) * vec2(pBuild, .6 + .4 * pBuild);
   // The cloth hangs in soft folds that deepen toward the hem, each person's
   // own (a school skirt in knife pleats, a coat in fewer, stiffer ones), and
   // the hem swings with the stride, a little behind the hips and the knees.
@@ -22227,6 +22367,21 @@ if (pZone == 10) {
   v.x += sw * .026 * sin(6.2832 * (pPhase - .14));
   v.z += sw * (.016 * cos(12.566 * (pPhase - .1)) - .012);
   v.y += .008 * pWalk * u * u * sin(12.566 * pPhase - 2.4);
+}
+// A coat, a down jacket or (less) a tailored jacket hangs from the chest
+// and the shoulder blades straight past the waist, so the body's waist is
+// filled under it (and at the top of a long coat's skirt, to match), and a
+// short one's hem stands off the hips as a layer of its own.
+if (pOuter != 0u && (pZone == 1 || (pZone == 10 && pLongCoat))) {
+  float y = v.y;
+  float coat = pZone == 10 ? 1. : smoothstep(pLook.x - .035, pLook.x + .005, y);
+  float hang = smoothstep(.84, .99, y) * smoothstep(1.32, 1.1, y) * coat * (pOuter == 3u ? .45 : 1. - .3 * pFem);
+  v.x *= 1. + .14 * hang;
+  v.z += v.z > 0. ? .017 * hang * smoothstep(.0, .05, v.z) : -.012 * hang * smoothstep(.0, -.05, v.z);
+  if (pZone == 1 && !pLongCoat) {
+    float band = smoothstep(pLook.x - .03, pLook.x + .004, y) * smoothstep(pLook.x + .11, pLook.x + .035, y);
+    v.xz += v.xz / max(length(v.xz), .05) * (pOuter == 2u ? .004 : .009 + .3 * pBulk) * band;
+  }
 }
 if (pZone == 13 && (pFlags & (1u << 20u)) != 0u) v.x = -v.x;
 // What hangs or lies loose answers the walk a beat late, as a damped spring
@@ -22259,11 +22414,25 @@ if (pK2 > 0. && pZone >= 13 && pZone <= 21) {
     v.y += .004 * pK2 * w * bob;
   }
 }
+// A collar folded down: low round the back of the neck, its fall lying out
+// over the shoulders and its points coming down to the lapels.
+if (pFoldC) {
+  vec2 cz = vec2(0., -.012), d = v.xz - cz;
+  float t = clamp((v.y - 1.405) / .082, 0., 1.), ends = smoothstep(1.75, .7, abs(atan(d.x, d.y)));
+  v.xz = cz + d * (1. + .3 * (1. - t) + .08 * ends);
+  v.y = 1.398 + (v.y - 1.405) * .5 - .035 * ends * (1. - .4 * t);
+}
+// A scarf's knot: the wound cloth gathers into a lump in front where its
+// ends come out.
+if (pZone == 20) {
+  float k = exp(-pow((v.x - .012) / .034, 2.)) * smoothstep(.02, .085, v.z);
+  v += vec3(.004, -.011, .017) * k + normal * .006 * k;
+}
 // Winter layers swell the clothed body along its normals; what lies on
 // them (a scarf, a hood, a collar, bags, a camera) moves out with them.
 if (pBulk > 0.) {
   float sw = pZone == 1 ? smoothstep(pLook.x - .015, pLook.x + .015, position.y) : pZone == 2 ? .75 * smoothstep(pStyle.w - .012, pStyle.w + .008, position.y) : pZone == 10 ? (pStyle.y < 0. ? .55 : .15) : 0.;
-  v += normal * pBulk * sw;
+  v += (pZone == 10 && pAux.y > .5 ? -normal : normal) * pBulk * sw;
   if (pZone == 20 || pZone == 29 || pZone == 30) {
     v.xz = vec2(0., -.012) + (v.xz - vec2(0., -.012)) * (1. + pBulk / (pZone == 29 ? .12 : .088));
     v.y += pBulk * .55;
@@ -22281,7 +22450,7 @@ vec3 pN0 = normal;
 if (pZone == 3 && v.y < .752) {
   float sd = sign(v.x);
   bool grip = pCart || pCycle || (sd < 0. ? pItem != 0u || pUmb > .5 || ((pF3 >> 16u) & 3u) != 0u || pCase || pPhone : ((pFlags >> 15u) & 1u) == 1u);
-  float curl = grip ? 1.7 : .75 + .4 * fract(pL * 5.1 + sd * .3);
+  float curl = grip ? 1.7 : pRite ? .3 : .75 + .4 * fract(pL * 5.1 + sd * .3);
   float k = curl / .072 * (peopleLevel < .5 ? .85 + .15 * clamp(floor((.0384 - v.z) / .0173), 0., 3.) : .8);
   float a = k * (.752 - v.y), ca = cos(a), sa = sin(a), ox = v.x - sd * .172;
   v.xy = vec2(sd * .172 - sd * (1. - ca) / k + ox * ca, .752 - sa / k - sd * ox * sa);
@@ -22296,9 +22465,12 @@ float pYaw = 0., pRoll = 0., pSway = 0., pHeadTurn = 0., pHeadDown = 0.;
 float pc = cos(6.2831853 * pPhase), ps = sin(6.2831853 * pPhase);
 // Where the head turns, from the crowd (ahead into a turn, at the walker,
 // at a shop, at a friend).
-float pLookYaw = clamp(pAct.x, -.75, .75);
+// (pAct.x also carries, in steps of 2, how far a held hand has gone to its
+// hold, 20 steps to the whole way; none: all the way, as remote rows.)
+float pHoldQ = floor(pAct.x * .5 + .5), pHoldW = pHoldQ > .5 ? min(pHoldQ / 20., 1.) : 1.;
+float pLookYaw = clamp(pAct.x - 2. * pHoldQ, -.75, .75);
 // Talking: a friend in a group speaks now and then, with a hand.
-float pTalk = abs(pParam - 4.) < .5 ? smoothstep(.15, .75, sin(pT * .41 + pL * 30.)) : 0.;
+float pTalk = abs(pParam - 4.) < .5 && !pRite ? smoothstep(.15, .75, sin(pT * .41 + pL * 30.)) : 0.;
 // Standing still is never frozen. The weight moves from one leg to the
 // other every few seconds, now and then onto both (pRest: 1 on the left
 // leg, -1 on the right); the head turns to look about and holds; and in
@@ -22317,6 +22489,25 @@ if (pStand > 0.) {
   pGest = pHash(floor(gp) + pL * 13.);
   // A brief gesture lasts two or three seconds, a hold its whole while.
   pGenv = pGest > .55 && pGest < .73 ? smoothstep(.3, .9, gt) * smoothstep(3.3, 2.6, gt) : smoothstep(.3, 1.2, gt) * smoothstep(gl - .2, gl - 1.1, gt);
+}
+// Before the offertory box: a bow, the hands brought up and held together
+// in prayer, a bow again (pBow how far down, pUp the hands up in front); no
+// claps, as Sensō-ji is a Buddhist temple and clapping belongs at a Shinto
+// shrine. At the incense burner:
+// both hands waft the smoke toward the face, a few strokes at a time, then
+// rest (pWaftK in a bout, pScoop the stroke from out over the bowl to the
+// face).
+float pBow = 0., pUp = 0., pWaftK = 0., pScoop = 0.;
+if (pPray) {
+  float t = pParam;
+  pBow = smoothstep(1., 1.6, t) * smoothstep(2.8, 2.2, t) + smoothstep(9.3, 9.9, t) * smoothstep(11., 10.4, t);
+  pUp = smoothstep(2.7, 3.2, t) * smoothstep(9.2, 8.7, t);
+  pRest *= .3;
+} else if (pWaft) {
+  float b = mod(pParam + 9.5 * fract(pL * 7.3), 9.5);
+  pWaftK = smoothstep(.2, .8, b) * smoothstep(6.6, 6., b);
+  pScoop = .5 - .5 * cos(6.2832 * pParam / (1.3 + .3 * fract(pL * 3.1)));
+  pRest *= .5;
 }
 if (pCycle) {
   // Pedals turn with the phase; the hips sit on the saddle.
@@ -22372,7 +22563,11 @@ if (pCycle) {
   pGive = (exp(-d1 * d1 / .0049) + exp(-d2 * d2 / .0049)) * pWalk * (1. - pRun);
   pHip -= .022 * pBounceK * pGive;
   pHip += .045 * pRun * max(0., -cos(12.566371 * pPhase));
-  oP = vec3(pSway, pHip, 0.);
+  // A bow folds at the hips, which go back over the heels; at the burner
+  // the body leans in to the smoke.
+  pTilt += .12 * pBow;
+  pLean += .5 * pBow + .05 * pUp + .15 * pWaftK;
+  oP = vec3(pSway, pHip, -.035 * pBow);
   // Standing: a look about now and then.
   pHeadTurn = pLookYaw + (pParam < .5 && !pPhone ? pStand * pLookAbout : 0.);
 }
@@ -22382,6 +22577,7 @@ else if (pSit) pHeadDown = .1;
 if (pIdle > .5 && !pSit && pParam > .5 && pParam < 2.5) pHeadDown += .18;
 pHeadDown += .045 * sin(pT * 4.3) * pTalk;
 if (pStand > 0. && pParam < .5 && pGest > .65 && pGest < .73) pHeadDown += .32 * pGenv;
+pHeadDown += .45 * pBow + .22 * pUp + .12 * pWaftK;
 vec3 pivot = vec3(0., .88, 0.), pivotQ = pivot;
 // How far the joints of this part bend, for the creases the fragment shader
 // draws: the waist's forward lean; an arm's elbow and how far the upper arm
@@ -22443,7 +22639,7 @@ if (pBone == 13) {
     // Hands that reach for something: a walker's handlebar, a suitcase's
     // handle, a child's (or a parent's) hand, the coat's pockets, the other
     // arm (folded) or each other behind the back.
-    bool hold = abs(pAct.y) > .01 && side * pAct.y > 0.;
+    bool hold = abs(pAct.y) > .01 && side * pAct.y > 0. && !pRite;
     bool free = !hold && !pCart && !pCycle && !pSit && pKimono < .5 && pRun < .5 && pTalk * float(side < 0.) < .1 &&
       (side > 0. ? !handBag && pParam < 1.5 : !pPhone && pUmb < .5 && !stick && !folded && !pCase && !carry);
     // Standing, the hands change what they do now and then (pGest): into
@@ -22457,9 +22653,21 @@ if (pBone == 13) {
     bool strap = pWalk > .5 && fract(pL * 41.7) < .4;
     vec3 tgt = vec3(0.), pole = vec3(side * .45, -.2, -1.);
     bool ik = true, ease = standing;
-    if (pCart) { tgt = vec3(side * .17, .86, .3); pole = vec3(side * .7, -.4, -1.); ease = false; }
+    if (pRite) {
+      // At prayer the hands come to the front of the thighs for a bow, up
+      // to the chest to be held together, palm to palm; at the
+      // burner they scoop the smoke from over the bowl toward the face.
+      vec3 thigh = vec3(side * mix(.16, .045, pFem), .73, mix(.05, .13, pFem) + pBulk), chest = Rc * (vec3(side * .012, 1.25, .22 + 1.2 * pBulk) - vec3(0., 1.02, 0.)) + oC;
+      vec3 waft = Rc * (vec3(side * (.09 + .03 * pScoop), 1.16 + .24 * pScoop, .5 - .25 * pScoop + pBulk) - vec3(0., 1.02, 0.)) + oC;
+      float w = pPray ? smoothstep(.4, 1., pParam) * smoothstep(11.8, 11.2, pParam) : pWaftK;
+      tgt = mix(oS - Ru[1] * .3 - Rf[1] * .315, pPray ? mix(thigh, chest, pUp) : waft, w);
+      pole = vec3(side * (pPray ? .45 : .6), -1., pPray ? -.05 - .35 * (1. - pUp) : -.2);
+      ease = false;
+      if (w < .01) ik = false;
+    }
+    else if (pCart) { tgt = vec3(side * .17, .86, .3); pole = vec3(side * .7, -.4, -1.); ease = false; }
     else if (pCase && side < 0.) { tgt = vec3(-.25, .767, -.248); ease = false; }
-    else if (hold) { tgt = pAct.yzw; ease = false; }
+    else if (hold) { tgt = mix(oS - Ru[1] * .3 - Rf[1] * .315, pAct.yzw, pHoldW); ease = false; }
     else if (free && (pockets || (standing && idleArm < .3 && pOuter != 0u))) {
       tgt = Rp * (vec3(side * (.13 + .6 * pBulk), .9, .075 + 1.2 * pBulk) - vec3(0., .88, 0.)) + oP;
       pole = vec3(side * .35, -.2, -1.);
@@ -22486,10 +22694,12 @@ if (pBone == 13) {
       tgt = Rc * (vec3(side * .085, 1.25, .115 + 1.2 * pBulk) - vec3(0., 1.02, 0.)) + oC;
       pole = vec3(side * .7, -1., -.2);
     } else ik = false;
-    if (ik && ease) {
-      if (pGenv < .01) ik = false;
-      else tgt = mix(oS - Ru[1] * .3 - Rf[1] * .315, tgt, pGenv);
-    }
+    // Each eases from the hanging arm, and back to it as a person starts or
+    // stops (gestures fade out as the walk sets in, a strap is taken once
+    // under way), so no hand jumps.
+    float k = ease ? pGenv * smoothstep(.5, .8, pIdle) : strap && ik && !hold && !pCart && !(pCase && side < 0.) && !(free && pockets) ? smoothstep(.5, .8, pWalk) : 1.;
+    if (ik && k < .01) ik = false;
+    else if (ik && k < 1.) tgt = mix(oS - Ru[1] * .3 - Rf[1] * .315, tgt, k);
     if (ik) pArm(oS, tgt, Rc * normalize(pole), Ru, Rf);
     vec3 pUa = transpose(Rc) * -Ru[1];
     pBendA = vec2(acos(clamp(dot(Ru[1], Rf[1]), -1., 1.)), atan(pUa.z, -pUa.y));
@@ -22571,9 +22781,20 @@ if (pZone == 10 && !pSit) {
     // The leg's reach at this height: its radius, wider where it slants.
     if (y > knee.y) { float t = clamp((h.y - y) / max(h.y - knee.y, 1e-3), 0., 1.); q = mix(h, knee, t); rl = mix(.088, .062, t) / max((h.y - knee.y) / .4, .5); }
     else { float t = clamp((knee.y - y) / max(knee.y - ankle.y, 1e-3), 0., 1.); q = mix(knee, ankle, t); rl = mix(.066, .042, t) / max((knee.y - ankle.y) / max(length(knee - ankle), 1e-3), .5); }
-    req = max(req, dot(q.xz - cY.xz, dir) + rl + .024 + pBulk * .5);
+    // A long coat's front panel, where it parts, drapes over its own leg
+    // alone.
+    float wk = pPart && (k == 0) != (pAux.x > 0.) ? 1. - smoothstep(.4, .75, abs(pAux.x)) : 1.;
+    req = max(req, r0 + (dot(q.xz - cY.xz, dir) + rl + .024 + pBulk * .5 - r0) * wk);
   }
   pLocal.xz = cY.xz + dir * (r0 + max(req - r0, 0.) * smoothstep(1., .84, v.y));
+  if (pPart) {
+    // So the fronts part below the last button as the knee steps through
+    // (an unbuttoned coat's hang a hand apart), the gap over the leading
+    // leg.
+    float u = pSkin.w, st = clamp((fL.z - fR.z) * 2.2, -1., 1.), sd = sign(pAux.x);
+    float gap = (((pF3 >> 2u) & 3u) == 2u ? .022 + .03 * u : 0.) + smoothstep(.2, .9, u) * .03 * pWalk * abs(st);
+    pLocal += Rp * vec3(sd * gap * smoothstep(.55, 1., abs(pAux.x)) * (1. + .5 * st * sd), 0., 0.);
+  }
 }
 float pCh = cos(pMove.w), pSh = sin(pMove.w);
 // The sun in the head's own frame, for the shadows its forms cast on the
@@ -22599,7 +22820,11 @@ else if (pZone == 3) { rough = .6; if (((pF3 >> 7u) & 1u) == 1u) { A = Bc = abs(
 else if (pZone == 4) { A = cLeg; Bc = cBot; split = position.y - pStyle.z; }
 else if (pZone == 5) { A = mix(cShoe, vec3(.8), step(.45, dot(cShoe, vec3(.33)))) * .9; Bc = cShoe; split = position.y - .016; rough = .55; }
 else if (pZone == 6 || (pZone >= 7 && pZone <= 9) || pZone == 19) { A = Bc = cHair; C = cSkin; rough = .5; }
-else if (pZone == 10) { A = Bc = pStyle.y < 0. ? cTop : cAcc; C = cBot; split = pStyle.y < 0. ? 1. : -1.; }
+else if (pZone == 10) {
+  A = Bc = pStyle.y < 0. ? cTop : cAcc; C = cBot; split = pStyle.y < 0. ? 1. : -1.;
+  // A coat's lining: smooth, a shade darker than the cloth.
+  if (pAux.y > .5) { A = Bc = mix(cTop, vec3(dot(cTop, vec3(.3, .55, .15))), .35) * .5 + vec3(.005, .004, .003); rough = .42; }
+}
 else if (pZone == 11) A = Bc = cTop;
 else if (pZone == 12) A = Bc = cAcc;
 else if (pZone >= 13 && pZone <= 15) { A = Bc = cBag; rough = .6; }
@@ -22640,7 +22865,7 @@ vPSite = pWorld;
 vPRough = rough;
 vPFlags = float((pFlags >> 20u) * 4u + (pFlags & 3u));
 // Clothes on the body take the joints' bend where hair takes its strands.
-vPHair = pZone == 1 || pZone == 2 || pZone == 4 ? pBendA : pAux.xy;
+vPHair = pZone == 1 || pZone == 2 || pZone == 4 ? pBendA : pZone == 10 ? vec2(pAux.x, pAux.y + (pPart ? 2. : 0.)) : pAux.xy;
 vPX = vec4(pExtra.x, pFem, pAux.z, pWear.w);
 `;
 // Helpers of the figure's vertex shader.
@@ -22886,6 +23111,10 @@ pSunV = normalize(mat3(viewMatrix) * peopleSun);
 // grazing angle, and its fibres catch the light toward its edges.
 pSpec = .45; pF90 = .4; pSheen = .3;
 if (pZ == 10) pAo = 1. - .25 * smoothstep(.85, 1., vPInfo.z);
+// A long coat's lining (the skirt's strand slot y odd), in the coat's
+// shade; and whether its fronts part (y from 2 up), as they do near by.
+bool pLining = pZ == 10 && mod(vPHair.y + .25, 2.) > 1., pParted = pZ == 10 && vPHair.y > 1.5;
+if (pLining) { pAo *= .6; pSpec = .8; pF90 = .7; pSheen = .1; }
 if (pZ == 0) {
   pSkinW = 1.;
   pRough = .58;
@@ -22959,6 +23188,8 @@ if (pZ == 0) {
     irisC = mix(irisC, irisIn * .25, smoothstep(irR - .0014, irR - .0002, ir));
     irisC = mix(irisC, vec3(.004), smoothstep(.0021, .0015, ir));
     vec3 eyeC = mix(sclera, irisC * (1. - .5 * smoothstep(.0022, -.0002, eu - ey)), smoothstep(irR + aa, irR - aa, ir));
+    // The pink of the inner corner.
+    eyeC = mix(eyeC, pCol * vec3(1.02, .7, .68), smoothstep(-.7, -.93, exn) * detail);
     // The sky in the wet eye, toward the light.
     eyeC = mix(eyeC, vec3(.9), .8 * smoothstep(.0011, .0005, length(ic - vec2(.0016 * sign(r.x), .0017))) * smoothstep(-.0004, .0008, eu - ey) * detail);
     pCol = mix(pCol, mix(pCol * .38, eyeC, detail), eye);
@@ -22973,10 +23204,31 @@ if (pZ == 0) {
     float liner = makeup ? 1.5 : 1.;
     float lash = smoothstep(.0012 * liner + aa * .5, 0., abs(ey - eu - .0003)) * smoothstep(ew + .0012 + .0018 * liner * step(0., ex), ew * .5, abs(ex)) * (.6 + .4 * smoothstep(-.6, .9, exn));
     pCol *= 1. - .78 * lash;
+    // Close by, the upper lid is a lid: its rim stands over the eye and
+    // catches the light above the lashes, its skin rolls back into the
+    // crease; the lashes come out over the rim as fine dark strokes, swept
+    // outward and longest at the outer corner, merging into a soft fringe
+    // where they are finer than a pixel.
+    float hU = ey - eu, lidSpan = smoothstep(ew + .001, ew * .4, abs(ex));
+    pBump += (.00055 * smoothstep(-.0003, .0011, hU) * smoothstep(.006, .0016, hU) - .0003 * exp(-pow((hU - .0045 + .0012 * float((pF2 >> ${PEOPLE_F2.lid}u) & 1u)) / .0012, 2.))) * lidSpan * pNear;
+    pCol *= 1. + .09 * exp(-pow((hU - .0012) / .0005, 2.)) * lidSpan * detail;
+    if (detail > 0. && hU > 0. && hU < .0024 && abs(ex) < ew + .0025) {
+      float oc = clamp(exn, -1., 1.), len = mix(.0009, .0017, smoothstep(-.3, .9, oc)) * (.85 + .3 * pFem) * liner;
+      float ex0 = ex - (.25 + .9 * max(oc, 0.)) * hU, sp = .00072, q = fract(ex0 / sp) - .5;
+      float stroke = smoothstep(.0001 + aa * .25, 0., abs(q) * sp - .00008 * (1. - hU / len)) * smoothstep(len, len * .35, hU);
+      float lashes = mix(.3 * smoothstep(len, 0., hU), stroke, pRes(sp)) * smoothstep(ew + .0025, ew * .3, abs(ex0));
+      pCol *= 1. - .7 * lashes * detail;
+    }
     pCol *= 1. - .14 * exp(-pow((ey - eu - .0024) / .0022, 2.)) * step(abs(ex), ew + .001);
     if (((pF2 >> ${PEOPLE_F2.lid}u) & 1u) == 1u) pCol *= 1. - .28 * smoothstep(.0008 + aa * .5, 0., abs(ey - eu - .0031 - .0004 * exn)) * smoothstep(ew, ew * .55, abs(ex));
     pCol = mix(pCol, pCol * vec3(1.05, .9, .9), .5 * smoothstep(.0007 + aa * .4, 0., abs(ey + el + .0003)) * step(abs(ex), ew * .9));
     pCol *= 1. - .12 * smoothstep(.0024, 0., abs(ey + el + .0018)) * step(abs(ex), ew);
+    // The lower lid's wet rim along the eye, catching the light, and its
+    // few short lashes below.
+    float rimL = smoothstep(.0005 + aa * .4, 0., abs(ey + el - .00025)) * step(abs(ex), ew * .85) * detail;
+    pRough = mix(pRough, .14, rimL);
+    pSpec = mix(pSpec, 1.1, rimL);
+    pCol *= 1. - .22 * smoothstep(.0006 + aa * .4, 0., abs(ey + el + .001)) * smoothstep(ew, ew * .3, abs(ex - .003)) * detail;
     // Eye shadow on some women.
     if (makeup) pCol *= mix(vec3(1.), vec3(.86, .78, .76), exp(-pow((ey - eu - .0035) / .003, 2.)) * smoothstep(ew + .002, ew * .4, abs(ex)) * step(0., ey - eu));
     // Brows: hairs that rise from the inner end and lie along the arch to
@@ -23204,6 +23456,14 @@ if (pZ == 0) {
   // A bare crown and a receding hairline on some older men.
   if (pZ == 6 && ((pF2 >> ${PEOPLE_F2.bald}u) & 1u) == 1u)
     need = max(need, 1.2 * smoothstep(1.638, 1.668, r.y + .02 * smoothstep(.0, .08, r.z) - .03 * smoothstep(.03, .06, abs(r.x))));
+  // Close by, its outline against what lies behind breaks up into strands
+  // too: where the hair turns away from the eye, whose ray there passes
+  // through hair alone, clear of the head under it (the cap stands off the
+  // skull most over the crown, least at the hairline).
+  if (peopleLevel < .5 && pZ != 9) {
+    float nv = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+    need = max(need, .92 * smoothstep(pZ == 6 ? .06 + .36 * sqrt(max(1. - hv, 0.)) : .3, 0., nv));
+  }
   // Hair shows where its strands' coverage beats what this place needs,
   // with an edge a pixel wide: locks end in points and part in gaps
   // instead of fading into a dithered band.
@@ -23376,9 +23636,14 @@ if (pZ == 1 && pUp > .5 && r.z > 0. && pOuter != 0u) {
     }
   }
 }
-if (pZ == 10 && pUp > .5 && pOuter != 0u && r.z > 0.) {
+if (pZ == 10 && pUp > .5 && pOuter != 0u && r.z > 0. && !pLining) {
   float fx = fwidth(r.x) + 1e-4;
-  if (pFront == 2u) {
+  if (pParted) {
+    // The fronts' own edges, rolled under and stitched.
+    float ed = (1. - abs(vPHair.x)) * .35;
+    pCol *= 1. - .3 * smoothstep(.01, .0, ed);
+    pCol = mix(pCol, min(pCol * 1.45 + .014, vec3(.8)), .4 * pStitch(ed - .008, r.y));
+  } else if (pFront == 2u) {
     // An open coat: the trousers between its fronts, in their shade.
     float w = .026 + .04 * vPInfo.z;
     float open = smoothstep(fx, -fx, abs(r.x + .005) - w);
@@ -23527,7 +23792,7 @@ const peopleFabric = `
   vec2 bend = vPHair;
   // The outer layer's own cloth, where it shows (not through an open front).
   // The hood and the turned-up collar are the coat's own cloth too.
-  bool pCoat = pUp > .5 && pOpen < .5 && pOuter != 0u && (pZ == 1 || pZ == 2 || (pZ == 10 && pOuter != 3u) || pZ == 30 || (pZ == 29 && !(((pF3 >> ${PEOPLE_F3.fur}u) & 1u) == 1u && vPHair.y < .3)));
+  bool pCoat = pUp > .5 && pOpen < .5 && pOuter != 0u && (pZ == 1 || pZ == 2 || (pZ == 10 && pOuter != 3u && !pLining) || pZ == 30 || (pZ == 29 && !(((pF3 >> ${PEOPLE_F3.fur}u) & 1u) == 1u && vPHair.y < .3)));
   vec3 thread = min(pCol * 1.45 + .014, vec3(.8));
   bool denim = pZ == 4 && pUp > .5 && bk == 1u || pZ == 1 && pUp < .5 && bk == 1u;
   if (denim) thread = vec3(.56, .37, .13);
@@ -23793,7 +24058,7 @@ const peopleFabric = `
     if (pCoat) {
       // A coat's skirt: its centre back seam and vent, side seams, the hem
       // turned up and stitched.
-      pSew(pCol, pBump, pSeam(r.x, r.y, 0.), thread);
+      if (!pParted || r.z < 0.) pSew(pCol, pBump, pSeam(r.x, r.y, 0.), thread);
       pSew(pCol, pBump, pSeam((abs(ang) - 1.5708) * .17, r.y, .0055), thread);
       pCol *= 1. - .3 * pLine(r.x - .012, .0008) * step(r.z, 0.) * step(.55, vPInfo.z);
       pCol = mix(pCol, thread, .5 * pStitch((1. - vPInfo.z) * .55 - .035, ang));
@@ -25173,7 +25438,7 @@ function crowdStand(a, rnd, time) {
 // in a ring facing in when chatting, in a row facing the shops when
 // browsing. blend eases between the two.
 function crowdPlace(a, dt) {
-  if (a.state === 3) return;
+  if (a.state >= 3) return;
   const k = a.state === 1 && a.stand === 2 ? 1 : 0;
   a.blend += clamp(k - a.blend, -dt * 1.2, dt * 1.2);
   if (!dt) a.blend = k;
@@ -25397,6 +25662,11 @@ function crowdUpdate(dt) {
   }
   const tick = (crowd.tick = (crowd.tick || 0) + 1);
   crowd.t = (crowd.t || 0) + dt;
+  // Now and then someone goes to pray at Sensō-ji (people-places.js).
+  if (crowd.t - (crowd.prayT ?? -9) > 2) {
+    crowd.prayT = crowd.t;
+    crowdPrayers(false);
+  }
   for (const a of crowd.agents) {
     if (!a.on) continue;
     const d = crowdLen(a.x - wx, a.z - wz);
@@ -25415,6 +25685,7 @@ function crowdUpdate(dt) {
       if (a.state === 1) crowdStill(a, t);
       else if (a.state === 2) crowdCross(a, t);
       else if (a.state === 3) crowdSit(a, t);
+      else if (a.state === 4) crowdRite(a, t);
       else crowdWalk(a, t, E, cells);
       if (a.on) crowdPlace(a, t);
     }
@@ -25459,8 +25730,8 @@ function crowdHead(a, m, dt) {
 function crowdDrop(a) {
   a.on = false;
   if (a.seat) a.seat.busy = null;
-  a.seat = a.cx = a.zeb = a.zebNext = null;
-  for (const m of a.members) (m.on = false), (m.hold = null), (m.talk = false), (m.hy = 0);
+  a.seat = a.cx = a.zeb = a.zebNext = a.rite = null;
+  for (const m of a.members) (m.on = false), (m.hold = null), (m.talk = false), (m.hy = 0), (m.y = undefined);
   a.members.length = 0;
   a.lead = 0;
 }
@@ -25737,6 +26008,8 @@ function crowdPopulate(full) {
     // Some sit on benches and the fountain's rim; a few queue at shops.
     crowdSeatPeople(rnd, false);
     for (let i = 0, q = 0; i < 8 && q < 3; i++) if (crowdQueueUp(rnd)) q++;
+    // Some at prayer at Sensō-ji.
+    crowdPrayers(true);
     for (let i = 0; i < want * 1.3 && crowd.agents.filter((a) => a.on).length < want; i++) crowdSpawn(rnd, false);
     // Let the first moments play out unseen so groups have spread and
     // turned at corners, the same way every time.
@@ -25790,12 +26063,15 @@ function crowdLists() {
     dark = [0.6, 0.5, 0.36][mode];
   for (const l of L) l.count = 0;
   B0.count = B1.count = sh.count = 0;
+  // The crowd's time since the last lists (a new crowd: none, all at once).
+  const dt = crowd.listT === undefined || crowd.t < crowd.listT ? -1 : crowd.t - crowd.listT;
+  crowd.listT = crowd.t;
   for (const m of crowd.members) {
     if (!m.on) continue;
     const a = m.agent,
       d = crowdLen(m.x - c.x, m.z - c.z);
     if (d > PEOPLE_RANGE + 2) continue;
-    const y = crowdFloor(m.x, m.z),
+    const y = m.y ?? crowdFloor(m.x, m.z),
       kind = a.bike ? 2 : m.pose === 1 && ((m.data[20] >> PEOPLE_F2.item) & 3) !== 0 ? 0 : m.pose;
     row[0] = m.x;
     row[1] = y;
@@ -25805,10 +26081,11 @@ function crowdLists() {
     row[5] = a.bike ? a.v : m.speed;
     row[6] = kind;
     // Walking friends talk now and then (4: gestures and nods).
-    row[7] = a.bike ? a.lean : a.state === 1 || a.state === 3 ? m.param : m.talk ? 4 : 0;
+    // At prayer, the seconds into it.
+    row[7] = a.bike ? a.lean : a.state === 1 || a.state >= 3 ? m.param : m.talk ? 4 : 0;
     row.set(m.data, 8);
     row[36] = m.hy;
-    crowdHold(m, a, row);
+    crowdHold(m, a, row, dt);
     for (let i = 0; i < L.length; i++) if (d > bands[i][0] - PEOPLE_MARGIN && d < bands[i][1] + PEOPLE_MARGIN) write(L[i], row);
     // A sitter's shade lies under the seat, behind the feet.
     const back = a.state === 3 ? 0.28 : 0;
@@ -25854,12 +26131,25 @@ function crowdLists() {
 // them, a little toward the parent and ahead, at the height of the parent's
 // hanging hand; written as the target in each one's own body (pAct.yzw in
 // people-body.js), or zero, not holding, apart, in single file or a ring.
-function crowdHold(m, a, row) {
+// The hands go to the hold, and let go, over a quarter of a second (k, sent
+// with the head's turn in row 36); the hold point stays as it was while they
+// let go. Without dt (asked from outside the lists), as things are now.
+function crowdHold(m, a, row, dt) {
   const p = m.hold;
+  let on = !!p && p.on && p.agent === a && a.state !== 3 && !(a.blend > 0.2) && (m.sq ?? 1) >= 0.85 && (p.sq ?? 1) >= 0.85;
+  const gap = on ? crowdLen(p.x - m.x, p.z - m.z) : 0;
+  if (gap > 1.1 || gap < 0.3) on = false;
+  if (dt !== undefined) m.hk = dt < 0 ? +on : clamp((m.hk ?? 0) + (on ? 4 : -4) * dt, 0, 1);
+  if (on) crowdHoldAt(m, p, gap, (m.ht = m.ht || [0, 0, 0]));
+  const k = dt === undefined ? +on : m.hk;
   row[37] = row[38] = row[39] = 0;
-  if (!p || !p.on || p.agent !== a || a.state === 3 || a.blend > 0.2 || (m.sq ?? 1) < 0.85 || (p.sq ?? 1) < 0.85) return;
-  const gap = crowdLen(p.x - m.x, p.z - m.z);
-  if (gap > 1.1 || gap < 0.3) return;
+  if (!(k > 0) || !m.ht) return;
+  row[36] = clamp(m.hy ?? 0, -0.75, 0.75) + 2 * Math.max(1, Math.round(k * 20));
+  row[37] = m.ht[0];
+  row[38] = m.ht[1];
+  row[39] = m.ht[2];
+}
+function crowdHoldAt(m, p, gap, out) {
   const parent = m.kind === 'child' ? p : m,
     child = parent === m ? p : m,
     k = 0.04 / gap,
@@ -25870,9 +26160,9 @@ function crowdHold(m, a, row) {
     s = Math.sin(m.h),
     dx = px - m.x,
     dz = pz - m.z;
-  row[37] = (-c * dx - s * dz) / hs;
-  row[38] = (0.475 * parent.data[0]) / hs;
-  row[39] = (s * dx - c * dz) / hs;
+  out[0] = (-c * dx - s * dz) / hs;
+  out[1] = (0.475 * parent.data[0]) / hs;
+  out[2] = (s * dx - c * dz) / hs;
 }
 // True when anyone near enough to matter is in the camera's view.
 function crowdInView() {
@@ -26013,7 +26303,13 @@ function crowdCross(a, dt) {
   const tx = C.go ? C.fx : C.wx,
     tz = C.go ? C.fz : C.wz,
     d = Math.hypot(tx - a.x, tz - a.z),
-    round = C.go ? crowdRound(a, tx, tz) : null,
+    blocker = C.go ? crowdRound(a, tx, tz) : null;
+  // A car on the stripes in the way: wait for it to drive on, as people do,
+  // and step round it, off the stripes, only once it has stood there a while
+  // (held in a queue over the zebra).
+  C.held = blocker ? (C.held || 0) + dt : 0;
+  const yielding = !!blocker && C.held < 4,
+    round = yielding ? null : blocker,
     dx = (round ? round[0] : tx) - a.x,
     dz = (round ? round[1] : tz) - a.z,
     dm = Math.hypot(dx, dz);
@@ -26022,7 +26318,7 @@ function crowdCross(a, dt) {
     if (C.phone && a.members.length === 1) a.members[0].pose = 1;
   }
   const waiting = C.at && !C.go,
-    vt = C.go ? a.v0 * (light === 0 ? 1.05 : 1.3) : waiting ? 0 : Math.min(a.v0, 0.25 + d * 1.2);
+    vt = yielding ? 0 : C.go ? a.v0 * (light === 0 ? 1.05 : 1.3) : waiting ? 0 : Math.min(a.v0, 0.25 + d * 1.2);
   a.vt = vt;
   a.v += clamp(vt - a.v, -2.2 * dt, 1.2 * dt);
   const want = waiting || dm < 0.05 ? C.face : Math.atan2(dx, -dz);
@@ -26288,6 +26584,269 @@ function crowdQueueUp(rnd) {
     return true;
   }
   return false;
+}
+
+// People at prayer at Sensō-ji: round the incense burner in the court,
+// wafting its smoke over themselves, and in a row before the offertory box
+// at the top of the main hall's steps, where each bows, prays a while with
+// joined hands (no claps at a Buddhist temple), bows again and goes back
+// down into the crowd.
+// The places are data (the burner and the box are the temple's own): the
+// burner's centre and how far round it people stand; the hall's frame
+// (mainHall(8, -453, 0.08)), its podium 1 m high with its front edge 20.5 m
+// from its centre and six steps of 0.48 m down from there; the places
+// before the box in a row across the porch, in the hall's own x, between
+// the box (its front 19.1 m out, hall-entrance.js) and the porch's edge.
+// People stand only where the walker could, so while the walk map counts
+// the porch and the steps as solid, a place comes down the stair line to
+// the first open spot (today the foot of the steps, where they pray toward
+// the hall); opened to the walker, the same places stand on the porch.
+const crowdPrayer = {
+  burner: { x: 3.1, z: -412, r: 1.5, n: 7 },
+  hall: { x: 8, z: -453, a: 0.08 },
+  box: { lz: 19.75, xs: [-2.1, -1.4, -0.7, 0, 0.7, 1.4, 2.1] },
+  // How many at each by light (day, golden hour, night).
+  many: { burner: [4, 3, 1], box: [4, 3, 1] },
+  slots: null,
+  rnd: null,
+  t: 0,
+};
+// A point of the hall's frame in the world (as at() and world() in
+// src/engine.js turn it).
+function crowdHallPoint(lx, lz) {
+  const H = crowdPrayer.hall,
+    c = Math.cos(H.a),
+    s = Math.sin(H.a);
+  return [H.x + c * lx - s * lz, H.z + s * lx + c * lz];
+}
+// The floor under a world point before the hall: the podium, the steps
+// (as one slope through the middle of each tread) and the court.
+function crowdStepY(x, z) {
+  const H = crowdPrayer.hall,
+    lz = Math.cos(H.a) * (z - H.z) - Math.sin(H.a) * (x - H.x),
+    y = lz < 20.5 ? 1 : lz < 20.75 ? 0.96 : lz < 23.15 ? 0.96 - (0.15 * (lz - 20.75)) / 0.48 : (0.21 * (23.55 - lz)) / 0.4;
+  return y > 0 ? y + 0.004 : undefined;
+}
+function crowdPrayerSlots() {
+  const P = crowdPrayer;
+  if (P.slots) return P.slots;
+  const B = P.burner,
+    out = [];
+  for (let i = 0; i < B.n; i++) {
+    const t = ((i + 0.5) / B.n) * 2 * PI,
+      x = B.x + Math.sin(t) * B.r,
+      z = B.z - Math.cos(t) * B.r;
+    out.push({ kind: 4, x, z, h: Math.atan2(B.x - x, -(B.z - z)), t, busy: null });
+  }
+  for (const lx of P.box.xs) {
+    const [x, z] = crowdHallPoint(lx, P.box.lz);
+    out.push({ kind: 5, lx, lz: P.box.lz, x, z, h: P.hall.a, busy: null });
+  }
+  return (P.slots = out);
+}
+// A place before the box, down the stair line to where one can stand.
+function crowdBoxPlace(S) {
+  for (let lz = crowdPrayer.box.lz; lz < 26; lz += 0.1) {
+    const [x, z] = crowdHallPoint(S.lx, lz);
+    if (crowdOpen(x, z)) return Object.assign(S, { x, z, lz });
+  }
+  return null;
+}
+// The way to a place and back: before the box up the steps from the court
+// and down again; at the burner in from a little further out and back.
+function crowdRitePath(S, out) {
+  if (S.kind === 5) {
+    const zs = out ? [Math.max(S.lz + 0.3, 23.9), 26.5] : [26.5, Math.max(S.lz + 0.3, 23.9), S.lz];
+    return zs.map((lz, i) => crowdHallPoint(S.lx + (out && i ? 0.4 * Math.sin(S.lx * 9) : 0), lz));
+  }
+  const B = crowdPrayer.burner,
+    r = out ? 3.2 : 2.8;
+  return out ? [[B.x + Math.sin(S.t) * r, B.z - Math.cos(S.t) * r]] : [[B.x + Math.sin(S.t) * r, B.z - Math.cos(S.t) * r], [S.x, S.z]];
+}
+// One person takes place S: someone already walking by (agent a), who
+// walks over, or a newcomer standing there already, some way into it.
+function crowdRiteStart(rnd, S, a) {
+  let m;
+  if (a) {
+    m = a.members[0];
+    a.state = 4;
+    a.v0 = Math.min(a.v0, 1.2);
+  } else {
+    a = crowd.agents.find((q) => !q.on);
+    m = crowd.members.find((q) => !q.on);
+    if (!a || !m) return false;
+    Object.assign(a, {
+      on: true, edge: -1, dir: 1, s: 0, o: 0, ot: 0, x: S.x, z: S.z, h: S.h, v: 0, vt: 0, v0: 1, next: -1, ndir: 1, no: 0,
+      state: 4, timer: 0, check: 0, place: CROWD_TEMPLE, bike: false, spread: 0, side: 1, turn: 0, stand: 0, pose: 0,
+      seed: Math.floor(rnd() * 1e9), blend: 0, lean: 0, squeeze: 0, hs: S.h, zeb: null, zebNext: null, cx: null, seat: null,
+    });
+    a.members.length = 0;
+    let kind = crowdKindOf(rnd, CROWD_TEMPLE, mode, S.x, S.z);
+    if (kind === 'jogger' || kind === 'child' || kind === 'rider') kind = 'adult';
+    a.v0 = crowdLook(rnd, kind, CROWD_TEMPLE, mode, m.data, 0);
+    // Both hands free: no umbrella, no bag or cup in hand, no stick.
+    m.data[4] &= ~((1 << PEOPLE_ZONES.umbrella) | (1 << PEOPLE_ZONES.handBag));
+    m.data[20] &= ~(3 << PEOPLE_F2.item);
+    m.data[27] &= ~((1 << (PEOPLE_ZONES.stick - 8)) | (1 << (PEOPLE_ZONES.suitcase - 8)) | (1 << (PEOPLE_ZONES.walker - 8)));
+    Object.assign(m, {
+      on: true, agent: a, i: 0, kind, phase: rnd(), speed: 0, x: S.x, z: S.z, h: S.h, pose: S.kind, param: 0,
+      lat: 0, fore: 0, turn: 0, kimono: !!(m.data[4] & (1 << PEOPLE_ZONES.obi)), hold: null, talk: false, hy: 0,
+    });
+    a.members.push(m);
+  }
+  const arrive = !m.pose;
+  a.rite = {
+    S, path: arrive ? crowdRitePath(S, false) : null, i: 0, out: false,
+    t: arrive ? 0 : rnd() * (S.kind === 5 ? 11 : 20),
+    dur: S.kind === 5 ? 12.4 : 18 + rnd() * 30,
+  };
+  m.y = S.kind === 5 ? crowdStepY(m.x, m.z) : undefined;
+  S.busy = a;
+  return true;
+}
+// A walker who could go to place S: alone, hands free, near the way in
+// and with nothing between.
+function crowdRiteWho(S) {
+  const [ax, az] = crowdRitePath(S, false)[0];
+  for (const a of crowd.agents) {
+    if (!a.on || a.state !== 0 || a.bike || a.members.length !== 1 || a.zeb) continue;
+    const m = a.members[0],
+      d = crowdLen(ax - a.x, az - a.z);
+    if (d > 16 || d < 1 || m.kind === 'child' || m.kind === 'jogger' || m.pose) continue;
+    if (m.data[4] & ((1 << PEOPLE_ZONES.umbrella) | (1 << PEOPLE_ZONES.handBag)) || m.data[20] & (3 << PEOPLE_F2.item)) continue;
+    if (m.data[27] & ((1 << (PEOPLE_ZONES.stick - 8)) | (1 << (PEOPLE_ZONES.suitcase - 8)) | (1 << (PEOPLE_ZONES.walker - 8)))) continue;
+    // Heading that way already, roughly.
+    if (Math.cos(Math.atan2(ax - a.x, -(az - a.z)) - a.h) < 0.3) continue;
+    let clear = true;
+    for (let k = 1; k * 0.5 < d && clear; k++) clear = crowdClear(a.x + ((ax - a.x) * k * 0.5) / d, a.z + ((az - a.z) * k * 0.5) / d, 0.3);
+    if (clear) return a;
+  }
+  return null;
+}
+// Keeps the places about as full as the light has them: on arrival some
+// are there already, partway through; later, passers-by come over (or,
+// out of sight, newcomers are there).
+function crowdPrayers(full) {
+  const P = crowdPrayer,
+    B = P.burner;
+  if (crowdLen(player.x - B.x, player.z - B.z) > PEOPLE_RANGE - 15) return;
+  if (full || !P.rnd) P.rnd = random(52711 + mode * 7919);
+  const rnd = P.rnd,
+    slots = crowdPrayerSlots();
+  for (const kind of [4, 5]) {
+    const mine = slots.filter((S) => S.kind === kind),
+      free = mine.filter((S) => !S.busy || !S.busy.on || S.busy.rite?.S !== S);
+    for (const S of free) S.busy = null;
+    let busy = mine.length - free.length;
+    const want = P.many[kind === 4 ? 'burner' : 'box'][mode];
+    for (let tries = 0; busy < want && tries < 4 && free.length; tries++) {
+      const S = free.splice(Math.floor(rnd() * free.length), 1)[0],
+        d = crowdLen(S.x - player.x, S.z - player.z);
+      if (kind === 4 ? !crowdOpen(S.x, S.z) : !crowdBoxPlace(S)) continue;
+      if (full) {
+        if (d > 2 && crowdRiteStart(rnd, S, null)) busy++;
+        continue;
+      }
+      const a = crowdRiteWho(S);
+      if (a) {
+        a.members[0].pose = 0;
+        if (crowdRiteStart(rnd, S, a)) busy++;
+      } else if (d > 40 && (d > 95 || !crowdSeen(S.x, S.z)) && crowdRiteStart(rnd, S, null)) busy++;
+    }
+  }
+}
+// At prayer: walk to the place, through the rite, and away again into the
+// crowd on the nearest walk.
+function crowdRite(a, dt) {
+  const R = a.rite,
+    m = a.members[0];
+  if (!R.path) {
+    R.t += dt;
+    m.param = R.t;
+    a.vt = 0;
+    a.v = Math.max(0, a.v - 2 * dt);
+    a.h += crowdAngle(R.S.h - a.h) * Math.min(1, dt * 3);
+    if (R.t >= R.dur) {
+      R.path = crowdRitePath(R.S, true);
+      R.i = 0;
+      R.out = true;
+      m.pose = 0;
+      m.param = 0;
+      R.S.busy = null;
+    }
+  } else {
+    const [tx, tz] = R.path[R.i],
+      dx = tx - a.x,
+      dz = tz - a.z,
+      d = crowdLen(dx, dz),
+      last = R.i === R.path.length - 1,
+      onSteps = m.y !== undefined;
+    a.vt = Math.min(onSteps ? 0.6 : a.v0, last && !R.out ? 0.25 + d * 1.2 : 9);
+    a.v += clamp(a.vt - a.v, -2 * dt, 0.9 * dt);
+    // Turning round on the spot first, a step or two.
+    const turn = d > 0.05 ? crowdAngle(Math.atan2(dx, -dz) - a.h) : 0;
+    if (Math.abs(turn) > 1.2) a.v = Math.min(a.v, 0.3);
+    const step = Math.abs(turn) > 1.2 ? 0 : Math.min(d, Math.max(a.v, 0.05) * dt);
+    if (d > 1e-3) {
+      a.x += (dx / d) * step;
+      a.z += (dz / d) * step;
+      a.h += clamp(turn, -2.6 * dt, 2.6 * dt);
+    }
+    a.hs = a.h;
+    if (d - step < 0.02) {
+      R.i++;
+      if (R.i >= R.path.length) {
+        if (R.out) return crowdRiteDone(a);
+        R.path = null;
+        R.t = 0;
+        m.pose = R.S.kind;
+      }
+    }
+  }
+  m.x = a.x;
+  m.z = a.z;
+  m.h = a.h;
+  m.y = R.S.kind === 5 ? crowdStepY(a.x, a.z) : undefined;
+}
+// Back into the crowd: onto the nearest walk, going on the way they face,
+// or, with none near, gone once nobody is looking.
+function crowdRiteDone(a) {
+  const m = a.members[0];
+  let best = null,
+    bd = 4;
+  for (const id of crowd.local?.list || []) {
+    const e = crowd.edges[id],
+      A = crowd.nodes[e.a],
+      s = (a.x - A.x) * e.ux + (a.z - A.z) * e.uz,
+      o = (a.x - A.x) * e.uz - (a.z - A.z) * e.ux,
+      dd = Math.max(0, Math.abs(o) - e.hi) + Math.max(0, -s, s - e.len);
+    if (dd < bd && s > 0.5 && s < e.len - 0.5) (bd = dd), (best = id);
+  }
+  m.y = undefined;
+  if (best === null) {
+    a.v = a.vt = 0;
+    a.rite.path = [[a.x, a.z]];
+    a.rite.i = 0;
+    if (!crowdSeen(a.x, a.z) || crowdLen(a.x - player.x, a.z - player.z) > 60) crowdDrop(a);
+    return;
+  }
+  const e = crowd.edges[best],
+    dir = Math.cos(Math.atan2(e.ux, -e.uz) - a.h) >= 0 ? 1 : -1,
+    S = crowd.nodes[dir > 0 ? e.a : e.b],
+    ux = e.ux * dir,
+    uz = e.uz * dir;
+  a.edge = best;
+  a.dir = dir;
+  a.s = (a.x - S.x) * ux + (a.z - S.z) * uz;
+  a.o = (a.x - S.x) * uz - (a.z - S.z) * ux;
+  a.ot = e.lo > 0 ? (Math.sign(a.o) || 1) * clamp(Math.abs(a.o), e.lo, e.hi) : clamp(a.o, -e.hi, e.hi);
+  a.next = -1;
+  a.state = 0;
+  a.vt = a.v0;
+  a.timer = 20 + (a.seed % 30);
+  a.rite = null;
+  m.pose = 0;
+  m.param = 0;
 }
 
 // People, part four: other players. In a shared walk (multiplayer/client)
@@ -33935,6 +34494,7 @@ function furnitureKerb(seg, len, w, k, row, rnd, angle) {
       furnitureItem(u, v, angle + (s > 0 ? PI : 0), type, type !== 'vending', solid, {
         seed: Math.floor(rnd() * 1e6),
         n: Math.max(2, Math.round(W / 0.62)),
+        row,
       });
     }
 }
@@ -33943,6 +34503,8 @@ function furnitureSector(id, detail) {
     at(item.u, item.v, item.angle, () => {
       if (!detail && registering && item.solid) obstacle(0, 0, ...item.solid);
       if (item.near === detail) furnitureDraw(item);
+      // A machine pair's painted front comes with the detail layer.
+      else if (detail && item.type === 'vending' && typeof lifeVendingPair === 'function') lifeVendingPair(item, true);
     });
 }
 function furnitureDraw(item) {
@@ -34023,6 +34585,7 @@ function furnitureDraw(item) {
       return;
     }
     case 'planters':
+      if (typeof lifePots === 'function') return lifePots(-0.84, 0.84, 0.5, r);
       for (let i = 0; i < 3; i++) {
         const x = (i - 1) * 0.58,
           big = r() * 0.12,
@@ -34058,6 +34621,7 @@ function furnitureDraw(item) {
       return;
     }
     case 'board':
+      if (typeof lifeBoard === 'function') return lifeBoard([0, 1, 0, 1, 2][Math.floor(item.seed / 7) % 5], r);
       for (const s of [-1, 1])
         quad(pos(-0.27, 0, s * 0.2), pos(0.27, 0, s * 0.2), pos(0.27, 0.92, s * 0.02), pos(-0.27, 0.92, s * 0.02), white, 'streetKit', ...furnitureCell('board'));
       return;
@@ -34094,6 +34658,7 @@ function furnitureDraw(item) {
       return;
     }
     case 'net': {
+      if (typeof lifeGarbage === 'function') return lifeGarbage(1.4, 0.9, r);
       for (let i = 0; i < 6; i++)
         box((i % 3) * 0.42 - 0.42, Math.floor(i / 3) * 0.32, (r() - 0.5) * 0.2, 0.4, 0.34, 0.5, [0xe8e6df, 0xcfd8de, 0xdcd3c0][i % 3]);
       for (const s of [-1, 1]) kerbPanel(0, 0, s * 0.33, 1.4, 0.72, 'net', 0xffffff);
@@ -34101,9 +34666,12 @@ function furnitureDraw(item) {
       return;
     }
     case 'vending':
+      if (typeof lifeVendingPair === 'function') return lifeVendingPair(item, false);
       furnitureVending(-0.56, item.seed % 3);
       furnitureVending(0.56, (item.seed >> 2) % 3);
       return;
+    default:
+      if (typeof lifeDraw === 'function') lifeDraw(item, r);
   }
 }
 function furnitureCell(name) {
@@ -34844,6 +35412,7 @@ function* kerbPlanning() {
   if (typeof utilityPlan === 'function') utilityPlan();
   yield;
   if (typeof furniturePlan === 'function') yield* furniturePlan();
+  if (typeof lifePlan === 'function') yield* lifePlan();
 }
 // Called by the loader just before the first sector loads, so the plan sees
 // the same footprints and landmarks as it would from streetSector().
@@ -34883,6 +35452,1441 @@ function* streetSectorDetail(s) {
   if (typeof viaductDetail === 'function') viaductDetail(s);
   yield;
   if (typeof edgeDetail === 'function') edgeDetail(s);
+}
+
+// Street life: what residents and shops put out in front of them, built to
+// be looked at from a metre or two. Pots are turned on a lathe with a rolled
+// rim, soil and a saucer, and hold plants of fanned leaf cards painted with
+// real leaf outlines (aspidistra, aucuba, fern, pine, pansies, kale, mondo
+// grass and the dead stalks every lane has in December); drinks machines
+// have a lit display of dummies behind a door frame, buttons, a coin panel,
+// a pick-up flap and a dusty plinth; A-boards have frames, hinges and a
+// brace; garbage points are bags under a weighted net. Everything painted
+// is one sheet and one material ('lifeAtlas', the house atlas's program),
+// and the rest is the shared plain and iron materials, so a sector draws
+// all of it in a call or two. Lit faces glow from a second sheet at night
+// and light the ground through the light field (lifeFixture).
+// The ward-wide plan (lifePlan) adds what stands by the kerb by street
+// kind: garbage points at lane poles, cyclists' parking strips, post boxes
+// and pavement works on main roads. Like the rest of the kerb plan it reads
+// only footprints and road data, so it is the same whatever loads first.
+const lifeW = 1024,
+  lifeH = 1024;
+const lifeCells = {
+  aspidistra: [0, 0, 256, 256],
+  aucuba: [256, 0, 256, 256],
+  fern: [512, 0, 256, 256],
+  pine: [768, 0, 256, 256],
+  pansy: [0, 256, 256, 256],
+  kale: [256, 256, 256, 256],
+  grass: [512, 256, 256, 256],
+  dry: [768, 256, 256, 256],
+  vend0: [0, 512, 256, 320],
+  vend1: [256, 512, 256, 320],
+  vendSide: [512, 512, 128, 320],
+  chalk: [640, 512, 128, 192],
+  menu: [768, 512, 128, 192],
+  poster: [896, 512, 128, 192],
+  potSkin: [640, 704, 128, 128],
+  soil: [768, 704, 128, 128],
+  bag: [896, 704, 128, 128],
+  net: [0, 832, 128, 128],
+  styro: [128, 832, 128, 64],
+  crate: [128, 896, 128, 64],
+  card: [256, 832, 128, 64],
+  bins: [256, 896, 128, 64],
+  bills: [384, 832, 128, 128],
+  post: [512, 832, 128, 128],
+  arrow: [640, 832, 128, 64],
+  stripes: [640, 896, 128, 32],
+  stripesRed: [640, 928, 128, 32],
+  gomi: [768, 832, 128, 128],
+  vendPanel: [0, 960, 256, 64],
+  fan: [384, 960, 64, 64],
+  works: [896, 832, 128, 128],
+  cycle: [448, 960, 64, 64],
+};
+// Texture coordinates [u0, v0, u1, v1] of a cell, inset against mip bleed;
+// v0 is the cell's foot.
+function lifeUV(name, g = 2) {
+  const [x, y, w, h] = lifeCells[name];
+  return [(x + g) / lifeW, 1 - (y + h - g) / lifeH, (x + w - g) / lifeW, 1 - (y + g) / lifeH];
+}
+// Painters, in cell pixels (y down). lit collects rectangles of the night sheet.
+function lifeLeaf(c, x, y, a, len, wid, fill, light, peak = 0.45, teeth = 0) {
+  // A blade along angle a from its stalk at (x, y), widest at peak.
+  c.save();
+  c.translate(x, y);
+  c.rotate(a);
+  const n = 14,
+    k = Math.log(0.5) / Math.log(peak),
+    half = (t) => wid * 0.5 * Math.pow(Math.max(0, Math.sin(PI * Math.pow(t, k))), 0.8);
+  c.beginPath();
+  c.moveTo(0, 0);
+  for (let i = 1; i <= n; i++) {
+    const t = i / n;
+    c.lineTo(t * len, -half(t) * (teeth && i % 2 ? 1.12 : 1));
+  }
+  for (let i = n; i >= 0; i--) c.lineTo((i / n) * len, half(i / n) * (teeth && i % 2 ? 1.12 : 1));
+  c.fillStyle = fill;
+  c.fill();
+  // The half that takes the light, and the midrib.
+  c.beginPath();
+  c.moveTo(0, 0);
+  for (let i = 1; i <= n; i++) c.lineTo((i / n) * len, -half(i / n) * 0.92);
+  c.lineTo(len, 0);
+  c.closePath();
+  c.fillStyle = light;
+  c.fill();
+  c.strokeStyle = 'rgba(20,30,10,0.35)';
+  c.lineWidth = Math.max(0.8, wid * 0.05);
+  c.beginPath();
+  c.moveTo(0, 0);
+  c.lineTo(len * 0.96, 0);
+  c.stroke();
+  c.restore();
+}
+function lifeGrain(c, w, h, n, seed, light, dark, size = 2) {
+  const r = random(seed);
+  for (let i = 0; i < n; i++) {
+    c.fillStyle = r() < 0.5 ? light : dark;
+    c.fillRect(r() * w, r() * h, 1 + r() * size, 1 + r() * size);
+  }
+}
+const lifeGreen = (r, l = 0) => 'hsl(' + (88 + r() * 34).toFixed(0) + ',' + (32 + r() * 22).toFixed(0) + '%,' + (23 + l + r() * 13).toFixed(0) + '%)';
+const lifePainters = {
+  aspidistra(c, w, h, r) {
+    // Long dark blades on stalks from the soil, arching out, some tips gone yellow.
+    for (let i = 0; i < 15; i++) {
+      const a = -PI / 2 + (r() - 0.5) * 1.9,
+        len = 130 + r() * 110,
+        stalk = len * 0.28,
+        sx = w / 2 + Math.cos(a) * stalk,
+        sy = h - 4 + Math.sin(a) * stalk;
+      c.strokeStyle = '#3d5a2a';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.moveTo(w / 2 + (r() - 0.5) * 10, h);
+      c.lineTo(sx, sy);
+      c.stroke();
+      const g = lifeGreen(r, -2),
+        tip = r() < 0.2;
+      lifeLeaf(c, sx, sy, a + (a + PI / 2) * 0.35, len * 0.72, 26 + r() * 14, tip ? '#7d7a36' : g, tip ? '#9a9446' : lifeGreen(r, 6), 0.42);
+    }
+  },
+  aucuba(c, w, h, r) {
+    // A stemmed shrub of glossy toothed leaves in pairs, flecked with yellow.
+    const stems = [];
+    for (let i = 0; i < 6; i++) {
+      let x = w / 2 + (r() - 0.5) * 30,
+        y = h;
+      const lean = (r() - 0.5) * 1.1,
+        pts = [[x, y]];
+      for (let j = 0; j < 5; j++) {
+        x += Math.sin(lean) * 30 + (r() - 0.5) * 10;
+        y -= 34 + r() * 10;
+        pts.push([x, y]);
+      }
+      stems.push(pts);
+      c.strokeStyle = '#4a5a2c';
+      c.lineWidth = 4;
+      c.beginPath();
+      pts.forEach(([px, py], k) => (k ? c.lineTo(px, py) : c.moveTo(px, py)));
+      c.stroke();
+    }
+    for (const pts of stems)
+      for (let j = 1; j < pts.length; j++)
+        for (const s of [-1, 1]) {
+          const [px, py] = pts[j],
+            a = -PI / 2 + s * (0.7 + r() * 0.6);
+          lifeLeaf(c, px, py, a, 46 + r() * 26, 26 + r() * 8, lifeGreen(r, -4), lifeGreen(r, 8), 0.5, 1);
+          for (let k = 0; k < 5; k++) {
+            c.fillStyle = 'rgba(214,196,90,0.8)';
+            c.fillRect(px + Math.cos(a) * (10 + r() * 34) + (r() - 0.5) * 8, py + Math.sin(a) * (10 + r() * 34) + (r() - 0.5) * 8, 2, 2);
+          }
+        }
+  },
+  fern(c, w, h, r) {
+    // Fronds from the crown: a curved stalk with pinnae either side.
+    for (let i = 0; i < 11; i++) {
+      const a0 = -PI / 2 + (r() - 0.5) * 2.2,
+        len = 120 + r() * 110,
+        bend = (r() - 0.5) * 0.9 + Math.sign(a0 + PI / 2) * 0.5;
+      let x = w / 2,
+        y = h - 2,
+        a = a0;
+      const green = lifeGreen(r, 6),
+        light = lifeGreen(r, 14);
+      for (let j = 0; j < 22; j++) {
+        const step = len / 22,
+          nx = x + Math.cos(a) * step,
+          ny = y + Math.sin(a) * step;
+        c.strokeStyle = '#4b6a30';
+        c.lineWidth = 2;
+        c.beginPath();
+        c.moveTo(x, y);
+        c.lineTo(nx, ny);
+        c.stroke();
+        const p = 14 * Math.sin((PI * (j + 2)) / 24) + 3;
+        if (j > 2)
+          for (const s of [-1, 1]) lifeLeaf(c, nx, ny, a + s * 1.25, p, 5, green, light, 0.4);
+        x = nx;
+        y = ny;
+        a += (bend / 22) * 1.6;
+      }
+    }
+  },
+  pine(c, w, h, r) {
+    // A pot pine: a twisting trunk, branches and domed pads of needles.
+    c.lineCap = 'round';
+    const trunk = [[w / 2, h]];
+    let x = w / 2,
+      y = h;
+    for (let j = 0; j < 6; j++) {
+      x += (r() - 0.5) * 34 + (j % 2 ? 12 : -12);
+      y -= 28 + r() * 8;
+      trunk.push([x, y]);
+    }
+    c.strokeStyle = '#5a4030';
+    trunk.forEach(([px, py], k) => {
+      if (!k) return;
+      c.lineWidth = 16 - k * 2;
+      c.beginPath();
+      c.moveTo(...trunk[k - 1]);
+      c.lineTo(px, py);
+      c.stroke();
+    });
+    const pads = [];
+    for (let k = 2; k < trunk.length; k++) {
+      const [px, py] = trunk[k],
+        s = k % 2 ? 1 : -1,
+        ex = px + s * (30 + r() * 40),
+        ey = py - 6 - r() * 16;
+      c.lineWidth = 5;
+      c.beginPath();
+      c.moveTo(px, py);
+      c.lineTo(ex, ey);
+      c.stroke();
+      pads.push([ex, ey, 34 + r() * 18]);
+    }
+    pads.push([x, y - 8, 40]);
+    for (const [px, py, s] of pads) {
+      // Dark underside, then tufts of needles, lit on top.
+      c.fillStyle = '#1f2f1a';
+      c.beginPath();
+      c.ellipse(px, py + 4, s, s * 0.42, 0, 0, 2 * PI);
+      c.fill();
+      for (let i = 0; i < 90; i++) {
+        const t = r() * PI,
+          d = Math.sqrt(r()),
+          nx = px + Math.cos(t) * s * d * (r() < 0.5 ? -1 : 1),
+          ny = py - Math.sin(t) * s * 0.5 * d + 4;
+        c.strokeStyle = ny < py ? lifeGreen(r, 6) : lifeGreen(r, -4);
+        c.lineWidth = 1.4;
+        for (let k = 0; k < 3; k++) {
+          const b = -PI / 2 + (r() - 0.5) * 1.6;
+          c.beginPath();
+          c.moveTo(nx, ny);
+          c.lineTo(nx + Math.cos(b) * 9, ny + Math.sin(b) * 9);
+          c.stroke();
+        }
+      }
+    }
+  },
+  pansy(c, w, h, r) {
+    // A low mound of round leaves with winter pansies held over it.
+    for (let i = 0; i < 70; i++) {
+      const a = -PI / 2 + (r() - 0.5) * 2.6,
+        len = 26 + r() * 40,
+        x = w / 2 + (r() - 0.5) * 60,
+        y = h - 2;
+      lifeLeaf(c, x, y - r() * 30, a, len, 20 + r() * 10, lifeGreen(r, 4), lifeGreen(r, 12), 0.6);
+    }
+    const hues = [[270, 45], [52, 85], [0, 0], [300, 35], [30, 80]];
+    for (let i = 0; i < 13; i++) {
+      const [hue, sat] = hues[Math.floor(r() * hues.length)],
+        x = w / 2 + (r() - 0.5) * 170,
+        y = h - 70 - r() * 80;
+      c.strokeStyle = '#3f6a2c';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.moveTo(w / 2 + (x - w / 2) * 0.4, h);
+      c.lineTo(x, y + 8);
+      c.stroke();
+      for (let k = 0; k < 5; k++) {
+        const t = (k / 5) * 2 * PI + 0.3;
+        c.fillStyle = 'hsl(' + hue + ',' + sat + '%,' + (hue === 0 && sat === 0 ? 92 : 52 + (k > 2 ? 10 : 0)) + '%)';
+        c.beginPath();
+        c.ellipse(x + Math.cos(t) * 7, y + Math.sin(t) * 7, 9, 7, t, 0, 2 * PI);
+        c.fill();
+      }
+      c.fillStyle = hue === 52 ? '#6a3a1a' : '#2a1a3a';
+      c.beginPath();
+      c.arc(x, y, 5, 0, 2 * PI);
+      c.fill();
+      c.fillStyle = '#f2d24a';
+      c.fillRect(x - 1.5, y - 1.5, 3, 3);
+    }
+  },
+  kale(c, w, h, r) {
+    // An ornamental kale rosette: frilled leaves, cream and purple at the heart.
+    for (let ring = 0; ring < 4; ring++)
+      for (let i = 0; i < 9 - ring; i++) {
+        const a = PI + (i / (8 - ring)) * PI + (r() - 0.5) * 0.3,
+          len = 104 - ring * 22,
+          y = h - 14 - ring * 12,
+          fill = ring < 1 ? lifeGreen(r, 2) : ring < 2 ? '#9db08a' : ring < 3 ? '#d8d2c8' : '#b46a9a',
+          light = ring < 1 ? lifeGreen(r, 10) : ring < 2 ? '#b8c8a8' : ring < 3 ? '#eee8e0' : '#cc86b2';
+        lifeLeaf(c, w / 2, y, a, len, 56 - ring * 8, fill, light, 0.62, 1);
+      }
+    c.fillStyle = '#8a3a72';
+    c.beginPath();
+    c.ellipse(w / 2, h - 58, 22, 14, 0, 0, 2 * PI);
+    c.fill();
+  },
+  grass(c, w, h, r) {
+    // Mondo grass: a fountain of narrow dark blades.
+    for (let i = 0; i < 120; i++) {
+      const a = -PI / 2 + (r() - 0.5) * 2.4,
+        len = 60 + r() * 150,
+        x0 = w / 2 + (r() - 0.5) * 30;
+      let x = x0,
+        y = h,
+        b = a;
+      c.strokeStyle = r() < 0.1 ? '#8a8a4a' : lifeGreen(r, r() < 0.5 ? -6 : 4);
+      c.lineWidth = 2 + r() * 2;
+      c.beginPath();
+      c.moveTo(x, y);
+      for (let j = 0; j < 8; j++) {
+        x += (Math.cos(b) * len) / 8;
+        y += (Math.sin(b) * len) / 8;
+        b += (b < -PI / 2 ? -1 : 1) * 0.06;
+        c.lineTo(x, y);
+      }
+      c.stroke();
+    }
+  },
+  dry(c, w, h, r) {
+    // Last summer's plant: dry stalks and a few curled brown leaves.
+    for (let i = 0; i < 9; i++) {
+      let x = w / 2 + (r() - 0.5) * 30,
+        y = h,
+        a = -PI / 2 + (r() - 0.5) * 0.9;
+      c.strokeStyle = ['#6b5a3e', '#857155', '#5a4a34'][i % 3];
+      c.lineWidth = 2.5;
+      c.beginPath();
+      c.moveTo(x, y);
+      for (let j = 0; j < 7; j++) {
+        x += Math.cos(a) * 26;
+        y += Math.sin(a) * 26;
+        a += (r() - 0.5) * 0.4;
+        c.lineTo(x, y);
+        if (r() < 0.35) lifeLeaf(c, x, y, a + (r() < 0.5 ? 1.2 : -1.2), 16 + r() * 20, 7 + r() * 6, '#7a5e3a', '#957650', 0.5);
+      }
+      c.stroke();
+    }
+  },
+  vend(c, w, h, r, k, lit) {
+    // The display behind the glass: three tiers of dummies on white shelves,
+    // a price tag and a button under each, lit from inside.
+    const g = c.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#f4f7f8');
+    g.addColorStop(1, '#dfe6ea');
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
+    const tiers = 3,
+      th = h / tiers,
+      cols = k ? 9 : 8,
+      cw = (w - 12) / cols;
+    const labels = [['#2f7a3a', '#e8efe2'], ['#7a4a22', '#f0e2c8'], ['#1d4f9a', '#ffffff'], ['#c8322a', '#ffffff'], ['#f0c23a', '#3a2a1a'], ['#222226', '#c9a45a'], ['#e9eef2', '#2a6ab0'], ['#8a2c5c', '#f6e6f0'], ['#3a8ac8', '#ffffff']];
+    for (let j = 0; j < tiers; j++) {
+      const y0 = j * th,
+        shelf = y0 + th * 0.72;
+      for (let i = 0; i < cols; i++) {
+        const x = 6 + i * cw + cw / 2,
+          [body, band] = labels[(i * 5 + j * 3 + k * 2) % labels.length],
+          can = (i + j + k) % 3 === 0,
+          bh = can ? th * 0.42 : th * 0.56,
+          bw = can ? cw * 0.62 : cw * 0.5;
+        // Shadow, body, label band, shoulder and cap.
+        c.fillStyle = 'rgba(0,0,0,0.12)';
+        c.fillRect(x - bw / 2 + 2, shelf - bh + 2, bw, bh);
+        c.fillStyle = body;
+        c.fillRect(x - bw / 2, shelf - bh, bw, bh);
+        c.fillStyle = band;
+        c.fillRect(x - bw / 2, shelf - bh * 0.62, bw, bh * 0.3);
+        c.fillStyle = body;
+        c.fillRect(x - bw * 0.3, shelf - bh * 0.56, bw * 0.6, 2);
+        if (!can) {
+          c.fillStyle = '#ffffff55';
+          c.fillRect(x - bw / 2 + 2, shelf - bh + 3, 2, bh - 6);
+          c.fillStyle = body;
+          c.beginPath();
+          c.moveTo(x - bw / 2, shelf - bh);
+          c.lineTo(x - bw * 0.18, shelf - bh - th * 0.08);
+          c.lineTo(x + bw * 0.18, shelf - bh - th * 0.08);
+          c.lineTo(x + bw / 2, shelf - bh);
+          c.fill();
+          c.fillStyle = ['#f4f4f0', '#2a5ab0', '#c8322a', '#f0c23a'][(i + j) % 4];
+          c.fillRect(x - bw * 0.16, shelf - bh - th * 0.13, bw * 0.32, th * 0.06);
+        } else {
+          c.fillStyle = '#c9cdd0';
+          c.fillRect(x - bw / 2, shelf - bh - 2, bw, 3);
+        }
+        // Tag and button.
+        c.fillStyle = '#ffffff';
+        c.fillRect(x - cw * 0.4, shelf + 4, cw * 0.8, th * 0.1);
+        c.fillStyle = '#222';
+        c.fillRect(x - cw * 0.22, shelf + 6, cw * 0.44, 2);
+        c.fillStyle = (i + j) % 7 === 3 ? '#e8402a' : '#2a7ad8';
+        c.fillRect(x - cw * 0.3, shelf + th * 0.16, cw * 0.6, th * 0.06);
+        lit.push([x - cw * 0.3, shelf + th * 0.16, cw * 0.6, th * 0.06, (i + j) % 7 === 3 ? '#ff5a3a' : '#4aa0ff']);
+      }
+      c.fillStyle = '#c9d0d4';
+      c.fillRect(0, shelf, w, 3);
+      c.fillStyle = '#8f989e';
+      c.fillRect(0, y0 + th - 3, w, 3);
+    }
+    // The glass catches a streak of the street.
+    c.fillStyle = 'rgba(255,255,255,0.10)';
+    c.beginPath();
+    c.moveTo(w * 0.1, 0);
+    c.lineTo(w * 0.34, 0);
+    c.lineTo(w * 0.16, h);
+    c.lineTo(0, h);
+    c.fill();
+    lit.push([0, 0, w, h, null]);
+  },
+  vendSide(c, w, h, r) {
+    // A printed side wrap: a swirl of colour over the cabinet colour.
+    const g = c.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#e8eef2');
+    g.addColorStop(0.5, '#b9d8ee');
+    g.addColorStop(1, '#2a6ab0');
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = 'rgba(255,255,255,0.55)';
+    for (let i = 0; i < 5; i++) {
+      c.beginPath();
+      c.ellipse(w * (0.2 + r() * 0.6), h * (0.2 + r() * 0.6), 20 + r() * 40, 8 + r() * 20, r() * PI, 0, 2 * PI);
+      c.fill();
+    }
+    lifeGrain(c, w, h, 600, 17, '#ffffff18', '#00000014');
+    c.fillStyle = 'rgba(60,50,40,0.25)';
+    c.fillRect(0, h - 26, w, 26);
+  },
+  chalk(c, w, h, r) {
+    // A chalk menu in a timber frame.
+    c.fillStyle = '#2b3530';
+    c.fillRect(0, 0, w, h);
+    lifeGrain(c, w, h, 900, 23, '#ffffff10', '#00000020');
+    c.strokeStyle = 'rgba(240,236,224,0.25)';
+    c.lineWidth = 10;
+    c.beginPath();
+    c.moveTo(10, 60);
+    c.lineTo(w - 10, 40);
+    c.stroke();
+    c.font = '700 22px ' + font;
+    c.textAlign = 'center';
+    c.fillStyle = '#f2eee2';
+    c.fillText('本日の', w / 2, 30);
+    c.fillStyle = '#f5d27a';
+    c.fillText('おすすめ', w / 2, 56);
+    c.strokeStyle = '#ece6d6';
+    c.lineWidth = 2;
+    for (let i = 0; i < 7; i++) {
+      const y = 80 + i * 14;
+      c.beginPath();
+      c.moveTo(14, y);
+      c.lineTo(14 + 40 + r() * 40, y + (r() - 0.5) * 2);
+      c.stroke();
+      c.beginPath();
+      c.moveTo(w - 34, y);
+      c.lineTo(w - 14, y);
+      c.stroke();
+    }
+    c.fillStyle = '#e88a8a';
+    c.beginPath();
+    c.arc(w - 24, h - 22, 9, 0, 2 * PI);
+    c.fill();
+  },
+  menu(c, w, h, r) {
+    // A printed menu with pictures of dishes under clear film.
+    c.fillStyle = '#f4efe4';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#a8261b';
+    c.fillRect(0, 0, w, 30);
+    c.font = '900 18px ' + font;
+    c.textAlign = 'center';
+    c.fillStyle = '#fff4dc';
+    c.fillText('ランチ', w / 2, 21);
+    for (let i = 0; i < 4; i++) {
+      const y = 38 + i * 37,
+        g = c.createRadialGradient(34, y + 15, 2, 34, y + 15, 22);
+      g.addColorStop(0, ['#e0a050', '#d86a3a', '#f0d890', '#b85a3a'][i]);
+      g.addColorStop(1, '#5a3a2a');
+      c.fillStyle = g;
+      c.fillRect(10, y, 48, 31);
+      c.fillStyle = '#3a2a22';
+      c.fillRect(66, y + 6, 44, 4);
+      c.fillRect(66, y + 16, 30, 3);
+      c.fillStyle = '#a8261b';
+      c.fillRect(66, y + 24, 22, 4);
+    }
+    c.fillStyle = 'rgba(255,255,255,0.18)';
+    c.fillRect(0, 0, w * 0.3, h);
+  },
+  poster(c, w, h, r, k, lit) {
+    // A light-box board: a printed panel lit from behind.
+    const g = c.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#fbf6ea');
+    g.addColorStop(1, '#efe4cc');
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#1f3a5a';
+    c.fillRect(0, 0, w, 34);
+    c.font = '900 20px ' + font;
+    c.textAlign = 'center';
+    c.fillStyle = '#ffffff';
+    c.fillText('営業中', w / 2, 24);
+    // A photo of a bowl of noodles on a dark counter.
+    c.fillStyle = '#3a2a20';
+    c.fillRect(10, 44, w - 20, 92);
+    c.fillStyle = '#1c1414';
+    c.beginPath();
+    c.ellipse(w / 2, 96, 50, 30, 0, 0, 2 * PI);
+    c.fill();
+    c.fillStyle = '#7a1e16';
+    c.beginPath();
+    c.ellipse(w / 2, 92, 47, 24, 0, 0, 2 * PI);
+    c.fill();
+    const broth = c.createRadialGradient(w / 2 - 8, 86, 2, w / 2, 90, 42);
+    broth.addColorStop(0, '#f2c27a');
+    broth.addColorStop(1, '#b86a2a');
+    c.fillStyle = broth;
+    c.beginPath();
+    c.ellipse(w / 2, 90, 41, 19, 0, 0, 2 * PI);
+    c.fill();
+    c.strokeStyle = '#f4dc9a';
+    c.lineWidth = 2;
+    for (let i = 0; i < 9; i++) {
+      c.beginPath();
+      c.arc(w / 2 - 14 + r() * 20, 94 + r() * 6, 8 + r() * 10, PI * 1.1, PI * 1.9);
+      c.stroke();
+    }
+    c.fillStyle = '#8a4a2a';
+    c.beginPath();
+    c.ellipse(w / 2 + 16, 86, 14, 8, 0.3, 0, 2 * PI);
+    c.fill();
+    c.fillStyle = '#f6f0e6';
+    c.beginPath();
+    c.ellipse(w / 2 - 16, 84, 8, 6, 0, 0, 2 * PI);
+    c.fill();
+    c.fillStyle = '#e0607a';
+    c.fillRect(w / 2 - 18, 83, 4, 2);
+    c.fillStyle = '#2f7a2a';
+    for (let i = 0; i < 14; i++) c.fillRect(w / 2 - 6 + r() * 14, 92 + r() * 6, 3, 2);
+    c.fillStyle = '#1e2a1a';
+    c.fillRect(w / 2 + 2, 76, 8, 14);
+    c.fillStyle = '#3a2a22';
+    for (let i = 0; i < 3; i++) c.fillRect(16, 146 + i * 12, w - 32 - i * 18, 4);
+    lit.push([0, 0, w, h, null]);
+  },
+  potSkin(c, w, h, r) {
+    // A pot's skin round its side (u) and up it (v): grain, a darker foot,
+    // salt bloom under the rim and water stains.
+    c.fillStyle = '#d8d4cc';
+    c.fillRect(0, 0, w, h);
+    lifeGrain(c, w, h, 2400, 31, '#ffffff22', '#00000020', 2);
+    const foot = c.createLinearGradient(0, h * 0.6, 0, h);
+    foot.addColorStop(0, 'rgba(60,45,30,0)');
+    foot.addColorStop(1, 'rgba(60,45,30,0.45)');
+    c.fillStyle = foot;
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 14; i++) {
+      const x = r() * w,
+        len = 10 + r() * 50;
+      const s = c.createLinearGradient(0, 12, 0, 12 + len);
+      s.addColorStop(0, 'rgba(255,255,250,0.35)');
+      s.addColorStop(1, 'rgba(255,255,250,0)');
+      c.fillStyle = s;
+      c.fillRect(x, 12, 3 + r() * 8, len);
+    }
+    c.fillStyle = 'rgba(255,255,255,0.18)';
+    c.fillRect(0, 0, w, 10);
+    c.fillStyle = 'rgba(40,30,20,0.25)';
+    c.fillRect(0, 10, w, 2);
+  },
+  soil(c, w, h, r) {
+    c.fillStyle = '#3a2c22';
+    c.fillRect(0, 0, w, h);
+    lifeGrain(c, w, h, 2200, 41, '#6a5440', '#1a120c', 3);
+    for (let i = 0; i < 40; i++) {
+      c.fillStyle = r() < 0.5 ? '#8a7a68' : '#b8aa94';
+      c.beginPath();
+      c.arc(r() * w, r() * h, 1 + r() * 2.5, 0, 2 * PI);
+      c.fill();
+    }
+    for (let i = 0; i < 6; i++) {
+      c.fillStyle = 'rgba(110,80,50,0.7)';
+      c.beginPath();
+      c.ellipse(r() * w, r() * h, 6, 2.5, r() * PI, 0, 2 * PI);
+      c.fill();
+    }
+  },
+  bag(c, w, h, r) {
+    // Semi-clear city garbage bag: milky film, creases and what shows through.
+    c.fillStyle = '#d9dcda';
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 18; i++) {
+      c.fillStyle = ['rgba(90,110,80,0.25)', 'rgba(150,120,80,0.25)', 'rgba(60,70,90,0.2)', 'rgba(220,180,120,0.25)'][i % 4];
+      c.beginPath();
+      c.ellipse(r() * w, r() * h, 6 + r() * 16, 4 + r() * 10, r() * PI, 0, 2 * PI);
+      c.fill();
+    }
+    c.lineWidth = 1.5;
+    for (let i = 0; i < 26; i++) {
+      c.strokeStyle = r() < 0.5 ? 'rgba(255,255,255,0.7)' : 'rgba(80,90,90,0.35)';
+      c.beginPath();
+      const x = r() * w,
+        y = r() * h;
+      c.moveTo(x, y);
+      c.quadraticCurveTo(x + (r() - 0.5) * 40, y + (r() - 0.5) * 40, x + (r() - 0.5) * 60, y + (r() - 0.5) * 60);
+      c.stroke();
+    }
+  },
+  net(c, w, h, r) {
+    // Knotted mesh, cut out by the alpha test.
+    c.clearRect(0, 0, w, h);
+    c.strokeStyle = '#3f82d0';
+    c.lineWidth = 1.7;
+    for (let i = -h; i < w + h; i += 16) {
+      c.beginPath();
+      c.moveTo(i, 0);
+      c.lineTo(i + h, h);
+      c.moveTo(i + h, 0);
+      c.lineTo(i, h);
+      c.stroke();
+    }
+    c.fillStyle = '#2f64a8';
+    for (let i = -h; i < w + h; i += 16) for (let y = 0; y < h; y += 16) c.fillRect(i + y / 2 - 1, y - 1, 2.5, 2.5);
+  },
+  styro(c, w, h, r) {
+    // The side of a styrofoam box: beads, a moulded lip and grime.
+    c.fillStyle = '#f2f1ec';
+    c.fillRect(0, 0, w, h);
+    lifeGrain(c, w, h, 1500, 51, '#ffffff', '#00000012', 1.5);
+    c.fillStyle = '#d9d8d0';
+    c.fillRect(0, 0, w, 6);
+    const g = c.createLinearGradient(0, h * 0.5, 0, h);
+    g.addColorStop(0, 'rgba(90,80,60,0)');
+    g.addColorStop(1, 'rgba(90,80,60,0.35)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
+  },
+  crate(c, w, h, r) {
+    // A plastic bottle crate's side: ribs, a hand hole and scuffs.
+    c.fillStyle = '#c9a032';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#a88220';
+    for (let x = 4; x < w; x += 12) c.fillRect(x, 8, 5, h - 14);
+    c.fillStyle = '#5a4610';
+    c.beginPath();
+    c.ellipse(w / 2, 16, 18, 6, 0, 0, 2 * PI);
+    c.fill();
+    c.fillStyle = '#e0bc52';
+    c.fillRect(0, 0, w, 4);
+    lifeGrain(c, w, h, 300, 61, '#ffffff22', '#00000022');
+  },
+  card(c, w, h, r) {
+    // Flattened cardboard: corrugated brown, printed panel, tape.
+    c.fillStyle = '#b08a5a';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = 'rgba(80,55,30,0.18)';
+    for (let x = 0; x < w; x += 4) c.fillRect(x, 0, 1, h);
+    c.fillStyle = '#d6c6a8';
+    c.fillRect(0, h * 0.42, w, 8);
+    c.fillStyle = 'rgba(60,40,20,0.6)';
+    c.fillRect(16, 10, 40, 6);
+    c.fillRect(16, 20, 26, 4);
+    lifeGrain(c, w, h, 300, 71, '#ffffff14', '#00000018');
+  },
+  bins(c, w, h, r) {
+    // Labels of the recycling bins beside a machine: cans, and bottles.
+    c.fillStyle = '#e9eaea';
+    c.fillRect(0, 0, w, h);
+    c.font = '900 17px ' + font;
+    c.textAlign = 'center';
+    for (const [x, label, ink] of [
+      [w / 4, 'かん', '#2a6ab0'],
+      [(3 * w) / 4, 'ペット', '#d0602a'],
+    ]) {
+      c.fillStyle = ink;
+      c.fillRect(x - w / 4 + 4, 6, w / 2 - 8, 26);
+      c.fillStyle = '#ffffff';
+      c.fillText(label, x, 25);
+    }
+    c.fillStyle = '#26282a';
+    c.fillRect(8, 40, w / 2 - 16, 16);
+    c.fillRect(w / 2 + 8, 40, w / 2 - 16, 16);
+  },
+  bills(c, w, h, r) {
+    // Pasted bills and stickers on a pole, half torn, sun-faded.
+    c.fillStyle = '#b8b4aa';
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 9; i++) {
+      const x = r() * w * 0.8,
+        y = r() * h * 0.8,
+        bw = 20 + r() * 40,
+        bh = 24 + r() * 40;
+      c.fillStyle = ['#f4f0e4', '#f6e88a', '#e6f0f4', '#f8d6d0', '#ffffff'][i % 5];
+      c.fillRect(x, y, bw, bh);
+      c.fillStyle = ['#c8322a', '#2a4a8a', '#222', '#2f7a3a'][i % 4];
+      c.fillRect(x + 3, y + 4, bw - 6, 5);
+      c.fillStyle = 'rgba(40,40,40,0.6)';
+      for (let j = y + 13; j < y + bh - 3; j += 5) c.fillRect(x + 3, j, (bw - 6) * (0.4 + r() * 0.6), 2);
+      if (r() < 0.4) {
+        c.fillStyle = '#b8b4aa';
+        c.beginPath();
+        c.moveTo(x + bw, y + bh * 0.4);
+        c.lineTo(x + bw * 0.5, y + bh);
+        c.lineTo(x + bw, y + bh);
+        c.fill();
+      }
+    }
+    lifeGrain(c, w, h, 700, 81, '#ffffff1a', '#0000001e');
+  },
+  post(c, w, h, r) {
+    // A pillar post box's face: red, a slot under a hood, a blank plate.
+    c.fillStyle = '#c42a22';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#7a1612';
+    c.fillRect(20, 30, w - 40, 12);
+    c.fillStyle = '#e04a3a';
+    c.fillRect(16, 24, w - 32, 6);
+    c.fillStyle = '#f4f2ea';
+    c.fillRect(34, 62, w - 68, 34);
+    c.fillStyle = '#9a9a96';
+    c.fillRect(40, 70, w - 80, 3);
+    c.fillRect(40, 78, w - 90, 3);
+    c.fillRect(40, 86, w - 84, 3);
+    lifeGrain(c, w, h, 500, 91, '#ffffff16', '#0000001a');
+  },
+  arrow(c, w, h, r, k, lit) {
+    // A works arrow board: amber lamps in a chevron on black.
+    c.fillStyle = '#141416';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#f0a020';
+    for (let i = 0; i < 9; i++) {
+      for (const [x, y] of [[20 + i * 10, h / 2], [w - 34 - Math.abs(i - 4) * 6, h / 2 - (i - 4) * 5.5]]) {
+        c.beginPath();
+        c.arc(x, y, 3.2, 0, 2 * PI);
+        c.fill();
+      }
+    }
+    lit.push([0, 0, w, h, null]);
+  },
+  stripes(c, w, h) {
+    c.fillStyle = '#f2c22e';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#1c1b1d';
+    for (let i = -2; i < 10; i++) {
+      c.beginPath();
+      c.moveTo(i * 24, h);
+      c.lineTo(i * 24 + 12, h);
+      c.lineTo(i * 24 + 12 + h, 0);
+      c.lineTo(i * 24 + h, 0);
+      c.fill();
+    }
+  },
+  stripesRed(c, w, h) {
+    c.fillStyle = '#f4f2ea';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#c8322a';
+    for (let x = 0; x < w; x += 32) c.fillRect(x, 0, 16, h);
+  },
+  gomi(c, w, h, r) {
+    // A garbage point's notice board: the collection days, generic.
+    c.fillStyle = '#f4f2ea';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#2f7a3a';
+    c.fillRect(0, 0, w, 30);
+    c.font = '900 18px ' + font;
+    c.textAlign = 'center';
+    c.fillStyle = '#ffffff';
+    c.fillText('集積所', w / 2, 22);
+    c.font = '700 14px ' + font;
+    c.fillStyle = '#2a2a2a';
+    for (const [y, t] of [[52, '可燃 月・木'], [74, '資源 水'], [96, '不燃 第2土']]) c.fillText(t, w / 2, y);
+    c.fillStyle = '#c8322a';
+    c.fillRect(10, 108, w - 20, 10);
+  },
+  vendPanel(c, w, h, r, k, lit) {
+    // The lower door: a coin slot and note slot, a change display and the
+    // return lever beside the pick-up flap.
+    c.fillStyle = '#d6d8d8';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#1c1c1e';
+    c.fillRect(w - 70, 8, 26, 14);
+    lit.push([w - 68, 10, 22, 10, '#ff4a2a']);
+    c.fillStyle = '#5a5e62';
+    c.fillRect(w - 38, 8, 6, 18);
+    c.fillRect(w - 70, 30, 30, 5);
+    c.fillStyle = '#8f9396';
+    c.beginPath();
+    c.arc(w - 22, 40, 7, 0, 2 * PI);
+    c.fill();
+    c.fillStyle = '#26282a';
+    c.fillRect(16, 26, w - 120, 30);
+    c.fillStyle = '#3a3c3e';
+    c.fillRect(18, 28, w - 124, 10);
+    lifeGrain(c, w, h, 300, 101, '#ffffff22', '#00000018');
+  },
+  fan(c, w, h) {
+    // An outdoor unit's fan behind its round grille.
+    c.fillStyle = '#e4e2dc';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#2a2c2e';
+    c.beginPath();
+    c.arc(w / 2, h / 2, w * 0.44, 0, 2 * PI);
+    c.fill();
+    c.strokeStyle = '#c8c8c4';
+    c.lineWidth = 1.2;
+    for (let rr = 4; rr < w * 0.44; rr += 4) {
+      c.beginPath();
+      c.arc(w / 2, h / 2, rr, 0, 2 * PI);
+      c.stroke();
+    }
+    for (let i = 0; i < 8; i++) {
+      c.beginPath();
+      c.moveTo(w / 2, h / 2);
+      c.lineTo(w / 2 + Math.cos((i * PI) / 4) * w * 0.44, h / 2 + Math.sin((i * PI) / 4) * w * 0.44);
+      c.stroke();
+    }
+  },
+  works(c, w, h, r) {
+    // A works notice: an apology board with a bowing figure, generic.
+    c.fillStyle = '#f4f2ea';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#f2c22e';
+    c.fillRect(0, 0, w, 34);
+    c.font = '900 20px ' + font;
+    c.textAlign = 'center';
+    c.fillStyle = '#1c1b1d';
+    c.fillText('工事中', w / 2, 25);
+    c.fillStyle = '#2a4a8a';
+    c.beginPath();
+    c.arc(40, 62, 9, 0, 2 * PI);
+    c.fill();
+    c.fillRect(32, 72, 16, 34);
+    c.font = '700 13px ' + font;
+    c.fillStyle = '#2a2a2a';
+    c.fillText('ご迷惑を', 88, 70);
+    c.fillText('おかけします', 84, 90);
+    c.fillStyle = '#c8322a';
+    c.fillRect(8, h - 16, w - 16, 8);
+  },
+  cycle(c, w, h) {
+    // A cycle parking sign: white bicycle on blue.
+    c.fillStyle = '#1d5aa6';
+    c.fillRect(0, 0, w, h);
+    c.strokeStyle = '#ffffff';
+    c.lineWidth = 3;
+    for (const x of [20, 44]) {
+      c.beginPath();
+      c.arc(x, 40, 9, 0, 2 * PI);
+      c.stroke();
+    }
+    c.beginPath();
+    c.moveTo(20, 40);
+    c.lineTo(30, 26);
+    c.lineTo(44, 40);
+    c.moveTo(30, 26);
+    c.lineTo(28, 20);
+    c.stroke();
+  },
+};
+function lifeMaterials() {
+  if (materials.lifeAtlas) return;
+  const lit = [];
+  const map = paint(lifeW, lifeH, (c) => {
+    for (const [name, [x, y, w, h]] of Object.entries(lifeCells)) {
+      c.save();
+      c.translate(x, y);
+      c.beginPath();
+      c.rect(0, 0, w, h);
+      c.clip();
+      const painter = lifePainters[name.replace(/\d$/, '')],
+        k = Number(name.slice(-1)) || 0,
+        cellLit = [];
+      if (painter) painter(c, w, h, random(500 + x * 7 + y * 13), k, cellLit);
+      for (const [lx, ly, lw, lh, colour] of cellLit) lit.push([name, lx, ly, lw, lh, colour]);
+      c.restore();
+    }
+  });
+  // The night sheet: lit displays, boards and buttons, black elsewhere.
+  const glow = paint(lifeW, lifeH, (c) => {
+    c.fillStyle = '#000';
+    c.fillRect(0, 0, lifeW, lifeH);
+    for (const [name, x, y, w, h, colour] of lit) {
+      const [cx, cy] = lifeCells[name];
+      if (colour) {
+        c.fillStyle = colour;
+        c.fillRect(cx + x, cy + y, w, h);
+      } else c.drawImage(map.image, cx + x, cy + y, w, h, cx + x, cy + y, w, h);
+    }
+  });
+  glow.colorSpace = T.SRGBColorSpace;
+  material('lifeAtlas', map, { alphaTest: 0.5, emissive: 0xffffff, emissiveMap: glow, emissiveIntensity: 0 });
+  map.wrapS = map.wrapT = T.ClampToEdgeWrapping;
+}
+// Lit displays read by day as well, brighter at dusk and full at night.
+function lifeLights(n) {
+  if (materials.lifeAtlas) materials.lifeAtlas.emissiveIntensity = [0.32, 0.75, 1.3][n];
+}
+// A fixture that only lights the light field around it (the ground and the
+// foot of the walls), not a glow sprite or a point light (lightRecentre in
+// materials.js skips fixtures flagged so).
+function lifeFixture(x, z, power, height) {
+  if (typeof fixtures !== 'object') return;
+  const [u, v] = world(x, z);
+  fixtures.set(Math.round(u * 5) + ',' + Math.round(v * 5), [u, v, power, height, 1]);
+}
+
+// Geometry. lifeMesh appends vertices (corners P, texture coordinates U and a
+// colour, or one per corner) and triangles I to the batch of key, into its
+// typed arrays (as quad() writes) or its plain arrays once something has
+// reached into them.
+function lifeMesh(key, P, U, col, I) {
+  const g = buf(key),
+    n = g.vertices,
+    each = Array.isArray(col);
+  if (!g.a) {
+    g.room(P.length, I.length);
+    const { p, c, u, i } = g.f;
+    for (let k = 0; k < P.length; k++) {
+      const o = (n + k) * 3,
+        t = (n + k) * 2,
+        q = P[k],
+        cc = each ? col[k] : col;
+      p[o] = q[0];
+      p[o + 1] = q[1];
+      p[o + 2] = q[2];
+      c[o] = cc.r;
+      c[o + 1] = cc.g;
+      c[o + 2] = cc.b;
+      u[t] = U[k][0];
+      u[t + 1] = U[k][1];
+    }
+    for (let k = 0; k < I.length; k++) i[g.x + k] = I[k] + n;
+    g.v = n + P.length;
+    g.x += I.length;
+    return;
+  }
+  for (let k = 0; k < P.length; k++) {
+    const cc = each ? col[k] : col;
+    g.p.push(P[k][0], P[k][1], P[k][2]);
+    g.c.push(cc.r, cc.g, cc.b);
+    g.u.push(U[k][0], U[k][1]);
+  }
+  for (const k of I) g.i.push(k + n);
+}
+// A solid of revolution about local y at (x, z), its profile [radius, y, v]
+// from the foot up, n sides, sharing its corners so it shades round. With a
+// cell, u runs once round and v up the profile. The seam faces local -z.
+function lifeLathe(x, z, prof, n, tint, key = 'plain', cell = null, squash = 1) {
+  const [u0, v0, u1, v1] = cell ? lifeUV(cell) : [0, 0, 0, 0],
+    P = [],
+    U = [],
+    I = [],
+    col = color(tint);
+  for (const [r, y, v] of prof)
+    for (let i = 0; i <= n; i++) {
+      const a = -PI / 2 + (i / n) * 2 * PI;
+      P.push(pos(x + Math.cos(a) * r, y, z + Math.sin(a) * r * squash));
+      U.push([u0 + ((u1 - u0) * i) / n, v0 + (v1 - v0) * v]);
+    }
+  for (let j = 0; j + 1 < prof.length; j++)
+    for (let i = 0; i < n; i++) {
+      const a = j * (n + 1) + i,
+        b = a + n + 1;
+      I.push(a, b + 1, a + 1, a, b, b + 1);
+    }
+  lifeMesh(key, P, U, col, I);
+}
+// A flat disc facing up at height y, mapped flat from a cell.
+function lifeDisc(x, y, z, r, n, tint, key = 'plain', cell = null) {
+  const [u0, v0, u1, v1] = cell ? lifeUV(cell) : [0, 0, 0, 0],
+    P = [pos(x, y, z)],
+    U = [[(u0 + u1) / 2, (v0 + v1) / 2]],
+    I = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * 2 * PI;
+    P.push(pos(x + Math.cos(a) * r, y, z + Math.sin(a) * r));
+    U.push([(u0 + u1) / 2 + (Math.cos(a) * (u1 - u0)) / 2, (v0 + v1) / 2 + (Math.sin(a) * (v1 - v0)) / 2]);
+    I.push(0, 1 + ((i + 1) % n), 1 + i);
+  }
+  lifeMesh(key, P, U, color(tint), I);
+}
+// A quad of a cell (or the part cut = [x0, y0, x1, y1] of it, y up) on four
+// local corners from its bottom left, anticlockwise seen from the front.
+function lifeQuad(a, b, c, d, cell, tint = white, cut = null) {
+  const [u0, v0, u1, v1] = lifeUV(cell),
+    [x0, y0, x1, y1] = cut || [0, 0, 1, 1],
+    U0 = u0 + (u1 - u0) * x0,
+    U1 = u0 + (u1 - u0) * x1,
+    V0 = v0 + (v1 - v0) * y0,
+    V1 = v0 + (v1 - v0) * y1;
+  lifeMesh('lifeAtlas', [pos(...a), pos(...b), pos(...c), pos(...d)], [[U0, V0], [U1, V0], [U1, V1], [U0, V1]], color(tint), [0, 1, 2, 0, 2, 3]);
+}
+// A picture facing local +z at z, from (x0, y0) to (x1, y1).
+function lifePanel(x0, y0, x1, y1, z, cell, tint, cut) {
+  lifeQuad([x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], cell, tint, cut);
+}
+// A plant of fanned leaf cards rooted at (x, y, z): each card leans out by
+// tilt from the stem, round the plant, so it reads as a plant from the side
+// and from above. size is its height in metres.
+const lifePlantLook = {
+  aspidistra: [5, 0.32, 0.95],
+  aucuba: [4, 0.22, 1],
+  fern: [5, 0.5, 1.1],
+  pine: [2, 0.08, 1],
+  pansy: [5, 0.95, 1.25],
+  kale: [5, 1.05, 1.1],
+  grass: [4, 0.3, 1.05],
+  dry: [3, 0.18, 0.8],
+};
+function lifePlant(x, y, z, size, species, r, tint = white) {
+  const [k, tilt, wide] = lifePlantLook[species],
+    turn = r() * 2 * PI,
+    col = color(tint);
+  for (let i = 0; i < k; i++) {
+    const a = turn + (i / k) * 2 * PI + (r() - 0.5) * 0.5,
+      t = tilt * (0.8 + r() * 0.4),
+      h = size * (0.82 + r() * 0.3),
+      w = h * wide,
+      ox = Math.cos(a),
+      oz = Math.sin(a),
+      // The card's up leans out; its width runs round the plant.
+      ux = Math.sin(t) * ox,
+      uy = Math.cos(t),
+      uz = Math.sin(t) * oz,
+      tx = -oz,
+      tz = ox,
+      bx = x + ox * size * 0.04,
+      bz = z + oz * size * 0.04;
+    const [u0, v0, u1, v1] = lifeUV(species),
+      P = [
+        pos(bx - (tx * w) / 2, y, bz - (tz * w) / 2),
+        pos(bx + (tx * w) / 2, y, bz + (tz * w) / 2),
+        pos(bx + (tx * w) / 2 + ux * h, y + uy * h, bz + (tz * w) / 2 + uz * h),
+        pos(bx - (tx * w) / 2 + ux * h, y + uy * h, bz - (tz * w) / 2 + uz * h),
+      ];
+    // Every other card shows the sheet mirrored, so no two read alike.
+    const flip = i % 2;
+    lifeMesh('lifeAtlas', P, [[flip ? u1 : u0, v0], [flip ? u0 : u1, v0], [flip ? u0 : u1, v1], [flip ? u1 : u0, v1]], col, [0, 1, 2, 0, 2, 3]);
+  }
+}
+// Pot finishes: [tint, kind] where kind shapes the pot.
+const lifePotKinds = [
+  [0xc0704a, 'clay'],
+  [0xb5643e, 'clay'],
+  [0xa86a4a, 'clay'],
+  [0x2e2e30, 'plastic'],
+  [0x8a4a30, 'plastic'],
+  [0x3a5a8a, 'glazed'],
+  [0x5a3a2a, 'glazed'],
+  [0x6a7a5a, 'glazed'],
+  [0xe8e6e0, 'plastic'],
+  [0xc88a5a, 'clay'],
+];
+// A pot of top radius R and height H at (x, z) standing at y, with soil, an
+// optional saucer and a plant. kind picks the finish (lifePotKinds).
+function lifePot(x, z, R, H, kind, plant, r, y = 0, saucer = true) {
+  const [tint, shape] = lifePotKinds[kind % lifePotKinds.length],
+    n = R > 0.14 ? 12 : R > 0.08 ? 10 : 8,
+    foot = shape === 'glazed' ? 0.86 : 0.72,
+    rim = shape === 'plastic' ? 1.04 : 1.09;
+  if (saucer && shape !== 'glazed')
+    lifeLathe(x, z, [[R * foot * 1.02, y, 0], [R * foot * 1.2, y + 0.006, 0.05], [R * foot * 1.26, y + 0.03, 0.2], [R * foot * 1.2, y + 0.032, 0.22]], n, shape === 'clay' ? 0xb86a44 : tint, 'lifeAtlas', 'potSkin');
+  const lift = saucer && shape !== 'glazed' ? 0.008 : 0;
+  lifeLathe(
+    x,
+    z,
+    [
+      [R * foot, y + lift, 0],
+      [R * (foot + (1 - foot) * 0.5), y + lift + H * 0.42, 0.42],
+      [R, y + lift + H * 0.8, 0.8],
+      [R * rim, y + lift + H * 0.82, 0.83],
+      [R * rim, y + lift + H, 0.97],
+      [R * (rim - 0.07), y + lift + H, 1],
+      [R * (rim - 0.1), y + lift + H * 0.9, 1],
+    ],
+    n,
+    tint,
+    'lifeAtlas',
+    'potSkin',
+  );
+  lifeDisc(x, y + lift + H * 0.9, z, R * (rim - 0.1), n, 0xffffff, 'lifeAtlas', 'soil');
+  if (plant) lifePlant(x, y + lift + H * 0.88, z, plant[1], plant[0], r);
+}
+// A plant's height for a pot of top radius 1.
+const lifePlantSize = { aspidistra: 3.6, aucuba: 3.8, fern: 2.8, pansy: 1.7, kale: 1.4, grass: 2.4, pine: 3.2, dry: 2.8 };
+// A plant and its height for a pot of top radius R: shrubs and foliage in
+// the big pots, winter bedding in the small ones, and some left to die back.
+function lifePickPlant(R, r) {
+  const roll = r(),
+    list = R > 0.11 ? ['aspidistra', 'aspidistra', 'aucuba', 'aucuba', 'fern', 'grass', 'pine', 'dry', 'kale'] : ['pansy', 'pansy', 'kale', 'grass', 'dry', 'fern', 'aspidistra'],
+    species = list[Math.floor(roll * list.length)];
+  return r() < 0.05 ? null : [species, R * lifePlantSize[species] * (0.85 + r() * 0.35)];
+}
+// A tube of n sides from local a to b, radius r0 at a and r1 at b, open at
+// both ends (bars, handles, spouts, umbrella stems).
+function lifeTube(a, b, r0, r1, n, tint, key = 'plain') {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+    l = Math.hypot(...d) || 1,
+    e = d.map((x) => x / l),
+    h = Math.abs(e[1]) > 0.9 ? [1, 0, 0] : [e[2], 0, -e[0]],
+    hl = Math.hypot(...h),
+    s = h.map((x) => x / hl),
+    o = [e[1] * s[2] - e[2] * s[1], e[2] * s[0] - e[0] * s[2], e[0] * s[1] - e[1] * s[0]],
+    P = [],
+    U = [],
+    I = [];
+  for (const [c, r] of [[a, r0], [b, r1]])
+    for (let i = 0; i <= n; i++) {
+      const t = (i / n) * 2 * PI,
+        cs = Math.cos(t) * r,
+        sn = Math.sin(t) * r;
+      P.push(pos(c[0] + s[0] * cs + o[0] * sn, c[1] + s[1] * cs + o[1] * sn, c[2] + s[2] * cs + o[2] * sn));
+      U.push([0, 0]);
+    }
+  for (let i = 0; i < n; i++) I.push(i, i + 1, i + n + 2, i, i + n + 2, i + n + 1);
+  lifeMesh(key, P, U, color(tint), I);
+}
+// A box with a cell on its four sides (cut to keep its proportions on the
+// ends) and another, or none, on top.
+function lifeBox(x, y, z, w, h, d, side, top, tint = white) {
+  const a = x - w / 2,
+    b = x + w / 2,
+    f = z + d / 2,
+    k = z - d / 2,
+    t = y + h,
+    end = [0, 0, Math.min(1, d / w), 1];
+  lifeQuad([a, y, f], [b, y, f], [b, t, f], [a, t, f], side, tint);
+  lifeQuad([b, y, k], [a, y, k], [a, t, k], [b, t, k], side, tint);
+  lifeQuad([b, y, f], [b, y, k], [b, t, k], [b, t, f], side, tint, end);
+  lifeQuad([a, y, k], [a, y, f], [a, t, f], [a, t, k], side, tint, end);
+  if (top) lifeQuad([a, t, f], [b, t, f], [b, t, k], [a, t, k], top, tint);
+}
+
+// Pots along local x from x0 to x1 in a strip of depth d about z = 0 (+z to
+// the street): a row of pots of all sizes against the back, small ones set
+// in front of the gaps, and now and then a styrofoam box of greens, a
+// watering can or a bucket among them.
+function lifePots(x0, x1, d, r, extras = true) {
+  let x = x0;
+  while (x < x1 - 0.14) {
+    const roll = r();
+    if (extras && roll < 0.12 && x1 - x > 0.6) {
+      const w = 0.46 + r() * 0.1,
+        dd = Math.min(d - 0.06, 0.34);
+      lifeStyro(x + w / 2, -d / 2 + dd / 2 + 0.03, w, dd, 0.2 + r() * 0.06, r);
+      x += w + 0.05;
+      continue;
+    }
+    if (extras && roll < 0.17) {
+      lifeCan(x + 0.12, d / 2 - 0.13, r);
+      x += 0.28;
+      continue;
+    }
+    if (extras && roll < 0.2) {
+      lifeBucket(x + 0.14, -d / 2 + 0.16, r);
+      x += 0.3;
+      continue;
+    }
+    // A big pot against the back and now and then a small one in front of
+    // the gap after it, spilling towards the lane.
+    const R = Math.min(d / 2 - 0.02, x1 - x > 0.5 ? 0.12 + r() * 0.1 : 0.08 + r() * 0.05),
+      z = -d / 2 + R;
+    lifePot(x + R, z, R, R * (1 + r() * 0.45), Math.floor(r() * 10), lifePickPlant(R, r), r);
+    if (R > 0.11 && r() < 0.6) {
+      const q = 0.06 + r() * 0.035;
+      lifePot(x + 2 * R, z + R + q * 0.6, q, q * 1.2, Math.floor(r() * 10), lifePickPlant(q, r), r);
+    }
+    x += R * 2 + 0.03;
+  }
+}
+// A styrofoam fish box turned planter: greens in a row in the soil.
+function lifeStyro(x, z, w, d, h, r) {
+  lifeBox(x, 0, z, w, h, d, 'styro', null);
+  lifeQuad([x - w / 2 + 0.02, h - 0.03, z + d / 2 - 0.02], [x + w / 2 - 0.02, h - 0.03, z + d / 2 - 0.02], [x + w / 2 - 0.02, h - 0.03, z - d / 2 + 0.02], [x - w / 2 + 0.02, h - 0.03, z - d / 2 + 0.02], 'soil');
+  const sp = ['kale', 'pansy', 'grass', 'dry', 'fern', 'pansy'][Math.floor(r() * 6)];
+  for (let i = 0; i < 3; i++) lifePlant(x + (i - 1) * w * 0.3, h - 0.03, z + (r() - 0.5) * 0.06, 0.14 + r() * 0.08 + (sp === 'dry' ? 0.12 : 0), sp, r);
+}
+// A plastic watering can, its spout and rose turned anyhow.
+function lifeCan(x, z, r) {
+  const tint = [0x2f8a4a, 0x2a6ab0, 0xe07a2a, 0xd8d6cf][Math.floor(r() * 4)];
+  at(x, z, r() * 2 * PI, () => {
+    lifeLathe(0, 0, [[0.08, 0, 0], [0.092, 0.02, 0], [0.092, 0.19, 0], [0.066, 0.24, 0], [0.03, 0.25, 0], [0, 0.25, 0]], 8, tint);
+    lifeTube([0.07, 0.05, 0], [0.29, 0.29, 0], 0.014, 0.011, 5, tint);
+    lifeTube([0.28, 0.28, 0], [0.31, 0.31, 0], 0.022, 0.032, 6, tint);
+    lifeTube([-0.088, 0.06, 0], [-0.05, 0.32, 0], 0.012, 0.012, 4, tint);
+    lifeTube([-0.05, 0.32, 0], [0.04, 0.26, 0], 0.012, 0.012, 4, tint);
+  });
+}
+// A bucket with its wire handle.
+function lifeBucket(x, z, r) {
+  const tint = [0x3a6a9a, 0x9aa0a4, 0x2f6a3a, 0xc8c4b8][Math.floor(r() * 4)];
+  lifeLathe(x, z, [[0.1, 0, 0], [0.125, 0.25, 0], [0.13, 0.26, 0], [0.118, 0.26, 0], [0.094, 0.02, 0]], 10, tint);
+  lifeDisc(x, 0.02, z, 0.095, 10, 0x34383a);
+  at(x, z, r() * PI, () => {
+    lifeTube([-0.125, 0.22, 0], [0, 0.34, 0], 0.005, 0.005, 3, 0x8f9396);
+    lifeTube([0, 0.34, 0], [0.125, 0.22, 0], 0.005, 0.005, 3, 0x8f9396);
+  });
+}
+// An umbrella stand of a few closed umbrellas (clear vinyl, black, navy).
+function lifeUmbrellas(x, z, r) {
+  lifeLathe(x, z, [[0.13, 0, 0], [0.13, 0.42, 0], [0.12, 0.42, 0], [0.12, 0.05, 0]], 10, [0x8f9396, 0x3a3c3e, 0x6a4a32][Math.floor(r() * 3)]);
+  for (let i = 0, n = 2 + Math.floor(r() * 4); i < n; i++) {
+    const a = r() * 2 * PI,
+      lean = 0.06 + r() * 0.08,
+      ox = Math.cos(a) * 0.06,
+      oz = Math.sin(a) * 0.06,
+      tint = [0xdfe6e8, 0xdfe6e8, 0x1e1e22, 0x24304a, 0x7a2a2a][Math.floor(r() * 5)],
+      top = [x + ox + Math.cos(a) * lean, 0.86, z + oz + Math.sin(a) * lean];
+    lifeTube([x + ox * 0.5, 0.03, z + oz * 0.5], [x + ox + Math.cos(a) * lean * 0.6, 0.58, z + oz + Math.sin(a) * lean * 0.6], 0.008, 0.045, 6, tint);
+    lifeTube([x + ox + Math.cos(a) * lean * 0.6, 0.58, z + oz + Math.sin(a) * lean * 0.6], top, 0.045, 0.012, 6, tint);
+    lifeTube(top, [top[0], top[1] + 0.1, top[2]], 0.014, 0.014, 4, 0x2a2420);
+  }
+}
+
+// A city garbage bag on the ground or on others, tied at the top.
+function lifeBag(x, z, s, r, tint, y = 0) {
+  lifeLathe(x, z, [[0.06 * s, y, 0], [0.19 * s, y + 0.03 * s, 0.12], [0.24 * s, y + 0.16 * s, 0.45], [0.2 * s, y + 0.31 * s, 0.75], [0.08 * s, y + 0.4 * s, 0.92], [0.025 * s, y + 0.45 * s, 1]], 7, tint, 'lifeAtlas', 'bag', 0.72 + r() * 0.2);
+  lifeTube([x, y + 0.44 * s, z], [x + 0.06 * s, y + 0.54 * s, z + 0.02 * s], 0.022 * s, 0.006, 3, tint);
+  lifeTube([x, y + 0.44 * s, z], [x - 0.05 * s, y + 0.52 * s, z - 0.03 * s], 0.02 * s, 0.006, 3, tint);
+}
+// A garbage point against the wall: bags heaped under a weighted net, and
+// the collection notice on a stake. Spans x ±w/2 and z ±d/2, +z to the street.
+function lifeGarbage(w, d, r) {
+  const n = 4 + Math.floor(r() * 5),
+    bagTint = () => [0xffffff, 0xf3f4f0, 0xe6eef4, 0xf4eed8][Math.floor(r() * 4)];
+  for (let i = 0; i < n; i++) {
+    const s = 0.8 + r() * 0.35;
+    lifeBag((i / Math.max(1, n - 1) - 0.5) * (w - 0.55) + (r() - 0.5) * 0.12, (r() - 0.5) * (d - 0.5), s, r, bagTint());
+  }
+  for (let i = 0, m = Math.floor(r() * 3); i < m; i++) lifeBag((r() - 0.5) * (w - 0.7), (r() - 0.5) * 0.2, 0.75 + r() * 0.2, r, bagTint(), 0.26);
+  // The net, draped from a ridge over the heap to a weighted hem.
+  const net = [0x3a78d0, 0xe2b83a, 0x3a9a5a, 0x3a78d0][Math.floor(r() * 4)],
+    x0 = -w / 2,
+    x1 = w / 2,
+    z0 = -d / 2,
+    z1 = d / 2,
+    ix0 = x0 + 0.22,
+    ix1 = x1 - 0.22,
+    iz0 = z0 + 0.2,
+    iz1 = z1 - 0.2,
+    top = 0.5 + r() * 0.08;
+  lifeQuad([ix0, top, iz1], [ix1, top, iz1], [ix1, top, iz0], [ix0, top, iz0], 'net', net);
+  lifeQuad([x0, 0.02, z1], [x1, 0.02, z1], [ix1, top, iz1], [ix0, top, iz1], 'net', net);
+  lifeQuad([x1, 0.02, z0], [x0, 0.02, z0], [ix0, top, iz0], [ix1, top, iz0], 'net', net);
+  lifeQuad([x1, 0.02, z1], [x1, 0.02, z0], [ix1, top, iz0], [ix1, top, iz1], 'net', net, [0, 0, 0.7, 1]);
+  lifeQuad([x0, 0.02, z0], [x0, 0.02, z1], [ix0, top, iz1], [ix0, top, iz0], 'net', net, [0, 0, 0.7, 1]);
+  const hem = (a, b) => lifeTube(a, b, 0.018, 0.018, 4, net);
+  hem([x0, 0.02, z1], [x1, 0.02, z1]);
+  hem([x1, 0.02, z1], [x1, 0.02, z0]);
+  hem([x0, 0.02, z0], [x0, 0.02, z1]);
+  // The notice on its stake at the back corner.
+  pole(x1 - 0.06, 0, z0 + 0.04, 0.02, 1.02, 0x8f9396, 5);
+  lifePanel(x1 - 0.24, 0.66, x1 + 0.12, 1.02, z0 + 0.065, 'gomi');
+}
+
+// A drinks machine at local x facing +z, on a dusty plinth. The city layer
+// builds the cabinet: plinth, door frame, flap housing and kick plate, and a
+// glowing stand-in for the display; the detail layer puts the painted front
+// over it: the lit display of dummies with their buttons, the coin panel, the
+// pick-up flap, a lit header and a printed wrap on an outer side (side -1 or
+// 1, or 0). k picks the cabinet colour and the display.
+const lifeVendZ = 0.33;
+function lifeVending(x, k, side, detail) {
+  const body = [0xb8312a, 0xeeece4, 0x2a5a96, 0x2f3a34, 0xeeece4][k % 5],
+    trim = [0x8a2420, 0xb9b8b2, 0x1d3f6b, 0x1f2622, 0x9a9890][k % 5],
+    zf = lifeVendZ,
+    y0 = 0.92,
+    y1 = 1.74,
+    hw = 0.41;
+  at(x, 0, 0, () => {
+    if (detail) {
+      lifePanel(-hw, y0, hw, y1, zf + 0.012, 'vend' + (k % 2));
+      lifePanel(-0.44, 0.52, 0.44, 0.74, zf + 0.004, 'vendPanel');
+      lifeQuad([-0.3, 0.2, zf + 0.072], [0.3, 0.2, zf + 0.072], [0.3, 0.38, zf + 0.06], [-0.3, 0.38, zf + 0.06], 'vendPanel', 0x55585c, [0.05, 0.05, 0.4, 0.5]);
+      lifePanel(-0.44, 1.8, 0.44, 1.88, zf + 0.004, 'vendPanel', white, [0.62, 0.72, 0.98, 0.96]);
+      if (side) {
+        const sx = side * 0.503;
+        lifeQuad([sx, 0.08, side * zf], [sx, 0.08, -side * zf], [sx, 1.88, -side * zf], [sx, 1.88, side * zf], 'vendSide');
+      }
+      return;
+    }
+    box(0, 0, 0.03, 1.08, 0.06, 0.76, 0x8e8a80);
+    box(0, 0.06, 0, 1.0, 1.84, 0.66, body);
+    box(0, y1, zf + 0.025, 0.94, 0.12, 0.05, trim);
+    box(0, y0 - 0.07, zf + 0.025, 0.94, 0.07, 0.05, trim);
+    for (const s of [-1, 1]) box(s * (hw + 0.03), y0 - 0.07, zf + 0.025, 0.06, y1 - y0 + 0.19, 0.05, trim);
+    // The display as it reads from afar, just behind the painted one.
+    box(0, y0, zf - 0.01, hw * 2, y1 - y0, 0.012, 0xd2e2eb, 'glow');
+    box(0, 0.16, zf, 0.7, 0.26, 0.07, 0x2c2b33);
+    box(0, 0.06, zf - 0.02, 0.98, 0.08, 0.045, 0x26262a);
+  });
+}
+// A pair of machines (a 'vending' kerb item) in either layer; by night the
+// pair lights the ground in front of it through the light field.
+function lifeVendingPair(item, detail) {
+  lifeVending(-0.53, item.seed % 5, -1, detail);
+  lifeVending(0.53, (item.seed >> 3) % 5, 1, detail);
+  if (!detail) lifeFixture(0, 0.9, 0.42, 1.5);
+}
+// Recycling bins for cans and bottles beside a machine pair, at local x.
+function lifeBins(x, r) {
+  for (const s of [0, 1]) {
+    const bx = x + (s - 0.5) * 0.4;
+    box(bx, 0, 0, 0.38, 0.86, 0.4, 0xe9eaea);
+    lifePanel(bx - 0.19, 0.5, bx + 0.19, 0.84, 0.201, 'bins', white, [s * 0.5, 0.2, s * 0.5 + 0.5, 1]);
+    box(bx, 0.86, 0, 0.4, 0.05, 0.42, s ? 0xd0602a : 0x2a6ab0);
+    lifeDisc(bx, 0.912, 0.04, 0.07, 10, 0x1e1e20);
+  }
+  if (r() < 0.5) lifeTube([x + 0.12, 0.9, 0.14], [x + 0.13, 0.96, 0.15], 0.03, 0.03, 6, [0xc4352a, 0x3a7a3a, 0xd8d6cf][Math.floor(r() * 3)]);
+}
+// An A-board: two framed panels hinged at the top, held by a spreader either
+// side. kind 0 a chalk menu, 1 a printed menu, 2 a light box lit from inside.
+function lifeBoard(kind, r) {
+  const cell = ['chalk', 'menu', 'poster'][kind],
+    frame = kind === 2 ? 0xe4e2dc : [0x6b4a32, 0x2a2a2c, 0x8a6a48][Math.floor(r() * 3)],
+    H = 0.98,
+    foot = 0.22,
+    head = 0.035,
+    hw = 0.26,
+    zf = (y, s) => s * (foot + ((head - foot) * y) / H);
+  for (const s of [-1, 1]) {
+    for (const e of [-1, 1]) lifeTube([e * hw, 0, zf(0, s)], [e * hw, H, zf(H, s)], 0.018, 0.018, 4, frame);
+    lifeTube([-hw, 0.11, zf(0.11, s)], [hw, 0.11, zf(0.11, s)], 0.016, 0.016, 4, frame);
+    lifeTube([-hw, H - 0.02, zf(H - 0.02, s)], [hw, H - 0.02, zf(H - 0.02, s)], 0.02, 0.02, 4, frame);
+    const y0 = 0.13,
+      y1 = H - 0.05,
+      a = s > 0 ? -hw + 0.02 : hw - 0.02,
+      b = -a;
+    lifeQuad([a, y0, zf(y0, s)], [b, y0, zf(y0, s)], [b, y1, zf(y1, s)], [a, y1, zf(y1, s)], cell);
+  }
+  for (const e of [-1, 1]) {
+    box(e * 0.15, H - 0.035, 0, 0.06, 0.05, 0.09, 0x8f9396);
+    lifeTube([e * (hw - 0.012), 0.42, zf(0.42, -1)], [e * (hw - 0.012), 0.42, zf(0.42, 1)], 0.006, 0.006, 3, 0x8f9396);
+  }
+  if (kind === 2) lifeFixture(0, 0, 0.16, 0.9);
+}
+// A pillar post box: red, with a hood over each slot and a blank plate.
+function lifePostBox() {
+  box(0, 0, 0, 0.46, 0.06, 0.46, 0x5a5c5e);
+  box(0, 0.06, 0, 0.42, 1.08, 0.4, 0xc8231c);
+  lifePanel(-0.2, 0.5, 0.2, 1.06, 0.201, 'post');
+  box(0, 1.14, 0, 0.46, 0.06, 0.44, 0xb01f18);
+  lifeLathe(0, 0, [[0.22, 1.2, 0], [0.2, 1.24, 0], [0.12, 1.27, 0], [0, 1.28, 0]], 10, 0xb01f18);
+  for (const y of [0.98, 0.86]) box(0, y, 0.21, 0.3, 0.03, 0.05, 0xa81c16);
+}
+// A row of n bicycles in a steel rack along local x, a cycle parking sign
+// at one end.
+function lifeCycleRack(n, r) {
+  const L = n * 0.6,
+    steel = 0x9a9ea2;
+  for (let i = 0; i < n; i++) {
+    const x = (i - (n - 1) / 2) * 0.6;
+    if (r() < 0.82) at(x, 0, -PI / 2 + (r() - 0.5) * 0.08, () => (typeof bicycleAt === 'function' ? bicycleAt(0, 0, 0) : 0));
+    // The front-wheel slot: two hoops on a rail.
+    for (const e of [-0.05, 0.05]) lifeTube([x + e, 0.02, 0.38], [x + e, 0.32, 0.48], 0.008, 0.008, 3, steel);
+  }
+  box(0, 0, 0.42, L, 0.03, 0.06, steel);
+  box(0, 0, -0.5, L, 0.03, 0.06, steel);
+  pole(L / 2 + 0.2, 0, 0.4, 0.025, 2.05, 0x8f9396, 6);
+  lifePanel(L / 2 + 0.02, 1.62, L / 2 + 0.38, 1.98, 0.43, 'cycle');
+}
+
+// Kerb items of this file's own kinds (lifePlan), drawn by furnitureDraw.
+function lifeDraw(item, r) {
+  switch (item.type) {
+    case 'lifeBins':
+      lifeBins(0, r);
+      return;
+    case 'lifePost':
+      at(0, 0, PI, lifePostBox);
+      return;
+    case 'lifeCycles':
+      lifeCycleRack(item.n, r);
+      return;
+  }
+}
+// The ward-wide plan of this file's kerb items, run after the street
+// furniture has taken its spots (kerbPlanning in streets-kit.js): recycling
+// bins beside the machine pairs, and on main roads post boxes and cyclists'
+// parking strips along the kerb where the pavement is wide enough to leave a
+// clear walk along the shop fronts. Each road has its own random stream, so
+// the plan is the same whatever loads first; it yields between roads.
+function* lifePlan() {
+  if (!kerb.items) return;
+  const machines = [];
+  for (const list of kerb.items.values()) for (const item of list) if (item.type === 'vending') machines.push(item);
+  for (const item of machines) {
+    const r = random(item.seed + 77),
+      c = Math.cos(item.angle),
+      s = Math.sin(item.angle),
+      at2 = (a, b) => [item.u + c * a - s * b, item.v + s * a + c * b];
+    for (const e of r() < 0.5 ? [1, -1] : [-1, 1]) {
+      const x = e * 1.52,
+        z = -0.14,
+        spots = [[x - 0.42, z - 0.22], [x + 0.42, z - 0.22], [x - 0.42, z + 0.22], [x + 0.42, z + 0.22], [x, z]].map(([a, b]) => at2(a, b));
+      if (!spots.every(([u, v]) => kerbOpen(u, v, 0.06, item.row ?? -1))) continue;
+      for (const [u, v] of spots) kerbTake(u, v, 0.22);
+      furnitureItem(...at2(x, z), item.angle, 'lifeBins', true, [0.82, 0.44], { seed: Math.floor(r() * 1e6) });
+      break;
+    }
+  }
+  yield;
+  for (const [row, [k, ...p]] of data.roads.entries()) {
+    if (k < 3) continue;
+    const rnd = random(row * 7321 + 11);
+    edges(p, (a, b, c, d) => {
+      const len = Math.hypot(c - a, d - b);
+      if (len < 18 || pavedPath(a, b) || pedestrianStreet(a, b)) return;
+      const dx = (c - a) / len,
+        dz = (d - b) / len,
+        seg = [(a + c) / 2, (b + d) / 2, dx, dz],
+        w = widths[k],
+        angle = Math.atan2(dz, dx),
+        [cu, cv] = furnitureAt(seg, 0, 0);
+      if (kerbBanned(cu, cv)) return;
+      const shops = shoppingArea(cu, cv),
+        crossings = typeof roadsCrossSpans === 'function' ? roadsCrossSpans(a, b, c, d, k) : [];
+      for (const s of [-1, 1]) {
+        const roll = rnd(),
+          type = roll < (shops ? 0.34 : 0.18) ? 'lifeCycles' : roll < (shops ? 0.46 : 0.3) ? 'lifePost' : null,
+          n = 5 + Math.floor(rnd() * 8),
+          shift = rnd() - 0.5;
+        if (!type) continue;
+        const W = type === 'lifeCycles' ? n * 0.6 + 0.5 : 0.5,
+          D = type === 'lifeCycles' ? 1.4 : 0.5,
+          x = shift * Math.max(0, len - W - 18);
+        if (crossings.some(([p0, q0]) => x + W / 2 > p0 - 2 && x - W / 2 < q0 + 2)) continue;
+        // A walk of 1.6 m at least between the item and the building line.
+        const zc = w / 2 + 0.45 + D / 2;
+        if ([x - W / 2, x, x + W / 2].some((q) => furnitureWall(seg, q, s, w / 2 + 0.1, zc + D / 2 + 1.6) !== null)) continue;
+        const spots = [];
+        for (let i = -W / 2; i <= W / 2 + 0.01; i += 0.45) for (const j of [-D / 2, 0, D / 2]) spots.push([x + i, zc + j]);
+        for (const j of [-D / 2, D / 2]) spots.push([x + W / 2, zc + j]);
+        if (!spots.every(([q, t]) => kerbOpen(...furnitureAt(seg, q, s * t), 0.1, row))) continue;
+        for (let i = -W / 2; i <= W / 2 + 0.01; i += 0.5) kerbTake(...furnitureAt(seg, x + i, s * zc), Math.max(0.3, D / 2));
+        furnitureItem(...furnitureAt(seg, x, s * zc), angle + (s > 0 ? PI : 0), type, true, [W, D], { seed: Math.floor(rnd() * 1e6), n });
+      }
+    });
+    yield;
+  }
 }
 
 // Concrete distribution poles (電柱) and the sagging lines between them.
@@ -36175,20 +38179,28 @@ vec3 facadeFinishAt(float m,vec2 p,float b,vec3 c,float fw,vec2 bay,vec4 rect,ve
     vec2 s=m<1.5?vec2(b2<.55?.028:.048):m<2.5?vec2(.1,.05):m<3.5?vec2(.235,.068):b2<.5?vec2(.303):vec2(.603,.303);
     float j=m<1.5?.0035:m<2.5?.005:m<3.5?.009:.003;
     float bond=m<1.5||(m>3.5&&b2<.5)||(m<2.5&&b3<.35)?0.:.5;
-    vec2 t=facadeTile(p,s,j,bond,fw,j*.8,tsl,f);
-    float h=t.y,h2=fract(h*13.7),h3=fract(h*57.1);
     vec3 grout=(m>2.5&&m<3.5?vec3(.33,.31,.29):vec3(.44,.43,.41))/cc;
-    vec3 tile=vec3(1.+(h-.5)*(m<1.5?.3:m<2.5?.16:m<3.5?.36:.08));
-    if(m<1.5){
-      // Mosaics mix two or three glazes; now and then a tile has fallen.
-      vec3 accent=b3<.3?vec3(.76,.74,.7):b3<.55?vec3(1.12,1.02,.84):b3<.8?vec3(.82,.92,1.08):vec3(.9,1.05,.94);
-      tile*=h2<.34?accent:vec3(1.);
-      if(h3<.006)tile=vec3(.19)/cc;
-    }else if(m<2.5)tile*=h2<.3?.9:1.;
-    else if(m<3.5)tile*=(h2<.08?.7:1.)*vec3(1.,.96+.08*h3,.93+.12*h3);
-    float area=(1.-j/s.x)*(1.-j/s.y);
+    float area=(1.-j/s.x)*(1.-j/s.y),cover=area;
     fade=1.-smoothstep(.3*s.y,.75*s.y,fw);
-    mul=mix(mix(grout,vec3(1.),area),mix(grout,tile,t.x),fade);
+    mul=mix(grout,vec3(1.),area);
+    // Where a pixel spans several tiles they have faded to their mean: the
+    // single tiles are worked out only where they can show.
+    if(fade>0.){
+      vec2 t=facadeTile(p,s,j,bond,fw,j*.8,tsl,f);
+      float h=t.y,h2=fract(h*13.7),h3=fract(h*57.1);
+      vec3 tile=vec3(1.+(h-.5)*(m<1.5?.3:m<2.5?.16:m<3.5?.36:.08));
+      if(m<1.5){
+        // Mosaics mix two or three glazes; now and then a tile has fallen.
+        vec3 accent=b3<.3?vec3(.76,.74,.7):b3<.55?vec3(1.12,1.02,.84):b3<.8?vec3(.82,.92,1.08):vec3(.9,1.05,.94);
+        tile*=h2<.34?accent:vec3(1.);
+        if(h3<.006)tile=vec3(.19)/cc;
+      }else if(m<2.5)tile*=h2<.3?.9:1.;
+      else if(m<3.5)tile*=(h2<.08?.7:1.)*vec3(1.,.96+.08*h3,.93+.12*h3);
+      mul=mix(mul,mix(grout,tile,t.x),fade);
+      // Each glazed tile sits at its own slight tilt and catches the light on its own.
+      sl=(tsl*.55+(vec2(h,h2)-.5)*.05*t.x)*fade;
+      cover=mix(area,t.x,fade);
+    }
     // Sealed movement joints at every floor and at the bay lines (every
     // second one on some buildings), and patches of newer tiles here and there.
     vec2 jd=min(bay,1.-bay)*vec2(3.6,3.2);
@@ -36197,9 +38209,7 @@ vec3 facadeFinishAt(float m,vec2 p,float b,vec3 c,float fw,vec2 bay,vec4 rect,ve
     mul*=1.-.5*(1.-smoothstep(0.,fw+jw*.5,mj))*min(1.,jw*1.5/max(fw,1e-4));
     float tp=facadeHash(floor(p/vec2(1.2,.9))+b*31.);
     mul*=tp<.05?.92:tp>.97?1.06:1.;
-    // Each glazed tile sits at its own slight tilt and catches the light on its own.
-    sl=(tsl*.55+(vec2(h,h2)-.5)*.05*t.x)*fade;
-    rough=mix(.85,m>3.5&&b3<.5?.55:.3,mix(area,t.x,fade));
+    rough=mix(.85,m>3.5&&b3<.5?.55:.3,cover);
   }else if(m<5.5){
     // Fair-faced concrete: formwork panels, their joints and plugged tie holes.
     vec2 s=b2<.6?vec2(.9,1.8):vec2(.6,1.8);
@@ -36336,16 +38346,23 @@ function facadeAgeGlsl(concrete, atlas = false) {
       diffuseColor.rgb*=mix(vec3(1.),vec3(.7,.66,.6),splash*.5*age)*(1.-streak*age);
       diffuseColor.rgb*=mix(vec3(1.),vec3(.84,.92,.72),${concrete}*(1.-smoothstep(0.,2.2,site.y))*smoothstep(.5,.8,ageQ.a)*.7*age);
     }${atlas ? `
-    {
+    // The broad patches, the soot and the streaks lie on the wall alone:
+    // glass and frames read none of them. The soot runs down the top storey
+    // only, the streaks hang under the sills, at most 0.36 of a bay down.
+    if(facadeWall>0.){
       float macro=textureLod(groundDetail,vec2(ageAlong*.013,site.y*.021)+vec2(.61,.17),5.).r;
       diffuseColor.rgb*=mix(1.,.9+.2*macro,facadeWall);
       if(ageDist<220.){
-        float sn=textureLod(groundDetail,vec2(ageAlong*.19,.63),2.).r;
-        float soot=facadeTop*smoothstep(1.-(.2+.7*sn),1.,fract(facadeLocal.y*2.))*(.35+.65*sn);
+        float soot=0.,under=0.;
+        if(facadeTop>.5){
+          float sn=textureLod(groundDetail,vec2(ageAlong*.19,.63),2.).r;
+          soot=facadeTop*smoothstep(1.-(.2+.7*sn),1.,fract(facadeLocal.y*2.))*(.35+.65*sn);
+        }
         float sill=facadeR.y-facadeBay.y;
-        float sn2=textureLod(groundDetail,vec2(ageAlong*.9,.21+facadeId.y*.137),1.).r;
-        float under=step(facadeR.x-.02,facadeBay.x)*step(facadeBay.x,facadeR.z+.02)*step(0.,sill)
-          *(1.-smoothstep(0.,.06+.3*sn2,sill))*smoothstep(.4,.75,sn2);
+        if(sill>=0.&&sill<.36&&facadeBay.x>=facadeR.x-.02&&facadeBay.x<=facadeR.z+.02){
+          float sn2=textureLod(groundDetail,vec2(ageAlong*.9,.21+facadeId.y*.137),1.).r;
+          under=(1.-smoothstep(0.,.06+.3*sn2,sill))*smoothstep(.4,.75,sn2);
+        }
         diffuseColor.rgb*=1.-(soot*.34+under*.22)*facadeWall*age;
       }
     }` : ''}`;
@@ -36407,18 +38424,22 @@ function facadeSurfaceShader(shader, key) {
         `
     // Relief within 130 m; beyond, a pixel spans whole tiles anyway.
     if(facadeDist<130.){
-      vec3 facadeN=textureGrad(normalMap,facadeAtlas,facadeGx,facadeGy).xyz*2.-1.;
-      facadeN.x*=1.-2.*facadeMirror;
-      facadeN.xy*=normalScale;
-      // Glass is flat: the painted relief belongs to the frames and the wall.
-      // On a pane it would bend the mirrored street, 10 m and more away, into
-      // melting shapes.
-      facadeN.xy*=1.-facadeGlass;
-      // Corrugations in place of the painted render.
-      facadeN=mix(facadeN,vec3(-sin(facadeRibPhase)*.45,0.,1.),facadeRibFine);
-      // The joints and faces of the finish; the side of a reveal square to the wall.
-      facadeN.xy+=facadeSlope*(1.-facadeGlass);
-      if(facadeInReveal>.5)facadeN=facadeRevealN;
+      // The side of a reveal square to the wall; bare glass flat (below):
+      // neither reads the relief.
+      vec3 facadeN=facadeInReveal>.5?facadeRevealN:vec3(0.,0.,1.);
+      if(facadeInReveal<.5&&facadeGlass<1.){
+        facadeN=textureGrad(normalMap,facadeAtlas,facadeGx,facadeGy).xyz*2.-1.;
+        facadeN.x*=1.-2.*facadeMirror;
+        facadeN.xy*=normalScale;
+        // Glass is flat: the painted relief belongs to the frames and the wall.
+        // On a pane it would bend the mirrored street, 10 m and more away, into
+        // melting shapes.
+        facadeN.xy*=1.-facadeGlass;
+        // Corrugations in place of the painted render.
+        facadeN=mix(facadeN,vec3(-sin(facadeRibPhase)*.45,0.,1.),facadeRibFine);
+        // The joints and faces of the finish.
+        facadeN.xy+=facadeSlope*(1.-facadeGlass);
+      }
       normal=normalize(tbn*facadeN);
     }
     ${facadePaneGlsl()}
@@ -38473,7 +40494,7 @@ function teaStall() {
 // its pixel grows and nothing shimmers far off. The big paper lanterns show
 // their bamboo ribs in the light by day and darker through the glow at night
 // (templeLanterns()).
-const templeKinds = ['lacquer', 'joinery', 'plaster', 'kawara', 'brass', 'iron', 'oxide', 'stone', 'door', 'patina'],
+const templeKinds = ['lacquer', 'joinery', 'plaster', 'kawara', 'brass', 'iron', 'oxide', 'stone', 'door', 'patina', 'bronze'],
   templeSwap = new Map(),
   templeState = { noise: null };
 
@@ -38728,6 +40749,42 @@ const templeGlsl = `
       tCol = mix(tCol * (.85 + .3 * tNz.b), vec3(.2, .12, .06), bare * .7);
       metalnessFactor = mix(metalnessFactor * .5, .7, bare);
       roughnessFactor = clamp(roughnessFactor + .2 * (1. - bare), .3, .9);
+    } else if (tKind == 10) {
+      // The court's cast metal (temple-grounds.js), told apart by its tint
+      // before the picture: grey light (steel) or dark (ash), else bronze.
+      vec3 tTint = vColor.rgb;
+      float tSat = max(tTint.r, max(tTint.g, tTint.b)) - min(tTint.r, min(tTint.g, tTint.b)),
+        tGrey = dot(tTint, vec3(.3, .59, .11));
+      if (tSat < .012 && tGrey > .2) {
+        // Steel and tin: bright, with fine streaks and a duller top.
+        tCol *= .88 + .2 * tNz.a;
+        roughnessFactor = clamp(.26 + .3 * tNz.g + .2 * tTop, .18, .7);
+        metalnessFactor = .85;
+      } else if (tSat < .012) {
+        // Ash, grey and powdery, charred in patches, with embers that
+        // glow through it after dark.
+        float tChar = smoothstep(.55, .8, tNz.a * .7 + tNz.g * .5);
+        tCol *= (.7 + .5 * tNz.r) * (1. - .55 * tChar);
+        roughnessFactor = 1.;
+        metalnessFactor = 0.;
+        float tEmber = smoothstep(.72, .9, texture(templeNoise, site.xz * 2.3).a * .7 + tNz.g * .45);
+        totalEmissiveRadiance += vec3(1., .3, .06) * tEmber * (.05 + .5 * lampPower);
+      } else {
+        // Bronze: dark brown under a green-brown bloom, thickest on the
+        // tops and down the streaks; burnished bright where hands reach
+        // (a band at hand height, and the paler tints of rims and rings).
+        // Only the warm tints are bronze that hands reach; greener ones
+        // (incense, a weathered roof) just weather.
+        float reach = smoothstep(.8, 1.1, site.y) * (1. - smoothstep(1.6, 1.85, site.y)) * (1. - tTop * .5);
+        float rubbed = step(tTint.g * 1.15, tTint.r) * clamp(smoothstep(.07, .16, tGrey) + .7 * reach * smoothstep(.35, .75, tNz.a + .25 * tNz.g), 0., 1.);
+        float bloom = smoothstep(.4, .78, tNz.b * .5 + tNz.g * .4 + .25 * tTop + .25 * smoothstep(.5, .8, tStreak) + .15 * tDown) * (1. - .9 * rubbed);
+        tCol *= .75 + .5 * tNz.r;
+        tCol = mix(tCol, mix(vec3(.045, .06, .038), vec3(.12, .15, .09), tNz.a), bloom * .8);
+        tCol = mix(tCol, tCol * vec3(1.6, 1.3, .95) + vec3(.025, .014, .004), rubbed * .55);
+        tCol = mix(tCol, vec3(.26, .25, .23), tTop * .4 * smoothstep(.45, .8, tNz.a) * (1. - rubbed));
+        roughnessFactor = clamp(mix(.62, .3, rubbed) + .3 * bloom, .2, .95);
+        metalnessFactor = mix(.4, .85, rubbed) * (1. - .75 * bloom);
+      }
     }
     diffuseColor.rgb = tCol;
   }
@@ -38791,16 +40848,24 @@ function templeMaterials() {
 }
 function templeMaterial(key, map, normal) {
   const base = materials[key],
-    kind = { value: templeKinds.indexOf(key) },
-    name = 'temple' + key[0].toUpperCase() + key.slice(1);
+    m = templeOwn('temple' + key[0].toUpperCase() + key.slice(1), key, map, normal, base);
+  templeSwap.set(base, m);
+  return m;
+}
+// A material of its own on the temple's program, under the name name: the
+// finish kind (a key of templeKinds), its picture, the depth of its normal
+// map and the roughness and metalness of like. The grounds' bronze and
+// drawers are made so (temple-grounds.js), with no street finish to swap.
+function templeOwn(name, key, map, normal, like) {
+  const kind = { value: templeKinds.indexOf(key) };
   const m = new T.MeshStandardMaterial({
     side: T.DoubleSide,
     vertexColors: true,
     map,
     normalMap: materials.lacquer.normalMap,
     normalScale: new T.Vector2(normal, normal),
-    roughness: base.roughness,
-    metalness: base.metalness,
+    roughness: like.roughness,
+    metalness: like.metalness,
   });
   materials[name] = m;
   lightShader(m, name);
@@ -38815,7 +40880,6 @@ function templeMaterial(key, map, normal) {
   };
   m.customProgramCacheKey = () => 'temple';
   m.userData.floodlights = typeof floodShader === 'function';
-  templeSwap.set(base, m);
   return m;
 }
 // The floodlights' uniforms for a finish that is not floodlit.
@@ -39041,6 +41105,809 @@ function onigawara(x, y, z, angle, height, width, thick = 0.3, tint = 0x666773) 
     }
   });
 }
+
+// The life of Sensō-ji's court in front of the main hall: the bronze incense
+// burner (jōkōro) on the approach's axis with its smoke, the fortune-slip
+// (omikuji) stations either side of the hall's steps with their drawers and
+// canisters, the racks where the slips are tied, and the candle stand.
+// Original interpretation; siting and sizes are approximate, in metres. The
+// offertory box stands on the hall's porch (offertoryBox() in
+// hall-entrance.js).
+//
+// templeGrounds() runs inside the court's batches (landmarks.js), whose
+// finishes the pieces share, so their wood, lacquer, stone and iron add no
+// draw. The cast metal (bronze, steel and the ash in the bowl) is one batch
+// that carries its own normals, in the temple's program (templeOwn() in
+// temple-finish.js); the paper labels, slips and candles are one in the
+// plain finish, the slips' loose ends moving in the wind (wind.js). The
+// smoke and the candle flames are one mesh of quads facing the camera,
+// moved and lit on the GPU on life time (groundsSmoke()).
+const groundsBurnerAt = [3.1, -412],
+  groundsCandlesAt = [-4.4, -418.2],
+  // The main hall's frame (mainHall() in landmarks.js): its porch's front
+  // edge is at local z 20.5, its steps run out to 23.4.
+  groundsHall = [8, -453, 0.08],
+  groundsBronze = 0x43392d,
+  groundsCast = 0x3d3329,
+  groundsRubbed = 0x7a5c3c,
+  groundsSteel = 0xb8b8b8,
+  groundsAsh = 0x6a6a6a,
+  groundsWax = 0xf1ede3,
+  groundsPaper = 0xf2eee4;
+
+// Builds the grounds into the batch in hand (the court's), once.
+function templeGrounds() {
+  if (materials.round_bronze) return;
+  templeOwn('bronze', 'bronze', materials.templeIron?.map || null, 0.3, { roughness: 0.5, metalness: 0.6 });
+  materials.round_bronze = materials.bronze;
+  at(groundsBurnerAt[0], groundsBurnerAt[1], 0.076, groundsBurner);
+  const [hx, hz, hyaw] = groundsHall;
+  at(hx, hz, hyaw, () => {
+    for (const s of [-1, 1]) {
+      at(s * 18.3, 20.55, 0, () => groundsStation(s));
+      at(s * 21.45, 21.75, 0, () => groundsRack(s));
+    }
+  });
+  const flames = [];
+  at(groundsCandlesAt[0], groundsCandlesAt[1], 0.076, () => groundsCandles(flames));
+  groundsSmoke([groundsBurnerAt[0], 0, groundsBurnerAt[1]], flames);
+}
+
+// The batch of cast metal: its corners carry normals ('round_' keys, as
+// templePole() in temple-finish.js), so curved bronze shades smoothly and
+// the flat pieces keep their facets. Each piece below adds to it.
+function groundsBatch() {
+  const g = buf('round_bronze');
+  g.n ||= [];
+  return g;
+}
+// A face of the batch, flat: its normal from its winding.
+function groundsQuad(a, b, c, d, tint, u = 1, v = 1, ox = 0, oy = 0) {
+  const g = groundsBatch(),
+    col = color(tint),
+    n = g.p.length / 3,
+    e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+    e2 = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+  let nx = e1[1] * e2[2] - e1[2] * e2[1],
+    ny = e1[2] * e2[0] - e1[0] * e2[2],
+    nz = e1[0] * e2[1] - e1[1] * e2[0];
+  const l = Math.hypot(nx, ny, nz) || 1;
+  nx /= l;
+  ny /= l;
+  nz /= l;
+  for (const p of [a, b, c, d]) {
+    g.p.push(p[0], p[1], p[2]);
+    g.n.push(nx, ny, nz);
+    g.c.push(col.r, col.g, col.b);
+  }
+  g.u.push(ox, oy, ox + u, oy, ox + u, oy + v, ox, oy + v);
+  g.i.push(n, n + 1, n + 2, n, n + 2, n + 3);
+}
+// A box of the batch, in the current frame: base centre (x, y, z).
+function groundsBox(x, y, z, w, h, d, tint) {
+  const a = x - w / 2,
+    b = x + w / 2,
+    l = z - d / 2,
+    r = z + d / 2,
+    t = y + h,
+    s = 1 / 1.4;
+  const p = pos(a, y, r), q = pos(b, y, r), S = pos(b, y, l), u = pos(a, y, l),
+    P = pos(a, t, r), Q = pos(b, t, r), R = pos(b, t, l), U = pos(a, t, l);
+  groundsQuad(p, q, Q, P, tint, w * s, h * s);
+  groundsQuad(q, S, R, Q, tint, d * s, h * s);
+  groundsQuad(S, u, U, R, tint, w * s, h * s);
+  groundsQuad(u, p, P, U, tint, d * s, h * s);
+  groundsQuad(P, Q, R, U, tint, w * s, d * s);
+  groundsQuad(u, S, q, p, tint, w * s, d * s);
+}
+// A surface of revolution in the batch, smooth: rings of [radius, height,
+// tint] from one end of the profile to the other, n sides, about the frame's
+// vertical through (cx, cz), or about its z axis through (cx, cy) with the
+// height along z. A ring given twice makes a crease.
+function groundsLathe(rings, n, { cx = 0, cy = 0, cz = 0, axis = 'y', from = 0, to = 2 * PI } = {}) {
+  const g = groundsBatch(),
+    [ox, oz] = world(0, 0),
+    turn = (dx, dz) => {
+      const [u, v] = world(dx, dz);
+      return [u - ox, v - oz];
+    },
+    place = axis === 'y' ? (r, h, s, c) => [cx + s * r, h, cz + c * r] : (r, h, s, c) => [cx + s * r, cy + c * r, h],
+    aim = axis === 'y' ? (nr, nh, s, c) => [s * nr, nh, c * nr] : (nr, nh, s, c) => [s * nr, c * nr, nh],
+    m = rings.length,
+    first = g.p.length / 3,
+    widest = Math.max(...rings.map((r) => r[0])),
+    wraps = Math.max(1, Math.round(((to - from) * widest) / 1.4));
+  let along = 0;
+  for (let j = 0; j < m; j++) {
+    const a = rings[Math.max(0, j - 1)],
+      b = rings[Math.min(m - 1, j + 1)],
+      dr = b[0] - a[0],
+      dh = b[1] - a[1],
+      l = Math.hypot(dr, dh) || 1,
+      [r, h, tint] = rings[j],
+      col = color(tint);
+    if (j) along += Math.hypot(r - rings[j - 1][0], h - rings[j - 1][1]);
+    for (let i = 0; i <= n; i++) {
+      const t = from + ((to - from) * i) / n,
+        s = Math.sin(t),
+        c = Math.cos(t),
+        [x, y, z] = place(r, h, s, c),
+        [dx, dy, dz] = aim(dh / l, -dr / l, s, c),
+        [wx, wz] = turn(dx, dz);
+      g.p.push(...pos(x, y, z));
+      g.n.push(wx, dy, wz);
+      g.c.push(col.r, col.g, col.b);
+      g.u.push(along / 1.4, (i / n) * wraps);
+    }
+  }
+  // Wound so that each face turns its front the way its normals point.
+  for (let j = 0; j < m - 1; j++)
+    for (let i = 0; i < n; i++) {
+      const k = first + j * (n + 1) + i;
+      groundsFace(g, k, k + 1, k + n + 2, k + n + 1);
+    }
+}
+// Two triangles a b c, a c d, turned to face the normal at a.
+function groundsFace(g, a, b, c, d) {
+  const P = g.p,
+    N = g.n,
+    e = (i, j, k) => P[j * 3 + k] - P[i * 3 + k],
+    cx = e(a, b, 1) * e(a, c, 2) - e(a, b, 2) * e(a, c, 1),
+    cy = e(a, b, 2) * e(a, c, 0) - e(a, b, 0) * e(a, c, 2),
+    cz = e(a, b, 0) * e(a, c, 1) - e(a, b, 1) * e(a, c, 0),
+    nx = N[a * 3] + N[c * 3],
+    ny = N[a * 3 + 1] + N[c * 3 + 1],
+    nz = N[a * 3 + 2] + N[c * 3 + 2];
+  if (cx * nx + cy * ny + cz * nz >= 0) g.i.push(a, b, c, a, c, d);
+  else g.i.push(a, c, b, a, d, c);
+}
+// A tube through points [x, y, z] of the frame with radii r, n sides,
+// smooth; its rings lie across the path.
+function groundsTube(path, radii, n, tint) {
+  const g = groundsBatch(),
+    [ox, oz] = world(0, 0),
+    first = g.p.length / 3,
+    col = color(tint);
+  for (let j = 0; j < path.length; j++) {
+    const a = path[Math.max(0, j - 1)],
+      b = path[Math.min(path.length - 1, j + 1)];
+    let t = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const lt = Math.hypot(...t);
+    t = t.map((v) => v / lt);
+    // Across the path: the frame's x, less its share along the path.
+    let u = [1 - t[0] * t[0], -t[0] * t[1], -t[0] * t[2]];
+    const lu = Math.hypot(...u);
+    u = u.map((v) => v / lu);
+    const w = [t[1] * u[2] - t[2] * u[1], t[2] * u[0] - t[0] * u[2], t[0] * u[1] - t[1] * u[0]];
+    for (let i = 0; i <= n; i++) {
+      const q = (i / n) * 2 * PI,
+        c = Math.cos(q),
+        s = Math.sin(q),
+        d = [u[0] * c + w[0] * s, u[1] * c + w[1] * s, u[2] * c + w[2] * s],
+        p = path[j],
+        [wx, wz] = world(d[0], d[2]);
+      g.p.push(...pos(p[0] + d[0] * radii[j], p[1] + d[1] * radii[j], p[2] + d[2] * radii[j]));
+      g.n.push(wx - ox, d[1], wz - oz);
+      g.c.push(col.r, col.g, col.b);
+      g.u.push(j * 0.1, i / n);
+    }
+  }
+  for (let j = 0; j < path.length - 1; j++)
+    for (let i = 0; i < n; i++) {
+      const k = first + j * (n + 1) + i;
+      groundsFace(g, k, k + 1, k + n + 2, k + n + 1);
+    }
+}
+// A ring (torus) in the frame's x-y plane round (x, y, z): radius R, its
+// metal r thick.
+function groundsRing(x, y, z, R, r, tint, n = 16, m = 6) {
+  const g = groundsBatch(),
+    [ox, oz] = world(0, 0),
+    first = g.p.length / 3,
+    col = color(tint);
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * 2 * PI;
+    for (let j = 0; j <= m; j++) {
+      const b = (j / m) * 2 * PI,
+        d = [Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a), Math.sin(b)],
+        [wx, wz] = world(d[0], d[2]);
+      g.p.push(...pos(x + R * Math.cos(a) + r * d[0], y + R * Math.sin(a) + r * d[1], z + r * d[2]));
+      g.n.push(wx - ox, d[1], wz - oz);
+      g.c.push(col.r, col.g, col.b);
+      g.u.push(i / n, j / m);
+    }
+  }
+  for (let i = 0; i < n; i++)
+    for (let j = 0; j < m; j++) {
+      const k = first + i * (m + 1) + j;
+      groundsFace(g, k, k + 1, k + m + 2, k + m + 1);
+    }
+}
+
+// The incense burner, in its own frame on the axis: an octagonal granite
+// plinth, four cabriole legs with paws, the cast bowl with its banded
+// belly, flared lip and two lion masks holding rings, the ash with bundles
+// of incense burning in it, four posts carrying a hipped roof of cast tiles
+// and a jewel finial. The rim stands 1.62 m up; a person stands 1.5 m from
+// the centre clear of the plinth.
+function groundsBurner() {
+  const r = random(7307);
+  // The plinth: two courses with chamfered edges, in the court's granite.
+  const oct = (rad, y) => Array.from({ length: 9 }, (_, i) => {
+    const a = PI / 8 + (i * PI) / 4;
+    return pos(rad * Math.sin(a), y, rad * Math.cos(a));
+  });
+  const courses = [
+    [1.16, 0, 0x8a8881], [1.16, 0.15, 0xbeb8ac], [1.11, 0.19, 0xc2bbb1], [0.98, 0.19, 0xbeb8ac],
+    [0.98, 0.29, 0xbeb8ac], [0.94, 0.32, 0xc2bbb1], [0, 0.33, 0xbeb8ac],
+  ];
+  for (let j = 1; j < courses.length; j++) {
+    const [ra, ya] = courses[j - 1], [rb, yb, tint] = courses[j], A = oct(ra, ya), B = oct(rb, yb);
+    const [, shade, scale] = finishSurface(tint);
+    for (let i = 0; i < 8; i++)
+      quad(A[i], A[i + 1], B[i + 1], B[i], shade, 'stone', 0.9 / scale, Math.hypot(rb - ra, yb - ya) / scale, i * 0.37, j * 0.21);
+  }
+  const foot = [];
+  for (let i = 0; i < 8; i++) {
+    const a = PI / 8 + (i * PI) / 4;
+    foot.push(...world(1.16 * Math.sin(a), 1.16 * Math.cos(a)));
+  }
+  block(foot);
+
+  // Four legs, bowed out at the knee and in at the ankle, on paws.
+  for (let k = 0; k < 4; k++)
+    at(0, 0, PI / 4 + (k * PI) / 2, () => {
+      const path = [[0, 0.74, 0.52], [0, 0.66, 0.66], [0, 0.56, 0.75], [0, 0.46, 0.74], [0, 0.39, 0.7], [0, 0.35, 0.73]];
+      groundsTube(path, [0.075, 0.08, 0.072, 0.056, 0.05, 0.055], 10, groundsBronze);
+      groundsLathe([[0, 0.33, groundsCast], [0.07, 0.335, groundsCast], [0.085, 0.36, groundsBronze], [0.07, 0.4, groundsBronze], [0, 0.41, groundsBronze]], 10, { cz: 0.79 });
+      for (const s of [-1, 1]) groundsLathe([[0, 0.33, groundsCast], [0.03, 0.34, groundsCast], [0.032, 0.37, groundsBronze], [0, 0.38, groundsBronze]], 6, { cx: s * 0.06, cz: 0.85 });
+    });
+
+  // The bowl, from its underside round the belly to the lip and down the
+  // inside to the ash. The rim and the shoulder are worn bright by hands.
+  const B = groundsBronze, C = groundsCast, W = groundsRubbed, A = groundsAsh;
+  groundsLathe([
+    [0, 0.56, C], [0.3, 0.565, C], [0.5, 0.6, C], [0.66, 0.66, B], [0.79, 0.76, B], [0.885, 0.9, B],
+    [0.94, 1.03, B], [0.955, 1.04, B], [0.97, 1.05, W], [0.97, 1.075, W], [0.955, 1.085, B],
+    [0.965, 1.2, B], [0.96, 1.3, B], [0.968, 1.31, W], [0.968, 1.335, W], [0.95, 1.345, B],
+    [0.92, 1.41, B], [0.9, 1.45, C], [0.905, 1.48, B], [0.95, 1.51, B], [0.99, 1.54, W], [1.0, 1.575, W],
+    [1.0, 1.575, W], [0.99, 1.605, W], [0.965, 1.622, W], [0.905, 1.624, W], [0.905, 1.624, W],
+    [0.885, 1.6, B], [0.865, 1.53, C], [0.86, 1.48, C], [0.86, 1.48, A], [0.62, 1.5, A], [0.3, 1.515, A], [0, 1.52, A],
+  ], 40);
+
+  // Two lion masks on the belly, each holding a ring in its mouth, and the
+  // temple's crest cast on the front and back.
+  for (const side of [-1, 1])
+    at(0, 0, (side * PI) / 2, () => {
+      groundsLathe([
+        [0, 0.925, C], [0.135, 0.925, C], [0.145, 0.955, B], [0.13, 0.99, B], [0.105, 1.005, W],
+        [0.085, 1.03, B], [0.055, 1.05, W], [0.02, 1.058, W], [0, 1.06, W],
+      ], 18, { cy: 1.24, axis: 'z' });
+      // The mane in locks round the face.
+      for (let i = 0; i < 12; i++) {
+        const a = (i * PI) / 6;
+        groundsLathe([[0, 0.96, C], [0.028, 0.965, B], [0.024, 0.99, B], [0, 1.0, B]], 6, { cx: Math.sin(a) * 0.13, cy: 1.24 + Math.cos(a) * 0.13, axis: 'z' });
+      }
+      groundsRing(0, 1.17, 1.06, 0.078, 0.013, W, 18, 6);
+    });
+  for (const a of [0, PI])
+    at(0, 0, a, () => {
+      groundsLathe([[0, 0.94, C], [0.115, 0.94, C], [0.12, 0.962, B], [0.1, 0.972, B], [0.06, 0.976, W], [0, 0.978, B]], 16, { cy: 1.17, axis: 'z' });
+      for (let i = 0; i < 3; i++) {
+        const q = (i * 2 * PI) / 3;
+        groundsLathe([[0, 0.97, B], [0.022, 0.975, B], [0, 0.985, B]], 6, { cx: Math.sin(q) * 0.05, cy: 1.17 + Math.cos(q) * 0.05, axis: 'z' });
+      }
+    });
+
+  // Bundles of incense stand in the ash at all angles, burning at the top;
+  // a few spent stubs lie between them.
+  for (let i = 0; i < 34; i++) {
+    const a = r() * 2 * PI,
+      d = 0.12 + Math.sqrt(r()) * 0.6,
+      x = Math.sin(a) * d,
+      z = Math.cos(a) * d,
+      len = 0.1 + r() * 0.16,
+      lean = 0.12 + r() * 0.35,
+      dir = r() * 2 * PI,
+      top = [x + Math.sin(dir) * lean * len, 1.505 + len, z + Math.cos(dir) * lean * len];
+    groundsTube([[x, 1.48, z], top], [0.016, 0.014], 5, 0x3a3a24);
+    // The burning end: grey ash over a faint ember (the ash finish).
+    groundsBox(top[0], top[1] - 0.014, top[2], 0.032, 0.024, 0.032, groundsAsh);
+  }
+  for (let i = 0; i < 9; i++) {
+    const a = r() * 2 * PI, d = r() * 0.7;
+    groundsBox(Math.sin(a) * d, 1.505, Math.cos(a) * d, 0.012, 0.012, 0.05 + r() * 0.06, 0x2e2a20);
+  }
+
+  // Four posts on the rim carry a square frame under the roof.
+  for (let k = 0; k < 4; k++) {
+    const a = PI / 4 + (k * PI) / 2,
+      cx = Math.sin(a) * 0.935,
+      cz = Math.cos(a) * 0.935;
+    groundsLathe([
+      [0.07, 1.623, C], [0.072, 1.65, B], [0.055, 1.67, B], [0.047, 1.7, B], [0.045, 2.4, B],
+      [0.058, 2.43, B], [0.062, 2.47, B], [0.05, 2.5, C],
+    ], 12, { cx, cz });
+  }
+  const half = 0.661;
+  for (const s of [-1, 1]) {
+    groundsBox(0, 2.48, s * half, 1.46, 0.12, 0.1, groundsCast);
+    groundsBox(s * half, 2.48, 0, 0.1, 0.12, 1.46, groundsCast);
+  }
+  groundsRoof();
+  // The jewel finial on a lotus collar.
+  groundsBox(0, 3.3, 0, 0.34, 0.05, 0.34, groundsCast);
+  groundsLathe([
+    [0.17, 3.33, B], [0.19, 3.36, B], [0.15, 3.42, B], [0.09, 3.45, C], [0.1, 3.48, B], [0.16, 3.52, B],
+    [0.175, 3.56, B], [0.13, 3.585, C], [0.135, 3.6, B], [0.165, 3.67, B], [0.168, 3.74, B], [0.14, 3.82, B],
+    [0.09, 3.9, B], [0.04, 3.97, B], [0, 4.03, B],
+  ], 20);
+}
+// The burner's hipped roof: four slopes of cast roll tiles that sweep up a
+// little at the corners, raised hips, a fascia and a soffit back to the
+// frame on the posts.
+function groundsRoof() {
+  const eave = 1.3,
+    top = 0.16,
+    rise = (u, t) => 2.66 + 0.1 * t + 0.58 * t * t + 0.14 * u ** 6 * (1 - t) ** 2,
+    point = (u, t, lift = 0) => {
+      const r = eave - (eave - top) * t;
+      return pos(u * r, rise(u, t) + lift, r);
+    },
+    roof = 0x4b4335;
+  for (let side = 0; side < 4; side++)
+    at(0, 0, (side * PI) / 2, () => {
+      for (let i = 0; i < 12; i++) {
+        const a = i / 6 - 1,
+          b = a + 1 / 6;
+        for (let j = 0; j < 9; j++) {
+          const t = j / 9,
+            n = (j + 1) / 9;
+          groundsQuad(point(a, t), point(b, t), point(b, n), point(a, n), roof, 0.2, 0.15, i * 0.2, j * 0.15);
+        }
+        groundsQuad(point(a, 0, -0.075), point(b, 0, -0.075), point(b, 0), point(a, 0), groundsCast, 0.2, 0.05);
+        const soffit = (u) => pos(u * 0.711, 2.6, 0.711);
+        groundsQuad(soffit(a), soffit(b), point(b, 0, -0.075), point(a, 0, -0.075), groundsCast, 0.2, 0.4);
+      }
+      // Roll tiles down each slope, and the raised hip at its left corner.
+      for (let k = -4; k <= 4; k++) {
+        const u = k / 4.6;
+        for (let j = 0; j < 8; j++) {
+          const t = j / 9,
+            n = (j + 1) / 9,
+            du = (q) => 0.02 / (eave - (eave - top) * q);
+          groundsQuad(point(u - du(t), t), point(u, t, 0.022), point(u, n, 0.022), point(u - du(n), n), roof, 0.05, 0.15);
+          groundsQuad(point(u, t, 0.022), point(u + du(t), t), point(u + du(n), n), point(u, n, 0.022), roof, 0.05, 0.15);
+        }
+      }
+      // The hip at this slope's left corner: a raised ridge over the seam
+      // with the next slope, whose edge runs at (-r, r - 0.045) here.
+      for (let j = 0; j < 9; j++) {
+        const t = j / 9,
+          n = (j + 1) / 9,
+          ra = eave - (eave - top) * t,
+          rb = eave - (eave - top) * n,
+          mine = (q, r) => pos(-r + 0.045, rise(-1 + 0.045 / r, q), r),
+          apex = (q, r) => pos(-r, rise(-1, q) + 0.05, r),
+          next = (q, r) => pos(-r, rise(1 - 0.045 / r, q), r - 0.045);
+        groundsQuad(mine(t, ra), apex(t, ra), apex(n, rb), mine(n, rb), groundsCast, 0.05, 0.15);
+        groundsQuad(apex(t, ra), next(t, ra), next(n, rb), apex(n, rb), groundsCast, 0.05, 0.15);
+      }
+    });
+}
+
+// A fortune-slip station against the hall's base beside the steps (s: -1
+// west, 1 east), facing the court: a case of 100 numbered drawers above a
+// counter with hexagonal canisters to shake a numbered stick from, an
+// offering box and a light under the cornice.
+function groundsStation(s) {
+  const r = random(s > 0 ? 6121 : 6143);
+  obstacle(0, 0.47, 2.24, 0.98);
+  // The counter and the case, framed in lacquered posts.
+  box(0, 0, 0.45, 2.04, 0.9, 0.9, wood);
+  box(0, 0.9, 0.47, 2.12, 0.05, 0.96, 0x663321);
+  box(0, 0.95, 0.3, 2.04, 1.22, 0.6, wood);
+  for (const x of [-1.02, 1.02])
+    for (const z of [0.04, 0.6]) box(x, 0, z, 0.085, 2.22, 0.085, red);
+  box(0, 2.17, 0.32, 2.26, 0.1, 0.74, red);
+  box(0, 2.27, 0.32, 2.16, 0.07, 0.68, dark);
+  box(0, 0.12, 0.905, 2.0, 0.6, 0.012, 0x663321);
+  for (const x of [-0.5, 0.5]) box(x, 0.15, 0.91, 0.84, 0.54, 0.02, wood);
+  // 100 drawers in ten rows: each front a little proud of the case, with a
+  // paper label, its number blurred to two dark marks, and a small pull.
+  const cols = 10, rows = 10, w = 0.168, h = 0.1, x0 = -0.84, y0 = 1.03, z = 0.602;
+  for (let i = 0; i <= cols; i++) box(x0 + i * w, y0 - 0.006, z, 0.012, rows * h + 0.012, 0.026, 0x663321);
+  for (let j = 0; j <= rows; j++) box(0, y0 + j * h - 0.006, z, cols * w + 0.012, 0.012, 0.026, 0x663321);
+  for (let j = 0; j < rows; j++)
+    for (let i = 0; i < cols; i++) {
+      const x = x0 + (i + 0.5) * w,
+        y = y0 + j * h,
+        open = r() < 0.03 ? 0.02 + r() * 0.04 : 0;
+      wall(x, y + 0.006, z + 0.004 + open, w - 0.012, h - 0.012, r() < 0.5 ? wood : 0x663321);
+      wall(x, y + 0.035, z + 0.007 + open, 0.036, 0.05, groundsPaper);
+      wall(x, y + 0.062, z + 0.008 + open, 0.011 + r() * 0.006, 0.017, 0x2b2622);
+      wall(x, y + 0.042, z + 0.008 + open, 0.013 + r() * 0.006, 0.015, 0x2b2622);
+      groundsBox(x, y + 0.017, z + 0.006 + open, 0.03, 0.01, 0.014, groundsRubbed);
+    }
+  // Canisters on the counter, one laid on its side, and the offering box.
+  for (const [x, lying] of [[-0.62, false], [-0.3, false], [0.05, true], [0.36, false]]) {
+    if (lying)
+      at(x, 0.72, PI / 2, () => {
+        for (let k = 0; k < 6; k++) {
+          const a = (k * PI) / 3, b = ((k + 1) * PI) / 3, R = 0.052;
+          const e = (q, zz) => pos(Math.sin(q) * R, 1.0 + Math.cos(q) * R, zz);
+          groundsQuad(e(a, -0.15), e(b, -0.15), e(b, 0.15), e(a, 0.15), groundsSteel, 0.1, 0.3);
+        }
+      });
+    else
+      for (let k = 0; k < 6; k++) {
+        const a = (k * PI) / 3, b = ((k + 1) * PI) / 3, R = 0.052;
+        const e = (q, y) => pos(x + Math.sin(q) * R, y, 0.72 + Math.cos(q) * R);
+        groundsQuad(e(a, 0.95), e(b, 0.95), e(b, 1.27), e(a, 1.27), groundsSteel, 0.1, 0.3);
+        groundsQuad(e(a, 1.27), e(b, 1.27), pos(x, 1.275, 0.72), pos(x, 1.275, 0.72), groundsSteel, 0.1, 0.1);
+      }
+  }
+  box(0.72, 0.95, 0.74, 0.3, 0.2, 0.22, 0x663321);
+  box(0.72, 1.15, 0.74, 0.2, 0.012, 0.03, 0x2b2622);
+  // A light under the cornice for the evening.
+  box(0, 2.12, 0.62, 1.6, 0.03, 0.04, cream, 'glow');
+  luminaire(0, 0.95, 0.5, 2.1);
+  // A few slips left on the counter.
+  for (let k = 0; k < 4; k++) {
+    const x = -0.9 + r() * 0.5, zz = 0.8 + r() * 0.1;
+    at(x, zz, r() * PI, () => floor(0, 0.951 + k * 0.001, 0, 0.05, 0.16, groundsPaper));
+  }
+}
+
+// A rack where the slips are tied: two posts, four rails thick with knotted
+// paper, their loose ends stirring in the breeze.
+function groundsRack(s) {
+  const r = random(s > 0 ? 6311 : 6337);
+  obstacle(0, 0, 2.06, 0.34);
+  for (const x of [-0.96, 0.96]) {
+    box(x, 0, 0, 0.06, 1.78, 0.06, dark);
+    box(x, 0, 0, 0.12, 0.04, 0.5, dark);
+  }
+  box(0, 1.78, 0, 2.08, 0.05, 0.12, dark);
+  const g = buf('plain');
+  for (const y of [0.92, 1.16, 1.4, 1.64]) {
+    box(0, y, 0, 1.92, 0.016, 0.016, dark);
+    for (let x = -0.9; x < 0.9; x += 0.034 + r() * 0.018) {
+      const tint = r() < 0.12 ? 0xe9e2d4 : r() < 0.2 ? 0xf6f1e6 : groundsPaper,
+        side = r() < 0.5 ? -1 : 1,
+        lean = (r() - 0.5) * 0.5,
+        hang = 0.035 + r() * 0.035,
+        stub = 0.018 + r() * 0.02;
+      at(x, side * 0.004, (r() - 0.5) * 0.6, () => {
+        // The knot round the rail.
+        wall(0, y - 0.016, 0.011, 0.02, 0.034, tint);
+        wall(0, y - 0.016, -0.011, 0.02, 0.034, tint);
+        // The upper end, standing stiffly up from the knot.
+        quad(pos(-0.007, y + 0.012, 0.004), pos(0.007, y + 0.012, 0.004),
+          pos(0.007 + lean * stub, y + 0.012 + stub, 0.006), pos(-0.007 + lean * stub, y + 0.012 + stub, 0.006), tint);
+        // The lower end hangs free and moves (marked as windLinen() does).
+        const n = g.p.length / 3, col = color(tint), phase = r();
+        for (const [a, b, free] of [[-1, 0, 0.12], [1, 0, 0.11], [1, 1, 0], [-1, 1, 0]]) {
+          g.p.push(...pos(a * 0.008 - lean * hang * (1 - b), y - 0.018 - hang * (1 - b), 0.006));
+          g.c.push(col.r, col.g, col.b);
+          g.u.push(-10000 + free, (phase + (a > 0 ? 0.05 : 0)) % 1);
+        }
+        g.i.push(n, n + 1, n + 2, n, n + 2, n + 3);
+      });
+    }
+  }
+  const [wx, wz] = world(0, 0);
+  if (typeof windSpot === 'function') windSpot(wx, 1.3, wz, 1.4);
+}
+
+// The candle stand: a covered metal tray of spikes on a cabinet, with
+// candles of several lengths burning and their wax run down the spikes.
+// flames gathers the world position of each flame.
+function groundsCandles(flames) {
+  const r = random(5531);
+  obstacle(0, 0, 1.3, 0.8);
+  box(0, 0, 0, 1.28, 0.14, 0.78, 0xbeb8ac);
+  box(0, 0.14, 0, 1.14, 0.7, 0.62, wood);
+  box(0, 0.2, 0.312, 0.9, 0.56, 0.012, 0x663321);
+  groundsBox(0, 0.84, 0, 1.2, 0.035, 0.7, groundsSteel);
+  for (const s of [-1, 1]) {
+    groundsBox(0, 0.875, s * 0.34, 1.2, 0.04, 0.02, groundsSteel);
+    groundsBox(s * 0.59, 0.875, 0, 0.02, 0.04, 0.7, groundsSteel);
+  }
+  // Wax pooled on the tray, and the spikes in two rows.
+  floor(0, 0.877, 0, 1.12, 0.62, 0xe7e0d0);
+  // The hood: posts, a back screen and a small copper roof against the wind.
+  for (const x of [-0.58, 0.58]) {
+    for (const z of [-0.33, 0.33]) groundsBox(x, 0.875, z, 0.035, 0.95, 0.035, groundsCast);
+    groundsBox(x, 1.5, 0, 0.02, 0.02, 0.66, groundsCast);
+  }
+  // A low windbreak round the back and sides of the tray.
+  groundsBox(0, 0.875, -0.335, 1.16, 0.24, 0.012, groundsCast);
+  for (const x of [-0.58, 0.58]) groundsBox(x, 0.875, 0, 0.012, 0.16, 0.66, groundsCast);
+  for (const s of [-1, 1])
+    groundsQuad(pos(-0.68, 1.825, 0), pos(0.68, 1.825, 0), pos(0.68, 1.7, s * 0.46), pos(-0.68, 1.7, s * 0.46), groundsBronze, 0.9, 0.35);
+  groundsBox(0, 1.82, 0, 1.4, 0.03, 0.05, groundsCast);
+  for (let j = 0; j < 2; j++)
+    for (let i = 0; i < 9; i++) {
+      const x = -0.48 + i * 0.12,
+        z = j ? 0.12 : -0.12,
+        lit = r() < 0.55;
+      groundsBox(x, 0.877, z, 0.006, 0.05, 0.006, groundsSteel);
+      if (!lit) {
+        if (r() < 0.4) pole(x, 0.877, z, 0.016, 0.01 + r() * 0.012, groundsWax, 8);
+        continue;
+      }
+      const h = 0.05 + r() * 0.13;
+      pole(x, 0.877, z, 0.0125, h, groundsWax, 10);
+      pole(x + 0.006, 0.877, z, 0.02, 0.006, groundsWax, 8);
+      box(x, 0.877 + h, z, 0.002, 0.012, 0.002, 0x2b2622);
+      flames.push(pos(x, 0.877 + h + 0.01, z));
+    }
+  // The flames draw their own glow (groundsSmoke), so the stand only warms
+  // the light field round it: no lamp glow sprite or point light, which
+  // read as a white ball over the candles (a field-only fixture, as
+  // lifeFixture marks them in streets-life.js).
+  const [u, v] = world(0, 0.05);
+  fixtures.set(Math.round(u * 5) + ',' + Math.round(v * 5), [u, v, 0.3, 1.15, 1]);
+}
+
+// The smoke of the burner and the candle flames: one mesh of quads whose
+// corners the vertex shader places and lights each frame from life time.
+// The smoke is two populations from the same ash: billows that fill the
+// space under the roof and spill round its eaves, and the column above the
+// roof, which rises, slows, widens, thins, curls and leans with the wind and
+// its gusts (wind.js). Each quad faces the camera with a puff of the
+// temple's noise sheet in it, shaded as a soft ball by the sun and the sky,
+// glowing forward when the sun is behind it, warmed by the embers and the
+// court's lamps after dark, and hazed with distance; where a puff meets the
+// roof or the bowl it fades out rather than cut a hard line. Life asleep
+// (or "Moving people and traffic" off) holds it all still as it stands.
+function groundsSmoke(source, flames) {
+  const billows = 40,
+    plume = 46,
+    count = billows + plume + flames.length,
+    position = new Float32Array(count * 12),
+    corner = new Float32Array(count * 8),
+    seed = new Float32Array(count * 16),
+    spot = new Float32Array(count * 16),
+    index = new Uint16Array(count * 6),
+    rnd = random(4127);
+  for (let k = 0; k < count; k++) {
+    const kind = k < billows ? 0 : k < billows + plume ? 1 : 2,
+      n = kind === 0 ? billows : plume,
+      i = kind === 0 ? k : k - billows,
+      p = kind === 2 ? flames[k - billows - plume] : source,
+      s = [kind < 2 ? (i + rnd() * 0.8) / n : rnd(), rnd(), rnd(), rnd()];
+    for (let c = 0; c < 4; c++) {
+      const v = k * 4 + c;
+      position.set(p, v * 3);
+      corner.set([[-1, -1], [1, -1], [1, 1], [-1, 1]][c], v * 2);
+      seed.set(s, v * 4);
+      spot.set([p[0], p[1], p[2], kind], v * 4);
+    }
+    index.set([k * 4, k * 4 + 1, k * 4 + 2, k * 4, k * 4 + 2, k * 4 + 3], k * 6);
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.BufferAttribute(position, 3));
+  g.setAttribute('corner', new T.BufferAttribute(corner, 2));
+  g.setAttribute('seed', new T.BufferAttribute(seed, 4));
+  g.setAttribute('spot', new T.BufferAttribute(spot, 4));
+  g.setIndex(new T.BufferAttribute(index, 1));
+  // Round the column, its lean and the candles.
+  g.boundingSphere = new T.Sphere(new T.Vector3(source[0] - 2.5, 5, source[2] - 2.5), 13);
+  const uniforms = {
+    smokeTime: lifeTime,
+    windTime: lifeTime,
+    smokeAt: { value: new T.Vector3(...source) },
+    templeNoise: { value: templeState.noise },
+    sunLight: { value: new T.Color() },
+    skyLight: { value: new T.Color() },
+    groundLight: { value: new T.Color() },
+    lampPower: localLighting.amount,
+    streetCenter: localLighting.center,
+    streetField: localLighting.field,
+    hazeToward: { value: skyHaze.toward },
+    hazeSun: { value: skyHaze.sun },
+    hazeDome: { value: skyHaze.dome },
+    fogColor: { value: scene.fog.color },
+    fogDensity: { value: 0 },
+  };
+  const m = new T.ShaderMaterial({
+    name: 'IncenseSmoke',
+    uniforms,
+    vertexShader: groundsSmokeVertex(),
+    fragmentShader: groundsSmokeFragment,
+    transparent: true,
+    depthWrite: false,
+    premultipliedAlpha: true,
+    fog: false,
+  });
+  const mesh = new T.Mesh(g, m);
+  mesh.name = 'incense smoke';
+  mesh.onBeforeRender = () => {
+    uniforms.sunLight.value.copy(sun.color).multiplyScalar(sun.intensity);
+    uniforms.skyLight.value.copy(ambient.color).multiplyScalar(ambient.intensity);
+    uniforms.groundLight.value.copy(ambient.groundColor).multiplyScalar(ambient.intensity);
+    uniforms.fogDensity.value = scene.fog.density;
+  };
+  scene.add(mesh);
+  groundsState.smoke = mesh;
+  lifeMovers.push({ move: groundsSeen });
+}
+const groundsState = { smoke: null, frustum: new T.Frustum(), matrix: new T.Matrix4() };
+// Whether the smoke or the flames are in view and near enough to show
+// their motion.
+function groundsSeen() {
+  const m = groundsState.smoke;
+  if (!m || !m.visible) return false;
+  const sphere = m.geometry.boundingSphere;
+  if (sphere.distanceToPoint(camera.position) > 240) return false;
+  groundsState.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  groundsState.frustum.setFromProjectionMatrix(groundsState.matrix);
+  return groundsState.frustum.intersectsSphere(sphere);
+}
+// Built when the smoke is (wind.js comes later in the build).
+function groundsSmokeVertex() {
+  return `
+uniform float smokeTime;
+uniform vec3 smokeAt, sunLight, skyLight, groundLight;
+uniform float lampPower;
+uniform vec2 streetCenter;
+uniform sampler2D streetField;
+uniform vec4 hazeToward, hazeSun, hazeDome;
+uniform vec3 fogColor;
+uniform float fogDensity;
+attribute vec2 corner;
+attribute vec4 seed, spot;
+varying vec2 vUv;
+varying vec4 vNz, vLit, vHaze;
+varying vec3 vSky, vGround, vSunIn, vUpIn, vRel;
+${windGlsl}
+${skyHazeColor}
+void main() {
+  float t = smokeTime, kind = spot.w;
+  vec3 eye = cameraPosition, P;
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  vec2 c = corner;
+  float alpha = 0., size = 0., spin = 0.;
+  vec3 albedo = vec3(.8, .82, .86);
+  // The breeze rises with life's first seconds, as wind.js has it.
+  float calm = min(1., t * .4);
+  if (kind < 1.5) {
+    float plume = kind;
+    float life = mix(4.2 + 1.8 * seed.w, 12. + 5. * seed.w, plume);
+    float age = fract(t / life + seed.x), ts = age * life, te = t - ts;
+    float gust = .5 * (windGust(smokeAt.xz, te) + windGust(smokeAt.xz, t));
+    float a = seed.y * 6.2832 + .4 * sin(te * .6 + seed.z * 6.);
+    float y, r;
+    if (plume < .5) {
+      // Up from the ash, out under the roof's soffit and round its eaves.
+      y = 1.5 + 2.35 * (1. - exp(-ts / 2.1));
+      r = mix(.12 + .42 * seed.z, 1.34 + .3 * seed.z, smoothstep(1.95, 2.6, y)) + .12 * max(y - 2.7, 0.);
+      size = .24 + .26 * smoothstep(1.5, 2.6, y) + .2 * max(y - 2.6, 0.);
+      alpha = .36 * smoothstep(0., .12, age) * (1. - smoothstep(.55, 1., age));
+      // Out past the eaves a billow thins as it mixes, so the spill round
+      // the roof reads as a veil rather than as separate puffs.
+      alpha *= 1. - .4 * smoothstep(2.65, 3.5, y);
+    } else {
+      // The column: born over the roof's upper slopes, drawn in over the
+      // finial, then rising, slowing and widening as it mixes.
+      y = 3.05 + .35 * seed.z + 6.2 * (1. - exp(-ts / 7.));
+      r = mix(.55 + .5 * seed.z, (.12 + .45 * seed.z) * (.7 + .14 * max(y - 3.6, 0.)), smoothstep(3.2, 4.7, y));
+      size = .36 + .17 * max(y - 3.2, 0.);
+      alpha = .34 * exp(-max(y - 3.4, 0.) * .3) * smoothstep(0., .1, age) * (1. - smoothstep(.45, 1., age));
+    }
+    // Round the roof's square plan once out from under it.
+    vec2 dir = vec2(cos(a), sin(a));
+    dir /= mix(1., max(abs(dir.x), abs(dir.y)), smoothstep(1.95, 2.6, y) * (1. - plume));
+    P = smokeAt + vec3(dir.x * r, y, dir.y * r);
+    // The column meanders on the eddies of the moment it left the ash, and
+    // leans downwind, more in a gust and higher up, out of the court's lee.
+    float curl = smoothstep(2.9, 7., y) * (y - 2.6) * .16;
+    P.xz += curl * vec2(sin(te * 1.1 + y * .8) + .5 * sin(te * 2.3 - y * 1.3 + 1.7),
+      sin(te * .9 - y * .6 + 2.4) + .5 * sin(te * 2.7 + y * 1.1));
+    P.xz += windDir * calm * (ts * (.03 + .08 * gust) + max(y - 2.7, 0.) * (.3 + .6 * gust));
+    spin = seed.y * 6.2832 + ts * (seed.w - .5) * .5;
+    // Fade where the camera stands in a puff.
+    alpha *= smoothstep(.3, 1.4, distance(eye, P) - size);
+    vNz = vec4(seed.xy * 7.3 + vec2(0., -ts * .035), .16 + .07 * seed.z, plume);
+  } else {
+    // A candle flame: it stretches and dips, and its tip sways.
+    float f = 1. + .13 * sin(t * 11. + seed.x * 40.) + .08 * sin(t * 23. + seed.y * 30.) + .05 * sin(t * 37. + seed.z * 20.);
+    P = spot.xyz;
+    vec3 toEye = eye - P;
+    // The camera's right, level (the other way round the quad faces away and is culled).
+    right = normalize(vec3(toEye.z, 0., -toEye.x));
+    up = vec3(0., 1., 0.);
+    float lift = c.y * .5 + .5;
+    P += right * c.x * .0095 * (1. + .2 * lift) + up * (lift * .046 * f - .006);
+    P.xz += lift * lift * (vec2(sin(t * 6. + seed.z * 30.), cos(t * 4.7 + seed.w * 30.)) * .003 + windDir * .004 * calm);
+    c = vec2(0.);
+    alpha = 1.;
+    vNz = vec4(0., 0., 0., 2.);
+  }
+  float cs = cos(spin), sn = sin(spin);
+  vec2 q = mat2(cs, sn, -sn, cs) * c;
+  vec3 W = P + (right * q.x + up * q.y) * size;
+  vUv = corner;
+  vRel = W - smokeAt;
+  vec3 toward = normalize(eye - W);
+  // The sun and world up in the puff's own frame (turned with it).
+  vec3 L = hazeSun.xyz;
+  vec2 l2 = mat2(cs, -sn, sn, cs) * vec2(dot(L, right), dot(L, up));
+  vSunIn = vec3(l2, dot(L, toward));
+  vec2 u2 = mat2(cs, -sn, sn, cs) * vec2(right.y, up.y);
+  vUpIn = vec3(u2, toward.y);
+  // Sunlight scattered on toward the eye, strongly forward; the sky and the
+  // ground's light; the lamps of the court and the embers below.
+  float mu = dot(-toward, L);
+  float forward = .55 + 2.6 * pow(max(mu, 0.), 6.);
+  vLit = vec4(albedo * sunLight * forward / 3.14159, alpha);
+  vSky = albedo * skyLight * 1.25 / 3.14159;
+  vGround = albedo * groundLight * 1.25 / 3.14159;
+  vec2 fuv = (P.xz - streetCenter) / 96. + .5;
+  float nearField = 1. - smoothstep(24., 35., distance(P.xz, eye.xz));
+  float lamp = 0.;
+  if (lampPower > 0. && nearField > 0.) lamp = lampPower * .88 * nearField * textureLod(streetField, clamp(fuv, 0., 1.), 0.).g * exp(-abs(P.y - 2.5) * .38);
+  vec3 local = albedo * vec3(1., .49, .18) * lamp;
+  local += vec3(1., .36, .1) * (.03 + .45 * lampPower) * (1. - smoothstep(1.6, 2.8, P.y)) * (1. - smoothstep(.9, 1.7, length(P.xz - smokeAt.xz)));
+  vSky += local;
+  vGround += local;
+  if (kind > 1.5) vLit.rgb = vec3(2.2 + 2.4 * lampPower);
+  // Aerial perspective, as hazeMix() (src/sky.js) has it, at the corner.
+  vec3 rel = W - eye;
+  float dist = length(rel), scale = max(hazeToward.w, 1.), k = rel.y / scale;
+  float shape = abs(k) > 1e-3 ? (1. - exp(-k)) / k : 1. - .5 * k;
+  float fade = 1. - exp(-fogDensity * dist * shape * exp(-max(eye.y, 0.) / scale));
+  vHaze = vec4(hazeSky(rel / max(dist, 1e-4), fogColor), fade);
+  gl_Position = projectionMatrix * viewMatrix * vec4(W, 1.);
+  // Nothing to draw from far away.
+  if (distance(eye, smokeAt) > 320.) gl_Position = vec4(0., 0., 2., 1.);
+}`;
+}
+const groundsSmokeFragment = `
+uniform sampler2D templeNoise;
+varying vec2 vUv;
+varying vec4 vNz, vLit, vHaze;
+varying vec3 vSky, vGround, vSunIn, vUpIn, vRel;
+void main() {
+  vec2 q = vUv;
+  float r2 = dot(q, q);
+  vec4 col;
+  if (vNz.w < 1.5) {
+    float shape = max(0., 1. - r2);
+    vec4 nz = texture(templeNoise, vNz.xy + q * vNz.z);
+    float billow = nz.g * .6 + nz.a * .4;
+    float dens = shape * smoothstep(.24, .9, billow + .42 * shape - .1);
+    // Soft where the puff meets the roof or the bowl.
+    // The roof is square in plan: its half width at the height of the point.
+    float rr = max(abs(vRel.x), abs(vRel.z));
+    float roof = mix(1.34, .18, clamp((vRel.y - 2.62) / .72, 0., 1.));
+    dens *= smoothstep(0., .2, max(rr - roof, max(2.56 - vRel.y, vRel.y - 3.42)));
+    dens *= smoothstep(0., .12, max(length(vRel.xz) - 1.02, vRel.y - 1.63));
+    // A soft ball, lit through: the far side of a puff from the sun darker.
+    vec3 n = vec3(q, sqrt(shape));
+    float sunny = clamp(dot(n, vSunIn) * .5 + .5, 0., 1.) * (.75 + .25 * billow);
+    float upward = dot(n, vUpIn) * .5 + .5;
+    col = vec4(vLit.rgb * sunny + mix(vGround, vSky, upward), dens * vLit.a);
+  } else {
+    // A flame: blue at the wick, a yellow-white core, orange at the tip.
+    float s = q.y * .5 + .5;
+    float w = s < .3 ? sqrt(s / .3) : 1. - pow((s - .3) / .7, 1.5);
+    float x = abs(q.x) / max(w, .02);
+    float core = 1. - smoothstep(.15, .85, x);
+    float body = (1. - smoothstep(.55, 1., x)) * smoothstep(0., .1, s);
+    vec3 e = mix(vec3(1., .42, .12), vec3(1., .88, .66), core * (1. - smoothstep(.55, .95, s)));
+    e = mix(e, vec3(.3, .4, 1.), (1. - smoothstep(.0, .2, s)) * .7);
+    col = vec4(e * vLit.rgb, body * .92);
+  }
+  col.rgb = mix(col.rgb, vHaze.rgb, vHaze.a);
+  gl_FragColor = col;
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  gl_FragColor.rgb *= gl_FragColor.a;
+}`;
 
 // The top row of the textile tile has eight separate prints. Keep the UVs
 // inside each roll, away from the dark edges and the shelf above it.
@@ -43996,23 +46863,25 @@ function foliageShader(shader, core) {
 // all its trees.
 // Crown: centre height, horizontal and vertical radius, as fractions of the
 // height. aim: elevation of the limb ends in the crown (radians); reach: how
-// far out they end; clump: clump radius as a share of the height.
+// far out they end; clump: clump radius as a share of the height; leaf: the
+// size of a clump's leafy sprays to it (bare twigs keep the clump's own);
+// fill: the dense clumps within the crown, per clump on its outer layer.
 const treeKinds = {
   zelkova: {
     cell: 0, scale: 1.08, fork: 0.26, limbs: 7, aim: [0.35, 0.95], reach: [0.45, 0.62], crown: [0.66, 0.47, 0.31],
-    clump: 0.095, clumps: 46, cards: 3, cone: 0.8, bark: 0xb8ab9a, tint: 0xf2f4e4,
+    clump: 0.095, clumps: 46, cards: 3, leaf: 1.25, fill: 0.55, bark: 0xb8ab9a, tint: 0xf2f4e4,
   },
   ginkgo: {
     cell: 1, scale: 1.25, fork: 0.14, limbs: 13, aim: [0.45, 0.85], reach: [0.7, 1], crown: [0.56, 0.21, 0.42],
-    clump: 0.07, clumps: 44, cards: 3, cone: 0.7, leader: true, bark: 0xaea293, tint: 0xf2f4e2,
+    clump: 0.07, clumps: 44, cards: 3, leaf: 1.28, fill: 0.4, leader: true, bark: 0xaea293, tint: 0xf2f4e2,
   },
   cherry: {
     cell: 2, scale: 0.95, fork: 0.2, limbs: 6, aim: [-0.1, 0.45], reach: [0.55, 0.72], crown: [0.6, 0.64, 0.28],
-    clump: 0.1, clumps: 48, cards: 3, cone: 1, droop: true, bark: 0x6b5e5a, tint: 0xecefe8,
+    clump: 0.1, clumps: 48, cards: 3, leaf: 1.3, fill: 0.45, droop: true, bark: 0x6b5e5a, tint: 0xecefe8,
   },
   camphor: {
     cell: 3, scale: 1.35, fork: 0.27, limbs: 6, aim: [0.1, 0.9], reach: [0.4, 0.6], crown: [0.6, 0.5, 0.38],
-    clump: 0.085, clumps: 58, cards: 3, cone: 1.05, dense: true, bark: 0x9d917f, tint: 0xf0f2e0,
+    clump: 0.085, clumps: 58, cards: 3, leaf: 1.3, fill: 0.68, dense: true, bark: 0x9d917f, tint: 0xf0f2e0,
   },
   pine: { cell: 4, scale: 0.8, bark: 0x8c6c5a, tint: 0xeef2ee },
 };
@@ -44215,16 +47084,15 @@ function crownShade(C, A, B, P, s, tone, hue) {
       e = [q[0] - P[0], q[1] - P[1], q[2] - P[2]],
       el = Math.hypot(e[0], e[1], e[2]) || 1,
       n = norm([g[0] * 0.68 + (e[0] / el) * 0.32, g[1] * 0.68 + (e[1] / el) * 0.32 + 0.12, g[2] * 0.68 + (e[2] / el) * 0.32]),
-      inner = 0.5 + 0.5 * Math.min(1, Math.max(0, (depth - 0.2) / 0.8)) ** 1.2,
+      inner = 0.6 + 0.4 * Math.min(1, Math.max(0, (depth - 0.2) / 0.8)) ** 1.2,
       low = 0.86 + 0.14 * Math.min(1, Math.max(0, (d[1] + 1) / 2)),
-      under = 0.7 + 0.3 * Math.min(1, Math.max(0, (0.8 * e[1]) / s + 0.55));
+      under = 0.78 + 0.22 * Math.min(1, Math.max(0, (0.8 * e[1]) / s + 0.55));
     return [n, inner * low * under * tone, hue];
   };
 }
-// Inner masses in full crowns (growTree), held back until near crowns are full
-// on their own: a park's distant trees still draw over its near ones, since
-// farSync in src/sky.js shows every batch within 640 m, and the masses of
-// both levels close a crown seen from beneath.
+// Inner masses in full crowns (growTree), held back: seen from beneath, or
+// close by in a shaded street, a mass reads as a dark lid with no sky through
+// it, where the filled card crowns read as leaves from every side.
 const crownMasses = false;
 // detail 1 builds the full tree, 0 the distant one. Planted trees come from
 // landmarks through tree(); park trees from the sector loader. shape, for a
@@ -44258,7 +47126,10 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
     ahead = season?.ahead || 0,
     treeHue = [(1 + warm) * (1 + 0.12 * ahead), 1 - 0.08 * Math.max(0, ahead), (1 - 1.6 * warm) * (1 - 0.3 * Math.abs(ahead))],
     treeTone = 0.9 + 0.2 * R(),
-    kit = treeKit(R, kind.bark, kind.tint),
+    // What only the near tree has (the twigs, each card's turn and flip)
+    // draws on a sequence of its own, so both levels share one skeleton.
+    D = random(Math.abs(Math.floor(X * 211 + Z * 307)) + 13),
+    kit = treeKit(D, kind.bark, kind.tint),
     { tube, card, sway } = kit,
     // Wind phases come from a sequence of their own, so trees keep their shapes.
     gust = random(Math.abs(Math.floor(X * 97 + Z * 131)) + 11);
@@ -44266,7 +47137,7 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
   sway.limb = sway.tree;
   if (kind === treeKinds.pine) {
     if (typeof windSpot === 'function') windSpot(X, H * 0.65, Z, H * 0.45);
-    return pineTree(X, Z, H, girth, R, detail, phase, kit, treeHue, treeTone);
+    return pineTree(X, Z, H, girth, R, detail, phase, kit, treeHue, treeTone, D);
   }
   const [cyF, axF, ayF] = kind.crown,
     A = H * axF * (0.85 + 0.3 * R()) * (shape?.narrow || 1),
@@ -44310,16 +47181,12 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
     sides,
     detail ? 0.28 : 0,
   );
-  // Scaffold limbs end inside the crown; the clumps of each limb fill the
-  // crown's outer shell around its end, and twigs reach out to some of them.
-  // Many small clumps, a few deeper in, give the crown a ragged outline with
-  // sky between them, where a few big ones would read as lumps.
-  const want = Math.round(kind.clumps * 2 * Math.min(1.5, Math.max(0.45, (H / 8) ** 1.2))),
-    perLimb = Math.max(2, Math.round(want / kind.limbs)),
-    cone = kind.cone * Math.sqrt(7 / kind.limbs),
-    clumps = [],
-    groups = [],
-    axes = [];
+  // Scaffold limbs end inside the crown, each pushing out a broad lump of it.
+  // The skeleton (the limbs, and the place, size and tone of every clump)
+  // draws on R alike at both levels of detail, so a park's trees keep their
+  // shape when its near trees take over from its distant ones; what only the
+  // near tree has (twigs, the turn of each card) draws on D, the kit's own.
+  const limbs = [];
   for (let i = 0; i < kind.limbs; i++) {
     const t = i / Math.max(1, kind.limbs - 1),
       az = phase + i * 2.4 + (R() - 0.5) * 0.5,
@@ -44344,68 +47211,119 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
     if (kind.droop) end[1] -= span * 0.06;
     const r0 = girth * (kind.leader ? 0.36 - 0.2 * t : Math.min(0.7, 1.9 / Math.sqrt(kind.limbs))),
       limb = [[...start, r0], [...mid, r0 * 0.62], [...end, r0 * 0.3]],
+      // The near limb grows out of the trunk, its first ring buried in the
+      // bark below the fork, so no cut end shows from beneath.
+      root = kind.leader ? null : [fork[0] + (start[0] - fork[0]) * 0.2, fork[1] - girth * 1.8, fork[2] + (start[2] - fork[2]) * 0.2, r0 * 0.85],
       limbPhase = gust(),
       limbFree = freedom(end) * 0.85;
     sway.limb = limbPhase;
     sway.free = 0.03;
     sway.free1 = limbFree;
-    if (detail) tube(limb, kind.leader ? 5 : 6);
+    if (detail) tube(root ? [root, ...limb] : limb, kind.leader ? 5 : 6);
     // A distant tree that has lost leaves shows its limbs through the twigs.
     else if (share < 0.7) tube([limb[0], limb[2]], 3);
     // The axis of this limb's share of the crown, in the crown's unit sphere.
-    const w = norm([(end[0] - C[0]) / A, (end[1] - C[1]) / B, (end[2] - C[2]) / A]),
-      b1 = norm(cross(w, Math.abs(w[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0])),
-      b2 = cross(w, b1),
-      group = [];
-    axes.push([w, limbPhase]);
-    for (let k = 0; k < perLimb; k++) {
-      const th = cone * Math.sqrt(R()),
-        ph = R() * 2 * PI,
-        u = [0, 1, 2].map((j) => w[j] * Math.cos(th) + (b1[j] * Math.cos(ph) + b2[j] * Math.sin(ph)) * Math.sin(th)),
-        f = 0.5 + 0.47 * Math.sqrt(R()),
-        size = H * kind.clump * 0.74 * (0.7 + 0.6 * R()) * (1.12 - 0.25 * f),
-        P = [C[0] + u[0] * A * f, Math.max(2.4 + size * 0.6, C[1] + u[1] * B * f), C[2] + u[2] * A * f];
-      group.push([P, size]);
-      const clump = [P, size, 0.92 + 0.16 * R(), limbPhase, freedom(P), mix(mid, end, 0.5)];
-      clumps.push(clump);
-      // A twig from the limb's outer half towards some of the clumps, and
-      // to nearly all of them once the leaves are off and the branches show.
-      const twigged = R() < 0.36;
-      if (detail && (twigged || (share < 1 && S() < 1.15 - share))) {
-        const g = 0.5 + 0.5 * (twigged ? R() : S()),
-          from = g < 0.45 ? mix(start, mid, g / 0.45) : mix(mid, end, (g - 0.45) / 0.55),
-          // Bare, the branches thin out to the twigs; in leaf only the
-          // thicker ones show between the clumps.
-          rb = r0 * (share < 1 ? 0.23 : 0.3) * (1.2 - 0.5 * g),
-          // The twig bows up a little on its way out, as shoots seek the light.
-          bend = mix(from, P, 0.45),
-          tip = mix(from, P, share < 1 ? 0.97 : 0.82);
-        clump[5] = from;
-        bend[1] += 0.06 * Math.hypot(P[0] - from[0], P[2] - from[2]);
-        sway.free = 0.03 + (limbFree - 0.03) * g;
-        sway.free1 = freedom(P) * 0.9;
-        // A bare branch runs straight, and off it one or two thinner shoots
-        // fork towards the light: steeply up in a zelkova's vase, out and
-        // level in a cherry, and one stiff one in a ginkgo.
-        tube(share < 1 ? [[...from, rb], [...tip, rb * 0.2]] : [[...from, rb], [...bend, rb * 0.6], [...tip, rb * 0.3]], 3);
-        if (share < 1) {
-          const f0 = sway.free,
-            f1 = sway.free1;
-          for (let f = 0, n = kind.leader || S() < 0.5 ? 1 : 2; f < n; f++) {
-            const t = 0.25 + 0.4 * S(),
-              at = mix(from, tip, 0.45 + 0.55 * t),
-              a = S() * 2 * PI,
-              rise = kind.droop ? 0.25 : kind.leader ? 0.55 : 1,
-              end2 = [at[0] + (tip[0] - bend[0]) * 0.5 + Math.cos(a) * size * 0.9, at[1] + size * (0.4 + rise * (0.5 + 0.6 * S())), at[2] + (tip[2] - bend[2]) * 0.5 + Math.sin(a) * size * 0.9];
-            sway.free = f0 + (f1 - f0) * (0.45 + 0.55 * t);
-            sway.free1 = Math.min(1, freedom(end2) * 0.95);
-            tube([[...at, rb * 0.42], [...end2, rb * 0.12]], 3);
-          }
+    limbs.push({ start, mid, end, r0, phase: limbPhase, free: limbFree, w: norm([(end[0] - C[0]) / A, (end[1] - C[1]) / B, (end[2] - C[2]) / A]), group: [] });
+  }
+  const axes = limbs.map((L) => [L.w, L.phase]);
+  // Clumps of leaves spread over the crown's outer layer on a jittered spiral,
+  // turned for each tree, so no side of it is left bare. The layer swells
+  // where a limb ends, so the crown is a few broad lumps under a ragged
+  // outline, and a few clumps lie deeper in. Under the crown's middle the
+  // layer opens round the trunk, where a crown is limbs and the shaded
+  // undersides of the leaves above. Each clump hangs on the limb nearest its
+  // direction, which sways it and sends a twig out to it.
+  const want = Math.round(kind.clumps * 2 * Math.min(1.5, Math.max(0.45, (H / 8) ** 1.2))),
+    low = -0.8,
+    spacing = Math.sqrt((2 * PI * (1 - low)) / want),
+    spin = R() * 2 * PI,
+    clumps = [];
+  for (let k = 0; k < want; k++) {
+    const y = Math.max(low, Math.min(1, 1 - ((1 - low) * (k + 0.5)) / want + (R() - 0.5) * spacing * 0.7)),
+      ring = Math.sqrt(1 - y * y),
+      a = spin + k * 2.39996 + ((R() - 0.5) * spacing * 0.7) / Math.max(0.25, ring),
+      u = [Math.cos(a) * ring, y, Math.sin(a) * ring];
+    let L = limbs[0],
+      near = -2;
+    for (const l of limbs) {
+      const d = u[0] * l.w[0] + u[1] * l.w[1] + u[2] * l.w[2];
+      if (d > near) {
+        near = d;
+        L = l;
+      }
+    }
+    const f = (0.86 + 0.14 * Math.max(0, near) ** 3) * (1 - 0.36 * R() ** 2),
+      size = H * kind.clump * 0.74 * (0.7 + 0.6 * R()) * (1.12 - 0.25 * f),
+      P = [C[0] + u[0] * A * f, Math.max(2.4 + size * 0.6, C[1] + u[1] * B * f * (y < 0 ? 0.9 : 1)), C[2] + u[2] * A * f];
+    L.group.push([P, size]);
+    clumps.push([P, size, 0.92 + 0.16 * R(), L.phase, freedom(P), mix(L.mid, L.end, 0.5), L, R() < 0.36]);
+  }
+  const groups = limbs.map((L) => L.group),
+    // A point of a limb, 0 at its start, 0.45 at its middle and 1 at its end,
+    // and the point of it nearest p.
+    limbPoint = (L, g) => (g < 0.45 ? mix(L.start, L.mid, g / 0.45) : mix(L.mid, L.end, (g - 0.45) / 0.55)),
+    limbNearest = (L, p) => {
+      let best = 0,
+        d2 = Infinity;
+      for (const [a, b, g0, g1] of [
+        [L.start, L.mid, 0, 0.45],
+        [L.mid, L.end, 0.45, 1],
+      ]) {
+        const v = [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+          t = Math.min(1, Math.max(0, ((p[0] - a[0]) * v[0] + (p[1] - a[1]) * v[1] + (p[2] - a[2]) * v[2]) / Math.max(1e-6, v[0] * v[0] + v[1] * v[1] + v[2] * v[2]))),
+          q = mix(a, b, t),
+          e = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
+        if (e < d2) {
+          d2 = e;
+          best = g0 + (g1 - g0) * t;
+        }
+      }
+      return best;
+    };
+  // A twig towards some of the clumps, and to nearly all of them once the
+  // leaves are off and the branches show. It leaves its limb a little below
+  // the limb's point nearest the clump, so it runs out at a slant, as
+  // branches do, not square to the limb like the ribs of an umbrella.
+  if (detail)
+    for (const clump of clumps) {
+      const [P, size, , , , , L, twigged] = clump;
+      if (!twigged && !(share < 1 && S() < 1.15 - share)) continue;
+      const g = Math.max(0.2, limbNearest(L, P) - 0.08 - 0.2 * (twigged ? D() : S())),
+        from = limbPoint(L, g),
+        // Bare, the branches thin out to the twigs; in leaf only the
+        // thicker ones show between the clumps.
+        rb = L.r0 * (share < 1 ? 0.23 : 0.3) * (1.2 - 0.5 * g),
+        // The twig bows up a little on its way out, as shoots seek the light.
+        bend = mix(from, P, 0.35 + 0.2 * D()),
+        tip = mix(from, P, share < 1 ? 0.97 : 0.82),
+        reach = Math.hypot(P[0] - from[0], P[1] - from[1], P[2] - from[2]);
+      clump[5] = from;
+      // Each bows its own way, so no two twigs off a limb run in step.
+      bend[0] += (D() - 0.5) * 0.3 * reach;
+      bend[1] += 0.06 * Math.hypot(P[0] - from[0], P[2] - from[2]) + (D() - 0.5) * 0.16 * reach;
+      bend[2] += (D() - 0.5) * 0.3 * reach;
+      sway.limb = L.phase;
+      sway.free = 0.03 + (L.free - 0.03) * g;
+      sway.free1 = freedom(P) * 0.9;
+      // A bare branch runs straight, and off it one or two thinner shoots
+      // fork towards the light: steeply up in a zelkova's vase, out and
+      // level in a cherry, and one stiff one in a ginkgo.
+      tube(share < 1 ? [[...from, rb], [...tip, rb * 0.2]] : [[...from, rb], [...bend, rb * 0.6], [...tip, rb * 0.3]], 3);
+      if (share < 1) {
+        const f0 = sway.free,
+          f1 = sway.free1;
+        for (let f = 0, n = kind.leader || S() < 0.5 ? 1 : 2; f < n; f++) {
+          const t = 0.25 + 0.4 * S(),
+            at = mix(from, tip, 0.45 + 0.55 * t),
+            a = S() * 2 * PI,
+            rise = kind.droop ? 0.25 : kind.leader ? 0.55 : 1,
+            end2 = [at[0] + (tip[0] - bend[0]) * 0.5 + Math.cos(a) * size * 0.9, at[1] + size * (0.4 + rise * (0.5 + 0.6 * S())), at[2] + (tip[2] - bend[2]) * 0.5 + Math.sin(a) * size * 0.9];
+          sway.free = f0 + (f1 - f0) * (0.45 + 0.55 * t);
+          sway.free1 = Math.min(1, freedom(end2) * 0.95);
+          tube([[...at, rb * 0.42], [...end2, rb * 0.12]], 3);
         }
       }
     }
-    groups.push(group);
-  }
   // The crown's inner masses (lobe() in treeKit), in leaf only: one round each
   // limb's end and one in the middle, or for a tree with a leader a few up
   // it, smaller in the lighter crowns. They hide the far side of the crown,
@@ -44492,7 +47410,7 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
       shadeAt = (P, s) => crownShade(C, A, B, P, s, treeTone, hue);
     for (const [i, group] of groups.entries()) {
       if (!group.length) continue;
-      sway.limb = clumps[i * perLimb]?.[3] ?? sway.tree;
+      sway.limb = limbs[i].phase;
       sway.free = 0.6;
       const P = [0, 0, 0];
       for (const [q] of group) for (let k = 0; k < 3; k++) P[k] += q[k] / group.length;
@@ -44521,32 +47439,39 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
     }
     return;
   }
-  // A few dense clumps fill the core, so the sky shows only near the rim:
-  // small crossed cards of the shared clump, each pair turned its own way, so
-  // no broad card shows its plane.
+  // Within the outer layer, cards of the shared dense clump fill the crown,
+  // turned every way and darker the deeper they lie: through the gaps of the
+  // outer leaves the eye meets shaded leaves, not sky, except near the rim,
+  // and from beneath they make the crown's ceiling of leaves. They stay
+  // inside the outer layer, and are painted lighter than its clumps, as the
+  // leaves within take the sky's light through the leaves above them, so a
+  // crown in a shaded street stays green, not a black lid.
   // A thinning crown has no dense core left, and one in autumn colour tints
   // the shared clump to its species' leaves as painted today.
   // A cherry in flower fills its core with blossom sprays instead.
   growLobes(6);
-  const fill = lobes.length ? 0 : share < 1 ? (share > 0.75 ? Math.round((kind.dense ? 9 : 5) * share * share) : 0) : kind.dense ? 9 : 5,
+  // A street tree stands in the shade of the buildings, where a full core
+  // would read as a dark mass against the walls: it keeps a lighter one. A
+  // cherry in full bloom is a cloud of blossom, its sprays open and airy, so
+  // it takes twice the core.
+  const inner = Math.round(want * kind.fill * (planted ? 0.4 : 1) * (blooming ? 2 : 1)),
+    fill = lobes.length ? 0 : share < 1 && !blooming ? (share > 0.75 ? Math.round(inner * share * share) : 0) : inner,
     turned = share < 1 || season?.turn > 0.02 || season?.fresh > 0.02,
     mean = turned && leafMeans[kind.cell],
     base = turned && leafMeans[leafCells.crown],
     fillHue = mean && base ? [0, 1, 2].map((k) => (treeHue[k] * mean[k]) / Math.max(1e-4, base[k])) : treeHue;
   for (let i = 0; i < fill; i++) {
-    const a = phase + i * 2.1,
-      e = (R() - 0.3) * 0.9,
-      k = 0.3 + 0.32 * R(),
-      P = [C[0] + Math.cos(a) * Math.cos(e) * A * k, C[1] + Math.sin(e) * B * k, C[2] + Math.sin(a) * Math.cos(e) * A * k],
-      size = H * kind.clump * 1.25,
-      shade = crownShade(C, A, B, P, size, treeTone * (blooming ? 1 : 0.85), blooming ? treeHue : fillHue);
+    const u = norm([D() - 0.5, (D() - 0.4) * 0.9, D() - 0.5]),
+      k = 0.3 + 0.42 * D(),
+      size = H * kind.clump * kind.leaf * (0.95 + 0.4 * D()),
+      P = [C[0] + u[0] * A * k, Math.max(2.6 + size * 0.7, C[1] + u[1] * B * k), C[2] + u[2] * A * k],
+      shade = crownShade(C, A, B, P, size, treeTone * (blooming ? 1 : 1.2), blooming ? treeHue : fillHue),
+      dir = norm([D() - 0.5, D() - 0.35, D() - 0.5]),
+      across = norm(cross(dir, norm([D() - 0.5, D() - 0.5, D() - 0.5])));
     sway.limb = gust();
-    sway.free = 0.22;
-    for (let j = 0; j < 2; j++) {
-      const b = a + j * 1.57 + R() * 0.5,
-        across = [Math.cos(b), 0, Math.sin(b)];
-      card([P[0], P[1] - size * 0.6, P[2]], norm([(R() - 0.5) * 0.8, 1, (R() - 0.5) * 0.8]), across, size * 1.2, size * 1.4, blooming ? kind.cell : leafCells.crown, shade);
-    }
+    sway.free = 0.22 + 0.3 * k;
+    if (Math.hypot(...across) < 0.5) continue;
+    card([P[0] - dir[0] * size * 0.6, P[1] - dir[1] * size * 0.6, P[2] - dir[2] * size * 0.6], dir, across, size * 1.2, size * 1.4, blooming ? kind.cell : leafCells.crown, shade);
   }
   // Bare twigs take the bark's colour, lit from outside the crown like the
   // leaves, a little lighter than the trunk as thin twigs are.
@@ -44558,21 +47483,23 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
       const d = norm([(q[0] - C[0]) / A, (q[1] - C[1]) / B + 0.15, (q[2] - C[2]) / A]);
       return [d, 0.62, [0, 1, 2].map((k) => (0.75 * [twigTint.r, twigTint.g, twigTint.b][k] + 0.25 * twigGrey) / [kit.tint.r, kit.tint.g, kit.tint.b][k])];
     };
-  // Each clump: spray cards turned every way about the clump's outward
-  // direction, their twigs entering from the crown side.
+  // Each clump: spray cards about the clump's outward direction, their twigs
+  // entering from the crown side. Most lie along the crown's surface and
+  // face out, as leaves turn to the light, so the crown reads full from any
+  // side; the rest stand out from it and make its ragged rim.
   for (const [P, size, tone, limbPhase, free, root] of clumps) {
     // A clump deep in the inner masses never shows; one at their surface
     // needs fewer cards, as the mass fills in behind it.
     const sunk = lobes.length ? inCore(P) : 9;
     if (sunk < 0.5) continue;
-    const cards = lobes.length ? (sunk > 0.8 && R() < 0.35 ? 3 : 2) : kind.cards;
+    const cards = lobes.length ? (sunk > 0.8 && D() < 0.35 ? 3 : 2) : kind.cards;
     sway.limb = limbPhase;
     sway.free = free;
     const out = norm([(P[0] - C[0]) / (A * A), (P[1] - C[1]) / (B * B) + 0.4 / (B * B), (P[2] - C[2]) / (A * A)]),
-      hue = [treeHue[0] * (1 + (R() - 0.5) * 0.08), treeHue[1], treeHue[2] * (1 + (R() - 0.5) * 0.1)],
+      hue = [treeHue[0] * (1 + (D() - 0.5) * 0.08), treeHue[1], treeHue[2] * (1 + (D() - 0.5) * 0.1)],
       shade = crownShade(C, A, B, P, size, treeTone * tone, hue);
     for (let j = 0; j < cards; j++) {
-      const v = norm([R() - 0.5, R() - 0.5, R() - 0.5]),
+      const v = norm([D() - 0.5, D() - 0.5, D() - 0.5]),
         leafy = share >= 1 || S() < leafShare;
       if (!leafy) {
         // Bare: two crossed sprays of twigs carry the clump's branch on
@@ -44580,27 +47507,42 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
         // nearly level), so the branches fan out into their twigs instead of
         // a tangle of sprays turned every way; one of the two faces the eye
         // from any side.
-        R();
-        R();
         if (j > 1) continue;
         const o = norm([P[0] - root[0], P[1] - root[1], P[2] - root[2]]),
           dir = norm([o[0], o[1] + (kind.droop ? 0.12 : kind.leader ? 0.45 : 0.7), o[2]]),
           flat = cross(dir, [0, 1, 0]),
           a0 = norm(Math.hypot(...flat) > 0.1 ? flat : [1, 0, 0]),
           a1 = cross(dir, a0),
-          turn = (j ? PI / 2 : 0) + (R() - 0.5) * 0.8,
+          turn = (j ? PI / 2 : 0) + (D() - 0.5) * 0.8,
           across = norm(a0.map((a, k) => a * Math.cos(turn) + a1[k] * Math.sin(turn))),
-          len = size * (1.9 + 0.4 * R());
-        card([P[0] - dir[0] * len * 0.22, P[1] - dir[1] * len * 0.22, P[2] - dir[2] * len * 0.22], dir, across, len, len * (0.8 + 0.2 * R()), twigCells[name], twigShade);
+          len = size * (1.9 + 0.4 * D());
+        card([P[0] - dir[0] * len * 0.22, P[1] - dir[1] * len * 0.22, P[2] - dir[2] * len * 0.22], dir, across, len, len * (0.8 + 0.2 * D()), twigCells[name], twigShade);
         continue;
       }
-      const dir = norm([out[0] * 0.75 + v[0], out[1] * 0.75 + v[1] + 0.2, out[2] * 0.75 + v[2]]),
-        len = size * (1.7 + 0.5 * R()),
-        face = norm(cross(dir, out)),
-        roll = (R() - 0.5) * 1.4,
-        up = cross(face, dir),
+      const len = size * kind.leaf * (1.7 + 0.5 * D());
+      let dir,
+        across,
+        l = len;
+      if (D() < (j < cards - 1 ? 0.8 : 0.3)) {
+        // Along the surface: the spray runs out a little from its twig and
+        // faces out of the crown, tilted a little either way.
+        const t = norm(cross(out, v));
+        dir = norm([t[0] + out[0] * 0.4, t[1] + out[1] * 0.4 + 0.12, t[2] + out[2] * 0.4]);
+        const side = norm(cross(out, dir)),
+          lift = cross(dir, side),
+          roll = (D() - 0.5) * 0.9;
+        across = norm(side.map((s, k) => s * Math.cos(roll) + lift[k] * Math.sin(roll)));
+      } else {
+        // Standing out of the crown, turned about the outward direction, a
+        // little shorter, so the rim is ragged rather than spiky.
+        dir = norm([out[0] * 0.75 + v[0], out[1] * 0.75 + v[1] + 0.2, out[2] * 0.75 + v[2]]);
+        l = len * 0.85;
+        const face = norm(cross(dir, out)),
+          roll = (D() - 0.5) * 1.4,
+          up = cross(face, dir);
         across = norm(face.map((f, k) => f * Math.cos(roll) + up[k] * Math.sin(roll)));
-      card([P[0] - dir[0] * len * 0.42, P[1] - dir[1] * len * 0.42, P[2] - dir[2] * len * 0.42], dir, across, len, len * (0.85 + 0.25 * R()), kind.cell, shade);
+      }
+      card([P[0] - dir[0] * l * 0.42, P[1] - dir[1] * l * 0.42, P[2] - dir[2] * l * 0.42], dir, across, l, l * (0.85 + 0.25 * D()), kind.cell, shade);
     }
   }
   if (!shape?.bare) groundTufts(X, Z, girth, R);
@@ -44608,7 +47550,7 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
 }
 // Clipped black pine: an S-bent trunk with branches ending in cloud pads, each
 // pad a ring of needle cards round a flattened dome, dark beneath.
-function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, lobe, sway, tint }, treeHue, treeTone) {
+function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, lobe, sway, tint }, treeHue, treeTone, D) {
   const { norm } = treeMath,
     lean = [Math.cos(phase), 0, Math.sin(phase)],
     bend = (y) => {
@@ -44652,30 +47594,33 @@ function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, lobe, sway, ti
     // ring of needle cards leaning out over it that make its ragged rim.
     // Up close a pad is a main tuft with one or two smaller ones beside it,
     // so its outline is a cloud, not a disc.
+    // The pads are laid out alike at both levels of detail (R), so a pine
+    // keeps its shape when its near level takes over; the cards' turns draw
+    // on D.
     sway.free = sway.free1;
-    const pads = [[C, A, B, size, detail ? 5 : 2]];
-    if (detail)
-      for (let j = 0, n = 1 + (R() < 0.6); j < n; j++) {
-        const b = az + (j ? -1 : 1) * (0.8 + 0.8 * R()),
-          k = 0.5 + 0.2 * R(),
-          c = [C[0] + Math.cos(b) * A * (0.55 + 0.25 * R()), C[1] + (R() - 0.4) * B * 0.9, C[2] + Math.sin(b) * A * (0.55 + 0.25 * R())];
-        pads.push([c, A * k, B * k * 1.1, size * k, 3]);
-      }
-    for (const [c, a0, b0, s0, cards] of pads) {
+    const pads = [[C, A, B, size, detail ? 5 : 2, R()]];
+    for (let j = 0, n = 1 + (R() < 0.6); j < n; j++) {
+      const b = az + (j ? -1 : 1) * (0.8 + 0.8 * R()),
+        k = 0.5 + 0.2 * R(),
+        c = [C[0] + Math.cos(b) * A * (0.55 + 0.25 * R()), C[1] + (R() - 0.4) * B * 0.9, C[2] + Math.sin(b) * A * (0.55 + 0.25 * R())],
+        seed = R();
+      if (detail) pads.push([c, A * k, B * k * 1.1, size * k, 3, seed]);
+    }
+    for (const [c, a0, b0, s0, cards, seed] of pads) {
       const padShade = (q) => {
         const e = [(q[0] - c[0]) / a0, (q[1] - c[1]) / b0, (q[2] - c[2]) / a0],
           n = norm([e[0] * 0.6, e[1] * 1.4 + 0.25, e[2] * 0.6]),
           k = treeTone * (0.5 + 0.5 * Math.min(1, Math.max(0, e[1] * 0.6 + 0.55)));
         return [n, [tint.r * k * treeHue[0] * 0.9, tint.g * k * treeHue[1] * 0.9, tint.b * k * treeHue[2] * 0.9]];
       };
-      lobe([c[0], c[1] - b0 * 0.35, c[2]], a0 * 0.55, b0 * 0.62, detail ? 6 : 5, R(), padShade, () => sway.free1, [0.05, 0.2, 0.69, 0.81]);
+      lobe([c[0], c[1] - b0 * 0.35, c[2]], a0 * 0.55, b0 * 0.62, detail ? 6 : 5, seed, padShade, () => sway.free1, [0.05, 0.2, 0.69, 0.81]);
       for (let i = 0; i < cards; i++) {
-        const a = az + (i * 2 * PI) / cards + R() * 0.5,
+        const a = az + (i * 2 * PI) / cards + D() * 0.5,
           out = [Math.cos(a), 0, Math.sin(a)],
-          lean = 0.3 + 0.3 * R(),
+          lean = 0.3 + 0.3 * D(),
           dir = norm([out[0] * lean, 1, out[2] * lean]),
           len = s0 * (detail ? 0.95 : 1.15);
-        card([c[0] - out[0] * a0 * 0.25, c[1] - b0 * 1.1, c[2] - out[2] * a0 * 0.25], dir, [-out[2], 0, out[0]], len, a0 * 2 * (0.9 + 0.2 * R()), leafCells.pine, shade(1));
+        card([c[0] - out[0] * a0 * 0.25, c[1] - b0 * 1.1, c[2] - out[2] * a0 * 0.25], dir, [-out[2], 0, out[0]], len, a0 * 2 * (0.9 + 0.2 * D()), leafCells.pine, shade(1));
       }
     }
   }
@@ -44748,7 +47693,12 @@ function* sectorTrees(s, distance) {
     }
     s.treeNear = null;
   }
-  for (const m of s.treeFar) m.visible = !s.treeNear;
+  // The distant trees are set aside while the near ones stand, so farSync
+  // (src/sky.js) leaves them hidden instead of showing every batch in reach.
+  for (const m of s.treeFar) {
+    m.userData.setAside = !!s.treeNear;
+    m.visible = !s.treeNear;
+  }
 }
 
 // Seasons: the trees, lawns and lotus follow the date in Tokyo, as the sky
@@ -45718,6 +48668,7 @@ function bicycleStream() {
       mesh.visible = n > 0;
       mesh.instanceMatrix.needsUpdate = tint.needsUpdate = fin.needsUpdate = true;
       if (n) mesh.computeBoundingSphere();
+      if (mesh === m.far && typeof vehicleShadowReach === 'function') vehicleShadowReach(mesh, list);
     }
   });
   bicycles.at = [x, z];
@@ -46420,6 +49371,25 @@ function vehicleMaterial(map, surface, far, { near = !far, driver = false, reach
   m.customProgramCacheKey = () => 'vehicle' + (lit ? 1 : 0) + (near ? 'n' : 'f') + (driver ? 'd' : '');
   return m;
 }
+// Small two-wheelers cast too small a shadow to see from afar: the near
+// shadow map (±49 m, redrawn every 12 m walked) draws only those that may
+// stand within VEHICLE_SHADOW_REACH m of the walker until its next redraw,
+// so every shadow within 60 m stays as it was. list: [distance, ...] sorted
+// near to far when the instances were laid (refilled every 10 m walked);
+// the far map, redrawn every 48 m, keeps them all.
+const VEHICLE_SHADOW_REACH = 60 + 12 + 10 + 4;
+function vehicleShadowReach(mesh, list) {
+  let n = 0;
+  while (n < list.length && list[n][0] < VEHICLE_SHADOW_REACH) n++;
+  mesh.userData.shadowCount = Math.min(n, mesh.count);
+  if (mesh.userData.shadowReach) return;
+  mesh.userData.shadowReach = true;
+  mesh.onBeforeShadow = (r, o, cam, shadowCam) => {
+    o.userData.shadowKeep = o.count;
+    if (shadowCam === sun.shadow.camera) o.count = o.userData.shadowCount;
+  };
+  mesh.onAfterShadow = (r, o) => (o.count = o.userData.shadowKeep);
+}
 function vehicleInstanced(geo, material, cap, far) {
   geo.setAttribute('vehicleTint', new T.InstancedBufferAttribute(new Float32Array(cap * 3), 3));
   geo.setAttribute('vehicleFinish', new T.InstancedBufferAttribute(new Float32Array(cap * 2), 2));
@@ -46548,6 +49518,7 @@ function vehicleStream() {
       mesh.visible = n > 0;
       mesh.instanceMatrix.needsUpdate = tint.needsUpdate = fin.needsUpdate = true;
       if (n) mesh.computeBoundingSphere();
+      if (mesh === m.farMesh && m.spec.bike) vehicleShadowReach(mesh, list);
     }
   });
   if (shade) vehicleShadowDone(shade, shaded);
