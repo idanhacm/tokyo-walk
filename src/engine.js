@@ -80,15 +80,31 @@ function fit() {
 }
 // Whether WebGL runs on a software renderer (SwiftShader, as on headless test
 // runners and machines whose GPU is blocked, or Mesa's llvmpipe) rather than
-// a GPU. Asked once.
+// a GPU. Asked once, of the given context or the renderer's.
 let softwareGl;
-function softwareRendered() {
+function softwareRendered(gl = renderer.getContext()) {
   if (softwareGl === undefined) {
-    const gl = renderer.getContext(),
-      info = gl.getExtension('WEBGL_debug_renderer_info');
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
     softwareGl = /swiftshader|llvmpipe|softpipe/i.test(String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
   }
   return softwareGl;
+}
+// Asked before the renderer exists, of a throwaway context: a software
+// renderer draws the canvas without multisampling. There each pixel's
+// samples are rasterized and resolved on the CPU, which costs about a
+// quarter of a direct frame (Rich effects off) at Shinobazu Pond; a GPU's
+// canvas keeps its multisampling.
+function softwareProbe() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return false;
+    const software = softwareRendered(gl);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return software;
+  } catch {
+    softwareGl = undefined;
+    return false;
+  }
 }
 // The loading card names each step and fills its bar by the step's share of
 // the whole load. Shares are the time each step took in a headless,
@@ -187,7 +203,7 @@ async function setup() {
   await loadStep('open');
   renderer = new T.WebGLRenderer({
     canvas: $('view'),
-    antialias: true,
+    antialias: !softwareProbe(),
     powerPreference: 'high-performance',
   });
   // Opaque meshes draw grouped by material in the order the materials were

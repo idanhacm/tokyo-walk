@@ -220,8 +220,11 @@ function windInView() {
     cz = Math.floor(z / 32);
   v.seen = false;
   for (let i = cx - 3; i <= cx + 3 && !v.seen; i++)
-    for (let j = cz - 3; j <= cz + 3 && !v.seen; j++)
-      for (const [sx, sy, sz, r, reach] of windSpots.get(i * 10000 + j) || []) {
+    for (let j = cz - 3; j <= cz + 3 && !v.seen; j++) {
+      const spots = windSpots.get(i * 10000 + j);
+      if (!spots) continue;
+      for (let k = 0; k < spots.length; k++) {
+        const [sx, sy, sz, r, reach] = spots[k];
         if (Math.hypot(sx - x, sz - z) > reach + r) continue;
         v.sphere.center.set(sx, sy, sz);
         v.sphere.radius = r;
@@ -230,6 +233,7 @@ function windInView() {
           break;
         }
       }
+    }
   return v.seen;
 }
 lifeMovers.push({ move: windInView });

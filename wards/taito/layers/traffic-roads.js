@@ -440,15 +440,19 @@ function trafficSignalPlan(node) {
   return plan;
 }
 // The light shown to an arm's group at life time t: 0 green, 1 yellow, 2 red,
-// and the seconds left in it.
+// and the seconds left in it. The pair is reused by the next call (callers
+// read it at once), so asking every car every tick makes no garbage.
+const trafficLightOut = [0, 0];
 function trafficLight(sig, g, t) {
   const u = (((t + sig.offset) % sig.C) + sig.C) % sig.C,
     s0 = g ? sig.G0 + 5 : 0,
     G = g ? sig.G1 : sig.G0,
-    x = (((u - s0) % sig.C) + sig.C) % sig.C;
-  if (x < G) return [0, G - x];
-  if (x < G + 3) return [1, G + 3 - x];
-  return [2, sig.C - x];
+    x = (((u - s0) % sig.C) + sig.C) % sig.C,
+    out = trafficLightOut;
+  if (x < G) (out[0] = 0), (out[1] = G - x);
+  else if (x < G + 3) (out[0] = 1), (out[1] = G + 3 - x);
+  else (out[0] = 2), (out[1] = sig.C - x);
+  return out;
 }
 // Called by signals() in src/city.js for each head it stands, in the
 // segment's frame: records where its three lamps are and which approach it
