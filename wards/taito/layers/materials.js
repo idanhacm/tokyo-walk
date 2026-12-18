@@ -514,6 +514,7 @@ function* lightRecentre(x, z, immediate) {
   localLighting.center.value.set(x, z);
   const close = [];
   for (const entry of fixtures.values()) {
+    if (entry[4]) continue; // lights the field only (lifeFixture, streets-life.js)
     const [u, v, p, h] = entry;
     const distance = Math.hypot(u - x, v - z);
     if (distance > 72) continue;

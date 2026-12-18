@@ -176,6 +176,7 @@ function furnitureKerb(seg, len, w, k, row, rnd, angle) {
       furnitureItem(u, v, angle + (s > 0 ? PI : 0), type, type !== 'vending', solid, {
         seed: Math.floor(rnd() * 1e6),
         n: Math.max(2, Math.round(W / 0.62)),
+        row,
       });
     }
 }
@@ -184,6 +185,8 @@ function furnitureSector(id, detail) {
     at(item.u, item.v, item.angle, () => {
       if (!detail && registering && item.solid) obstacle(0, 0, ...item.solid);
       if (item.near === detail) furnitureDraw(item);
+      // A machine pair's painted front comes with the detail layer.
+      else if (detail && item.type === 'vending' && typeof lifeVendingPair === 'function') lifeVendingPair(item, true);
     });
 }
 function furnitureDraw(item) {
@@ -264,6 +267,7 @@ function furnitureDraw(item) {
       return;
     }
     case 'planters':
+      if (typeof lifePots === 'function') return lifePots(-0.84, 0.84, 0.5, r);
       for (let i = 0; i < 3; i++) {
         const x = (i - 1) * 0.58,
           big = r() * 0.12,
@@ -299,6 +303,7 @@ function furnitureDraw(item) {
       return;
     }
     case 'board':
+      if (typeof lifeBoard === 'function') return lifeBoard([0, 1, 0, 1, 2][Math.floor(item.seed / 7) % 5], r);
       for (const s of [-1, 1])
         quad(pos(-0.27, 0, s * 0.2), pos(0.27, 0, s * 0.2), pos(0.27, 0.92, s * 0.02), pos(-0.27, 0.92, s * 0.02), white, 'streetKit', ...furnitureCell('board'));
       return;
@@ -335,6 +340,7 @@ function furnitureDraw(item) {
       return;
     }
     case 'net': {
+      if (typeof lifeGarbage === 'function') return lifeGarbage(1.4, 0.9, r);
       for (let i = 0; i < 6; i++)
         box((i % 3) * 0.42 - 0.42, Math.floor(i / 3) * 0.32, (r() - 0.5) * 0.2, 0.4, 0.34, 0.5, [0xe8e6df, 0xcfd8de, 0xdcd3c0][i % 3]);
       for (const s of [-1, 1]) kerbPanel(0, 0, s * 0.33, 1.4, 0.72, 'net', 0xffffff);
@@ -342,9 +348,12 @@ function furnitureDraw(item) {
       return;
     }
     case 'vending':
+      if (typeof lifeVendingPair === 'function') return lifeVendingPair(item, false);
       furnitureVending(-0.56, item.seed % 3);
       furnitureVending(0.56, (item.seed >> 2) % 3);
       return;
+    default:
+      if (typeof lifeDraw === 'function') lifeDraw(item, r);
   }
 }
 function furnitureCell(name) {

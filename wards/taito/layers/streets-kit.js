@@ -701,6 +701,7 @@ function* kerbPlanning() {
   if (typeof utilityPlan === 'function') utilityPlan();
   yield;
   if (typeof furniturePlan === 'function') yield* furniturePlan();
+  if (typeof lifePlan === 'function') yield* lifePlan();
 }
 // Called by the loader just before the first sector loads, so the plan sees
 // the same footprints and landmarks as it would from streetSector().

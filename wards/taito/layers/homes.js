@@ -93,6 +93,14 @@ function homeTiled(x0, y0, x1, y1, z, cell, cellW, cellH, tint = white) {
 }
 // A potted plant: the pot as a box and two crossed sprites of foliage.
 function homePot(x, z, s, kind, pot) {
+  // A turned pot with a rim, soil, a saucer and a plant (streets-life.js).
+  if (typeof lifePot === 'function') {
+    const [u, v] = world(x, z),
+      r = random(Math.abs(Math.floor(u * 131 + v * 71)) + 1),
+      R = 0.14 * s;
+    lifePot(x, z, R, R * (1.05 + r() * 0.4), (pot % 7) + kind, lifePickPlant(R, r), r);
+    return;
+  }
   const ph = 0.22 * s,
     pw = 0.26 * s;
   box(x, 0, z, pw, ph, pw, pot);
@@ -472,6 +480,12 @@ function homeShelf(plan, r) {
 }
 // A bonsai or small plant in a shallow glazed pot standing at height y.
 function homeBonsai(x, y, z, s, r) {
+  if (typeof lifePot === 'function') {
+    const R = 0.085 * s,
+      species = r() < 0.6 ? 'pine' : ['aspidistra', 'fern', 'pansy', 'grass'][Math.floor(r() * 4)];
+    lifePot(x, z, R, R * 0.75, 5 + Math.floor(r() * 3), [species, R * lifePlantSize[species] * 0.9], r, y, false);
+    return;
+  }
   const pot = [0x6a3f2c, 0x34495e, 0x8d6e4f, 0x2f3a33, 0xa8a49a][Math.floor(r() * 5)],
     size = 0.34 * s,
     kind = r() < 0.6 ? 3 : Math.floor(r() * 3);
@@ -843,9 +857,12 @@ function homeMaterials() {
   map.generateMipmaps = true;
   material('homeAtlas', map, { alphaTest: 0.5, emissive: 0xffffff, emissiveMap: glow, emissiveIntensity: 0 });
   map.wrapS = map.wrapT = T.ClampToEdgeWrapping;
+  // Street life's sheet (streets-life.js) shares this material's program.
+  if (typeof lifeMaterials === 'function') lifeMaterials();
 }
 function homeLights(n) {
   materials.homeAtlas.emissiveIntensity = [0.04, 0.7, 1.25][n];
+  if (typeof lifeLights === 'function') lifeLights(n);
 }
 // Canvas painters for the atlas cells, in cell pixels (y down).
 function homeGrain(c, w, h, n, seed, light, dark) {
