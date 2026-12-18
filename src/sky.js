@@ -263,16 +263,15 @@ void main() {
   // the view crosses more of the layer, until the haze below hides them.
   // They scatter the sun forward strongly, so they shine round the sun and
   // stay brighter than the sky elsewhere; dense parts toward the sun dim
-  // what they pass on. The map's finer levels show only where they fit
-  // (filtered along the view's footprint), and far off the strokes blur
-  // into streaks along the horizon.
+  // what they pass on. The map's finer levels show only where they fit,
+  // and far off the strokes blur into a soft veil along the horizon.
   // Low down, seen through a hundred kilometres of air, they soften further
   // and fade.
-  vec2 high = d.xz / max(d.y, .015) * SKY_HIGH + cloudOffset.x * SKY_HIGH_DRIFT + vec2(.31, .67);
+  vec2 high = d.xz / max(d.y, .015) * SKY_HIGH + cloudOffset.x * SKY_HIGH_DRIFT + vec2(.31, .67), fw = fwidth(high);
   float soft = 1. + 2.5 * (1. - smoothstep(.05, .35, d.y));
-  vec2 hx = dFdx(high) * soft, hy = dFdy(high) * soft;
   if (d.y > .015) {
-    float tau = textureGrad(cloudCirrus, high, hx, hy).r * 4. * skyCirrus.w;
+    float tau = textureLod(cloudCirrus, high, log2(max(max(fw.x, fw.y) * soft * ${CIRRUS_RES}., 1e-3))).r;
+    tau *= tau * 4. * skyCirrus.w;
     float hide = (1. - exp(-tau / max(d.y, .2))) * exp(-.2 / d.y) * smoothstep(.015, .05, d.y);
     sky = mix(sky, skyCirrus.rgb * (.5 + .5 * skyPhase(mu, .7) * exp(-.6 * tau)), hide);
   }

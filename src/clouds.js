@@ -235,7 +235,7 @@ float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
   if (bulk) return clamp(.25 - d / 160., 0., 1.) * wet;
   // Crisp over the growing tops, softer down the sides, where the cloud
   // evaporates into the dry air round it.
-  float edge = mix(46., 22., smoothstep(.3, .75, cloudLow / max(tall, 60.)));
+  float edge = mix(38., 22., smoothstep(.3, .75, cloudLow / max(tall, 60.)));
   if (fine) {
     if (d > 40.) return 0.;
     vec2 keep = 1. - smoothstep(vec2(14., 7.), vec2(28., 14.), vec2(cloudFoot));
@@ -245,7 +245,7 @@ float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
       d += keep.x * (16. - 42. * b.b) + keep.y * (8. - 21. * b.a);
       // Wisps: where the billows run high the skin thins over a longer
       // reach, lower on the cloud more than on its crisp top.
-      edge += keep.x * 70. * b.r * b.r * (1.3 - wet);
+      edge += keep.x * 56. * b.r * b.r * (1.3 - wet);
     }
   }
   return clamp(-d / edge, 0., 1.) * wet;
@@ -420,8 +420,11 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
         vec4 cell = textureLod(cloudDetail, at, 0.);
         // Cells packed into a sheet with gaps where the patch is thick,
         // thinning to scattered smaller cells toward its edge: lone flecks
-        // all over would read as popcorn.
-        float lumps = max(cell.g, cell.b * mix(.6, .95, cell.r)) * .75 + cell.r * .35, body = smoothstep(-.05, .65, lumps - .62 + 1.1 * sheet);
+        // all over would read as popcorn. The billows run through each cell,
+        // so none is a plain disc: they bulge, dent and merge into their
+        // neighbours.
+        float lumps = max(cell.g * (.45 + .75 * cell.r), cell.b * mix(.45, .95, cell.a)) * .8 + cell.r * .3;
+        float body = smoothstep(-.05, .65, lumps - .62 + 1.1 * sheet);
         // The side of a cell toward the sun is lit, the far side shaded by
         // the cell itself.
         float toward = textureLod(cloudDetail, at + vec3(hazeSun.x, 0., hazeSun.z) * (.05 / max(length(hazeSun.xz), .1)), 0.).g;
@@ -1038,21 +1041,25 @@ function cloudCirrusStrokes(day = cloudDay) {
   g.instanceCount = 9;
   return g;
 }
-// Draws the day's cirrus map on the GPU.
+// Draws the day's cirrus map on the GPU: the strokes add up their depth in
+// a target of half floats (bytes where those cannot be drawn to), and one
+// pass stores its square root in bytes, finest where the cirrus are faint,
+// so a thin veil shows no steps; the sky squares it back.
 function cloudCirrusMap(day = cloudDay) {
-  const half = renderer.extensions.has('EXT_color_buffer_float'),
+  const options = { format: T.RedFormat, depthBuffer: false, wrapS: T.RepeatWrapping, wrapT: T.RepeatWrapping, generateMipmaps: false },
+    sum = new T.WebGLRenderTarget(CIRRUS_RES, CIRRUS_RES, {
+      ...options,
+      type: renderer.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType,
+      minFilter: T.NearestFilter,
+      magFilter: T.NearestFilter,
+    }),
     target = new T.WebGLRenderTarget(CIRRUS_RES, CIRRUS_RES, {
-      format: T.RedFormat,
-      type: half ? T.HalfFloatType : T.UnsignedByteType,
-      depthBuffer: false,
-      wrapS: T.RepeatWrapping,
-      wrapT: T.RepeatWrapping,
+      ...options,
+      type: T.UnsignedByteType,
       minFilter: T.LinearMipmapLinearFilter,
       magFilter: T.LinearFilter,
       generateMipmaps: true,
     });
-  // Far off, the strokes lie along the horizon: keep them sharp along it.
-  target.texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const geometry = cloudCirrusStrokes(day),
     pass = new T.ShaderMaterial({
       vertexShader: cloudCirrusVertex,
@@ -1065,24 +1072,37 @@ function cloudCirrusMap(day = cloudDay) {
       depthWrite: false,
       side: T.DoubleSide,
     }),
+    root = new T.ShaderMaterial({
+      vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+      fragmentShader: 'uniform sampler2D sum;\nvoid main(){gl_FragColor=vec4(sqrt(max(texelFetch(sum,ivec2(gl_FragCoord.xy),0).r,0.)),0.,0.,1.);}',
+      uniforms: { sum: { value: sum.texture } },
+      depthTest: false,
+      depthWrite: false,
+    }),
     mesh = new T.Mesh(geometry, pass),
     scene = new T.Scene(),
+    s = cloudState,
     before = renderer.getRenderTarget(),
     clear = renderer.getClearColor(new T.Color()),
     alpha = renderer.getClearAlpha(),
     auto = renderer.autoClear;
   mesh.frustumCulled = false;
   scene.add(mesh);
-  renderer.setRenderTarget(target);
+  renderer.setRenderTarget(sum);
   renderer.setClearColor(0x000000, 0);
   renderer.clear(true, false, false);
   renderer.autoClear = false;
-  renderer.render(scene, cloudState.camera);
+  renderer.render(scene, s.camera);
   renderer.autoClear = auto;
   renderer.setClearColor(clear, alpha);
+  s.screen.material = root;
+  renderer.setRenderTarget(target);
+  renderer.render(s.scene, s.camera);
   renderer.setRenderTarget(before);
   geometry.dispose();
   pass.dispose();
+  root.dispose();
+  sum.dispose();
   return target;
 }
 // Makes the weather map of a day and sets the field from it: the domes, the
