@@ -25,6 +25,8 @@ const reflection = {
   image: { value: null },
   imageOld: { value: null },
   blend: { value: 1 },
+  // Texture units of the capture per radian, across and up.
+  scale: { value: new T.Vector2(0.44, 0.78) },
   updates: 0,
   water: data.water.map(([r]) => {
     const xs = r.filter((_, i) => !(i % 2)),
@@ -138,6 +140,8 @@ function reflectWard(steady = false) {
   eye.near = 0.1;
   eye.far = 245;
   eye.updateProjectionMatrix();
+  const tanHalf = Math.tan((eye.fov * PI) / 360);
+  r.scale.value.set(0.5 / (tanHalf * eye.aspect), 0.5 / tanHalf);
   eye.position.set(x, -camera.position.y, z);
   eye.rotation.set(-pitch, -(yaw + lead), 0, 'YXZ');
   eye.updateMatrixWorld();
@@ -171,12 +175,46 @@ function reflectionShader(shader, water) {
   shader.uniforms.mirrorTransformOld = reflection.matrixOld;
   shader.uniforms.mirrorImageOld = reflection.imageOld;
   shader.uniforms.mirrorBlend = reflection.blend;
+  shader.uniforms.mirrorScale = reflection.scale;
   shader.fragmentShader =
     'uniform mat4 mirrorTransform;uniform sampler2D mirrorImage;uniform float mirrorAmount;\n' +
-    'uniform mat4 mirrorTransformOld;uniform sampler2D mirrorImageOld;uniform float mirrorBlend;\n' +
-    shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      `
+    'uniform mat4 mirrorTransformOld;uniform sampler2D mirrorImageOld;uniform float mirrorBlend;uniform vec2 mirrorScale;\n' +
+    shader.fragmentShader.replace('#include <opaque_fragment>', (water ? waterMirrorGlsl : streetMirrorGlsl) + '\n    #include <opaque_fragment>');
+}
+// Open water (surfaces-water.js): the scene in the capture where it holds
+// the reflected ray, the sky's image light elsewhere, over the lit body by
+// Fresnel's law, and the sun's glint on top. A facet tilted toward the eye
+// lifts the reflected ray by twice its slope; one tilted sideways turns it by
+// twice its slope times the sine of the ray's elevation, so at a low angle a
+// reflection breaks up and down into columns rather than sideways. What a
+// pixel averages away (waterVar) blurs it the same way, mostly up and down.
+const waterMirrorGlsl = `
+    vec3 waterR = waterSky;
+    if (mirrorAmount > 0.) {
+    vec3 wv = normalize(cameraPosition - site);
+    vec2 wf = normalize(site.xz - cameraPosition.xz + vec2(1e-4, 0.));
+    vec2 wo = vec2(-2. * dot(waterSlope, vec2(-wf.y, wf.x)) * wv.y, 2. * dot(waterSlope, wf)) * mirrorScale;
+    float ws = sqrt(waterVar * .5);
+    vec2 wb = vec2(2. * ws * wv.y, 1.4 * ws) * mirrorScale;
+    float wl = log2(1. + wb.x * 512. + wb.y * 40.) + .9;
+    vec4 proj = mirrorTransform * vec4(site.x, 0., site.z, 1.);
+    vec2 u0 = proj.xy / max(.01, proj.w) * .5 + .5 + wo;
+    vec3 imageR = textureLod(mirrorImage, u0 + vec2(0., wb.y), wl).rgb * .3 + textureLod(mirrorImage, u0, wl).rgb * .4 + textureLod(mirrorImage, u0 - vec2(0., wb.y), wl).rgb * .3;
+    float valid = smoothstep(0., .06, min(min(u0.x, 1. - u0.x), min(u0.y, 1. - u0.y)));
+    if (mirrorBlend < 1.) {
+      vec4 projO = mirrorTransformOld * vec4(site.x, 0., site.z, 1.);
+      vec2 u1 = projO.xy / max(.01, projO.w) * .5 + .5 + wo;
+      vec3 imageO = textureLod(mirrorImageOld, u1 + vec2(0., wb.y), wl).rgb * .3 + textureLod(mirrorImageOld, u1, wl).rgb * .4 + textureLod(mirrorImageOld, u1 - vec2(0., wb.y), wl).rgb * .3;
+      float validO = smoothstep(0., .06, min(min(u1.x, 1. - u1.x), min(u1.y, 1. - u1.y)));
+      float v = mix(validO, valid, mirrorBlend);
+      imageR = mix(imageO * validO, imageR * valid, mirrorBlend) / max(.001, v);
+      valid = v;
+    }
+    waterR = mix(waterSky, imageR, valid * mirrorAmount);
+    }
+    outgoingLight = mix(outgoingLight, waterR * mix(.8, 1., waterShore), waterF) + waterSun;`;
+// Wet or lamplit streets: the capture's lights and sheen, and mirror-like puddles.
+const streetMirrorGlsl = `
     // Skip the capture lookups entirely in daylight away from water.
     if (mirrorAmount > 0.) {
     vec4 proj=mirrorTransform*vec4(site.x,0.,site.z,1.);
@@ -185,25 +223,18 @@ function reflectionShader(shader, water) {
     vec2 uvO=projO.xy/max(.01,projO.w)*.5+.5;
     float validN=smoothstep(0.,.06,min(min(uvR.x,1.-uvR.x),min(uvR.y,1.-uvR.y)));
     float validO=smoothstep(0.,.06,min(min(uvO.x,1.-uvO.x),min(uvO.y,1.-uvO.y)));
-    // Reuse the normal map sample. Puddles and open water mirror sharply.
+    // Reuse the normal map sample. Puddles mirror sharply.
     vec3 bumps=vec3(mapN.xy/max(normalScale,vec2(.01)),mapN.z);
-    float mirrorLod=${water ? '.6' : 'mix(2.4,.3,puddleMask)'};
-    vec2 wobble=bumps.xy*vec2(.009,.035)*${water ? '1.' : '(1.-.9*puddleMask)'};
+    float mirrorLod=mix(2.4,.3,puddleMask);
+    vec2 wobble=bumps.xy*vec2(.009,.035)*(1.-.9*puddleMask);
     vec3 imageN=textureLod(mirrorImage,uvR+wobble,mirrorLod).rgb;
     vec3 imageO=textureLod(mirrorImageOld,uvO+wobble,mirrorLod).rgb;
     float valid=mix(validO,validN,mirrorBlend)*mirrorAmount;
     vec3 imageR=mix(imageO*validO,imageN*validN,mirrorBlend)/max(.001,mix(validO,validN,mirrorBlend));
     float fresnel=.02+.98*pow(1.-max(dot(normalize(vViewPosition),normal),0.),5.);
-    ${
-      water
-        ? `outgoingLight=mix(outgoingLight,imageR*mix(.62,1.,waterShore),valid*min(1.,.06+1.05*fresnel));`
-        : `float sheen=.074+.08*clamp(bumps.y+.4,0.,1.);
+    float sheen=.074+.08*clamp(bumps.y+.4,0.,1.);
     float night=min(1.,lampPower);
     outgoingLight+=imageR*valid*night*((.08+glint)*sheen*(1.-wetAmount)+wetAmount*(.04+.42*fresnel));
     outgoingLight=mix(outgoingLight,imageR,valid*puddleMask*(.28+.64*fresnel));
-    outgoingLight+=bounce*wetAmount*(.03+.5*fresnel)*(1.+puddleMask);`
-    }
-    }
-    #include <opaque_fragment>`,
-    );
-}
+    outgoingLight+=bounce*wetAmount*(.03+.5*fresnel)*(1.+puddleMask);
+    }`;

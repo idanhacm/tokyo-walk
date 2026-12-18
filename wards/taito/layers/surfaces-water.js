@@ -1,48 +1,179 @@
-// Open water: static two-scale wave normals, a Fresnel mirror, darker water near
-// the banks, lotus beds in the southern basin of Shinobazu Pond and a concrete
-// embankment along the Taitō bank of the Sumida and Kanda rivers.
+// Open water. Wind waves in four octaves from 6 m down to a few centimetres,
+// each a tile of a slope field drawn at load that runs downwind at the speed
+// of its waves on life time (the breeze and gusts of wind.js), so a still
+// view stays still while life sleeps. The tiles carry their slopes and the
+// square of their slopes, so the GPU's mipmaps average both over a pixel's
+// footprint: the waves a pixel cannot hold drop out of its normal and go
+// into its roughness instead (LEAN mapping), and the far water turns to a
+// soft sheen and a wide glitter path rather than shimmering. Gusts darken
+// streaks and patches that ride the wind, slicks lie smooth along it, and the
+// water is calm in the lee of a bank or an island, where the wind has had no
+// run to raise waves. Below the surface the Sumida is a turbid green-brown
+// and Shinobazu a darker olive; the reflection (reflections.js) and the sky
+// lie over it by Fresnel's law. Lotus beds lie in the southern basin of
+// Shinobazu Pond, concrete walls along the Taitō bank of the Sumida and the
+// Kanda, and the far half of each river, beyond the ward's border, is water
+// too, out to a far bank as wide again.
 const shoreFrame = [3080, 2300, 4300];
-// Sum of sines with whole wave numbers, so the sheet tiles. Mostly wind-driven
-// in one direction, with shorter cross ripples.
-function waveNormalTexture() {
+const waterLane = {
+  slopes: { value: null },
+  noise: { value: null },
+  // The capture's spread: texture units per radian across and up.
+  wakes: { value: Array.from({ length: 6 }, () => new T.Vector4(0, 0, 0, 0)) },
+  wakeTrails: { value: Array.from({ length: 6 }, () => new T.Vector4(0, 0, 0, 0)) },
+  farHalf: null,
+  near: { x: Infinity, z: Infinity, on: false },
+};
+// A tileable field of wind waves on a 256 texel tile: wave numbers from 3 to
+// 26 a tile, spread about the +u axis (downwind), with the same slope in each
+// band of wave number (a saturated wind sea) and a Stokes second harmonic
+// that sharpens the crests. R and G: the slope along u and v (0.5 is flat,
+// one unit 3 RMS slopes), B: the squared slope over 12, A: the height.
+function waveSlopeTexture() {
   const S = 256,
     rnd = random(5150),
     waves = [];
-  for (let i = 0; i < 30; i++) {
-    const a = 0.45 + (rnd() - 0.5) * (i % 3 ? 1.3 : 3),
-      k = 2 + rnd() ** 1.7 * 30,
+  for (let i = 0; i < 64; i++) {
+    const k = 3 * Math.pow(26 / 3, rnd()),
+      a = (rnd() - 0.5) * (rnd() < 0.25 ? 3.2 : 1.6),
       kx = Math.round(Math.cos(a) * k),
       ky = Math.round(Math.sin(a) * k);
-    if (kx || ky) waves.push([kx, ky, 1 / Math.hypot(kx, ky) ** 1.3, rnd() * 2 * PI]);
+    if (kx || ky) waves.push([kx, ky, 1 / Math.hypot(kx, ky), rnd() * 2 * PI]);
   }
-  const slope = new Float32Array(S * S * 2);
-  let sum = 0;
+  const sx = new Float32Array(S * S),
+    sy = new Float32Array(S * S),
+    h = new Float32Array(S * S);
+  let sum = 0,
+    top = 0;
   for (let y = 0; y < S; y++)
     for (let x = 0; x < S; x++) {
       let dx = 0,
-        dy = 0;
+        dy = 0,
+        z = 0;
       for (const [kx, ky, amp, ph] of waves) {
-        const c = Math.cos((2 * PI * (kx * x + ky * y)) / S + ph) * amp;
-        dx += c * kx;
-        dy += c * ky;
+        const f = (2 * PI * (kx * x + ky * y)) / S + ph,
+          s = Math.sin(f) + 0.28 * Math.sin(2 * f);
+        dx -= s * kx * amp;
+        dy -= s * ky * amp;
+        z += (Math.cos(f) + 0.14 * Math.cos(2 * f)) * amp;
       }
-      const i = (y * S + x) * 2;
-      slope[i] = dx;
-      slope[i + 1] = dy;
+      const i = y * S + x;
+      sx[i] = dx;
+      sy[i] = dy;
+      h[i] = z;
       sum += dx * dx + dy * dy;
+      top = Math.max(top, Math.abs(z));
     }
-  const scale = 0.22 / Math.sqrt(sum / (S * S)),
-    bytes = new Uint8Array(S * S * 4);
+  const k = 1 / Math.sqrt(sum / (S * S)),
+    bytes = new Uint8Array(S * S * 4),
+    byte = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
   for (let i = 0; i < S * S; i++) {
-    const nx = -slope[i * 2] * scale,
-      ny = -slope[i * 2 + 1] * scale,
-      l = Math.hypot(nx, ny, 1);
-    bytes[i * 4] = 127.5 + (127.5 * nx) / l;
-    bytes[i * 4 + 1] = 127.5 + (127.5 * ny) / l;
-    bytes[i * 4 + 2] = 127.5 + 127.5 / l;
-    bytes[i * 4 + 3] = 255;
+    const a = sx[i] * k,
+      b = sy[i] * k;
+    bytes[i * 4] = byte(0.5 + a / 6);
+    bytes[i * 4 + 1] = byte(0.5 + b / 6);
+    bytes[i * 4 + 2] = byte((a * a + b * b) / 12);
+    bytes[i * 4 + 3] = byte(0.5 + (0.5 * h[i]) / top);
   }
-  return dataTexture(bytes, S);
+  const tex = dataTexture(bytes, S);
+  tex.colorSpace = T.NoColorSpace;
+  return tex;
+}
+// Smooth tileable noise, 128 texels: three independent fields of four
+// octaves (R, G, B) and a finer one (A), each from 0 to 1 about 0.5.
+function waterNoiseTexture() {
+  const S = 128,
+    bytes = new Uint8Array(S * S * 4);
+  for (let c = 0; c < 4; c++) {
+    const rnd = random(7301 + c * 97),
+      field = new Float32Array(S * S);
+    for (let o = c === 3 ? 2 : 0; o < (c === 3 ? 6 : 4); o++) {
+      const n = 4 << o,
+        grid = Array.from({ length: n * n }, () => rnd()),
+        w = 0.5 ** (o - (c === 3 ? 2 : 0));
+      for (let y = 0; y < S; y++)
+        for (let x = 0; x < S; x++) {
+          const u = (x / S) * n,
+            v = (y / S) * n,
+            i = Math.floor(u),
+            j = Math.floor(v),
+            fu = (u - i) * (u - i) * (3 - 2 * (u - i)),
+            fv = (v - j) * (v - j) * (3 - 2 * (v - j)),
+            g = (a, b) => grid[(a % n) + (b % n) * n];
+          field[y * S + x] += w * ((g(i, j) * (1 - fu) + g(i + 1, j) * fu) * (1 - fv) + (g(i, j + 1) * (1 - fu) + g(i + 1, j + 1) * fu) * fv);
+        }
+    }
+    let lo = Infinity,
+      hi = -Infinity;
+    for (const v of field) (lo = Math.min(lo, v)), (hi = Math.max(hi, v));
+    for (let i = 0; i < S * S; i++) bytes[i * 4 + c] = Math.round((255 * (field[i] - lo)) / (hi - lo));
+  }
+  const tex = dataTexture(bytes, S);
+  tex.colorSpace = T.NoColorSpace;
+  return tex;
+}
+// The far half of each river: the ward's border runs down the middle of the
+// Sumida and the Kanda, and beyond it the far city keeps the water clear but
+// the ground lay bare. Each border segment with water inside it gets the
+// width of water it has inside, mirrored outward, so the river is as wide
+// again to a far bank. Returns the border's wet run as [x, z, ox, oz] at
+// each of its points, (ox, oz) the far bank there.
+function riverFarHalf() {
+  if (waterLane.farHalf) return waterLane.farHalf;
+  const B = data.border,
+    n = B.length / 2,
+    wetAt = (x, z) => data.water.some(([o, ...holes]) => inside(x, z, o) && !holes.some((h) => inside(x, z, h)));
+  const seg = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n,
+      a = B[2 * i],
+      b = B[2 * i + 1],
+      c = B[2 * j],
+      d = B[2 * j + 1],
+      l = Math.hypot(c - a, d - b) || 1;
+    let nx = (d - b) / l,
+      nz = (a - c) / l;
+    const mx = (a + c) / 2,
+      mz = (b + d) / 2;
+    if (inside(mx + nx * 2, mz + nz * 2, B)) (nx = -nx), (nz = -nz);
+    let w = 0;
+    if (wetAt(mx - nx * 4, mz - nz * 4)) while (w < 120 && wetAt(mx - nx * (w + 2), mz - nz * (w + 2))) w += 2;
+    seg.push(w >= 10 ? [nx, nz, w] : null);
+  }
+  const runs = [];
+  for (let i = 0; i < n; i++) {
+    const s = seg[i],
+      p = seg[(i + n - 1) % n];
+    if (!s && !p) continue;
+    // At each point the mean of the wet segments that meet there.
+    let nx = 0,
+      nz = 0,
+      w = 0,
+      k = 0;
+    for (const q of [s, p])
+      if (q) {
+        nx += q[0];
+        nz += q[1];
+        w += q[2];
+        k++;
+      }
+    const l = Math.hypot(nx, nz) || 1;
+    runs.push([i, B[2 * i], B[2 * i + 1], B[2 * i] + (nx / l) * (w / k), B[2 * i + 1] + (nz / l) * (w / k), !!s]);
+  }
+  waterLane.farHalf = { runs, n };
+  return waterLane.farHalf;
+}
+// Quads of the far half: [x0, z0, x1, z1, ox1, oz1, ox0, oz0] per wet segment.
+function riverFarQuads() {
+  const { runs, n } = riverFarHalf(),
+    at = new Map(runs.map((r) => [r[0], r])),
+    quads = [];
+  for (const r of runs) {
+    if (!r[5]) continue;
+    const q = at.get((r[0] + 1) % n);
+    if (q) quads.push([r[1], r[2], q[1], q[2], q[3], q[4], r[3], r[4]]);
+  }
+  return quads;
 }
 // Open water over the whole ward at 4.2 m a texel, blurred so the value falls
 // from 1 in open water to 0.5 at the bank.
@@ -62,6 +193,14 @@ function shoreTexture() {
         c.closePath();
       }
     c.fill('evenodd');
+    // The far half of the rivers, past the border.
+    c.beginPath();
+    for (const q of riverFarQuads()) {
+      c.moveTo((q[0] + ox) * k, (q[1] + oz) * k);
+      for (let i = 2; i < 8; i += 2) c.lineTo((q[i] + ox) * k, (q[i + 1] + oz) * k);
+      c.closePath();
+    }
+    c.fill('nonzero');
   }).image;
   const px = canvas.getContext('2d').getImageData(0, 0, S, S).data;
   let a = new Float32Array(S * S),
@@ -90,41 +229,130 @@ function shoreTexture() {
 }
 function prepareWater() {
   surfaceTextures.shore = shoreTexture();
+  waterLane.slopes.value = waveSlopeTexture();
+  waterLane.noise.value = waterNoiseTexture();
   const water = materials.water;
-  water.normalMap = waveNormalTexture();
-  water.normalScale.set(0.6, 0.6);
+  // The shader draws the surface from the slope tiles; no picture or normal map.
+  water.map = null;
+  water.normalMap = null;
   water.metalness = 0;
-  water.roughness = 0.075;
+  water.roughness = 0.12;
   material('lotus', lotusSheet(), { alphaTest: 0.5 });
   materials.lotus.shadowSide = T.DoubleSide;
 }
+// The octaves: tile size (m), turn from the wind, wave speed (m/s), and the
+// distance beyond which a pixel holds none of its waves (only their roughness).
+const waterOctaves = [
+  [23, 0.0, 2.1, 1e5],
+  [6.7, 0.38, 1.15, 900],
+  [1.9, -0.31, 0.62, 160],
+  [0.53, 0.17, 0.34, 45],
+];
+const waterGlsl = `
+uniform sampler2D waveSlopes, waterNoise;
+uniform float waterTime;
+const vec2 waterWind = vec2(-.342, -.94), waterAcross = vec2(.94, -.342);
+vec2 waterSlope;
+float waterVar;
+// The gust fronts of wind.js, so a gust that bends the trees roughens the water.
+float waterTri(float x) {
+  x = abs(fract(x * .159155 + .75) * 2. - 1.);
+  return x * x * (6. - 4. * x) - 1.;
+}
+float waterGustFront(vec2 p, float t) {
+  float s = dot(p, waterWind) - 5.2 * t, c = dot(p, waterAcross);
+  float g = waterTri(s * .11 + c * .021) + .7 * waterTri(s * .043 - c * .029 + 2.1) + .45 * waterTri(c * .083 + s * .019 - t * .13);
+  return smoothstep(-.6, 1.9, g);
+}
+// One octave: its slope (mean over the pixel) into waterSlope, what the pixel
+// averages away into waterVar.
+void waterOctave(vec2 p, float L, vec2 d, float c, float amp) {
+  vec2 e = vec2(-d.y, d.x);
+  vec4 s = texture(waveSlopes, vec2(dot(p, d) - c * waterTime, dot(p, e)) / L);
+  vec2 m = (s.rg * 2. - 1.) * 3.;
+  waterVar += max(0., s.b * 12. - dot(m, m)) * amp * amp;
+  waterSlope += (m.x * d + m.y * e) * amp;
+}
+`;
 function waterShader(shader, head) {
   shader.uniforms.shoreMask = { value: surfaceTextures.shore };
-  shader.fragmentShader = 'uniform sampler2D shoreMask;\n' + shader.fragmentShader
+  shader.uniforms.waveSlopes = waterLane.slopes;
+  shader.uniforms.waterNoise = waterLane.noise;
+  shader.uniforms.waterTime = lifeTime;
+  const shoreAt = (p) => `texture2D(shoreMask, (${p} + vec2(${shoreFrame[0]}., ${shoreFrame[1]}.)) / ${shoreFrame[2]}.).r`;
+  const octaves = waterOctaves
+    .map(([L, turn, c, far], i) => {
+      const dx = -0.342 * Math.cos(turn) + 0.94 * Math.sin(turn),
+        dz = -0.94 * Math.cos(turn) - 0.342 * Math.sin(turn);
+      return `if (waterFar < ${far.toFixed(1)}) waterOctave(site.xz, ${L.toFixed(2)}, vec2(${dx.toFixed(4)}, ${dz.toFixed(4)}), ${c.toFixed(2)}, waterAmp.${'xyzw'[i]});
+    else waterVar += waterAmp.${'xyzw'[i]} * waterAmp.${'xyzw'[i]};`;
+    })
+    .join('\n    ');
+  shader.fragmentShader = 'uniform sampler2D shoreMask;\n' + waterGlsl + shader.fragmentShader
     .replace(
       '#include <map_fragment>',
       `
-    // Deep water: olive in the pond, grey-green in the rivers.
-    diffuseColor.rgb = site.x < -1500. ? vec3(.05, .066, .042) : vec3(.04, .056, .062);`,
+    // The body of the water: Shinobazu a dark olive brown, the rivers a turbid
+    // green-brown, in broad patches of silt.
+    bool waterPond = site.x < -1500.;
+    vec4 waterPatch = texture(waterNoise, site.xz / 530.);
+    diffuseColor.rgb = (waterPond ? vec3(.026, .03, .018) : vec3(.042, .048, .03)) * (.82 + .36 * waterPatch.g);`,
     )
     .replace(
       '#include <color_fragment>',
       `${head}
-    float waterShore = smoothstep(.5, .93, texture2D(shoreMask, (site.xz + vec2(${shoreFrame[0]}., ${shoreFrame[1]}.)) / ${shoreFrame[2]}.).r);
-    diffuseColor.rgb *= mix(.45, 1., waterShore);`,
+    float waterShore = smoothstep(.5, .93, ${shoreAt('site.xz')});
+    diffuseColor.rgb *= mix(.7, 1., waterShore);`,
     )
     .replace(
       '#include <normal_fragment_maps>',
       `
-    // Ripples on a longer swell; flatter with distance so the far water mirrors.
-    vec3 mapN = texture2D(normalMap, vNormalMapUv).xyz * 2. - 1.;
-    vec3 swell = texture2D(normalMap, mat2(.6, -.8, .8, .6) * vNormalMapUv * .23 + .17).xyz * 2. - 1.;
-    mapN.xy = (mapN.xy * .8 + swell.xy * .45) * normalScale * mix(1., .4, smoothstep(10., 150., length(vViewPosition)));
-    normal = normalize(tbn * mapN);
-    // Specular anti-aliasing: where the ripples turn faster than a pixel, widen
-    // the highlight instead of letting the moon and lamps sparkle and crawl.
-    vec3 rippleDx = dFdx(normal), rippleDy = dFdy(normal);
-    roughnessFactor = sqrt(roughnessFactor * roughnessFactor + min(4. * (dot(rippleDx, rippleDx) + dot(rippleDy, rippleDy)), .35));`,
+    // Wind waves. Fetch: how much open water lies upwind, 10 m for the
+    // ripples and 40 m for the longer waves.
+    float waterFar = length(vViewPosition);
+    float waterFetch = smoothstep(.5, .9, ${shoreAt('site.xz - waterWind * 10.')}),
+      waterFetchL = waterFetch * smoothstep(.45, .9, ${shoreAt('site.xz - waterWind * 40.')});
+    // Gusts and cat's paws ride downwind; slicks lie in streaks along it.
+    vec2 waterDrift = site.xz - waterWind * 3.6 * waterTime;
+    float waterGust = waterGustFront(site.xz, waterTime) * .4 + texture(waterNoise, waterDrift / 190.).r * .75 + texture(waterNoise, waterDrift / 57. + .31).b * .55 - .62;
+    float waterSlick = smoothstep(.6, .7, texture(waterNoise, vec2(dot(site.xz, waterAcross) / 16., dot(waterDrift, waterWind) / 260.) + .53).g);
+    vec4 waterAmp;
+    if (waterPond) {
+      float paw = smoothstep(.08, .42, waterGust);
+      waterAmp = vec4(.006, .012 + .022 * paw, .014 + .05 * paw, .012 + .055 * paw) * vec4(waterFetchL, waterFetchL, waterFetch, waterFetch);
+    } else {
+      float g = clamp(waterGust + .1, 0., 1.);
+      waterAmp = vec4(.05 * waterFetchL * (.8 + .4 * g), .055 * sqrt(waterFetchL) * (.6 + .8 * g) * (1. - .3 * waterSlick),
+        .06 * waterFetch * (.3 + 1.2 * g) * (1. - .7 * waterSlick), .056 * waterFetch * (.2 + 1.4 * g) * (1. - .8 * waterSlick));
+    }
+    waterSlope = vec2(0.);
+    waterVar = 0.;
+    ${octaves}
+    // The resolved slope tilts the normal; what the pixel cannot hold widens
+    // the highlight (alpha squared grows by the slope variance).
+    vec3 waterN = normalize(vec3(-waterSlope.x, 1., -waterSlope.y));
+    normal = normalize((viewMatrix * vec4(waterN, 0.)).xyz);
+    vec3 waterDx = dFdx(waterN), waterDy = dFdy(waterN);
+    float waterA2 = .00022 + waterVar + min(.5 * (dot(waterDx, waterDx) + dot(waterDy, waterDy)), .04);
+    roughnessFactor = sqrt(sqrt(waterA2));`,
+    )
+    .replace(
+      '#include <aomap_fragment>',
+      `
+    // The surface's own reflection is drawn after the lighting (reflections.js):
+    // the sun's glint and the sky (or the captured scene) over the body by
+    // Fresnel's law. Hold them out of the lit body here.
+    vec3 waterSun = reflectedLight.directSpecular;
+    reflectedLight.directSpecular = vec3(0.);
+    reflectedLight.indirectSpecular = vec3(0.);
+    float waterCos = max(dot(geometryViewDir, normal), 0.);
+    float waterF = .02 + .98 * pow(1. - waterCos, 5.);
+    #ifdef USE_ENVMAP
+    vec3 waterSky = getIBLRadiance(geometryViewDir, normal, material.roughness);
+    #else
+    vec3 waterSky = vec3(0.);
+    #endif
+    #include <aomap_fragment>`,
     );
 }
 // Atlas: two floating pad clusters (top), one raised leaf and one flower
@@ -421,9 +649,42 @@ function riverWall() {
     );
   }
 }
+// The far half of the rivers as water, and a wall along the far bank.
+function riverFarWater() {
+  const g = buf('water');
+  for (const q of riverFarQuads()) {
+    const n = g.p.length / 3;
+    for (let i = 0; i < 8; i += 2) {
+      g.p.push(q[i], 0.003, q[i + 1]);
+      g.c.push(1, 1, 1);
+      g.u.push(q[i] / 9, -q[i + 1] / 9);
+    }
+    g.i.push(n, n + 1, n + 2, n, n + 2, n + 3);
+    // The far bank faces back across the river.
+    segment(q[6], q[7], q[4], q[5], (l) => {
+      box(0, -0.6, -0.45, l + 0.9, 1.75, 0.9, 0x8a8881);
+      box(0, 1.15, -0.45, l + 0.95, 0.12, 1.0, 0xbeb8ac);
+    });
+  }
+}
 function waterEdges() {
   combine(() => {
     lotusBeds();
     riverWall();
+    riverFarWater();
   });
 }
+// The waves run on life time: while open water is near and in view, life
+// has something moving to draw.
+lifeMovers.push({
+  water: true,
+  move() {
+    const n = waterLane.near;
+    if (Math.hypot(player.x - n.x, player.z - n.z) > 4) {
+      n.x = player.x;
+      n.z = player.z;
+      n.on = typeof nearWater === 'function' && nearWater(player.x, player.z);
+    }
+    return n.on && typeof reflectionWaterInView === 'function' && reflectionWaterInView();
+  },
+});
