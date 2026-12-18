@@ -91,7 +91,7 @@ function templePlasterMap() {
         r = 24 + rnd() * 70,
         a = rnd() * PI * 2,
         span = 0.5 + rnd() * 1.1;
-      c.strokeStyle = rnd() < 0.55 ? 'rgba(255,253,246,0.13)' : 'rgba(110,96,78,0.075)';
+      c.strokeStyle = rnd() < 0.55 ? 'rgba(255,253,246,0.12)' : 'rgba(150,136,116,0.045)';
       c.lineWidth = 5 + rnd() * 20;
       templeWrap(c, w, h, x, y, r + 20, (u, v) => {
         c.beginPath();
@@ -99,24 +99,24 @@ function templePlasterMap() {
         c.stroke();
       });
     }
-    // Hairline cracks: short wandering runs, some branching once.
-    for (let i = 0; i < 16; i++) {
+    // Hairline cracks: short wandering runs.
+    for (let i = 0; i < 9; i++) {
       let x = rnd() * w,
         y = rnd() * h,
         a = rnd() * PI * 2;
       const path = [[x, y]];
-      for (let s = 0; s < 14 + rnd() * 18; s++) {
+      for (let s = 0; s < 8 + rnd() * 12; s++) {
         a += (rnd() - 0.5) * 1.1;
-        x += Math.cos(a) * 5;
-        y += Math.sin(a) * 5;
+        x += Math.cos(a) * 4;
+        y += Math.sin(a) * 4;
         path.push([x, y]);
       }
       const [x0, y0] = path[0];
       templeWrap(c, w, h, x0, y0, 180, (u, v) => {
         c.beginPath();
         for (const [k, [px, py]] of path.entries()) (k ? c.lineTo : c.moveTo).call(c, px - x0 + u, py - y0 + v);
-        c.strokeStyle = 'rgba(70,58,46,0.36)';
-        c.lineWidth = 0.9;
+        c.strokeStyle = 'rgba(90,78,64,0.28)';
+        c.lineWidth = 0.8;
         c.stroke();
       });
     }
@@ -321,6 +321,14 @@ function templeMaterials() {
     door: [materials.door.map, 0],
   };
   for (const [key, [map, normal]] of Object.entries(settings)) templeMaterial(key, map, normal);
+  // The carved guardians catch the light in their folds and locks: their
+  // painting doubles as a height map.
+  for (const key of ['guardian0', 'guardian1']) {
+    const m = materials[key];
+    if (!m || m.bumpMap) continue;
+    m.bumpMap = m.map;
+    m.bumpScale = 1.6;
+  }
 }
 function templeMaterial(key, map, normal) {
   const base = materials[key],

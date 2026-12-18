@@ -134,9 +134,14 @@ function roof(y, w, d, h, style = '') {
 function lantern(y, r, h, label, carved = false) {
   const profile = [0.62, 0.76, 0.88, 0.95, 0.98, 1, 1, 1, 0.98, 0.95, 0.88, 0.76, 0.62],
     n = 48;
+  // The paper sags a little under its own weight: the rings crowd toward
+  // the foot and the body is fullest below its middle.
   function vertex(i, j) {
-    const a = (i / n - 0.25) * 2 * PI;
-    return pos(Math.sin(a) * r * profile[j], y + (h * j) / 12, Math.cos(a) * r * profile[j]);
+    const a = (i / n - 0.25) * 2 * PI,
+      t = j / 12,
+      bulge = Math.sin(PI * t),
+      R = r * profile[j] * (1 + 0.03 * bulge * (1 - t)) / 1.012;
+    return pos(Math.sin(a) * R, y + h * (t - 0.04 * bulge * (1 - t)), Math.cos(a) * R);
   }
   for (let i = 0; i < n; i++)
     for (let j = 0; j < 12; j++)
