@@ -79,6 +79,9 @@ function waveSlopeTexture() {
   }
   const tex = dataTexture(bytes, S);
   tex.colorSpace = T.NoColorSpace;
+  // Sharper far waves where the GPU filters cheaply; a software renderer
+  // pays for each extra tap on the CPU.
+  tex.anisotropy = softwareRendered() ? 1 : 4;
   return tex;
 }
 // Smooth tileable noise, 128 texels: three independent fields of four
@@ -112,6 +115,7 @@ function waterNoiseTexture() {
   }
   const tex = dataTexture(bytes, S);
   tex.colorSpace = T.NoColorSpace;
+  tex.anisotropy = 1;
   return tex;
 }
 // The far half of each river: the ward's border runs down the middle of the
@@ -227,6 +231,7 @@ function shoreTexture() {
   for (let i = 0; i < S * S; i++) bytes[i] = 255 * a[i];
   const tex = dataTexture(bytes, S, T.RedFormat);
   tex.wrapS = tex.wrapT = T.ClampToEdgeWrapping;
+  tex.anisotropy = 1;
   return tex;
 }
 function prepareWater() {
@@ -405,11 +410,6 @@ function waterShader(shader, head) {
     reflectedLight.indirectSpecular = vec3(0.);
     float waterCos = max(dot(geometryViewDir, normal), 0.);
     float waterF = .02 + .98 * pow(1. - waterCos, 5.);
-    #ifdef USE_ENVMAP
-    vec3 waterSky = getIBLRadiance(geometryViewDir, normal, material.roughness);
-    #else
-    vec3 waterSky = vec3(0.);
-    #endif
     #include <aomap_fragment>`,
     );
 }

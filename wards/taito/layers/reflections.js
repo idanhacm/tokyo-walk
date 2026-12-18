@@ -221,7 +221,13 @@ function reflectionShader(shader, water) {
 // reflection breaks up and down into columns rather than sideways. What a
 // pixel averages away (waterVar) blurs it the same way, mostly up and down.
 const waterMirrorGlsl = `
-    vec3 waterR = waterSky;
+    // The sky's image light, read only where the capture does not cover.
+    #ifdef USE_ENVMAP
+    #define WATER_SKY getIBLRadiance(geometryViewDir, normal, material.roughness)
+    #else
+    #define WATER_SKY vec3(0.)
+    #endif
+    vec3 waterR;
     if (mirrorAmount > 0.) {
     vec3 wv = normalize(cameraPosition - site);
     vec2 wf = normalize(site.xz - cameraPosition.xz + vec2(1e-4, 0.));
@@ -242,8 +248,8 @@ const waterMirrorGlsl = `
       imageR = mix(imageO * validO, imageR * valid, mirrorBlend) / max(.001, v);
       valid = v;
     }
-    waterR = mix(waterSky, imageR, valid * mirrorAmount);
-    }
+    waterR = valid > .999 ? imageR : mix(WATER_SKY, imageR, valid);
+    } else waterR = WATER_SKY;
     outgoingLight = mix(outgoingLight, waterR * mix(.8, 1., waterShore), waterF) + waterSun;`;
 // Wet or lamplit streets: the capture's lights and sheen, and mirror-like puddles.
 const streetMirrorGlsl = `
