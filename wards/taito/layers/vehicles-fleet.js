@@ -79,6 +79,20 @@ function vehicleSheet() {
       grime.fillRect(px, py - 40 * rnd(), 1.5, 20 + 40 * rnd());
     }
     dots(alb, x, y, w, h, 9000, 1, 'rgba(0,0,0,0.025)');
+    // Light scratches where hands, bags and doors meet the paint: round the
+    // handles and along the sills, fine strokes that dull the clear coat.
+    for (let i = 0; i < 70; i++) {
+      const px = x + rnd() * w,
+        py = y + h * (rnd() < 0.6 ? 0.4 + rnd() * 0.12 : 0.12 + rnd() * 0.1),
+        a = (rnd() - 0.5) * 0.6,
+        l = 4 + rnd() * 14;
+      grime.strokeStyle = 'rgba(255,255,255,' + (0.1 + 0.15 * rnd()) + ')';
+      grime.lineWidth = 0.6;
+      grime.beginPath();
+      grime.moveTo(px, py);
+      grime.lineTo(px + Math.cos(a) * l, py + Math.sin(a) * l);
+      grime.stroke();
+    }
   }
   // Tinted glass: a dark mirror for the sky and the street.
   cell('glass', '#99a2aa', 0.03, 0.88);

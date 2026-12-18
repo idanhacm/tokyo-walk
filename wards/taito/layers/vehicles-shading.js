@@ -15,12 +15,12 @@
 const vehicleKinds = ['keiBox', 'keiVan', 'hatch', 'sedan', 'taxi', 'minivan', 'van', 'keiTruck', 'boxTruck', 'scooter', 'motorbike', 'bus'];
 const vehicleCabins = {
   keiBox: [[1.1, 0.05, -0.95, 0.97], [0.36, 1.72, 0.64, 0]],
-  keiVan: [[1.42, 0.72, -1.55, 1.04], [0.42, 1.82, 0.64, 2]],
+  keiVan: [[1.22, 0.66, -1.55, 1.04], [0.42, 1.82, 0.64, 2]],
   hatch: [[0.82, -0.28, -1.12, 0.95], [0.32, 1.45, 0.76, 0]],
   sedan: [[0.66, -0.4, -1.18, 0.94], [0.3, 1.38, 0.78, 0]],
   taxi: [[1.25, 0.3, -1.0, 1.02], [0.36, 1.68, 0.74, 1]],
   minivan: [[1.5, 0.45, -0.62, 1.07], [0.38, 1.78, 0.76, 0]],
-  van: [[2.05, 1.2, -2.2, 1.1], [0.45, 1.9, 0.76, 2]],
+  van: [[1.82, 1.06, -2.2, 1.1], [0.45, 1.9, 0.76, 2]],
   keiTruck: [[1.52, 0.66, 0.44, 1.08], [0.45, 1.7, 0.64, 4]],
   boxTruck: [[2.86, 2.06, 1.46, 1.25], [0.8, 2.18, 0.74, 4]],
   bus: [[4.95, 4.4, -5.0, 1.32], [0.55, 2.95, 1.15, 3]],
@@ -286,7 +286,25 @@ vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,float driver,float seed){
       t2=vehicleBoxT(ro,ri,vec3(x-.1,hp-.1,.32),vec3(x+.05,hp+.5,hw-.08),t,n);if(t2<t){t=t2;id=1.;}
       t2=vehicleBoxT(ro,ri,vec3(x-.1,hp-.1,-hw+.08),vec3(x+.05,hp+.5,-.32),t,n);if(t2<t){t=t2;id=1.;}
     }
+    // Over the aisle edges: a grab rail under the roof with hand straps on
+    // it, and a pole from floor to roof at every second row.
+    for(int s=0;s<2;s++){
+      float z0=s==0?-.36:.36;
+      if(abs(rd.z)<1e-4)continue;
+      float tz=(z0-ro.z)/rd.z;
+      if(tz<=0.||tz>=t)continue;
+      vec3 q=ro+rd*tz;
+      if(q.x<back||q.x>seat+.1)continue;
+      float fs=fract((q.x+5.)/.36)*.36,fp=fract((q.x+5.2)/1.68)*1.68;
+      bool rail=abs(q.y-(roof-.1))<.016,
+        strap=fs<.022&&q.y>roof-.36&&q.y<roof-.1,
+        ring=q.y>roof-.45&&q.y<roof-.34&&abs(length(vec2(fs-.011,q.y-(roof-.395)))-.042)<.009,
+        pole=fp<.035&&q.y>flo&&q.y<roof;
+      if(rail||strap||ring||pole){t=tz;n=vec3(0.,0.,-sign(rd.z));id=pole?7.:rail?8.:9.;}
+    }
   }
+  // A saloon's parcel shelf under the back screen.
+  if(lay<.5&&(k==3||k==4)){t2=vehicleBoxT(ro,ri,vec3(back-.45,belt-.05,-hw),vec3(rear-.02,belt-.01,hw),t,n);if(t2<t){t=t2;id=3.;}}
   // Dashboard, and the steering wheel on the right.
   t2=vehicleBoxT(ro,ri,vec3(dash-.42,flo,-hw),vec3(dash+.4,belt+.06,hw),t,n);if(t2<t){t=t2;id=3.;}
   vec3 wc=vec3(dash-.5,max(belt-.02,hp+.32),lay==3.?hw-.42:zs),wa=normalize(vec3(-1.,lay==3.?1.6:.62,0.));
@@ -324,12 +342,13 @@ vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,float driver,float seed){
   }else{
     float h=fract(seed*13.7);
     vec3 cloth=h<.3?vec3(.05,.05,.055):h<.55?vec3(.12,.11,.1):h<.8?vec3(.16,.15,.13):vec3(.07,.065,.06);
-    alb=id<2.5?cloth:id<3.5?vec3(.025):id<4.5?vec3(.02):id<5.5?vec3(.36,.25,.19):vec3(.5);
+    if(lay==3.)cloth=vec3(.07,.09,.16);
+    alb=id<2.5?cloth:id<3.5?vec3(.025):id<4.5?vec3(.02):id<5.5?vec3(.36,.25,.19):id<6.5?vec3(.5):id<7.5?vec3(.55,.38,.06):id<8.5?vec3(.45,.46,.47):vec3(.6,.6,.58);
     if(id<2.5&&lay==1.&&p.y>hp+.28)alb=vec3(.62,.62,.6);
     if(id==5.&&p.y>hp+.7)alb=vec3(.02);
     if(id==6.){float c=fract(seed*29.3);alb=c<.4?vec3(.55,.56,.58):c<.6?vec3(.25,.32,.42):c<.8?vec3(.05):vec3(.22,.22,.21);}
   }
-  return vec4(alb*light*(.5+.5*max(n.y,0.)+.25*abs(n.z)),0.);
+  return vec4(alb*light*(lay==3.?1.7:1.)*(.5+.5*max(n.y,0.)+.25*abs(n.z)),0.);
 }`;
 // Fragment code at the end of the lit shading (before the street's contact
 // shade): clear coat over the paint, glass over the cabin. Expects
