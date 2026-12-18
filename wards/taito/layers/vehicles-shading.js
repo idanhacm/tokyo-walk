@@ -252,12 +252,15 @@ float vehicleBallT(vec3 ro,vec3 rd,vec3 c,float r){
 }
 // The cabin seen along rd from ro (model frame) on the glass: rgb, and a = 1
 // where the ray leaves by a far window (rgb is then unused). light: the
-// light inside per unit albedo; driver > 0 seats one, seed varies the car.
-vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,float driver,float seed){
+// light inside per unit albedo; driver > 0 seats one, seed varies the car;
+// glow: a bus's saloon lamps (0 off, 1 full, at night in traffic).
+vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,float driver,float seed,float glow){
   int k=int(vVehicleKind+.5);
   vec4 cab=vehicleCab[k],room=vehicleRoom[k];
   float dash=cab.x,seat=cab.y,rear=cab.z,belt=cab.w,flo=room.x,roof=room.y,hw=room.z,lay=room.w;
   if(lay<0.)return vec4(.02*light,0.);
+  glow*=step(2.5,lay)*step(lay,3.5);
+  light+=vec3(.9,.95,1.)*glow*1.2;
   vec3 ri=1./rd,n=vec3(0.,1.,0.);
   float t=1e3,t2,id=0.,zs=hw*.52,hp=flo+(lay==3.?.5:.22);
   float back=lay<1.5?rear-.3:rear;
@@ -330,7 +333,11 @@ vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,float driver,float seed){
   vec3 alb;
   vec3 p=ro+rd*min(t,te);
   if(te<t){
-    if(te==mx.y){n=vec3(0.,-sign(rd.y),0.);alb=rd.y>0.?vec3(.42,.41,.39):vec3(.03);}
+    if(te==mx.y){
+      n=vec3(0.,-sign(rd.y),0.);alb=rd.y>0.?vec3(.42,.41,.39):vec3(.03);
+      // The saloon lamps: two strips along the roof over the seats.
+      if(rd.y>0.&&glow>0.&&abs(abs(p.z)-hw*.5)<.07&&p.x<seat-.2)return vec4(vec3(2.2,2.3,2.4)*glow,0.);
+    }
     else if(te==mx.z){
       n=vec3(0.,0.,-sign(rd.z));
       if(p.y>belt+.01&&!(lay==2.&&p.x<seat-.35))return vec4(0.,0.,0.,1.);
@@ -391,8 +398,9 @@ function vehicleShadingBody(near, driver, reach = 48) {
       // windows.
       vec3 vehIn=vec3(.012)*vehAmb+vehicleAround(vehV,vehAmb,vehSunC,vehSunD,.4)*.12*vColor;
       ${near ? `if(vehNear>0.){
+        // (The version with a driver is traffic's, which declares trafficNight.)
         vec3 vehRd=normalize(vVehicleLocal-vVehicleEye);
-        vec4 vehC=vehicleCabin(vVehicleLocal+vehRd*.004,vehRd,vehAmb*.42,${driver ? '1.' : '0.'},dot(vVehicleTint,vec3(.31,.57,.83))+vVehicleFinish.y);
+        vec4 vehC=vehicleCabin(vVehicleLocal+vehRd*.004,vehRd,vehAmb*.42,${driver ? '1.' : '0.'},dot(vVehicleTint,vec3(.31,.57,.83))+vVehicleFinish.y,${driver ? 'trafficNight' : '0.'});
         // Out through the far glass: the street and the buildings round
         // the horizon, the sky only well above it, behind a second pane
         // tinted as this one.

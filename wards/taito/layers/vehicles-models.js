@@ -61,10 +61,13 @@ const vehicleCells = {
   ledHead: [512, 768, 64, 64],
   ledTail: [576, 768, 64, 64],
   vacant: [640, 768, 128, 64],
+  // A bus's windows: the glass cell sampled two texels off its centre, still
+  // glass to the shading, so that traffic can light the saloon at night.
+  litGlass: [516, 0, 124, 128],
 };
 // Plain cells are sampled at their centre only, so no mip level ever reaches
 // into a neighbouring cell.
-const vehiclePlain = new Set(['glass', 'trim', 'chrome', 'under', 'amber', 'headPlain', 'tailPlain', 'seat', 'stop', 'roofLamp', 'cloth', 'plateLamp', 'ledHead', 'ledTail']);
+const vehiclePlain = new Set(['glass', 'trim', 'chrome', 'under', 'amber', 'headPlain', 'tailPlain', 'seat', 'stop', 'roofLamp', 'cloth', 'plateLamp', 'ledHead', 'ledTail', 'litGlass']);
 function vehicleUV(name) {
   const [x, y, w, h] = vehicleCells[name];
   if (vehiclePlain.has(name)) return [(x + w / 2) / 1024, (y + h / 2) / 1024, (x + w / 2) / 1024, (y + h / 2) / 1024];
@@ -619,7 +622,7 @@ function vehicleLoft(g, s, fine) {
       if (fritted) cell = 'glass';
       if (cell === 'paint') uv = [A, B, C, D].map(paintUV);
       else {
-        const [u0, v0, u1, v1] = vehicleUV(cell);
+        const [u0, v0, u1, v1] = vehicleUV(cell === 'glass' && s.litGlass && !fritted ? 'litGlass' : cell);
         uv = [
           [u0, v0],
           [u1, v0],
@@ -2114,7 +2117,7 @@ function vehicleBus(fine) {
       top: [[5.25, 0.62], [5.246, 0.8], [5.236, 0.98], [5.2, 1.1], [5.14, 1.35], [5.06, 2.86], [4.96, 3.02], [4.7, 3.07], [-4.9, 3.08], [-5.15, 3.02], [-5.23, 2.86], [-5.25, 1.2]],
       belt: [[5.2, 1.12], [4.0, 1.18], [3.9, 1.32], [-5.25, 1.32]], xc: 5.2, xf: 4.96, xr: -5.15, xt: -5.23, roofW: 1, crown: 0.03, tumble: 0.02, tuck: 0.04, gap: 0.07, filletF: 0.05, filletB: 0.05,
       glass: [[5.0, -5.1]], pillars: [[3.62, 3.52], [2.15, 2.05], [0.62, 0.52], [-1.55, -1.65], [-3.1, -3.2], [-4.45, -4.55]], pillar: 'trim', frame: 'paint', rearGlass: true,
-      rim: 'van',
+      rim: 'van', litGlass: true,
       front: { lamp: { y: [0.5, 0.68, 0.5, 0.7], t: [-24, 34], proj: [[0.25, 0.5, 1.2, 1], [0.62, 0.5, 1.2, 1]] }, amber: { y: [0.72, 0.78, 0.72, 0.78], t: [0, 34] }, bar: [0.3, 0.5, 1.22], plate: [0.4, P.white] },
       rear: { lamp: { y: [0.72, 1.18, 0.72, 1.18], t: [6, 62] }, amber: { y: [0.72, 0.84, 0.72, 0.84], t: [8, 60] }, bar: [0.3, 0.52, 1.22], plate: [0.66, P.white], stop: [2.66, 2.7, 0.3] },
     };
