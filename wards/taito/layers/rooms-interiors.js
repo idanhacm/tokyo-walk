@@ -25,20 +25,28 @@
 
 // Per room kind (shopKindNames for 0 to 7; 8 the kitchenware shops of
 // Kappabashi and 9 the stock rooms of Ameyoko, whose open fronts the market
-// layer stocks): the inside of the picture used as the back wall (x0, y0, x1,
-// y1 in the cell, y up), and the part of the picture whose colours stock the
-// shelves.
+// layer stocks): rect, the inside of the picture used as the back wall (x0,
+// y0, x1, y1 in the cell, y up); goods, the part of the picture whose colours
+// stock the kitchenware shelves; left and right, the crops of the picture that
+// line the side walls as you look in (a crop of no width leaves a plain wall);
+// spans, the heights in metres the two crops cover on their walls (left from,
+// to, right from, to); light, the colour of the room's light. The pictures
+// are photographs of real-looking rooms, so the room keeps them: the back wall
+// is the picture, and the shelves along the sides are pieces of it. The
+// kitchenware shops have no picture of their own: their rooms take the tea
+// shop's shelves of teapots, pots and boxed tea, repeated along the back wall
+// too (rect is then the crop repeated), while their fascia keeps the mart's.
 const roomKinds = [
-  { rect: [0.05, 0.2, 0.95, 0.69], goods: [0.08, 0.25, 0.45, 0.6] },
-  { rect: [0.2, 0.36, 0.97, 0.69], goods: [0.2, 0.45, 0.6, 0.62] },
-  { rect: [0.03, 0.06, 0.97, 0.8], goods: [0.62, 0.3, 0.97, 0.75] },
-  { rect: [0.05, 0.38, 0.97, 0.83], goods: [0.65, 0.45, 0.85, 0.6] },
-  { rect: [0.04, 0.22, 0.96, 0.6], goods: [0.4, 0.35, 0.6, 0.55] },
-  { rect: [0.04, 0.06, 0.96, 0.84], goods: [0.05, 0.35, 0.65, 0.85] },
-  { rect: [0.02, 0.2, 0.97, 0.9], goods: [0.02, 0.3, 0.95, 0.75] },
-  { rect: [0.04, 0.3, 0.95, 0.87], goods: [0.3, 0.35, 0.55, 0.55] },
-  { rect: [0.03, 0.06, 0.97, 0.8], goods: [0.62, 0.3, 0.97, 0.75] },
-  { rect: [0.03, 0.06, 0.97, 0.8], goods: [0.62, 0.3, 0.97, 0.75] },
+  { rect: [0.05, 0.12, 0.95, 0.6], goods: [0.08, 0.25, 0.45, 0.6], left: [0.2, 0.18, 0.46, 0.6], right: [0.7, 0.06, 0.94, 0.58], spans: [0.42, 1.95, 0.04, 1.95], light: 0xffd6a8 },
+  { rect: [0.16, 0.05, 0.97, 0.6], goods: [0.2, 0.45, 0.6, 0.62], left: [0.11, 0.36, 0.64, 0.6], right: [0.68, 0.05, 0.86, 0.6], spans: [1.02, 2.05, 0.04, 2.1], light: 0xffe7c6 },
+  { rect: [0.03, 0.06, 0.97, 0.8], goods: [0.62, 0.3, 0.97, 0.75], left: [0.045, 0.08, 0.385, 0.66], right: [0.395, 0.1, 0.475, 0.56], spans: [0.02, 2.1, 0.1, 1.75], light: 0xeef4ff },
+  { rect: [0.04, 0.06, 0.97, 0.83], goods: [0.65, 0.45, 0.85, 0.6], left: [0, 0, 0, 0], right: [0.5, 0.05, 0.97, 0.72], spans: [0, 0, 0.02, 2.4], light: 0xffcf98 },
+  { rect: [0.04, 0.1, 0.96, 0.6], goods: [0.4, 0.35, 0.6, 0.55], left: [0.6, 0.36, 0.74, 0.65], right: [0.3, 0.36, 0.42, 0.66], spans: [1.0, 2.1, 1.0, 2.1], light: 0xffbf7c },
+  { rect: [0.04, 0.06, 0.96, 0.84], goods: [0.05, 0.35, 0.65, 0.85], left: [0.11, 0.36, 0.51, 0.93], right: [0.11, 0.36, 0.51, 0.93], spans: [0.15, 2.25, 0.15, 2.25], light: 0xffe2bd },
+  { rect: [0.02, 0.03, 0.97, 0.9], goods: [0.02, 0.3, 0.95, 0.75], left: [0, 0.05, 0.27, 0.92], right: [0.56, 0.05, 0.97, 0.92], spans: [0.02, 2.45, 0.02, 2.45], light: 0xfff0d8 },
+  { rect: [0.04, 0.07, 0.95, 0.87], goods: [0.3, 0.35, 0.55, 0.55], left: [0.82, 0.35, 0.92, 0.86], right: [0.15, 0.3, 0.7, 0.63], spans: [0.6, 2.2, 0.55, 1.75], light: 0xffd9a8 },
+  { rect: [0.7, 0.06, 0.94, 0.58], goods: [0.62, 0.3, 0.97, 0.75], left: [0.7, 0.06, 0.94, 0.58], right: [0.2, 0.18, 0.46, 0.6], spans: [0.04, 1.95, 0.42, 1.95], light: 0xfff3e4 },
+  { rect: [0.03, 0.06, 0.97, 0.8], goods: [0.62, 0.3, 0.97, 0.75], left: [0.045, 0.08, 0.385, 0.66], right: [0.395, 0.1, 0.475, 0.56], spans: [0.02, 2.1, 0.1, 1.75], light: 0xffe6c8 },
 ];
 // The market bays draw with the mart picture, as before, under picture numbers
 // of their own (shopWallPicture in shop-kinds.js): 16 at Kappabashi and 17 at
@@ -290,10 +298,11 @@ function roomShader(shader, key) {
     return;
   }
   const n = roomKinds.length,
-    arrays = `uniform vec4 roomSeedA[5],roomRectA[${n}],roomGoodsA[${n}];\n`;
+    arrays = `uniform vec4 roomSeedA[5],roomRectA[${n}],roomGoodsA[${n}],roomLeftA[${n}],roomRightA[${n}],roomSpanA[${n}];uniform vec3 roomTintA[${n}];\n`;
   if (shop === 'roomShopLayers') {
     Object.assign(shader.uniforms, roomLayerUniforms());
-    // The market bays' pictures (16, 17) read the mart picture's layer.
+    // The market bays' pictures (16, 17) read the mart picture's layer (the
+    // kitchenware rooms read the tea picture's, in roomShopGlsl).
     shader.vertexShader = shader.vertexShader.replace(
       'vLayerMap = layerOf[int(layer + .5)];',
       'vLayerMap = layer > 15.5 ? layerOf[2] : layerOf[int(layer + .5)];',
@@ -323,153 +332,88 @@ function roomLayerUniforms() {
       roomSeedA: { value: [0, 4, 8, 12, 16].map((i) => new T.Vector4(...seeds.slice(i, i + 4))) },
       roomRectA: { value: roomKinds.map((k) => new T.Vector4(...k.rect)) },
       roomGoodsA: { value: roomKinds.map((k) => new T.Vector4(...k.goods)) },
+      roomLeftA: { value: roomKinds.map((k) => new T.Vector4(...k.left)) },
+      roomRightA: { value: roomKinds.map((k) => new T.Vector4(...k.right)) },
+      roomSpanA: { value: roomKinds.map((k) => new T.Vector4(...k.spans)) },
+      // The light's colour in linear light, as the room's tint.
+      roomTintA: { value: roomKinds.map((k) => { const c = new T.Color(k.light); return new T.Vector3(c.r, c.g, c.b); }) },
     };
   }
   return roomLayerValues;
 }
 // The layout of each kind of room, in the bay frame (x across from the left
 // edge as seen from the street, y up, z in from the glass; bw the bay's
-// width, d1 the right-hand edge of its door, r1 to r4 the bay's randoms):
-// the depth and height of the room, the colours of floor, walls and ceiling,
-// the light, the goods on the side and back walls, up to four boxes of
-// furniture (lo, hi, a row with gaps rep = (period, width), the styles of
-// their front, top and side faces st, their colour bc), and up to three
-// people p = (x, z, pose + 1 or 0 for nobody, back: 1 facing away, 2 staff
-// facing out), from far to near. Face styles: 0 plain, 1 to 9 shelves of
-// roomItem's goods, 10 timber boards, 11 a lit glass case of cakes, 12 a white
-// panel with a coloured band; tops: 20 magazines, 21 a till, 22 stacked
-// bowls, 23 books, 24 tins and jars, 25 flowers, 26 bread on trays, 27 bowls
-// and glasses on a table or counter. Side walls 31: timber with menus.
+// width, r1 to r4 the bay's randoms): the depth and height of the room, the
+// colours of floor, walls and ceiling, the floor (0 tiles, 1 stone flags, 2
+// boards) and the fixtures. Every kind keeps a picture as its back wall and
+// lines its side walls with crops of it: the pictures are the most real thing
+// in a shop, so the room only adds the depth, the light and the floor and
+// ceiling around them. backSt 41 repeats the crop along the back wall instead.
 const roomLayoutGlsl = `
-    if (rk == 2) {
-      // A convenience store: magazines along the window, a gondola of snacks,
-      // the till counter, a wall of drinks fridges, cool bright tubes.
-      deep = 4.4 + .8 * r1; lid = clamp(lid, 2.5, 2.8);
-      floorC = vec3(.78, .78, .76); wallC = vec3(.8, .81, .82); ceilC = vec3(.84);
-      lightC = vec3(.94, .98, 1.06); level = 1.3; tubes = 1.; tile = .3; gloss = 1.;
-      sideSt = 1.; backSt = 10.; shelfTop = 1.85; rowH = .3; itemW = .11; closeP = 0.; decal = 1.;
-      staffC = vec3(.3, .45, .7);
-      lo0 = vec3(d1 + .1, 0., .15); hi0 = vec3(bw - .25, .95, .42); st0 = vec4(12., 20., 12., 0.); bc0 = vec3(.82);
-      if (bw > 3.6) {
-        lo1 = vec3(1.1, 0., 1.75); hi1 = vec3(bw - 1.45, 1.4, 2.5); st1 = vec4(1., 0., 3., 0.); bc1 = vec3(.86);
-        lo2 = vec3(bw - 1.15, 0., 1.); hi2 = vec3(bw - .6, .98, 2.7); st2 = vec4(12., 21., 12., 0.); bc2 = vec3(.8, .8, .78);
-        pb = vec4(bw - .3, 1.85, 1., 2.);
-      }
-      pa = vec4(1. + r3 * (bw - 2.), deep - .75, 1., step(.5, r4));
-      pc = vec4(d1 + .45 + r4 * max(bw - d1 - 1.2, 0.), .72, step(.3, r3), 0.);
-    } else if (rk == 8) {
-      // Kappabashi: tableware, pans and knives on shelves to the ceiling,
-      // stepped display tables of bowls, open to the street.
-      deep = 4. + r1; lid = clamp(lid, 2.4, 2.8);
-      floorC = vec3(.42, .41, .39); wallC = vec3(.7, .69, .66); ceilC = vec3(.74);
-      lightC = vec3(1., .98, .93); level = 1.3; tubes = 1.; tile = .6; gloss = .4; backTone = .6;
-      sideSt = 4.; backSt = 5.; upperSt = 3.; upperY = 1.7; shelfTop = 2.4; rowH = .34; itemW = .2; closeP = .35; glassOn = 0.;
-      lo0 = vec3(1., 0., 1.4); hi0 = vec3(bw - .7, .55, 2.6); st0 = vec4(3., 22., 3., 0.); bc0 = vec3(.6);
-      lo1 = vec3(1.3, 0., 1.75); hi1 = vec3(bw - 1., .85, 2.25); st1 = vec4(4., 22., 4., 0.); bc1 = vec3(.6);
-      pa = vec4(.4 + r3 * max(d1 - .5, .1), deep - .75, 1., 2.);
-      pb = vec4(.35 + r4 * max(d1 - .5, .1), 1.2 + .5 * r3, step(.3, r3), step(.5, r4));
-      staffC = vec3(.12, .2, .35);
-    } else if (rk == 9) {
-      // Ameyoko: a stock room of cartons and packets under bare bulbs.
-      deep = 3.5 + r1; lid = clamp(lid, 2.4, 2.7);
-      floorC = vec3(.3, .29, .27); wallC = vec3(.55, .5, .45); ceilC = vec3(.5);
-      lightC = vec3(1., .85, .65); level = .95; tubes = 0.; tile = .5;
-      sideSt = 1.; backSt = 3.; shelfTop = 2.3; rowH = .32; itemW = .14; closeP = .6; glassOn = 0.;
-      lo0 = vec3(.9, 0., 1.3); hi0 = vec3(bw - .6, .7, 2.1); st0 = vec4(3., 0., 3., 0.); bc0 = vec3(.45, .32, .2);
-      pa = vec4(.4 + r3 * max(d1 - .5, .1), deep - .6, 1., 2.);
-      staffC = vec3(.3, .25, .2);
+    if (rk == 8) {
+      // Kappabashi: shelves of teapots, pots and boxed goods on three walls
+      // under bright tubes, a worn concrete floor, open to the street.
+      deep = 3.4 + .8 * r1;
+      floorC = vec3(.36, .35, .33); wallC = vec3(.5, .48, .45); ceilC = vec3(.42);
+      tubes = 1.; tile = .6; gloss = .2; floorSt = 1.; backSt = 41.; glassOn = 0.; stack = 1.;
+    } else if (rk == 2 || rk == 9) {
+      // A convenience store (and the stock rooms of Ameyoko behind their
+      // stalls, with the same picture): drinks fridges down one side, a
+      // gondola of goods down the other, a white floor that mirrors the tubes.
+      deep = 3.6 + .8 * r1;
+      floorC = vec3(.66, .66, .64); wallC = vec3(.78, .79, .8); ceilC = vec3(.5);
+      tubes = 1.; tile = .3; gloss = .55; floorSt = 0.;
+      if (rk == 9) { floorC = vec3(.3, .29, .27); wallC = vec3(.5, .46, .42); ceilC = vec3(.3); gloss = 0.; tubes = 0.; tile = .5; glassOn = 0.; }
     } else if (rk == 1) {
-      // A ramen shop: a timber counter with stools, diners with their backs to
-      // the street, the cook behind, the kitchen on the back wall.
-      deep = 4. + .8 * r1; lid = clamp(lid, 2.4, 2.8);
-      floorC = vec3(.2, .19, .18); wallC = vec3(.78, .77, .74); ceilC = vec3(.62, .6, .56);
-      lightC = vec3(1., .9, .76); level = 1.05; tubes = step(.5, r2); tile = .3;
-      sideSt = 31.; backSt = 0.; closeP = .06; decal = 2.; staffC = vec3(.86, .86, .84);
-      lo0 = vec3(.3, 0., 1.5); hi0 = vec3(bw - .3, 1., 1.95); st0 = vec4(10., 27., 10., 0.); bc0 = vec3(.45, .3, .18);
-      lo1 = vec3(.6, .6, 1.05); hi1 = vec3(bw - .3, .67, 1.36); rep1 = vec2(.62, .32); bc1 = vec3(.45, .06, .05);
-      lo2 = vec3(.74, 0., 1.17); hi2 = vec3(bw - .3, .6, 1.24); rep2 = vec2(.62, .05); bc2 = vec3(.55);
-      float n = max(floor((bw - .9) / .62), 1.), i = floor(r4 * n);
-      pa = vec4(bw * (.3 + .45 * r3), 2.4, 1., 2.);
-      pb = vec4(.76 + .62 * i, 1.2, 3., 1.);
-      pc = vec4(.76 + .62 * mod(i + 2., n), 1.2, step(.4, r3) * step(2.5, n) * 3., 1.);
+      // A ramen shop: the kitchen line down one side above a timber counter,
+      // the dining room down the other, dark tiles, warm downlights.
+      deep = 3. + .6 * r1;
+      floorC = vec3(.12, .11, .1); wallC = vec3(.26, .16, .09); ceilC = vec3(.16, .12, .08);
+      tubes = 0.; tile = .3; floorSt = 1.;
     } else if (rk == 4) {
-      // An izakaya: tables of four with people at them, a counter at the
-      // back, timber walls hung with paper menus, warm low light.
-      deep = 4.5 + 1.2 * r1; lid = clamp(lid, 2.3, 2.6);
-      floorC = vec3(.22, .16, .11); wallC = vec3(.36, .24, .15); ceilC = vec3(.3, .22, .15);
-      lightC = vec3(1., .74, .48); level = .85; tubes = 0.; tile = .9;
-      sideSt = 31.; backSt = 0.; closeP = .05; decal = 2.; staffC = vec3(.08, .08, .1);
-      lo0 = vec3(.35, .7, 1.25); hi0 = vec3(bw - .2, .74, 2.05); rep0 = vec2(1.65, .95); bc0 = vec3(.2, .12, .07); st0 = vec4(0., 27., 0., 0.);
-      lo1 = vec3(.79, 0., 1.6); hi1 = vec3(bw - .2, .7, 1.7); rep1 = vec2(1.65, .07); bc1 = vec3(.05);
-      lo2 = vec3(.4, 0., deep - 1.4); hi2 = vec3(bw - .4, 1.05, deep - .9); st2 = vec4(10., 27., 10., 0.); bc2 = vec3(.3, .19, .1);
-      float tx = .825 + 1.65 * floor(r3 * max(bw - 1.3, .1) / 1.65);
-      pa = vec4(tx + .1, 2.3, 2., 0.);
-      pb = vec4(tx - .2, 1., 2., 1.);
-      pc = vec4(tx + 1.65 * (step(tx + 2.2, bw) * 2. - 1.) + .1, 1., step(.3, r4) * 2., 1.);
+      // An izakaya: timber walls with shelves and lanterns, dark boards.
+      deep = 3.6 + r1;
+      floorC = vec3(.13, .09, .06); wallC = vec3(.24, .15, .08); ceilC = vec3(.14, .1, .06);
+      tubes = 0.; tile = .16; floorSt = 2.;
     } else if (rk == 3) {
-      // A café: small tables, a counter with a lit cake case and the
-      // barista, warm downlights.
-      deep = 4.4 + 1.4 * r1; lid = clamp(lid, 2.5, 3.);
-      floorC = vec3(.33, .23, .15); wallC = vec3(.6, .52, .43); ceilC = vec3(.32, .28, .25);
-      lightC = vec3(1., .8, .58); level = .9; tubes = 0.; tile = .9;
-      sideSt = 0.; backSt = 0.; closeP = .45; decal = 3.; staffC = vec3(.12, .1, .09);
-      lo0 = vec3(.5, .7, .95); hi0 = vec3(bw - .3, .73, 1.6); rep0 = vec2(1.45, .65); bc0 = r2 < .5 ? vec3(.38, .25, .15) : vec3(.72, .71, .68); st0 = vec4(0., 27., 0., 0.);
-      lo1 = vec3(.8, 0., 1.24); hi1 = vec3(bw - .3, .7, 1.31); rep1 = vec2(1.45, .05); bc1 = vec3(.06);
-      lo2 = vec3(1., 0., deep - 1.3); hi2 = vec3(bw - .25, 1., deep - .8); st2 = vec4(11., 0., 0., 0.); bc2 = vec3(.15, .12, .1);
-      float tx = .825 + 1.45 * floor(r3 * max(bw - 1.1, .1) / 1.45);
-      pa = vec4(bw * (.45 + .3 * r4), deep - .5, 1., 2.);
-      pb = vec4(tx, 1.75, 2., 0.);
-      pc = vec4(tx + .05, .75, step(.45, r4) * 2., 1.);
+      // A café: the counter and its machine down one side, a plaster wall
+      // down the other, oak boards, a dark ceiling.
+      deep = 3.8 + r1;
+      floorC = vec3(.26, .17, .1); wallC = vec3(.4, .35, .29); ceilC = vec3(.1, .095, .09);
+      tubes = 0.; tile = .14; floorSt = 2.;
     } else if (rk == 5) {
-      // A bookshop: shelves of spines, a table of piles, a tall bay.
-      deep = 4.5 + 1.5 * r1; lid = clamp(lid, 2.4, 2.8);
-      floorC = vec3(.45, .36, .26); wallC = vec3(.75, .73, .68); ceilC = vec3(.8);
-      lightC = vec3(1., .95, .86); level = 1.05; tubes = 1.; tile = .9;
-      sideSt = 6.; backSt = 6.; shelfTop = 2.1; rowH = .3; itemW = .035; closeP = .5;
-      lo0 = vec3(1., 0., 1.3); hi0 = vec3(bw - .9, .78, 2.2); st0 = vec4(6., 23., 6., 0.); bc0 = vec3(.4, .28, .18);
-      lo1 = vec3(.9, 0., 3.); hi1 = vec3(bw - .8, 1.8, 3.35); st1 = vec4(6., 0., 0., 0.); bc1 = vec3(.4, .28, .18);
-      pa = vec4(1. + r3 * (bw - 2.), 2.65, 1., 1.);
-      pb = vec4(.6 + r4 * (bw - 1.2), .95, step(.5, r3), step(.5, r4));
-    } else if (rk == 0) {
-      // A tea shop: canisters on timber shelves, a counter, the keeper.
-      deep = 3.6 + .9 * r1; lid = clamp(lid, 2.3, 2.8);
-      floorC = vec3(.3, .28, .26); wallC = vec3(.62, .55, .44); ceilC = vec3(.45, .35, .25);
-      lightC = vec3(1., .84, .64); level = .9; tubes = 0.; tile = .45;
-      sideSt = 7.; backSt = 0.; shelfTop = 1.9; rowH = .34; itemW = .13; closeP = .6; staffC = vec3(.18, .22, .2);
-      lo0 = vec3(bw * .45, 0., 2.); hi0 = vec3(bw - .3, .9, 2.55); st0 = vec4(10., 24., 10., 0.); bc0 = vec3(.32, .2, .12);
-      lo1 = vec3(d1 + .25, 0., .55); hi1 = vec3(min(d1 + 1.7, bw - .3), .72, 1.05); st1 = vec4(10., 24., 10., 0.); bc1 = vec3(.35, .22, .13);
-      pa = vec4(bw * (.55 + .3 * r3), 2.85, 1., 2.);
+      // A bookshop: shelves of books down both sides, boards, downlights.
+      deep = 3.6 + 1.2 * r1;
+      floorC = vec3(.3, .22, .14); wallC = vec3(.55, .52, .47); ceilC = vec3(.2);
+      tubes = 0.; tile = .12; floorSt = 2.;
     } else if (rk == 6) {
-      // A florist: stepped stands of buckets, flowers on the walls.
-      deep = 3.5 + r1; lid = clamp(lid, 2.4, 2.9);
-      floorC = vec3(.45, .44, .42); wallC = vec3(.8, .8, .78); ceilC = vec3(.82);
-      lightC = vec3(1., .96, .9); level = 1.; tubes = 0.; tile = .45;
-      sideSt = 9.; backSt = 0.; shelfTop = 1.6; rowH = .5; itemW = .3; closeP = .6; staffC = vec3(.25, .32, .22);
-      lo0 = vec3(.3, 0., .35); hi0 = vec3(bw - .3, .35, .85); st0 = vec4(9., 25., 9., 0.); bc0 = vec3(.4, .41, .42);
-      lo1 = vec3(.3, 0., .85); hi1 = vec3(bw - .3, .7, 1.35); st1 = vec4(9., 25., 9., 0.); bc1 = vec3(.4, .41, .42);
-      pa = vec4(bw * (.3 + .4 * r3), 2.3, 1., 2.);
+      // A florist: plants up both sides, a wet concrete floor.
+      deep = 3. + .8 * r1;
+      floorC = vec3(.3, .29, .27); wallC = vec3(.5, .5, .48); ceilC = vec3(.16);
+      tubes = 0.; tile = .4; floorSt = 1.; gloss = .25;
+    } else if (rk == 7) {
+      // A bakery: bread on shelves and in a case, terracotta tiles.
+      deep = 3.2 + .8 * r1;
+      floorC = vec3(.4, .24, .15); wallC = vec3(.46, .32, .19); ceilC = vec3(.22, .18, .14);
+      tubes = 0.; tile = .3; floorSt = 0.;
     } else {
-      // A bakery: a table of trays, shelves of bread, warm light.
-      deep = 3.8 + r1; lid = clamp(lid, 2.4, 2.9);
-      floorC = vec3(.6, .45, .33); wallC = vec3(.82, .76, .66); ceilC = vec3(.85, .8, .72);
-      lightC = vec3(1., .85, .64); level = 1.; tubes = 0.; tile = .3;
-      sideSt = 8.; backSt = 0.; shelfTop = 1.7; rowH = .34; itemW = .24; closeP = .65; decal = 3.; staffC = vec3(.85, .84, .8);
-      lo0 = vec3(.6, 0., 1.2); hi0 = vec3(bw - .5, .85, 1.95); st0 = vec4(10., 26., 10., 0.); bc0 = vec3(.62, .46, .3);
-      pa = vec4(bw * (.5 + .3 * r3), 2.6, 1., 2.);
-      pb = vec4(.5 + r4 * (bw - 1.), .85, step(.4, r3), 1.);
+      // A tea shop: canisters and teapots on timber shelves, stone flags.
+      deep = 3.2 + .8 * r1;
+      floorC = vec3(.19, .18, .16); wallC = vec3(.24, .15, .08); ceilC = vec3(.18, .12, .08);
+      tubes = 0.; tile = .45; floorSt = 1.;
     }`;
 // One bay: glass from 2 % to 98 % across and from 5 % to 80 % up, over the
 // room. layered: the shopLayers material, which reads the picture's layer
 // of the texture array; otherwise one shop picture's own material.
 function roomShopGlsl(layered) {
-  const read = (uv, lod) => (layered ? `textureLod(layerArray, vec3(${uv}, vLayerMap), ${lod})` : `textureLod(map, ${uv}, ${lod})`);
+  const read = (uv, lod) => (layered ? `textureLod(layerArray, vec3(${uv}, rk == 8 ? 0. : vLayerMap), ${lod})` : `textureLod(map, ${uv}, ${lod})`);
   return `
   {
   int rp = ${layered ? 'int(vLayer + .5)' : 'int(roomPicture + .5)'};
   if (roomOn > .5 && rp != 8) {
     int rk = rp > 15 ? rp - 8 : rp > 8 ? rp - 9 : rp;
     float roomSeed = roomSeedA[rp / 4][rp % 4];
-    vec4 roomRect = roomRectA[rk], roomGoods = roomGoodsA[rk];
+    vec4 roomRect = roomRectA[rk];
     vec2 ruv = vMapUv;
     vec3 rN = normalize(roomNormal);
     vec3 rV = normalize(roomRel);
@@ -489,26 +433,15 @@ function roomShopGlsl(layered) {
     vec2 centre = site.xz + rT.xz * (.5 - ruv.x) * bw;
     vec2 cq = mod(floor(centre * 2. + .5), 4096.);
     float r1 = roomHash(cq * .731 + roomSeed * 17.), r2 = roomHash(cq.yx * 1.37 + 5.3 + roomSeed * 3.);
-    float r3 = fract(r1 * 13.7 + r2 * 7.1 + roomSeed), r4 = fract(r1 * 5.3 + r2 * 17.9), r5 = fract(r3 * 3.7 + r4 * 1.3);
-    float near = 1. - smoothstep(30., 42., dist);
-    float deep = 4., lid = bh * .8 + .1 + .25 * r2, d1 = .15 + min(1.1, bw * .4);
-    vec3 floorC = vec3(.4), wallC = vec3(.6), ceilC = vec3(.8), lightC = vec3(1.), staffC = vec3(.2);
-    float tile = .3, level = 1., tubes = 1., gloss = 0., sideSt = 1., backSt = 0., upperSt = 0., upperY = 9.;
-    float shelfTop = 2., rowH = .36, itemW = .12, glassOn = 1., closeP = .3, decal = 0., backTone = .35;
-    vec3 lo0 = vec3(-9.), hi0 = vec3(-9.), lo1 = vec3(-9.), hi1 = vec3(-9.), lo2 = vec3(-9.), hi2 = vec3(-9.), lo3 = vec3(-9.), hi3 = vec3(-9.);
-    vec2 rep0 = vec2(0.), rep1 = vec2(0.), rep2 = vec2(0.), rep3 = vec2(0.);
-    vec4 st0 = vec4(0.), st1 = vec4(0.), st2 = vec4(0.), st3 = vec4(0.);
-    vec3 bc0 = vec3(.5), bc1 = vec3(.5), bc2 = vec3(.5), bc3 = vec3(.5);
-    vec4 pa = vec4(0.), pb = vec4(0.), pc = vec4(0.);
+    float r3 = fract(r1 * 13.7 + r2 * 7.1 + roomSeed);
+    // The ceiling stands clear of the head of the glass (2.9 m), as before.
+    float deep = 4., lid = bh * .8 + .1 + .25 * r2, stack = 0.;
+    vec3 floorC = vec3(.4), wallC = vec3(.6), ceilC = vec3(.8), lightC = roomTintA[rk];
+    float tile = .3, level = 1., tubes = 1., gloss = 0., backSt = 0., glassOn = 1., floorSt = 0.;
     ${roomLayoutGlsl}
-    // Some shops are shut at night: the lights out but for one at the back.
-    float closed = step(.75, roomMode.x) * step(r5, closeP);
-    level *= mix(1., .06, closed);
-    // People stay out of the walls, and go home when the shop shuts.
-    pa.z *= step(.25, pa.x) * step(pa.x, bw - .25) * (1. - closed) * step(.01, near);
-    pb.z *= step(.25, pb.x) * step(pb.x, bw - .25) * (1. - closed) * step(.01, near);
-    pc.z *= step(.25, pc.x) * step(pc.x, bw - .25) * (1. - closed) * step(.01, near);
-    // The ray from the glass into the room: the shell, then the furniture.
+    // Timber walls where the room is dark wood.
+    float woodW = step(wallC.b * 2.2, wallC.r);
+    // The ray from the glass into the room and the wall, floor or ceiling it meets.
     vec3 P = vec3(ruv.x * bw, site.y, 0.);
     vec3 d = vec3(dot(rV, rT), rV.y, max(facing, 1e-3));
     d = (step(0., d) * 2. - 1.) * max(abs(d), vec3(1e-4));
@@ -517,65 +450,57 @@ function roomShopGlsl(layered) {
     vec3 tv = (mix(lo, hi, step(0., d)) - P) * id;
     float t = min(min(tv.x, tv.y), tv.z);
     float ax = tv.z <= min(tv.x, tv.y) ? 2. : tv.x <= tv.y ? 0. : 1.;
-    float hit = 0.;
-    if (near > 0.) {
-      float a0, a1, a2, a3;
-      float t0 = roomBox(P, id, lo0, hi0, a0), t1 = roomBox(P, id, lo1, hi1, a1);
-      float t2 = roomBox(P, id, lo2, hi2, a2), t3 = roomBox(P, id, lo3, hi3, a3);
-      // Rows with gaps (tables, stools): a hit between two is no hit.
-      if (rep0.x > 0. && mod(P.x + d.x * t0 - lo0.x, rep0.x) > rep0.y) t0 = 1e4;
-      if (rep1.x > 0. && mod(P.x + d.x * t1 - lo1.x, rep1.x) > rep1.y) t1 = 1e4;
-      if (rep2.x > 0. && mod(P.x + d.x * t2 - lo2.x, rep2.x) > rep2.y) t2 = 1e4;
-      if (t0 < t) { t = t0; hit = 1.; ax = a0; }
-      if (t1 < t) { t = t1; hit = 2.; ax = a1; }
-      if (t2 < t) { t = t2; hit = 3.; ax = a2; }
-      if (t3 < t) { t = t3; hit = 4.; ax = a3; }
-    }
     vec3 Q = P + d * t;
     vec3 nrm = ax < .5 ? vec3(-sign(d.x), 0., 0.) : ax < 1.5 ? vec3(0., -sign(d.y), 0.) : vec3(0., 0., -sign(d.z));
-    float fp = (dist + t) * pixA;
-    vec4 st = hit < 1.5 ? st0 : hit < 2.5 ? st1 : hit < 3.5 ? st2 : st3;
-    vec3 blo = hit < 1.5 ? lo0 : hit < 2.5 ? lo1 : hit < 3.5 ? lo2 : lo3;
-    vec3 bhi = hit < 1.5 ? hi0 : hit < 2.5 ? hi1 : hit < 3.5 ? hi2 : hi3;
-    vec3 bc = hit < 1.5 ? bc0 : hit < 2.5 ? bc1 : hit < 3.5 ? bc2 : bc3;
-    float isBox = step(.5, hit), isTop = step(.5, ax) * step(ax, 1.5), up = step(0., d.y);
-    // What the face holds: goods on shelves (style 1 to 9) along s, up y.
-    vec2 sy = ax < .5 ? vec2(Q.z, Q.y) : vec2(Q.x, Q.y);
-    float sty = 0., y0 = .1, y1 = shelfTop, sideId = step(0., d.x);
-    if (hit < .5) {
-      if (ax < .5) sty = sideSt * step(.25, Q.z) * step(Q.z, deep - .15);
-      else if (ax > 1.5) sty = backSt;
-    } else if (isTop < .5) {
-      sty = ax < .5 ? st.z : st.x;
-      sy = ax < .5 ? vec2(Q.z - blo.z, Q.y) : vec2(Q.x - blo.x, Q.y);
-      y0 = blo.y + .08; y1 = bhi.y - .04;
-    }
-    if (sy.y > upperY && upperSt > 0. && hit < .5) sty = upperSt;
-    float goods = step(.5, sty) * step(sty, 9.5) * step(y0, sy.y) * step(sy.y, y1);
-    float fridge = step(9.5, sty) * step(sty, 10.5) * (1. - isBox);
-    // Shelf rows: a board every rowH, items about itemW wide (books, packets).
-    float rh = mix(rowH, .3, fridge), rowF = (sy.y - y0) / rh, row = floor(rowF), inRow = fract(rowF);
-    float iw = mix(itemW, .09, fridge) * (.75 + .5 * roomHash(vec2(row, roomSeed + hit)));
-    float slot = sy.x / iw + row * .37 + sideId * 5.1 + hit * 3.1;
-    float cell = floor(slot), u = fract(slot);
-    float h1 = roomHash(vec2(cell + roomSeed * 31., row + sideId * 17. + hit * 7.));
-    // Tops seen from above: a grid of things on them.
-    vec2 tq = (Q.xz - blo.xz) / mix(.16, .3, step(24.5, st.y));
-    float th = roomHash(floor(tq) + hit * 3.7 + roomSeed);
-    // The one picture read: the back wall, or the colour of an item.
-    float photo = (1. - isBox) * step(1.5, ax) * step(backSt, .5);
+    float fp = (dist + t) * pixA, sideId = step(0., d.x), up = step(0., d.y);
+    // The one picture read: the back wall, or a crop of the picture on a wall.
+    float photo = step(1.5, ax) * step(backSt, .5);
     vec2 backUv = vec2(Q.x / bw, (Q.y - lo.y) / (lid - lo.y));
-    float pickK = mix(h1, th, isBox * isTop);
-    vec2 fuv = mix(mix(roomGoods.xy, roomGoods.zw, vec2(pickK, fract(pickK * 13.7 + .31))), mix(roomRect.xy, roomRect.zw, backUv), photo);
-    float lod = mix(3.5, log2(max(fp * 512. * (roomRect.z - roomRect.x) / bw, 1.)), photo);
+    vec2 fuv = mix(roomRect.xy, roomRect.zw, backUv);
+    float lod = log2(max(fp * 512. * (roomRect.z - roomRect.x) / bw, 1.));
+    // The side walls are lined with crops of the picture (its shelves,
+    // fridges, kitchen or plants), at the picture's own scale and from the
+    // heights the kind gives, repeated along the wall with every other copy
+    // mirrored so the joins match, and the left and right crops swapped in
+    // some bays. Seen at a slant, a picture of shelves reads as shelves.
+    float crop = 0.;
+    if (ax < .5 || (ax > 1.5 && backSt > 40.5)) {
+      float back = step(1.5, ax), flip = abs(sideId - step(.5, r2)) * (1. - back);
+      vec4 sc = flip > .5 ? roomRightA[rk] : roomLeftA[rk];
+      vec2 sh = flip > .5 ? roomSpanA[rk].zw : roomSpanA[rk].xy;
+      float cw = sc.z - sc.x, ch = max(sc.w - sc.y, .001), span = max(sh.y - sh.x, .1);
+      // A cell of the picture stands for about 5.45 m by 3.63 m.
+      float L = max(cw / ch * 1.5 * span, .1);
+      float zz = mix(Q.z - .2, Q.x, back) / L + floor(r3 * 4.) * .5;
+      float tu = fract(zz);
+      tu = mod(floor(zz), 2.) < .5 ? tu : 1. - tu;
+      tu = sideId > .5 || back > .5 ? tu : 1. - tu;
+      float tw = (Q.y - sh.x) / span;
+      tw = stack > .5 && tw > 1. ? fract(tw) : tw;
+      crop = step(.001, cw) * step(0., tw) * step(tw, 1.) * mix(step(.2, Q.z) * step(Q.z, deep - .04), 1., back);
+      fuv = mix(fuv, vec2(mix(sc.x + .004, sc.z - .004, tu), mix(sc.y, sc.w, tw)), crop);
+      // Texels across a metre of wall, and the footprint stretched along a
+      // wall seen at a slant.
+      float tpm = ch * 341. / span;
+      lod = mix(lod, log2(max(fp * tpm * inversesqrt(max(mix(abs(d.x), d.z, back), .05)), 1.)) - .25, crop);
+    }
     vec3 pic = ${read('fuv', 'lod')}.rgb;
-    // Goods' colours, a little richer than the picture's average.
-    vec3 goodsC = max(mix(vec3(dot(pic, vec3(.3, .59, .11))), pic, 1.45) * 1.15, 0.);
-    // Floor tiles, glossy in some shops; the ceiling and its fixtures.
-    vec2 tl = fract(Q.xz / tile);
-    float seamW = clamp(.012 / tile + fp / tile, .02, .5);
-    float seam = mix(smoothstep(0., seamW, min(min(tl.x, 1. - tl.x), min(tl.y, 1. - tl.y))), .85, smoothstep(.1, .4, fp / tile));
-    vec3 floorTone = floorC * (.88 + .12 * roomHash(floor(Q.xz / tile))) * mix(.7, 1., seam);
+    // Floors: vinyl tiles, stone flags or boards, each tile or board a tone
+    // of its own; joints and grain fade into the mean as they shrink.
+    vec3 floorTone;
+    if (floorSt > 1.5) {
+      float bx = Q.x / tile, bi = floor(bx);
+      float bz = Q.z / 1.3 + roomHash(vec2(bi, 3.1)), bk = roomHash(vec2(bi, floor(bz)) + roomSeed);
+      float gap = min(min(fract(bx), 1. - fract(bx)) * tile, min(fract(bz), 1. - fract(bz)) * 1.3);
+      float grain = sin(Q.x * 230. + sin(Q.z * 3.1 + bk * 6.3) * 3. + bk * 9.) * (1. - smoothstep(.0015, .006, fp));
+      floorTone = floorC * (.78 + .38 * bk) * (1. + .08 * grain) * mix(.45, 1., mix(smoothstep(0., .003 + fp, gap), .92, smoothstep(.01, .04, fp)));
+    } else {
+      vec2 tl = fract(Q.xz / tile);
+      float seamW = clamp(mix(.002, .006, floorSt) / tile + fp / tile, .01, .5);
+      float seam = mix(smoothstep(0., seamW, min(min(tl.x, 1. - tl.x), min(tl.y, 1. - tl.y))), .85, smoothstep(.1, .4, fp / tile));
+      floorTone = floorC * (.88 + mix(.12, .3, floorSt) * roomHash(floor(Q.xz / tile) + roomSeed)) * mix(mix(.72, .5, floorSt), 1., seam);
+    }
+    // The ceiling and its fixtures: rows of tubes, or downlights.
     float tubeD = abs(fract(Q.z / 1.3) - .5) * 1.3;
     vec2 dl = (fract(Q.xz / vec2(1.3, 1.4)) - .5) * vec2(1.3, 1.4);
     float fw = max(fp, .004);
@@ -584,144 +509,42 @@ function roomShopGlsl(layered) {
       : 1. - smoothstep(.065 - fw, .065 + fw, length(dl));
     float housing = tubes > .5 ? (1. - smoothstep(.09 - fw, .09 + fw, tubeD)) * step(.25, Q.x) * step(Q.x, bw - .25) : 0.;
     vec3 ceilTone = mix(ceilC, vec3(.9), housing);
-    vec3 albedo = hit > .5 ? bc : ax < .5 ? wallC : ax > 1.5 ? mix(wallC, pic, photo) : up > .5 ? ceilTone : floorTone;
-    float emit = hit < .5 && ax > .5 && ax < 1.5 && up > .5 ? fixture * (1. - closed) : 0., emitA = 0.;
-    // Shelves: boards with price strips, items between them, the dark back.
-    if (goods > .5 || fridge > .5) {
-      float board = .045 / rh, v = (inRow - board) / (1. - board);
-      float ih = mix(.55, .9, fract(h1 * 7.13));
-      float s = sty > 9.5 ? 2. : sty;
-      // Drinks in the fridges: water, green tea, juice, coffee, milk, cola.
-      float g = fract(h1 * 3.7);
-      vec3 drink = g < .25 ? vec3(.2, .45, .8) : g < .45 ? vec3(.25, .55, .2) : g < .6 ? vec3(.95, .55, .1) : g < .75 ? vec3(.35, .17, .07) : g < .88 ? vec3(.9, .9, .86) : vec3(.8, .12, .1);
-      vec3 itemC = mix(goodsC, drink, fridge);
-      vec4 item = roomItem(u, v, ih, s, itemC, h1);
-      vec3 backing = mix(wallC * backTone, vec3(.5, .56, .6), fridge);
-      vec3 shelfC = mix(backing * mix(1., .55, smoothstep(.6, 1., inRow)), item.rgb, item.a * step(0., v));
-      // The board's edge, with white price labels.
-      float lab = step(.35, fract(sy.x / .17)) * step(fract(sy.x / .17), .75);
-      shelfC = mix(shelfC, mix(vec3(.62, .62, .6), vec3(.92, .92, .88), lab * step(inRow, board * .8)), step(inRow, board));
-      // Far away, shapes give way to their mean colour.
-      vec3 mean = mix(backing * .8, mix(goodsC, vec3(.5, .45, .4), fridge) * .8 + .05, .6);
-      shelfC = mix(shelfC, mean, smoothstep(.15, .5, fp / iw));
-      albedo = shelfC;
-      // Inside a fridge, behind its glass door: lit, with frames and a sheen.
-      if (fridge > .5) {
-        float door = fract(Q.x / .78), frame = step(door, .05) + step(.97, door) + step(Q.y, .14) + step(1.92, Q.y);
-        emitA = (1. - min(frame, 1.)) * mix(.22, .08, closed) * step(Q.y, 1.98);
-        albedo = mix(albedo, vec3(.08, .085, .09), min(frame, 1.));
-        albedo = Q.y > 1.98 ? mix(vec3(.85), vec3(.15, .45, .3), step(abs(Q.y - 2.1), .05)) : albedo;
-        // The door's glass catches the room's light in a soft streak.
-        emit = (1. - min(frame, 1.)) * .04 * smoothstep(.3, .0, abs(fract(Q.x / .78 + Q.y * .1) - .3)) * step(Q.y, 1.98);
-      }
-    } else if (hit < .5 && ax < .5 && sideSt > 30.) {
-      // Timber walls hung with paper menus.
-      float strip = step(1.55, Q.y) * step(Q.y, 2.05) * step(.3, fract(Q.z / .14)) * step(fract(Q.z / .14), .9);
-      float ink = step(abs(fract(Q.z / .14) - .6), .08) * step(fract(Q.y / .05), .6) * step(Q.y, 1.98);
-      albedo = mix(wallC * (.8 + .2 * step(.5, fract(Q.z / .3))), mix(vec3(.85, .8, .68), vec3(.1), ink), strip * mix(1., .6, smoothstep(.03, .08, fp)));
-    } else if (hit > .5 && isTop > .5) {
-      // Tops: what stands on them.
-      vec2 c = fract(tq) - .5;
-      float s = st.y, r = length(c), on = step(.3, th);
-      vec3 topC = bc * 1.1;
-      if (s > 19.5 && s < 20.5) topC = mix(bc, pic * .8 + .15, step(abs(c.x), .38) * step(abs(c.y), .3));
-      else if (s > 20.5 && s < 21.5) topC = mix(bc, vec3(.12), step(abs(Q.x - blo.x - .3), .14) * step(abs(Q.z - blo.z - .5), .12));
-      else if (s > 21.5 && s < 22.5) {
-        float g = fract(th * 11.);
-        vec3 ware = g < .55 ? vec3(.84, .82, .78) : g < .7 ? vec3(.1, .14, .32) : g < .85 ? vec3(.3, .17, .09) : vec3(.06);
-        topC = mix(bc * .8, mix(ware * mix(.45, 1.1, smoothstep(.05, .38, r)), ware * 1.25 + .05, smoothstep(.34, .4, r)), step(r, .44));
-      } else if (s > 22.5 && s < 23.5) topC = mix(bc, pic * .85 + .1, step(abs(c.x), .42) * step(abs(c.y), .46));
-      else if (s > 23.5 && s < 24.5) topC = mix(bc, mix(pic * .6 + .1, vec3(.55, .5, .4), step(.3, r)), step(r, .38) * on);
-      else if (s > 24.5 && s < 25.5) topC = mix(vec3(.12, .25, .08), pic * .4 + vec3(.5, .3, .35) * fract(th * 7.), step(length(fract(tq * 2.) - .5), .4));
-      else if (s > 25.5 && s < 26.5) topC = mix(vec3(.14, .12, .1), mix(vec3(.62, .36, .14), vec3(.35, .17, .06), smoothstep(.1, .36, r)), step(r, .36));
-      else if (s > 26.5) topC = mix(bc * 1.1, mix(vec3(.85, .83, .8), vec3(.4, .2, .08), step(r, .2)), step(r, .3) * on * step(.6, fract(th * 5.)));
-      albedo = mix(topC, bc * 1.05 + pic * .1, smoothstep(.2, .6, fp / .16));
-    } else if (hit > .5) {
-      // Fronts and sides: plain panels with a kick plate and a top lip,
-      // timber boards, a coloured band, or a lit case of cakes.
-      float fy = Q.y - blo.y, h = bhi.y - blo.y;
-      vec3 face = bc;
-      if (sty > 9.5 && sty < 10.5) face = bc * (.8 + .25 * step(.5, fract(sy.x / .12))) * (1. - .3 * step(abs(fract(sy.x / .12) - .5), .03));
-      else if (sty > 10.5 && sty < 11.5) {
-        float shelf = step(.25, fy) * step(fy, h - .05) * step(sy.x, 1.7) * step(.15, sy.x);
-        vec2 cq = fract(vec2(sy.x / .13, fy / .2)) - vec2(.5, .3);
-        float cake = step(abs(cq.x), .32) * step(abs(cq.y), .22) * step(.25, roomHash(floor(vec2(sy.x / .13, fy / .2)) + r1));
-        vec3 cc = mix(vec3(.92, .86, .74), vec3(.55, .3, .15), step(.6, roomHash(floor(vec2(sy.x / .13, fy / .2)) + 3.1)));
-        face = mix(bc, mix(vec3(.95, .93, .9), mix(cc, vec3(.85, .2, .2), step(.18, cq.y) * step(abs(cq.x), .06)), cake), shelf);
-        emitA = shelf * .12 * (1. - closed);
-      } else if (sty > 11.5) face = mix(bc, vec3(.2, .45, .35), step(abs(fy - h * .62), .04));
-      face *= mix(1., .45, step(fy, .08)) * mix(1., 1.2, step(h - .03, fy));
-      albedo = mix(face, albedo, goods);
-    }
+    // Plain side walls: boards where the room is timber, a skirting below.
+    float wb = floor(Q.z / .14);
+    vec3 sideTone = wallC * mix(1., .78 + .36 * roomHash(vec2(wb, roomSeed)), woodW)
+      * mix(1., .55, woodW * (1. - smoothstep(.0, .006 + fp, min(fract(Q.z / .14), 1. - fract(Q.z / .14)) * .14)))
+      * mix(1., .55, step(Q.y, .1));
+    vec3 albedo = ax < .5 ? mix(sideTone, pic, crop) : ax > 1.5 ? mix(wallC, pic, max(photo, crop)) : up > .5 ? ceilTone : floorTone;
+    float emit = ax > .5 && ax < 1.5 && up > .5 ? fixture : 0.;
     // Light: the fixtures with falloff, daylight near the glass, darker in
     // the corners and at the back.
     float E = roomLightAt(Q, nrm, lid, tubes);
-    float edge = min(min(Q.x, bw - Q.x), min(Q.y - lo.y, lid - Q.y) * 1.4) + isBox * .3;
-    float ao = mix(.45, 1., smoothstep(0., .55, edge)) * mix(1., .78, smoothstep(.5, deep, Q.z) * (1. - isBox * .5));
-    E = (E * level + .22 + level * .3 * step(.5, -nrm.y) + roomMode.y * .9 * exp(-1.1 * Q.z) * (.4 + .6 * max(nrm.y, -nrm.z))) * ao;
-    vec3 inside = albedo * lightC * roomGlow.rgb * mix(E, .05 + roomMode.y * .3, closed * (1. - fridge));
-    inside += (emit * lightC + emitA * albedo * 2.5) * roomGlow.w;
-    // A glossy floor mirrors the tubes above it.
-    if (hit < .5 && ax > .5 && ax < 1.5 && up < .5 && gloss > 0.) {
-      float zr = Q.z + d.z * (lid - .05) / max(-d.y, .05);
-      float spread = .05 + .02 * lid / max(-d.y, .05);
-      float m = (1. - smoothstep(.0, spread, abs(fract(zr / 1.3) - .5) * 1.3)) * step(.3, Q.x) * step(Q.x, bw - .3);
-      inside += m * gloss * lightC * roomGlow.w * .18 * (1. - closed) * (1. - smoothstep(.0, .3, fp));
+    float edge = min(min(Q.x, bw - Q.x), min(Q.y - lo.y, lid - Q.y) * 1.4);
+    float ao = mix(.45, 1., smoothstep(0., .55, edge)) * mix(1., .78, smoothstep(.5, deep, Q.z));
+    E = (E * level + mix(.22, .1, step(.5, -nrm.y)) + roomMode.y * .9 * exp(-1.1 * Q.z) * (.4 + .6 * max(nrm.y, -nrm.z))) * ao;
+    // The picture, on the back wall or in crops along the sides, keeps the
+    // light it was taken in, a little darker into the corners and further
+    // in, brighter or dimmer from bay to bay.
+    float isPhoto = max(photo, crop);
+    float photoE = mix(.8, 1.15, r2) * mix(.6, 1., smoothstep(0., .5, edge + photo * .25))
+      * mix(1., .78, smoothstep(0., deep, Q.z) * (1. - photo * .3)) * mix(1., .9, crop);
+    vec3 inside = albedo * lightC * roomGlow.rgb * mix(E, photoE, isPhoto);
+    inside += emit * lightC * roomGlow.w;
+    // A glossy floor mirrors the tubes or downlights above it.
+    if (ax > .5 && ax < 1.5 && up < .5 && gloss > 0.) {
+      float k = (lid - .05) / max(-d.y, .05);
+      vec2 R = Q.xz + d.xz * k;
+      float spread = .05 + .02 * k;
+      float m = tubes > .5
+        ? (1. - smoothstep(.0, spread, abs(fract(R.y / 1.3) - .5) * 1.3)) * step(.3, R.x) * step(R.x, bw - .3)
+        : 1. - smoothstep(.0, spread * 1.6, length((fract(R / vec2(1.3, 1.4)) - .5) * vec2(1.3, 1.4)));
+      inside += m * gloss * lightC * roomGlow.w * .16 * (1. - smoothstep(.0, .3, fp)) * step(R.y, deep);
     }
-    // People, from the farthest to the nearest, over what is behind them.
-    vec3 pl = lightC * roomGlow.rgb * (level * .9 + .25);
-    if (pa.z > .5) {
-      float tp = (pa.y - P.z) * id.z;
-      vec4 pp = roomPerson((P + d * tp).xy - vec2(pa.x, 0.), pa.z - 1., pa.w, fract(r3 * 7. + pa.x), (dist + tp) * pixA, staffC);
-      inside = mix(inside, pp.rgb * pl, pp.a * step(tp, t) * near);
-    }
-    if (pb.z > .5) {
-      float tp = (pb.y - P.z) * id.z;
-      vec4 pp = roomPerson((P + d * tp).xy - vec2(pb.x, 0.), pb.z - 1., pb.w, fract(r4 * 9. + pb.x), (dist + tp) * pixA, staffC);
-      inside = mix(inside, pp.rgb * pl, pp.a * step(tp, t) * near);
-    }
-    if (pc.z > .5) {
-      float tp = (pc.y - P.z) * id.z;
-      vec4 pp = roomPerson((P + d * tp).xy - vec2(pc.x, 0.), pc.z - 1., pc.w, fract(r5 * 11. + pc.x), (dist + tp) * pixA, staffC);
-      inside = mix(inside, pp.rgb * pl, pp.a * step(tp, t) * near);
-    }
-    // On the glass: posters, a menu, stickers or lettering, lit from both sides.
-    vec3 decalC = vec3(0.);
-    float decalA = 0.;
-    if (decal > .5) {
-      vec2 g = P.xy;
-      if (decal < 1.5 && bw > 3.) {
-        vec2 q = (g - vec2(d1 + .55, 1.4)) / vec2(.2, .28);
-        decalA = step(abs(q.x), 1.) * step(abs(q.y), 1.);
-        vec3 head = fract(r3 * 3.) < .5 ? vec3(.75, .12, .08) : fract(r3 * 3.) < .8 ? vec3(.95, .75, .1) : vec3(.15, .35, .65);
-        decalC = q.y > .55 ? head : vec3(.93, .92, .88);
-        decalC = mix(decalC, mix(vec3(.8, .45, .15), vec3(.55, .25, .08), smoothstep(.0, .45, length(q - vec2(0., .05)))), step(length(q * vec2(1., 1.3) - vec2(0., .07)), .5));
-        decalC = mix(decalC, vec3(.15), step(abs(fract(q.y * 3.) - .5), .12) * step(q.y, -.45) * step(abs(q.x), .75));
-        decalC = mix(decalC, vec3(.95), step(.85, abs(q.x)) + step(.92, abs(q.y)));
-        vec2 k = (g - vec2(d1 + .2, 1.25)) / .045;
-        float stk = step(abs(k.x), 1.) * step(abs(fract(k.y / 2.5) - .5) * 2.5, 1.) * step(abs(k.y), 3.5);
-        decalC = mix(decalC, mix(vec3(.15, .3, .7), vec3(.8, .15, .1), step(.0, k.y)), stk);
-        decalA = max(decalA, stk);
-      } else if (decal < 2.5) {
-        vec2 q = (g - vec2(bw - .75, 1.3)) / vec2(.3, .3);
-        decalA = step(abs(q.x), 1.) * step(abs(q.y), 1.) * step(1.4, bw - d1);
-        vec2 c = fract(q * vec2(1., 1.5) + .5);
-        decalC = mix(vec3(.92, .9, .84), mix(vec3(.75, .45, .2), vec3(.45, .22, .1), c.y), step(.15, c.x) * step(c.x, .85) * step(.25, c.y) * step(c.y, .8));
-      } else {
-        vec2 q = g - vec2(bw * .55, 1.55);
-        float glyph = roomHash(vec2(floor(q.x / .055), floor(q.y / .022) + r3));
-        decalA = step(abs(q.x), min(bw * .15, .55)) * step(abs(q.y), .03) * step(.3, fract(q.x / .055)) * step(.4, glyph) * .6;
-        decalA *= 1. - step(abs(q.x - .02), .03);
-        decalC = vec3(.9, .88, .82);
-      }
-      decalA *= glassOn * mix(1., .5, smoothstep(.02, .06, dist * pixA));
-    }
-    inside = mix(inside, decalC * (roomGlow.x * .4 + roomMode.y * .7 + roomReflect.w), decalA);
     // Glass: Fresnel reflection of the street below the skyline and the sky above.
     float F = (.045 + .955 * pow(1. - clamp(facing, 0., 1.), 5.)) * glassOn;
     vec3 refl = roomMirror(rV, rN, r1 + roomSeed, site);
     float grime = .1 * (1. - smoothstep(.05, .35, ruv.y)) * roomReflect.w * glassOn;
-    vec3 glass = inside * (1. - F) * mix(1., .9, glassOn) + refl * (F + .05 * glassOn) * (1. - decalA * .5) + grime;
+    vec3 glass = inside * (1. - F) * mix(1., .9, glassOn) + refl * (F + .05 * glassOn) + grime;
     // Beyond the reach of the storefront frames, paint a door frame and a transom.
     float far = smoothstep(105., 121., dist);
     float doorR = .15 + min(1.1, bw * .4);
