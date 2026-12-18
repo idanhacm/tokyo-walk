@@ -665,23 +665,25 @@ function paintFoliage() {
     // Painted light and neutral: each species tints its twigs with its bark.
     // Zelkova: a broom of fine, many-times-forked twigs all reaching up.
     twigSpray(twigCells.zelkova, {
-      shoots: 3, fan: 0.6, reach: 0.5, width: 2.8, depth: 3, nodes: 6, zig: 0.17, wobble: 0.22, aim: -PI / 2, rise: 0.12, branch: 0.72, spread: 0.44, shrink: 0.66,
+      shoots: 4, fan: 0.75, reach: 0.5, width: 2.8, depth: 4, nodes: 6, zig: 0.17, wobble: 0.22, aim: -PI / 2, rise: 0.12, branch: 0.74, spread: 0.44, shrink: 0.66,
       bark: '#97918b', tip: '#a39a94',
     });
     // Ginkgo: few stiff shoots angled up, studded with short spurs.
     twigSpray(twigCells.ginkgo, {
-      shoots: 2, fan: 0.7, reach: 0.62, width: 3.4, depth: 2, nodes: 6, zig: 0.04, wobble: 0.07, aim: -PI / 2, rise: 0.05, branch: 0.42, spread: 0.72, shrink: 0.62, knot: 0.75, spur: true,
+      shoots: 3, fan: 0.8, reach: 0.62, width: 3.4, depth: 3, nodes: 6, zig: 0.04, wobble: 0.07, aim: -PI / 2, rise: 0.05, branch: 0.45, spread: 0.72, shrink: 0.62, knot: 0.75, spur: true,
       bark: '#97918b', tip: '#aaa298',
     });
     // Cherry: spreading, dark twigs with clusters of flower buds on spurs.
     twigSpray(twigCells.cherry, {
-      shoots: 2, fan: 1.1, reach: 0.52, width: 3.4, depth: 3, nodes: 5, zig: 0.1, wobble: 0.24, aim: -PI / 2, rise: 0.03, branch: 0.62, spread: 0.78, shrink: 0.64, knot: 0.45,
+      shoots: 3, fan: 1.2, reach: 0.52, width: 3.2, depth: 4, nodes: 5, zig: 0.1, wobble: 0.24, aim: -PI / 2, rise: 0.03, branch: 0.66, spread: 0.78, shrink: 0.64, knot: 0.4,
       bark: '#8f8686', tip: '#9a8c8a', bud: '#7a5a56',
     });
     // A whole limb's twigs for distant bare crowns, finer towards the rim.
+    // Its strokes are fine, so from afar a bare crown is a light haze that the
+    // sky shows through, with its limbs dark within it.
     twigSpray(twigCells.broom, {
-      shoots: 4, fan: 1.05, reach: 0.5, width: 4, depth: 4, nodes: 6, zig: 0.14, wobble: 0.25, aim: -PI / 2, rise: 0.08, branch: 0.7, spread: 0.46, shrink: 0.66,
-      bark: '#8a847e', tip: '#999089',
+      shoots: 4, fan: 1.05, reach: 0.5, width: 2.8, depth: 4, nodes: 6, zig: 0.14, wobble: 0.25, aim: -PI / 2, rise: 0.08, branch: 0.7, spread: 0.46, shrink: 0.66,
+      bark: '#8a847e', tip: '#a39b93',
     });
     // Fallen leaves, lying flat: a drift of ginkgo, browns of zelkova and
     // cherry, cherry petals, and a dense heap of ginkgo swept to a kerb.
@@ -863,6 +865,9 @@ function coverageTexture(canvas, cut, means) {
 // the leaves glows yellow-green where the crown stands against it (only where
 // the shadow map lets the sun reach the leaf); and waxy leaves (camphor most,
 // cherry and azalea less) catch a soft sheen on their lighter leaves.
+// The crowns' inner masses (crownLobe in trees-grow.js) are opaque and lit
+// the same way, with less light through them: their material is made before
+// the leaves', so they draw first, and a leaf card behind one is never shaded.
 function foliageMaterial() {
   if (materials.foliage) return;
   // Bark takes relief from its own picture: its dark furrows read as
@@ -873,17 +878,18 @@ function foliageMaterial() {
     bark.bumpScale = 3;
     bark.needsUpdate = true;
   }
+  const map = foliageTexture(0.5),
+    core = new T.MeshLambertMaterial({ vertexColors: true, map });
+  materials.crown = core;
   const m = new T.MeshLambertMaterial({
     vertexColors: true,
     side: T.DoubleSide,
-    map: foliageTexture(0.5),
+    map,
     alphaTest: 0.5,
     alphaToCoverage: true,
   });
   m.shadowSide = T.DoubleSide;
   materials.foliage = m;
-  if (typeof lightShader === 'function') lightShader(m, 'foliage');
-  const street = m.onBeforeCompile;
   // The mean brightness of each cell's leaves, for leafTurn below.
   const leafMean = { value: leafMeans.map((c) => Math.max(0.01, 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2])) };
   // The twig sheet, or a clear texel when no tree needs it today.
@@ -892,11 +898,24 @@ function foliageMaterial() {
     twigTexture.needsUpdate = true;
   }
   const twigMap = { value: twigTexture };
-  m.onBeforeCompile = (shader) => {
-    street?.(shader);
-    shader.uniforms.leafMean = leafMean;
-    shader.uniforms.twigMap = twigMap;
-    shader.fragmentShader = 'uniform float leafMean[8];uniform sampler2D twigMap;\n' + shader.fragmentShader;
+  for (const [mat, key] of [
+    [core, 'crown'],
+    [m, 'foliage'],
+  ]) {
+    if (typeof lightShader === 'function') lightShader(mat, key);
+    const street = mat.onBeforeCompile;
+    mat.onBeforeCompile = (shader) => {
+      street?.(shader);
+      shader.uniforms.leafMean = leafMean;
+      shader.uniforms.twigMap = twigMap;
+      foliageShader(shader, key === 'crown');
+    };
+    mat.customProgramCacheKey = () => key;
+  }
+}
+function foliageShader(shader, core) {
+  shader.fragmentShader = 'uniform float leafMean[8];uniform sampler2D twigMap;\n' + shader.fragmentShader;
+  if (!core)
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <map_fragment>',
@@ -921,48 +940,56 @@ function foliageMaterial() {
     diffuseColor.a *= smoothstep(.16, .5, edgeOn);
     // A bare limb's broom stands for its twigs only from afar; close by, the
     // twig sprays and branches show instead.
-    if (leafLit < .5 && vMapUv.x > 1.75) diffuseColor.a *= smoothstep(9., 22., length(vViewPosition));
+    if (leafLit < .5 && vMapUv.x > 1.75) diffuseColor.a *= smoothstep(10., 24., length(vViewPosition));
     }
     #include <alphatest_fragment>`,
       )
       .replace(
         '#include <normal_fragment_begin>',
         T.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''),
-      )
-      .replace(
-        '#include <lights_fragment_end>',
-        `#include <lights_fragment_end>
+      );
+  else
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `const float leafLit = 1.;
+    vec4 sampledDiffuseColor = texture2D(map, vMapUv);
+    diffuseColor *= sampledDiffuseColor;`,
+    );
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
     #if NUM_HEMI_LIGHTS > 0
     {
     // Skylight through the leaves: seen from below against the sky a leaf
     // glows yellow-green, most where the crown is thin, at its sides and top.
     vec3 skyUp = hemisphereLights[ 0 ].direction;
     float looking = saturate( dot( - geometryViewDir, skyUp ) ), open = .4 + .6 * saturate( .5 + dot( geometryNormal, skyUp ) );
-    reflectedLight.indirectDiffuse += hemisphereLights[ 0 ].skyColor * BRDF_Lambert( material.diffuseColor * vec3( 1.05, 1.4, .5 ) ) * ( .1 + .8 * looking ) * open * leafLit;
+    reflectedLight.indirectDiffuse += hemisphereLights[ 0 ].skyColor * BRDF_Lambert( material.diffuseColor * vec3( 1.05, 1.4, .5 ) ) * ( .1 + .8 * looking ) * open * leafLit * ${core ? '.35' : '1.'};
     }
     #endif`,
-      )
-      .replace(
-        '#include <lights_lambert_fragment>',
-        `#include <lights_lambert_fragment>
+    )
+    .replace(
+      '#include <lights_lambert_fragment>',
+      `#include <lights_lambert_fragment>
     {
     // Sheen by species, from the cell the texel lies in, on the brighter leaves.
     vec2 cell = floor(vec2(vMapUv.x - 1. + leafLit, vMapUv.y) * vec2(4., 2.));
     float gloss = leafLit * (cell.y < .5 ? (cell.x > 2.5 ? 1. : cell.x > 1.5 ? .55 : .25) : (cell.x > .5 && cell.x < 1.5 ? .6 : .15));
     float bright = dot(diffuseColor.rgb, vec3(.3, .6, .1)) / max(.02, dot(vColor, vec3(.3, .6, .1)));
-    material.specularStrength = gloss * smoothstep(.05, .2, bright);
+    material.specularStrength = gloss * smoothstep(.05, .2, bright)${core ? ' * .5' : ''};
     // How much brighter or darker this leaf is painted than its clump, which
     // stands for how squarely it is turned to the light. Bark and leaves on
-    // the ground take no light through them.
+    // the ground take no light through them; the inner crown little.
     leafTurn = leafLit * clamp(dot(sampledDiffuseColor.rgb, vec3(.3, .6, .1)) / leafMean[int(clamp(cell.x + 4. * cell.y, 0., 7.))] - 1., -.6, .8);
-    leafThrough = leafLit;
+    leafThrough = leafLit${core ? ' * .4' : ''};
     }`,
-      )
-      .replace(
-        '#include <lights_lambert_pars_fragment>',
-        'float leafTurn = 0., leafThrough = 1.;\n' + T.ShaderChunk.lights_lambert_pars_fragment.replace(
-          'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
-          `float facing = dot( geometryNormal, directLight.direction );
+    )
+    .replace(
+      '#include <lights_lambert_pars_fragment>',
+      'float leafTurn = 0., leafThrough = 1.;\n' + T.ShaderChunk.lights_lambert_pars_fragment.replace(
+        'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
+        `float facing = dot( geometryNormal, directLight.direction );
 	float dotNL = saturate( ( facing + .3 ) / 1.3 ) * ( 1. + .7 * leafTurn );
 	// Through the leaves: strongest looking into the sun, on the far side of the crown.
 	float into = saturate( dot( - geometryViewDir, directLight.direction ) );
@@ -970,8 +997,6 @@ function foliageMaterial() {
 	reflectedLight.directDiffuse += directLight.color * behind * .5 * leafThrough * BRDF_Lambert( material.diffuseColor * vec3( 1.1, 1.45, .45 ) );
 	float sheen = pow( saturate( dot( geometryNormal, normalize( directLight.direction + geometryViewDir ) ) ), 14. );
 	reflectedLight.directDiffuse += directLight.color * sheen * material.specularStrength * .035;`,
-        ),
-      );
-  };
-  m.customProgramCacheKey = () => 'foliage';
+      ),
+    );
 }
