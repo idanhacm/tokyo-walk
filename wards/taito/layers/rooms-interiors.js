@@ -286,7 +286,7 @@ function roomShader(shader, key) {
     'varying vec3 roomRel;varying vec3 roomNormal;\n' +
     shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>' + roomVertex);
   if (!shop) {
-    shader.fragmentShader = shader.fragmentShader.replace('void main() {', roomHead + 'void main() {');
+    shader.fragmentShader = shader.fragmentShader.replace('void main() {', roomHead + roomShapesGlsl + 'void main() {');
     return;
   }
   const n = roomKinds.length,
@@ -732,11 +732,16 @@ function roomShopGlsl(layered) {
 
 // The room behind a façade pane, found by one ray-box intersection: the bay
 // is the room's front, its depth 3.2 to 4.8 m. Walls, floor and ceiling
-// differ per room (paper, plaster, panelling; wood, tatami, carpet), with a
-// cupboard on the back wall and a sofa or desk along a side; lit rooms have
-// a round lamp (homes) or tube rows (offices). Returns the light leaving the
-// room towards the glass in 'inside'. In windowLight's block: bay, office,
-// roomA, roomB, lit and tone are its locals; glass is the pane mask.
+// differ per room (paper, plaster, panelling; wood, tatami, carpet). Within
+// 34 m an office has a row of desks with monitors (their backs to the
+// street) and people at some of them, under a grid of ceiling panels with
+// light panels; a home has curtains drawn to the sides, a bookshelf or
+// cupboard on the back wall, a sofa along a side, a lamp's warm pool in a
+// corner, a television's blue glow in some rooms at night and sometimes
+// someone at home. Lit rooms have a round lamp (homes) or light panels
+// (offices). Returns the light leaving the room towards the glass in
+// 'inside'. In windowLight's block: bay, office, roomA, roomB, lit and tone
+// are its locals; glass is the pane mask.
 function roomCore(bay, glass) {
   return `
     {
@@ -748,37 +753,94 @@ function roomCore(bay, glass) {
       vec2 dU = vec2(dFdx(vMapUv.x), dFdy(vMapUv.x)), dV = vec2(dFdx(vMapUv.y), dFdy(vMapUv.y));
       float bayW = clamp(.5 * dot(vec2(dFdx(ws), dFdy(ws)), dU) / max(dot(dU, dU), 1e-14), 1.5, 6.);
       float bayH = clamp(.5 * dot(vec2(dFdx(roomRel.y), dFdy(roomRel.y)), dV) / max(dot(dV, dV), 1e-14), 2.2, 4.5);
+      float wPix = length(fwidth(wV)), wDist = length(roomRel), wNear = 1. - smoothstep(24., 34., wDist);
       if (${glass} > .002 && wFace > 0.) {
         float wDeep = mix(3.2, 4.8, roomB);
         vec3 P = vec3(${bay}.x * bayW, ${bay}.y * bayH, 0.);
         vec3 d = vec3(dot(wV, wT), wV.y, max(wFace, 1e-3));
         d = (step(0., d) * 2. - 1.) * max(abs(d), vec3(1e-4));
-        vec3 tv = (step(0., d) * vec3(bayW, bayH, wDeep) - P) / d;
+        vec3 id = 1. / d;
+        vec3 tv = (step(0., d) * vec3(bayW, bayH, wDeep) - P) * id;
         float t = min(min(tv.x, tv.y), tv.z);
-        vec3 Q = P + d * t;
         float back = step(tv.z, min(tv.x, tv.y));
         float sideW = (1. - back) * step(tv.x, tv.y);
+        // Offices: a row of desks across the room.
+        float desk = 0.;
+        if (wNear > 0. && office > .5) {
+          float a, td = roomBox(P, id, vec3(.25, 0., 1.15), vec3(bayW - .25, .72, 1.85), a);
+          if (td < t) { t = td; desk = 1.; back = step(1.5, a); sideW = step(a, .5); }
+        }
+        vec3 Q = P + d * t;
         float flatW = (1. - back) * (1. - sideW);
-        float ceilW = flatW * step(0., d.y);
+        float ceilW = flatW * step(0., d.y) * (1. - desk);
         // A cupboard or shelf against the back wall, a low sofa or desk along a side.
-        float fx = fract(roomA * 7.1) * (bayW - 1.4);
-        float tallF = back * step(fx, Q.x) * step(Q.x, fx + mix(.7, 1.5, fract(roomB * 5.3))) * step(Q.y, mix(.75, 1.95, fract(roomA * 3.7)));
-        float lowF = sideW * step(Q.y, mix(.45, .78, office)) * step(.6, Q.z) * step(Q.z, mix(2.2, 3.8, fract(roomB * 3.1)));
+        float fx = fract(roomA * 7.1) * (bayW - 1.4), fw = mix(.7, 1.5, fract(roomB * 5.3)), fh = mix(.75, 1.95, fract(roomA * 3.7));
+        float tallF = back * (1. - desk) * step(fx, Q.x) * step(Q.x, fx + fw) * step(Q.y, fh);
+        float lowF = sideW * (1. - desk) * step(Q.y, mix(.45, .78, office)) * step(.6, Q.z) * step(Q.z, mix(2.2, 3.8, fract(roomB * 3.1)));
         float pk = fract(roomA * 11.);
         vec3 paper = pk < .3 ? vec3(.68, .62, .53) : pk < .55 ? vec3(.74, .73, .69) : pk < .7 ? vec3(.56, .58, .58) : pk < .85 ? vec3(.56, .6, .52) : vec3(.44, .32, .23);
         float fk = fract(roomB * 9.);
         vec3 floorC = fk < .45 ? vec3(.3, .2, .13) : fk < .65 ? vec3(.46, .43, .3) : fk < .85 ? vec3(.5, .48, .32) : vec3(.3, .3, .31);
+        floorC = mix(floorC, vec3(.28, .29, .31), office);
         // Tatami: mats edged in dark cloth.
-        floorC *= fk >= .65 && fk < .85 ? .82 + .18 * step(.06, min(fract(Q.x / .9), fract(Q.z / 1.8))) : 1.;
+        floorC *= fk >= .65 && fk < .85 && office < .5 ? .82 + .18 * step(.06, min(fract(Q.x / .9), fract(Q.z / 1.8))) : 1.;
         vec3 alb = mix(paper * mix(1., .82, sideW), floorC, flatW);
+        // Office ceilings: a grid of panels.
+        float grid = office * ceilW * (1. - .25 * step(min(abs(fract(Q.x / .6) - .5), abs(fract(Q.z / .6) - .5)), .02) * wNear);
         alb = mix(alb, vec3(.82), ceilW);
+        alb *= 1. - .2 * (ceilW * office - grid);
         alb = mix(alb, mix(vec3(.2, .14, .1), vec3(.32, .3, .29), office), max(tallF, lowF));
+        // Homes: books on the shelf where the cupboard is short.
+        float shelfF = tallF * (1. - office) * step(.5, fract(roomB * 7.7)) * step(.12, Q.y) * wNear;
+        if (shelfF > .5) {
+          float rowF = Q.y / .32, cell = floor(Q.x / .04 + floor(rowF) * .37), h = roomHash(vec2(cell, floor(rowF) + roomA * 9.));
+          float v = fract(rowF), ih = mix(.6, .9, fract(h * 7.13));
+          vec4 it = roomItem(fract(Q.x / .04 + floor(rowF) * .37), (v - .1) / .9, ih, 6., vec3(.55, .35, .25) * (.5 + h), h);
+          alb = mix(mix(vec3(.12, .09, .07), it.rgb, it.a * step(.1, v)), vec3(.3, .22, .16), step(v, .1));
+          alb = mix(alb, (vec3(.12, .09, .07) + it.rgb) * .5, smoothstep(.01, .03, (wDist + t) * wPix));
+        }
+        // Desks: a pale top on dark legs.
+        alb = mix(alb, mix(vec3(.12), vec3(.62, .6, .56), step(.69, Q.y)), desk);
         vec2 cl = Q.xz - vec2(bayW * .5, wDeep * .42);
         float lamp = ceilW * mix(1. - smoothstep(.2, .26, length(cl)),
           step(.62, fract(Q.z / 1.4)) * step(.25, fract(Q.x / 1.8 + .1)), office);
-        float ao = mix(.45, 1., smoothstep(0., .6, min(min(Q.x, bayW - Q.x), min(Q.y, bayH - Q.y)) + back * .15));
+        float ao = mix(.45, 1., smoothstep(0., .6, min(min(Q.x, bayW - Q.x), min(Q.y, bayH - Q.y)) + back * .15 + desk * .3));
         float fall = mix(1., .6, smoothstep(0., wDeep, Q.z) * (1. - ceilW));
-        inside = alb * ao * fall * (roomHome.x + lit * roomHome.y * tone * (.6 + .5 * roomB)) + lamp * lit * roomHome.y * 2.6 * tone;
+        vec3 light = roomHome.x + lit * roomHome.y * tone * (.6 + .5 * roomB);
+        // A lamp's warm pool in a corner of some homes, and a television's
+        // blue glow in others, at night.
+        float telly = lit * (1. - office) * step(.62, fract(roomA * 5.9)) * step(.5, roomHome.y);
+        vec2 lampAt = vec2(mix(.4, bayW - .4, step(.5, fract(roomB * 3.3))), 1.25);
+        float corner = lit * (1. - office) * step(.4, fract(roomB * 13.1)) * back * (1. - smoothstep(.0, .9, length(Q.xy - lampAt)));
+        light += roomHome.y * (corner * vec3(1., .62, .3) * 1.4 + telly * vec3(.35, .5, .9) * (.5 + .5 * smoothstep(wDeep, 0., Q.z)));
+        inside = alb * ao * fall * light + lamp * lit * roomHome.y * 2.6 * tone;
+        if (wNear > 0.) {
+          // Monitors on the desks, their backs to the street, a glow round them at night.
+          float tm = (1.42 - P.z) * id.z;
+          vec3 M = P + d * tm;
+          float mx = abs(fract((M.x - .25) / 1.2) - .5) * 1.2;
+          float mon = office * step(tm, t) * step(.76, M.y) * step(M.y, 1.12) * step(mx, .27) * step(.3, M.x) * step(M.x, bayW - .3);
+          inside = mix(inside, vec3(.04, .042, .05) * (roomHome.x * 2. + lit * roomHome.y * .2) + lit * roomHome.y * vec3(.2, .3, .5) * .25 * step(.24, mx), mon * wNear);
+          // People: at a desk in an office, at home now and then.
+          float who = office > .5 ? step(.35, fract(roomB * 17.3)) * max(lit, step(roomHome.y, .1)) : lit * step(.75, fract(roomA * 23.1));
+          if (who > .5) {
+            float pz = office > .5 ? 2.15 : 1.6 + 1.2 * fract(roomB * 4.1);
+            float px = office > .5 ? .25 + 1.2 * (floor(fract(roomA * 3.1) * max(bayW - .6, .1) / 1.2) + .5) : .5 + fract(roomA * 8.3) * (bayW - 1.);
+            float tp = (pz - P.z) * id.z;
+            vec4 pp = roomPerson((P + d * tp).xy - vec2(px, 0.), office > .5 ? 1. : 0., office > .5 ? 0. : step(.5, fract(roomB * 2.7)), fract(roomA * 31.), (wDist + tp) * wPix, vec3(.2));
+            vec3 pl = (roomHome.x + lit * roomHome.y * tone * .9) * (1. + office * lit * roomHome.y * vec3(.1, .2, .4));
+            inside = mix(inside, pp.rgb * pl, pp.a * step(tp, t) * wNear);
+          }
+          // Curtains drawn to the sides of a home's window, glowing at night.
+          float cw = bayW * mix(.1, .3, fract(roomB * 6.7)) * (1. - office);
+          float tc = (.12 - P.z) * id.z;
+          float cx = (P + d * tc).x;
+          float cur = (step(cx, cw) + step(bayW - cw, cx)) * step(tc, t);
+          float ck = fract(roomA * 41.);
+          vec3 cloth = ck < .3 ? vec3(.62, .58, .5) : ck < .5 ? vec3(.36, .42, .5) : ck < .7 ? vec3(.55, .5, .42) : ck < .85 ? vec3(.4, .45, .36) : vec3(.7, .66, .6);
+          float fold = .75 + .25 * sin(cx * 21. + ck * 6.);
+          inside = mix(inside, cloth * fold * (light * .8 + lit * roomHome.y * tone * .35), cur * wNear);
+        }
       }
     }`;
 }
