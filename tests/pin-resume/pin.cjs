@@ -210,6 +210,49 @@ async function saves(browser, problems, log) {
   await ctx.close();
 }
 
+// Walking is judged by the frames the game draws, not by a fixed time: one
+// software-drawn frame of this view takes about 8 s on stock Chromium 153 on
+// a 4-core machine and longer on a slow GitHub runner, where two of them
+// outlasted a fixed 30 s. Each tick moves the walker by the time since the
+// last one (at most a quarter second), so the first frame after the key goes
+// down can move it too little to show. hud() redraws the minimap in every
+// drawn frame, so the minimap is read only after a new draw. Walking fails
+// after WALK_FRAMES drawn frames with no change, or after STALL_MS with no
+// frame drawn at all (a view at rest draws nothing, so a walker that does not
+// move ends there too, as does a frame loop stopped by an error).
+const WALK_FRAMES = 6,
+  STALL_MS = 120000;
+function countMinimapDraws() {
+  const draw = CanvasRenderingContext2D.prototype.drawImage;
+  window.__minimapDraws = 0;
+  CanvasRenderingContext2D.prototype.drawImage = function (...a) {
+    if (this.canvas.id === 'mini') window.__minimapDraws++;
+    return draw.apply(this, a);
+  };
+}
+const minimap = (page) => page.evaluate(() => document.getElementById('mini').toDataURL());
+const walked = (page, before) =>
+  page.evaluate(
+    ([b, most, stallMs]) =>
+      new Promise((resolve) => {
+        const first = window.__minimapDraws;
+        let seen = first,
+          at = performance.now();
+        const poll = () => {
+          const frames = window.__minimapDraws - first;
+          if (window.__minimapDraws !== seen) {
+            (seen = window.__minimapDraws), (at = performance.now());
+            if (document.getElementById('mini').toDataURL() !== b) return resolve({ moved: true, frames });
+            if (frames >= most) return resolve({ moved: false, frames, why: `in ${frames} drawn frames` });
+          } else if (performance.now() - at > stallMs)
+            return resolve({ moved: false, frames, why: `and no frame was drawn for ${stallMs / 1000} s` });
+          setTimeout(poll, 100);
+        };
+        poll();
+      }),
+    [before, WALK_FRAMES, STALL_MS],
+  );
+
 async function blocked(browser, problems, log) {
   const ctx = await context(browser, problems, {}, () => {
     for (const name of ['getItem', 'setItem', 'removeItem'])
@@ -217,17 +260,25 @@ async function blocked(browser, problems, log) {
         throw new DOMException('blocked', 'SecurityError');
       };
   });
+  await ctx.addInitScript(countMinimapDraws);
   const page = await ctx.newPage();
   await load(page);
-  const before = await page.evaluate(() => document.getElementById('mini').toDataURL());
   if (!(await dropPin(page))) problems.push('Blocked storage: no map pin');
+  // hud() writes "Map pin · …" in the same call that marks the pin on the
+  // minimap, so this picture already holds the mark and only walking can
+  // change it.
+  const before = await minimap(page);
   await page.locator('#view').focus();
   await page.keyboard.down('KeyW');
-  const moved = await until(page, (b) => document.getElementById('mini').toDataURL() !== b, before, 30000);
+  const walk = await walked(page, before);
   await page.keyboard.up('KeyW');
   await page.evaluate(() => dispatchEvent(new Event('pagehide')));
-  if (!moved) problems.push('Blocked storage: walking did not move the player');
-  log.push('blocked storage: pin, walk and save without errors');
+  if (!walk.moved) problems.push(`Blocked storage: walking did not move the player ${walk.why}`);
+  log.push(
+    walk.moved
+      ? `blocked storage: pin, walk (the minimap moved in drawn frame ${walk.frames}) and save without errors`
+      : 'blocked storage: pin and save without errors',
+  );
   await ctx.close();
 }
 
