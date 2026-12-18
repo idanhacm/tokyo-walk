@@ -674,6 +674,9 @@ void main() {
       r = mix(.12 + .42 * seed.z, 1.34 + .3 * seed.z, smoothstep(1.95, 2.6, y)) + .12 * max(y - 2.7, 0.);
       size = .24 + .26 * smoothstep(1.5, 2.6, y) + .2 * max(y - 2.6, 0.);
       alpha = .36 * smoothstep(0., .12, age) * (1. - smoothstep(.55, 1., age));
+      // Out past the eaves a billow thins as it mixes, so the spill round
+      // the roof reads as a veil rather than as separate puffs.
+      alpha *= 1. - .4 * smoothstep(2.65, 3.5, y);
     } else {
       // The column: born over the roof's upper slopes, drawn in over the
       // finial, then rising, slowing and widening as it mixes.
