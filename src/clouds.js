@@ -1,28 +1,35 @@
 // Volumetric clouds.
 //
-// Cumulus stand in a layer from 1.45 km to 4.4 km as a field of density that
-// is marched along each view. A weather map made once at load for the day's
-// kind of sky (CLOUD_DAYS: fair cumulus, altocumulus and cirrus, broken
-// stratocumulus or cirrus) and tiled every 20 km says where clouds stand (a
-// distance field of their footprints, gathered in streets along the wind),
-// how tall each turret grows and where thinner layers drift; tileable 3D
-// noise drawn on the GPU at load shapes them. Each cumulus stands on a flat
-// base at the condensation level with steep sides that round over into the
-// domed tops of its turrets, and balls of three sizes raise domes on domes
-// over its skin, with crevices between: a cauliflower, never a point. The
-// smallest billows come only where they span a few pixels, and the edges are
-// crisp. The march takes coarse steps until it meets a cloud, then short
+// Cumulus stand in a layer from 1.45 km up to at most 4.4 km as a field of
+// density that is marched along each view. A weather map made once at load
+// for the day's kind of sky (CLOUD_DAYS: fair cumulus, altocumulus and
+// cirrus, broken stratocumulus or cirrus) and tiled every 20 km says where
+// clouds stand (a distance field of their footprints, gathered in streets
+// along the wind), how tall each turret grows (under a ceiling that follows
+// the season: shallow humilis and mediocris in winter, towers in summer)
+// and where thinner layers drift; tileable 3D noise drawn on the GPU at load
+// shapes them. Each cumulus stands on a base at the condensation level that
+// sags and lifts a few tens of metres, with steep sides that curl under into
+// it below and round over into the domed tops of its turrets above, and
+// balls of three sizes raise domes on domes over its skin, with crevices
+// between: a cauliflower, never a point. Its water grows with height above
+// the base, so the foot is thin and translucent and the domes on top dense.
+// The smallest billows come only where they span a few pixels, and the tops
+// are crisp. The march takes coarse steps until it meets a cloud, then short
 // steps of about the same size on screen at any distance. Every step is lit
 // by the sun, dimmed by the cloud on the way to it (Beer-Lambert; the first
-// steps toward the sun see the domes, so each shades the next), scattered
-// once with the droplets' forward peak (the silver lining of an edge between
-// the eye and the sun) and again in weaker, nearly even octaves for light
-// scattered many times, so a sunlit face is white and a cloud seen toward
-// the sun grey with a bright rim. The sky lights the clouds from above, less
+// steps toward the sun see the domes, so each shades the next, and the last
+// runs on to the tops), scattered once with the droplets' forward peak (the
+// silver lining of an edge between the eye and the sun) and again in weaker,
+// nearly even octaves for light scattered many times, the last of which
+// fades as one over the depth, as diffused light does: a sunlit face is
+// white, a cloud seen toward the sun grey with a bright rim, and a base grey
+// by the depth of cloud above it. The sky lights the clouds from above, less
 // on the sides and under a dome, and the ground (the city at night) from
 // below, and the haze takes the distant ones into the horizon. A thin layer
-// of altocumulus cells floats higher up in patches. The clouds shade the
-// city too: see cloudShade.
+// of altocumulus cells floats higher up in patches, and the cirrus have a
+// map of their own (cloudCirrusMap). The clouds shade the city too: see
+// cloudShade.
 // The clouds settle into an image at half resolution, made before the main
 // view: each frame marches one pixel of every block of two by two, in turn
 // and shifted a little each round, and the rest comes from the frames before.
@@ -35,7 +42,7 @@
 // made at load, the water's reflection) march the clouds in the sky shader
 // itself, with fewer steps.
 
-// Heights in metres: the flat base of the cumulus, the top of the tallest,
+// Heights in metres: the base of the cumulus, the highest any top may reach,
 // and the thin layer of altocumulus.
 const CLOUD_BASE = 1450,
   CLOUD_TOP = 4400,
