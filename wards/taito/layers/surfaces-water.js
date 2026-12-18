@@ -44,6 +44,22 @@ function waveSlopeTexture() {
       ky = Math.round(Math.sin(a) * k);
     if (kx || ky) waves.push([kx, ky, 1 / Math.hypot(kx, ky), rnd() * 2 * PI]);
   }
+  // Whole wave numbers: each wave's profile repeats across the tile, so it
+  // is read from a table of S phases rather than computed per texel.
+  const n = waves.length,
+    slope = new Float32Array(n * S),
+    lift = new Float32Array(n * S),
+    kxs = new Int32Array(n),
+    kys = new Int32Array(n);
+  waves.forEach(([kx, ky, amp, ph], w) => {
+    kxs[w] = kx;
+    kys[w] = ky;
+    for (let j = 0; j < S; j++) {
+      const f = (2 * PI * j) / S + ph;
+      slope[w * S + j] = (Math.sin(f) + 0.28 * Math.sin(2 * f)) * amp;
+      lift[w * S + j] = (Math.cos(f) + 0.14 * Math.cos(2 * f)) * amp;
+    }
+  });
   const sx = new Float32Array(S * S),
     sy = new Float32Array(S * S),
     h = new Float32Array(S * S);
@@ -54,12 +70,14 @@ function waveSlopeTexture() {
       let dx = 0,
         dy = 0,
         z = 0;
-      for (const [kx, ky, amp, ph] of waves) {
-        const f = (2 * PI * (kx * x + ky * y)) / S + ph,
-          s = Math.sin(f) + 0.28 * Math.sin(2 * f);
-        dx -= s * kx * amp;
-        dy -= s * ky * amp;
-        z += (Math.cos(f) + 0.14 * Math.cos(2 * f)) * amp;
+      for (let w = 0; w < n; w++) {
+        const kx = kxs[w],
+          ky = kys[w],
+          j = w * S + ((kx * x + ky * y) & (S - 1)),
+          s = slope[j];
+        dx -= s * kx;
+        dy -= s * ky;
+        z += lift[j];
       }
       const i = y * S + x;
       sx[i] = dx;
