@@ -39,21 +39,21 @@ const skyModes = [
     density: 0.0007, height: 340, forward: 5, disc: [60, 55, 46, 0.99996],
     glow: [0.42, 0.38, 0.3, 14], aureole: [0.0026, 0.0023, 0.0018, 0.93],
     lit: [0.95, 0.92, 0.86], shade: [0.3, 0.36, 0.46], below: [0.1, 0.095, 0.09], haze: 0.4, cover: 1, mid: 0.45,
-    cirrus: [1.15, 1.15, 1.18, 0.5], stars: 0, env: 0.4,
+    cirrus: [1.15, 1.15, 1.18, 1], stars: 0, env: 0.4,
   },
   {
     sun: [82, 25, 46], zenith: [0.07, 0.1, 0.22], away: [0.5, 0.42, 0.44], toward: [1.6, 0.9, 0.45],
     density: 0.0009, height: 300, forward: 4, disc: [46, 22, 7, 0.99995],
     glow: [1.1, 0.55, 0.2, 9], aureole: [0.006, 0.0035, 0.0014, 0.9],
     lit: [2.0, 1.15, 0.66], shade: [0.2, 0.19, 0.28], below: [0.11, 0.075, 0.055], haze: 0.45, cover: 1, mid: 0.7,
-    cirrus: [1.9, 1.0, 0.62, 0.5], stars: 0, env: 0.3,
+    cirrus: [1.75, 1.1, 0.74, 1], stars: 0, env: 0.3,
   },
   {
     sun: [-60, 38, 86], zenith: [0.005, 0.0055, 0.008], away: [0.085, 0.058, 0.037], toward: [0.09, 0.062, 0.041],
     density: 0.0008, height: 300, forward: 10, disc: [2.4, 2.35, 2.15, 0.99993],
     glow: [0.012, 0.014, 0.018, 60], aureole: [0.00012, 0.00013, 0.00016, 0.95],
     lit: [0.018, 0.02, 0.026], shade: [0.005, 0.005, 0.007], below: [0.032, 0.023, 0.016], haze: 0.5, cover: 1, mid: 0.5,
-    cirrus: [0.05, 0.04, 0.035, 0.25], stars: 1, env: 0.75,
+    cirrus: [0.05, 0.04, 0.035, 0.6], stars: 1, env: 0.75,
   },
 ];
 // The air mass toward the horizon: 1 / (sin(elevation) + SKY_AIR).
@@ -223,10 +223,10 @@ vec4 skyClouds(vec2 uv) {
 }
 #endif
 // The cirrus, 9 km up, in tiles of their map (cloudCirrusMap) per unit of
-// horizontal offset over height. Small tiles keep the trails fine and many:
-// at a larger scale each trail spans as much sky as a cumulus and reads as a
-// brush stroke rather than ice fibres far above.
-#define SKY_HIGH .6
+// horizontal offset over height, drifting east-northeast with the wind
+// aloft, five times as fast as the cumulus below but slower across the sky.
+#define SKY_HIGH ${9000 / CIRRUS_TILE}
+#define SKY_HIGH_DRIFT vec2(${(-5 * Math.cos(-0.3)) / CIRRUS_TILE}, ${(-5 * Math.sin(-0.3)) / CIRRUS_TILE})
 float skyHash(vec3 p) {
   p = fract(p * vec3(.1031, .103, .0973));
   p += dot(p, p.yxz + 33.33);
@@ -259,13 +259,21 @@ void main() {
     face *= 1. - seas;
   }
   sky = mix(sky, face, disc);
-  if (d.y > .02) {
-    // Cirrus, bright toward the sun, fading into the haze low down. Each
-    // fibre is about as wide as a pixel at most: the map's finer levels show
-    // only where they fit, and far off the fibres blur into a thin veil.
-    vec2 high = d.xz / max(d.y, .015) * SKY_HIGH + vec2(.31, .67), fw = fwidth(high);
-    float veil = textureLod(cloudCirrus, high, log2(max(max(fw.x, fw.y) * 1024., 1e-3))).r * skyCirrus.w * smoothstep(.02, .3, d.y);
-    sky = mix(sky, skyCirrus.rgb * (.55 + .45 * skyPhase(mu, .6)), veil);
+  // Cirrus: thin ice, faint overhead and thicker toward the horizon, where
+  // the view crosses more of the layer, until the haze below hides them.
+  // They scatter the sun forward strongly, so they shine round the sun and
+  // stay brighter than the sky elsewhere; dense parts toward the sun dim
+  // what they pass on. The map's finer levels show only where they fit,
+  // and far off the strokes blur into a soft veil along the horizon.
+  // Low down, seen through a hundred kilometres of air, they soften further
+  // and fade.
+  vec2 high = d.xz / max(d.y, .015) * SKY_HIGH + cloudOffset.x * SKY_HIGH_DRIFT + vec2(.31, .67), fw = fwidth(high);
+  float soft = 1. + 2.5 * (1. - smoothstep(.05, .35, d.y));
+  if (d.y > .015) {
+    float tau = textureLod(cloudCirrus, high, log2(max(max(fw.x, fw.y) * soft * ${CIRRUS_RES}., 1e-3))).r;
+    tau *= tau * 4. * skyCirrus.w;
+    float hide = (1. - exp(-tau / max(d.y, .2))) * exp(-.2 / d.y) * smoothstep(.015, .05, d.y);
+    sky = mix(sky, skyCirrus.rgb * (.5 + .5 * skyPhase(mu, .7) * exp(-.6 * tau)), hide);
   }
   #ifdef SKY_DIRECT
   // The water mirrors mostly sky the main view sees too: take the clouds

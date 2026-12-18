@@ -202,8 +202,11 @@ float cloudCore(vec3 q, vec4 w, float tall) {
   cloudLow = y;
   if (d > 95. + 140. * big || y < -CLOUD_SAG - 20.) return max(d, 30.);
   vec4 n = textureLod(cloudShape, q * CLOUD_SHAPE, 0.);
-  float lift = mix(.9, 1., smoothstep(0., min(.4 * tall, 300.), y));
-  d += lift * cloudForm.x * (big * (85. - 225. * n.g) + 1.2 * (40. - 112. * n.b) + .4 * (20. - 56. * n.a));
+  // The domes stand out on the upper part of a cloud, and the deeper the
+  // cloud the bigger they grow: a shallow heap is gently lumpy, not a pile
+  // of balls, and down the sides they flatten into a skin that frays.
+  float lift = mix(.4, 1., smoothstep(0., max(.65 * tall, 60.), y)), deep = mix(.45, 1.2, smoothstep(120., 700., tall));
+  d += lift * cloudForm.x * (big * (85. - 225. * n.g) + deep * (40. - 112. * n.b) + .4 * (20. - 56. * n.a));
   float base = (n.r - .5) * 2. * CLOUD_SAG;
   cloudLow = y - base;
   return cloudSmax(d, base - y, clamp(.35 * tall, 30., 150.));
@@ -230,7 +233,9 @@ float cloudWater(float y, float tall) {
 float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
   float d = cloudCore(q, w, tall), wet = cloudWater(cloudLow, tall);
   if (bulk) return clamp(.25 - d / 160., 0., 1.) * wet;
-  float edge = 22.;
+  // Crisp over the growing tops, softer down the sides, where the cloud
+  // evaporates into the dry air round it.
+  float edge = mix(38., 22., smoothstep(.3, .75, cloudLow / max(tall, 60.)));
   if (fine) {
     if (d > 40.) return 0.;
     vec2 keep = 1. - smoothstep(vec2(14., 7.), vec2(28., 14.), vec2(cloudFoot));
@@ -240,7 +245,7 @@ float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
       d += keep.x * (16. - 42. * b.b) + keep.y * (8. - 21. * b.a);
       // Wisps: where the billows run high the skin thins over a longer
       // reach, lower on the cloud more than on its crisp top.
-      edge += keep.x * 40. * b.r * b.r * (1.3 - wet);
+      edge += keep.x * 56. * b.r * b.r * (1.3 - wet);
     }
   }
   return clamp(-d / edge, 0., 1.) * wet;
@@ -415,8 +420,11 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
         vec4 cell = textureLod(cloudDetail, at, 0.);
         // Cells packed into a sheet with gaps where the patch is thick,
         // thinning to scattered smaller cells toward its edge: lone flecks
-        // all over would read as popcorn.
-        float lumps = max(cell.g, cell.b * mix(.6, .95, cell.r)) * .75 + cell.r * .35, body = smoothstep(-.05, .65, lumps - .62 + 1.1 * sheet);
+        // all over would read as popcorn. The billows run through each cell,
+        // so none is a plain disc: they bulge, dent and merge into their
+        // neighbours.
+        float lumps = max(cell.g * (.45 + .75 * cell.r), cell.b * mix(.45, .95, cell.a)) * .8 + cell.r * .3;
+        float body = smoothstep(-.05, .65, lumps - .62 + 1.1 * sheet);
         // The side of a cell toward the sun is lit, the far side shaded by
         // the cell itself.
         float toward = textureLod(cloudDetail, at + vec3(hazeSun.x, 0., hazeSun.z) * (.05 / max(length(hazeSun.xz), .1)), 0.).g;
@@ -532,13 +540,19 @@ function cloudNoise(size, kind) {
 // cumulus. Each sets the share of days it takes, the cover of cumulus and
 // the range and spread of their radii (texels of 40 m; the slope of a power
 // law), the cover of the stratocumulus sheet, where the altocumulus
-// patches and the cirrus begin (lower takes more of the sky), and how high
+// patches begin (lower takes more of the sky), the groups of cirrus in a
+// tile of their map and the shares of their kinds (fibratus, uncinus,
+// spissatus, cirrocumulus, cirrostratus; cloudCirrusStrokes), and how high
 // the domes on the cumulus stand.
 const CLOUD_DAYS = [
-  { name: 'fair', share: 0.5, cover: 0.2, r0: 6.5, r1: 40, slope: 1.3, sheet: 0, alto: 0.6, cirrus: 0.42, dome: 1 },
-  { name: 'alto', share: 0.2, cover: 0.09, r0: 6, r1: 26, slope: 1.4, sheet: 0, alto: 0.44, cirrus: 0.3, dome: 1 },
-  { name: 'strato', share: 0.15, cover: 0.06, r0: 6, r1: 20, slope: 1.5, sheet: 0.6, alto: 0.8, cirrus: 0.62, dome: 0.5 },
-  { name: 'cirrus', share: 0.15, cover: 0.04, r0: 5.5, r1: 16, slope: 1.6, sheet: 0, alto: 0.7, cirrus: 0.2, dome: 1 },
+  { name: 'fair', share: 0.5, cover: 0.12, r0: 6.5, r1: 40, slope: 1.3, sheet: 0, alto: 0.6,
+    cirrus: { groups: 6, kinds: [0.4, 0.34, 0.1, 0.08, 0.08] }, dome: 1 },
+  { name: 'alto', share: 0.2, cover: 0.055, r0: 6, r1: 26, slope: 1.4, sheet: 0, alto: 0.44,
+    cirrus: { groups: 9, kinds: [0.32, 0.24, 0.1, 0.14, 0.2] }, dome: 1 },
+  { name: 'strato', share: 0.15, cover: 0.04, r0: 6, r1: 20, slope: 1.5, sheet: 0.6, alto: 0.8,
+    cirrus: { groups: 4, kinds: [0.4, 0.3, 0.1, 0.05, 0.15] }, dome: 0.5 },
+  { name: 'cirrus', share: 0.15, cover: 0.025, r0: 5.5, r1: 16, slope: 1.6, sheet: 0, alto: 0.7,
+    cirrus: { groups: 24, kinds: [0.34, 0.22, 0.1, 0.08, 0.26] }, dome: 1 },
 ];
 // Today's sky: the day number (in Tokyo), its kind and the seed of its
 // weather map. ?sky=<day number or kind> in the address picks another day,
@@ -623,12 +637,11 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
   const crowd = (u, v) => {
     const w = fbm(u, v, 2, 2, 2, 7) - 0.5,
       street = 0.5 + 0.5 * Math.cos(2 * Math.PI * (7 * (v + 0.2 * w) + fbm(u, v, 4, 2, 2, 11)));
-    return 0.4 * street ** 2 * fbm(u, v, 8, 2, 2, 13) * 1.8 + 0.6 * fbm(u + 0.1 * w, v + 0.3 * w, 2, 6, 3, 19);
+    return 0.55 * street ** 3 * fbm(u, v, 8, 2, 2, 13) * 2.2 + 0.45 * fbm(u + 0.1 * w, v + 0.3 * w, 2, 6, 3, 19);
   };
   // Sizes from a power law: many small cumulus, fewer middling ones and a few
   // large, which keep apart; the small ones fall anywhere their crowd allows,
-  // but not right beside a larger cloud, where they would read as pieces
-  // broken off it.
+  // a little apart from a larger cloud (the fragments below come closer).
   const { r0: R0, r1: R1, slope } = kind,
     clouds = [];
   let cover = 0;
@@ -644,7 +657,7 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
       if (R < 9 && o.R < 9) continue;
       const dx = ((x - o.x + 1.5 * N) % N) - 0.5 * N,
         dy = ((y - o.y + 1.5 * N) % N) - 0.5 * N,
-        gap = R > 9 && o.R > 9 ? 0.9 : 1.25;
+        gap = R > 9 && o.R > 9 ? 0.9 : 1.15;
       if (dx * dx + dy * dy < (gap * (R + o.R)) ** 2) {
         near = true;
         break;
@@ -654,16 +667,46 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
     clouds.push({ x, y, R, big });
     cover += 2.2 * R * R;
   }
+  // Fragments: shreds and small puffs a hundred or two metres across, many
+  // of them, round the larger clouds (pieces breaking off as they evaporate,
+  // or new growth) and along the streets.
+  const main = clouds.length;
+  let shreds = 0;
+  for (let k = 0; k < 5000 && main && shreds < 0.2 * kind.cover * N * N; k++) {
+    let x = rand() * N,
+      y = rand() * N;
+    if (rand() < 0.65) {
+      const o = clouds[Math.floor(rand() * main)],
+        a = rand() * 2 * Math.PI,
+        f = 1.15 + 0.8 * rand();
+      x = (o.x + Math.cos(a) * o.R * f * 1.3 + N) % N;
+      y = (o.y + Math.sin(a) * o.R * f + N) % N;
+    } else if (rand() > smooth(0.42, 0.58, crowd(x / N, y / N))) continue;
+    const R = 2 + 2.4 * rand();
+    let near = false;
+    for (const o of clouds) {
+      const dx = ((x - o.x + 1.5 * N) % N) - 0.5 * N,
+        dy = ((y - o.y + 1.5 * N) % N) - 0.5 * N;
+      if (dx * dx + dy * dy < (1.05 * (R + o.R * (o.shred ? 1 : 1.25))) ** 2) {
+        near = true;
+        break;
+      }
+    }
+    if (near) continue;
+    clouds.push({ x, y, R, big: 0, shred: true });
+    shreds += 2.2 * R * R;
+  }
   // Each cloud is a few lobes, each with its own turret: a main body and, the
   // larger the cloud, more turrets round and on it, the tallest near its
   // middle. A lobe's footprint is drawn out a little along the wind; inside
   // holds how far in from its edge a texel lies, in metres (a distance field
   // that blends smoothly between texels), and tall the height of the turret
-  // over it: a dome on a low cloud, a column with a domed cap about as tall
-  // as it is wide on a tower.
+  // over it: a loaf, flat on top and rounded at its edges, on a low cloud
+  // (flat = 3; humilis are wider than tall), a dome on a deeper one (flat =
+  // 2), and a column with a domed cap about as tall as it is wide on a tower.
   const inside = new Float32Array(N * N).fill(-300),
     tall = new Float32Array(N * N);
-  const lobe = (cx, cy, R, top, stretch, ca, sa) => {
+  const lobe = (cx, cy, R, top, stretch, ca, sa, flat = 2) => {
     const reach = Math.ceil(R * stretch * 1.6),
       cap = Math.min(top, 50 * R);
     for (let y = Math.floor(cy - reach); y <= Math.ceil(cy + reach); y++)
@@ -676,7 +719,7 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
         if (d >= 1.6) continue;
         const i = (y & (N - 1)) * N + (x & (N - 1));
         inside[i] = Math.max(inside[i], (1 - d) * R * 40);
-        if (d < 1) tall[i] = Math.max(tall[i], top - cap + cap * Math.sqrt(1 - d * d));
+        if (d < 1) tall[i] = Math.max(tall[i], top - cap + cap * Math.sqrt(1 - d ** flat));
       }
   };
   // The tops level off under a ceiling that rises with the season: in winter
@@ -686,11 +729,17 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
   // tallest still dome over instead of spreading under a lid.
   const ceiling = 950 + 1950 * day.warm,
     level = (h) => ceiling * (1 - Math.exp(-h / ceiling));
-  for (const { x: cx, y: cy, R, big } of clouds) {
-    // Height: flat heaps when small (a quarter to a third as tall as wide,
+  for (const { x: cx, y: cy, R, big, shred } of clouds) {
+    if (shred) {
+      // A fragment: a shallow shred drawn out along the wind.
+      const turn = (rand() - 0.5) * 0.8;
+      lobe(cx, cy, R, 45 + 85 * rand(), 1.3 + 0.9 * rand(), Math.cos(turn), Math.sin(turn), 2);
+      continue;
+    }
+    // Height: flat heaps when small (a fifth to a third as tall as wide,
     // not round puffs), deeper when large, and in summer a few large ones
     // grown into towers.
-    let top = R * 40 * (0.55 + 0.45 * rand()) * (0.7 + 1.35 * Math.sqrt(big));
+    let top = R * 40 * (0.45 + 0.4 * rand()) * (0.65 + 1.25 * Math.sqrt(big));
     if (R > 18 && rand() < 0.25) {
       // A tower, as often as the season allows (the draw is kept either way,
       // so the clouds after it keep their shapes).
@@ -698,18 +747,19 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
       if ((((cx * 12.9898 + cy * 78.233) % 1) + 1) % 1 < day.warm) top = tower;
     }
     top = clamp(level(top), 90, 2900);
-    const stretch = 1 + 0.4 * rand(),
+    const stretch = 1.15 + 0.6 * rand(),
       turn = (rand() - 0.5) * 0.8,
       ca = Math.cos(turn),
       sa = Math.sin(turn),
-      lobes = R < 9 ? (rand() < 0.6 ? 1 : 0) : 2 + Math.floor(rand() * (2 + 5 * big));
-    lobe(cx, cy, R * (lobes ? 0.85 : 1), top * (lobes ? 0.8 : 1), stretch, ca, sa);
+      lobes = R < 9 ? (rand() < 0.5 ? 1 : 0) : 1 + Math.floor(rand() * (2 + 4 * big)),
+      flat = top > 1200 ? 2 : 3 - big;
+    lobe(cx, cy, R * (lobes ? 0.85 : 1), top * (lobes ? 0.8 : 1), stretch, ca, sa, flat);
     for (let k = 0; k < lobes; k++) {
       const a = rand() * 2 * Math.PI,
         f = 0.2 + 0.5 * rand(),
         r = R * (0.3 + 0.35 * rand()),
         h = top * (0.55 + 0.45 * (1 - f) * rand() + 0.25 * (1 - f));
-      lobe(cx + Math.cos(a) * f * R * stretch, cy + Math.sin(a) * f * R, r, Math.min(level(h), 2900), stretch, ca, sa);
+      lobe(cx + Math.cos(a) * f * R * stretch, cy + Math.sin(a) * f * R, r, Math.min(level(h), 2900), stretch, ca, sa, flat);
     }
   }
   // Bend the whole field by a slow warp and a quicker one, so no outline
@@ -776,86 +826,283 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
   map.userData.top = highest;
   return map;
 }
-// The cirrus, drawn on the GPU once a day into a tile of 1024 texels with
-// mipmaps, which the sky shader lays over the sky 9 km up (SKY_HIGH). They
-// are fall streaks of ice: strands drawn out along the wind high above, in
-// patches over part of the sky, each strand a sheaf of fine fibres (value
-// noise on a lattice forty times longer along the wind than across it, in
-// two sizes) that start and fade along their length, bent gently by a slow
-// warp and kinked by a quicker one into hooks, with a denser head where
-// each fibre begins. Between the fibres the sky shows through: evenly
-// filled strands read as brush strokes or airbrushed swirls, worst at
-// golden hour, when the sky lights them brightest.
+// The cirrus, drawn on the GPU once a day into a tile of 2048 texels, 24.6 km
+// on a side, with mipmaps, which the sky shader lays over the sky 9 km up
+// (SKY_HIGH). Most of a fair sky is clear: the cirrus come in groups, most
+// of them strung along a band or two drawn out with the wind aloft, with
+// open blue between. Each group is of one kind: fibratus, long soft
+// filaments side by side that swell, wander and fade along their length;
+// uncinus, hooks whose dense comma heads trail fall streaks that curl away,
+// widen and fade; spissatus, dense patches with fibrous edges;
+// cirrocumulus, a patch of fine grains in ripples across the wind; or a
+// faint veil of cirrostratus. Every element is a stroke drawn as a strip
+// along a curved line, and its fibres follow the curve (noise drawn out
+// twenty times longer along it than across), so no two lie quite parallel
+// and none runs across the whole sky. The strokes add their optical depth,
+// so a group thickens where its elements cross. The day's kind of sky sets
+// how many groups a tile holds and what kinds they are (CLOUD_DAYS).
+const CIRRUS_TILE = 24576,
+  CIRRUS_RES = 2048;
+const cloudCirrusVertex = `
+attribute vec2 along, shift;
+attribute vec4 stroke, shape;
+varying vec2 vAlong;
+varying vec4 vStroke, vShape;
+void main() {
+  vAlong = along;
+  vStroke = stroke;
+  vShape = shape;
+  gl_Position = vec4((position.xy + shift) * 2. - 1., 0., 1.);
+}`;
 const cloudCirrusShader = `
-uniform vec4 cirrusDay;
+varying vec2 vAlong;
+varying vec4 vStroke, vShape;
 float cirrusHash(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * vec3(.1031, .103, .0973));
   q += dot(q, q.yzx + 33.33);
   return fract((q.x + q.y) * q.z);
 }
-// Value noise on a lattice of n cells across the tile, wrapping; o picks
-// another part of the lattice.
-float cirrusNoise(vec2 x, vec2 n, float o) {
-  vec2 i = floor(x * n), f = fract(x * n), u = f * f * (3. - 2. * f);
-  vec2 s = vec2(o * 17.13 + cirrusDay.x, o * 5.71);
-  float a = cirrusHash(mod(i, n) + s), b = cirrusHash(mod(i + vec2(1., 0.), n) + s);
-  float c = cirrusHash(mod(i + vec2(0., 1.), n) + s), d = cirrusHash(mod(i + 1., n) + s);
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+float cirrusNoise(vec2 x) {
+  vec2 i = floor(x), f = fract(x), u = f * f * (3. - 2. * f);
+  return mix(mix(cirrusHash(i), cirrusHash(i + vec2(1., 0.)), u.x), mix(cirrusHash(i + vec2(0., 1.)), cirrusHash(i + 1.), u.x), u.y);
 }
-float cirrusFbm(vec2 x, vec2 n, int octaves, float o) {
-  float sum = 0., amp = .5, total = 0.;
-  for (int k = 0; k < 5; k++) {
-    if (k >= octaves) break;
-    sum += amp * cirrusNoise(x, n, o + float(k) * 3.1);
-    total += amp;
-    amp *= .5;
-    n *= 2.;
-  }
-  return sum / total;
+// Fibres at m (metres along and across the stroke): noise drawn out along
+// it, in two sizes.
+float cirrusFibres(vec2 m, float s, float along, float across) {
+  return .65 * cirrusNoise(vec2(m.x / along, m.y / across) + s) + .35 * cirrusNoise(vec2(m.x / along, m.y / across) * 2.2 + s * 1.37 + 5.);
 }
 void main() {
-  vec2 uv = gl_FragCoord.xy / 1024.;
-  // A slow warp bends the strands; a quicker one kinks them into hooks.
-  float w = cirrusFbm(uv, vec2(3.), 2, 1.) - .5, hook = cirrusFbm(uv, vec2(12.), 2, 2.) - .5;
-  vec2 st = vec2(uv.x + .04 * w, uv.y + .12 * w + .012 * hook);
-  // Strands a few kilometres long, narrow across the wind, in patches.
-  float strand = cirrusFbm(st, vec2(3., 14.), 4, 3.);
-  float spread = cirrusFbm(uv, vec2(2.), 2, 4.);
-  float body = smoothstep(.53, .72, strand) * smoothstep(cirrusDay.y, cirrusDay.y + .18, spread);
-  // Fibres in two sizes, each fading in and out along its length.
-  float f1 = cirrusNoise(st, vec2(5., 220.), 5.), f2 = cirrusNoise(st + vec2(.37, 0.), vec2(9., 520.), 6.);
-  float fibres = smoothstep(.42, .95, .55 * f1 + .45 * f2);
-  // Heads: each sheaf grows denser toward the end where its fibres begin,
-  // then thins quickly, but never along a cut.
-  float head = fract(st.x * 7. + 1.7 * cirrusNoise(vec2(.0, st.y), vec2(1., 24.), 7.));
-  head = .4 + .6 * smoothstep(.05, .85, head) * (1. - smoothstep(.85, 1., head));
-  gl_FragColor = vec4(body * fibres * head, 0., 0., 1.);
+  // u along the stroke (0 to 1), v across its strip (-1 to 1); the stroke's
+  // length and half-width in metres, kind and seed; its optical depth, how
+  // far along it fades in and out, and the length of a hook's head.
+  // (Clamped: interpolation can step a hair outside, and the square root
+  // of a hook's u would then poison the map and its mipmaps.)
+  float u = clamp(vAlong.x, 0., 1.), v = clamp(vAlong.y, -1., 1.), L = vStroke.x, W = vStroke.y, kind = vStroke.z, s = vStroke.w;
+  vec2 m = vec2(u * L, v * W);
+  // Every element swells and narrows and wanders a little within its strip.
+  float wide = .45 + .55 * cirrusNoise(vec2(m.x / 1600., s)), mid = (cirrusNoise(vec2(m.x / 3000., s + 3.)) - .5) * .5, t;
+  if (kind < .5) {
+    // Fibratus: a filament that comes and goes along its length, combed
+    // into fibres.
+    float x = (v - mid) / wide, f = cirrusFibres(m, s, 750., 34.);
+    t = (.65 * exp(-5. * x * x) + .35 * exp(-1.2 * x * x)) * smoothstep(0., vShape.y, u) * smoothstep(1., 1. - vShape.z, u) *
+      mix(.35, 1.2, smoothstep(.2, .85, f)) * (.35 + .65 * cirrusNoise(vec2(m.x / 1300., s + 9.)));
+  } else if (kind < 1.5) {
+    // Uncinus: a fall streak hanging from a denser head (u = 0), where it
+    // curls; it widens and fades behind the head, in fibres.
+    float x = (v - mid * u) / (mix(.5, 1., sqrt(u)) * wide), f = cirrusFibres(m, s, 560., 32.);
+    t = exp(-3.5 * x * x) * smoothstep(0., .07, u) * (.5 + .5 * exp(-4. * u)) * smoothstep(1., .45, u) *
+      mix(.3, 1.2, smoothstep(.2, .85, f)) * (.7 + .6 * cirrusNoise(m / 170. + s));
+  } else if (kind < 2.5) {
+    // Spissatus: a dense patch, fibrous toward its ragged edge.
+    vec2 r = vec2(u * 2. - 1., v - mid);
+    float edge = .5 + .5 * cirrusNoise(m / vec2(650., 380.) + s), f = cirrusFibres(m, s, 480., 50.);
+    t = smoothstep(edge, 0., length(r)) * mix(.3, 1.1, f);
+  } else if (kind < 3.5) {
+    // Cirrocumulus: small flecks, mottled and merging, in loose ripples
+    // across the wind.
+    vec2 r = vec2(u * 2. - 1., v - mid);
+    float area = smoothstep(.95, .2, length(r) + .45 * (cirrusNoise(m / 800. + s) - .5));
+    float rip = .5 + .5 * sin(m.x * .028 + 5. * cirrusNoise(m / 700. + s + 2.));
+    float g = .6 * cirrusNoise(m / vec2(95., 130.) + s + 7.) + .4 * cirrusNoise(m / vec2(48., 62.) + s + 11.);
+    t = area * smoothstep(.45, .8, g + .25 * rip - .1) * (.5 + .7 * cirrusNoise(m / 450. + s + 4.));
+  } else {
+    // Cirrostratus: a faint, broad veil with long, faint fibres.
+    float x = (v - mid) / wide, f = cirrusFibres(m, s, 2600., 110.);
+    t = exp(-2.5 * x * x) * smoothstep(0., .35, u) * smoothstep(1., .65, u) * (.45 + .55 * f);
+  }
+  // A quarter of the optical depth: a map of bytes keeps up to 4.
+  gl_FragColor = vec4(.25 * t * vShape.x, 0., 0., 1.);
 }`;
-// Draws the day's cirrus map on the GPU.
+// The day's strokes, in tile units: groups of each kind along the bands.
+function cloudCirrusStrokes(day = cloudDay) {
+  const rand = random((day.seed ^ 0x2c1b3c6d) >>> 0),
+    { groups, kinds } = day.kind.cirrus,
+    // The wind aloft blows from the west-southwest, a little different each day.
+    wind = -0.3 + (rand() - 0.5) * 0.7,
+    p = [],
+    along = [],
+    stroke = [],
+    shape = [],
+    index = [];
+  const pick = () => {
+    let r = rand();
+    for (let k = 0; k < kinds.length; k++) if ((r -= kinds[k]) < 0) return k;
+    return 0;
+  };
+  // One stroke from (x, z) in metres heading a, bending by bend (where the
+  // kind says), n segments.
+  const add = (x, z, L, W, kind, a, bend, n, dens, fin, fout, head) => {
+    const base = p.length / 3,
+      s = Math.floor(rand() * 400) + 0.5,
+      wig = 0.25 * rand(),
+      ph = rand() * 6.283;
+    let px = x,
+      pz = z;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n,
+        h =
+          kind === 1
+            ? a + bend * (1 - (1 - t) * (1 - t))
+            : a + bend * (t - 0.5) + (kind === 0 ? wig * Math.sin(6.283 * t * 1.5 + ph) : 0),
+        nx = -Math.sin(h),
+        nz = Math.cos(h);
+      for (const side of [-1, 1]) {
+        p.push((px + nx * W * side) / CIRRUS_TILE, (pz + nz * W * side) / CIRRUS_TILE, 0);
+        along.push(t, side);
+        stroke.push(L, W, kind, s);
+        shape.push(dens, fin, fout, head);
+      }
+      if (i < n) {
+        const q = base + 2 * i;
+        index.push(q, q + 1, q + 2, q + 1, q + 3, q + 2);
+        const hm = kind === 1 ? a + bend * (1 - (1 - t - 0.5 / n) ** 2) : a + bend * (t + 0.5 / n - 0.5);
+        px += (Math.cos(hm) * L) / n;
+        pz += (Math.sin(hm) * L) / n;
+      }
+    }
+  };
+  // A band or two across the tile, each a stretch of 14 to 24 km along the
+  // wind; most groups gather along them, the rest fall anywhere.
+  const bands = [];
+  for (let b = 0, nb = 1 + (rand() < 0.5 ? 1 : 0); b < nb; b++)
+    bands.push({ x: rand() * CIRRUS_TILE, z: rand() * CIRRUS_TILE, a: wind + (rand() - 0.5) * 0.5, len: 14000 + 10000 * rand() });
+  for (let g = 0; g < groups; g++) {
+    let cx = rand() * CIRRUS_TILE,
+      cz = rand() * CIRRUS_TILE;
+    if (rand() < 0.7) {
+      const b = bands[Math.floor(rand() * bands.length)],
+        f = (rand() - 0.5) * b.len,
+        o = (rand() + rand() + rand() - 1.5) * 2500;
+      cx = b.x + Math.cos(b.a) * f - Math.sin(b.a) * o;
+      cz = b.z + Math.sin(b.a) * f + Math.cos(b.a) * o;
+    }
+    const kind = pick(),
+      dir = wind + (rand() - 0.5) * 0.7,
+      R = 1500 + 3500 * rand(),
+      ca = Math.cos(dir),
+      sa = Math.sin(dir),
+      // A point of the group: o across and f along its direction.
+      at = (f, o) => [cx + ca * f - sa * o, cz + sa * f + ca * o];
+    if (kind === 0) {
+      // Fibratus: filaments side by side, unevenly spaced, a few long.
+      const bend = (rand() - 0.5) * 0.9;
+      for (let k = 0, n = 2 + Math.floor(rand() * 9); k < n; k++) {
+        const L = 2000 + 6500 * rand() ** 2,
+          [x, z] = at((rand() - 0.5) * R, (rand() - 0.5) * 1.4 * R),
+          a = dir + (rand() - 0.5) * 0.1;
+        add(x - (Math.cos(a) * L) / 2, z - (Math.sin(a) * L) / 2, L, 130 + 300 * rand() ** 2, 0, a, bend + (rand() - 0.5) * 0.25, 14,
+          0.15 + 0.35 * rand(), 0.1 + 0.4 * rand(), 0.1 + 0.4 * rand(), 0);
+      }
+    } else if (kind === 1) {
+      // Uncinus: hooks scattered over the group, all curling the same way.
+      const curl = rand() < 0.5 ? -1 : 1;
+      for (let k = 0, n = 3 + Math.floor(rand() * 6); k < n; k++) {
+        const r = R * Math.sqrt(rand()),
+          q = rand() * 6.283,
+          [x, z] = at(Math.cos(q) * r, Math.sin(q) * r * 0.7);
+        add(x, z, 2000 + 5000 * rand(), 200 + 350 * rand(), 1, dir + (rand() - 0.5) * 0.4, curl * (0.2 + 0.45 * rand()), 12,
+          0.25 + 0.35 * rand(), 0, 0, 0);
+      }
+    } else if (kind === 2) {
+      // Spissatus: a few dense patches.
+      for (let k = 0, n = 1 + Math.floor(rand() * 4); k < n; k++) {
+        const L = 900 + 2600 * rand(),
+          [x, z] = at((rand() - 0.5) * R, (rand() - 0.5) * R * 0.6),
+          a = dir + (rand() - 0.5) * 0.6;
+        add(x - (Math.cos(a) * L) / 2, z - (Math.sin(a) * L) / 2, L, 300 + 700 * rand(), 2, a, (rand() - 0.5) * 0.5, 6,
+          0.35 + 0.45 * rand(), 0, 0, 0);
+      }
+    } else if (kind === 3) {
+      // Cirrocumulus: a patch or two of ripples.
+      for (let k = 0, n = 1 + Math.floor(rand() * 2); k < n; k++) {
+        const L = 1800 + 3200 * rand(),
+          [x, z] = at((rand() - 0.5) * R, (rand() - 0.5) * R * 0.5),
+          a = dir + (rand() - 0.5) * 0.4;
+        add(x - (Math.cos(a) * L) / 2, z - (Math.sin(a) * L) / 2, L, 600 + 1300 * rand(), 3, a, 0, 4,
+          0.3 + 0.35 * rand(), 0, 0, 0);
+      }
+    } else {
+      // Cirrostratus: a faint veil.
+      const L = 7000 + 9000 * rand(),
+        a = dir + (rand() - 0.5) * 0.3;
+      add(cx - (Math.cos(a) * L) / 2, cz - (Math.sin(a) * L) / 2, L, 1800 + 3000 * rand(), 4, a, (rand() - 0.5) * 0.4, 6,
+        0.05 + 0.1 * rand(), 0, 0, 0);
+    }
+  }
+  // Each stroke is drawn in nine places, a tile apart, so the map wraps.
+  const g = new T.InstancedBufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(p, 3));
+  g.setAttribute('along', new T.Float32BufferAttribute(along, 2));
+  g.setAttribute('stroke', new T.Float32BufferAttribute(stroke, 4));
+  g.setAttribute('shape', new T.Float32BufferAttribute(shape, 4));
+  g.setAttribute('shift', new T.InstancedBufferAttribute(new Float32Array([-1, -1, 0, -1, 1, -1, -1, 0, 0, 0, 1, 0, -1, 1, 0, 1, 1, 1]), 2));
+  g.setIndex(index);
+  g.instanceCount = 9;
+  return g;
+}
+// Draws the day's cirrus map on the GPU: the strokes add up their depth in
+// a target of half floats (bytes where those cannot be drawn to), and one
+// pass stores its square root in bytes, finest where the cirrus are faint,
+// so a thin veil shows no steps; the sky squares it back.
 function cloudCirrusMap(day = cloudDay) {
-  const target = new T.WebGLRenderTarget(1024, 1024, {
-    format: T.RedFormat,
-    depthBuffer: false,
-    wrapS: T.RepeatWrapping,
-    wrapT: T.RepeatWrapping,
-    minFilter: T.LinearMipmapLinearFilter,
-    magFilter: T.LinearFilter,
-    generateMipmaps: true,
-  });
-  const pass = new T.ShaderMaterial({
-    vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
-    fragmentShader: cloudCirrusShader,
-    uniforms: { cirrusDay: { value: new T.Vector4((day.seed % 997) + 0.5, day.kind.cirrus, 0, 0) } },
-    depthTest: false,
-    depthWrite: false,
-  });
-  const s = cloudState,
-    before = renderer.getRenderTarget();
-  s.screen.material = pass;
+  const options = { format: T.RedFormat, depthBuffer: false, wrapS: T.RepeatWrapping, wrapT: T.RepeatWrapping, generateMipmaps: false },
+    sum = new T.WebGLRenderTarget(CIRRUS_RES, CIRRUS_RES, {
+      ...options,
+      type: renderer.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType,
+      minFilter: T.NearestFilter,
+      magFilter: T.NearestFilter,
+    }),
+    target = new T.WebGLRenderTarget(CIRRUS_RES, CIRRUS_RES, {
+      ...options,
+      type: T.UnsignedByteType,
+      minFilter: T.LinearMipmapLinearFilter,
+      magFilter: T.LinearFilter,
+      generateMipmaps: true,
+    });
+  const geometry = cloudCirrusStrokes(day),
+    pass = new T.ShaderMaterial({
+      vertexShader: cloudCirrusVertex,
+      fragmentShader: cloudCirrusShader,
+      blending: T.CustomBlending,
+      blendEquation: T.AddEquation,
+      blendSrc: T.OneFactor,
+      blendDst: T.OneFactor,
+      depthTest: false,
+      depthWrite: false,
+      side: T.DoubleSide,
+    }),
+    root = new T.ShaderMaterial({
+      vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+      fragmentShader: 'uniform sampler2D sum;\nvoid main(){gl_FragColor=vec4(sqrt(max(texelFetch(sum,ivec2(gl_FragCoord.xy),0).r,0.)),0.,0.,1.);}',
+      uniforms: { sum: { value: sum.texture } },
+      depthTest: false,
+      depthWrite: false,
+    }),
+    mesh = new T.Mesh(geometry, pass),
+    scene = new T.Scene(),
+    s = cloudState,
+    before = renderer.getRenderTarget(),
+    clear = renderer.getClearColor(new T.Color()),
+    alpha = renderer.getClearAlpha(),
+    auto = renderer.autoClear;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  renderer.setRenderTarget(sum);
+  renderer.setClearColor(0x000000, 0);
+  renderer.clear(true, false, false);
+  renderer.autoClear = false;
+  renderer.render(scene, s.camera);
+  renderer.autoClear = auto;
+  renderer.setClearColor(clear, alpha);
+  s.screen.material = root;
   renderer.setRenderTarget(target);
   renderer.render(s.scene, s.camera);
   renderer.setRenderTarget(before);
+  geometry.dispose();
   pass.dispose();
+  root.dispose();
+  sum.dispose();
   return target;
 }
 // Makes the weather map of a day and sets the field from it: the domes, the
@@ -1330,10 +1577,11 @@ function cloudPass(view) {
   const s = cloudState;
   cloudResize();
   const now = performance.now();
-  // Drift with the wind, only over frames drawn close together.
+  // Drift east with the winter westerlies, only over frames drawn close
+  // together (the cirrus drift with the same offset, faster: SKY_HIGH_DRIFT).
   const gap = (now - s.drawn) / 1000;
   s.drawn = now;
-  if (gap > 0 && gap < 0.1) cloudUniforms.cloudOffset.value.x += 4 * gap;
+  if (gap > 0 && gap < 0.1) cloudUniforms.cloudOffset.value.x -= 4 * gap;
   // The cloud shadows: a new map after a change of light, or once the walker
   // or the drift has carried the view a quarter of the way to its edge.
   const c = cloudShade,
