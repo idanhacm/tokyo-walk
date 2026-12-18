@@ -98,14 +98,38 @@ function facadeSash(c, [x, y, w, h], frame, rnd, { grille = false, sill = '#d6d3
   c.fillRect(x - 6, y + h + 12, 9, 58);
   c.fillRect(x + w - 3, y + h + 12, 9, 58);
 }
+// Tiles of tw by th px in grout. Where the shader lays each building's own
+// finish at its true size (facadeFinishAt in surfaces-facades.js), the sheet
+// keeps only the wall's colour, a flat field of the tiles' mean that leaves
+// the frames, sills, shades and stains painted over it to the sheet; the
+// random stream is drawn as before.
+let facadeFlat = false;
 function facadeTiles(c, tw, th, color, grout, rnd, stagger = true) {
   c.fillStyle = grout;
   c.fillRect(0, 0, 512, 512);
+  const sum = [0, 0, 0];
+  let n = 0;
   for (let row = 0, y = 0; y < 512; row++, y += th)
     for (let x = stagger && row % 2 ? -tw / 2 : 0; x < 512; x += tw) {
-      c.fillStyle = color(rnd);
-      c.fillRect(x + 1, y + 1, tw - 1, th - 1);
+      const tile = color(rnd);
+      if (!facadeFlat) {
+        c.fillStyle = tile;
+        c.fillRect(x + 1, y + 1, tw - 1, th - 1);
+      } else {
+        // The painters' tiles are hsl(h s% l%).
+        const [h, sat, l] = tile.match(/[\d.]+/g).map(Number),
+          a = (sat / 100) * Math.min(l / 100, 1 - l / 100);
+        for (let i = 0; i < 3; i++) {
+          const k = ([0, 8, 4][i] + h / 30) % 12;
+          sum[i] += 255 * (l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+        }
+        n++;
+      }
     }
+  if (facadeFlat) {
+    c.fillStyle = `rgb(${sum[0] / n},${sum[1] / n},${sum[2] / n})`;
+    c.fillRect(0, 0, 512, 512);
+  }
 }
 function facadeGrain(c, rnd, n, light = '#ffffff16', dark = '#00000014') {
   for (let i = 0; i < n; i++) {
@@ -139,15 +163,17 @@ const facadePainters = {
     c.fillStyle = '#d9d5cc';
     c.fillRect(0, 0, 512, 512);
     facadeGrain(c, rnd, 9000);
-    for (let y = 0; y < 512; y += 51.2) {
-      c.fillStyle = '#9a968d';
-      c.fillRect(0, y, 512, 2);
-      c.fillStyle = '#f2efe8';
-      c.fillRect(0, y + 2, 512, 1);
+    if (!facadeFlat) {
+      for (let y = 0; y < 512; y += 51.2) {
+        c.fillStyle = '#9a968d';
+        c.fillRect(0, y, 512, 2);
+        c.fillStyle = '#f2efe8';
+        c.fillRect(0, y + 2, 512, 1);
+      }
+      c.fillStyle = '#a5a197';
+      c.fillRect(0, 0, 3, 512);
+      c.fillRect(255, 0, 3, 512);
     }
-    c.fillStyle = '#a5a197';
-    c.fillRect(0, 0, 3, 512);
-    c.fillRect(255, 0, 3, 512);
     facadeWindows(rect).forEach((r, i) => facadeSash(c, r, '#5d544b', rnd, { grille: i % 3 === 1 }));
     for (const [x, y] of [[226, 44], [482, 300]]) {
       c.fillStyle = '#00000030';
@@ -212,7 +238,9 @@ const facadePainters = {
     facadeGrain(c, rnd, 22000, '#ffffff14', '#0000001c');
     for (let x = 0; x < 512; x += 64)
       for (let y = 0; y < 512; y += 128) {
-        c.fillStyle = 'hsl(45 4% ' + (58 + rnd() * 8) + '% / .35)';
+        const tone = 'hsl(45 4% ' + (58 + rnd() * 8) + '% / .35)';
+        if (facadeFlat) continue;
+        c.fillStyle = tone;
         c.fillRect(x + 1, y + 1, 62, 126);
         c.fillStyle = '#00000030';
         for (const [u, v] of [[14, 20], [50, 20], [14, 106], [50, 106]]) c.fillRect(x + u, y + v, 3, 3);
@@ -321,6 +349,7 @@ function facadeAtlas() {
     },
     c = make(),
     m = make();
+  facadeFlat = typeof facadeFinishFunctions === 'string';
   facadeCells.forEach(([name, rect], i) => {
     const own = typeof towerPainters === 'object' && towerPainters[name],
       painter = facadePainters[name] || own;
@@ -727,6 +756,9 @@ function facadeWindowGlsl() {
       vec3 behind=mix(inside,totalDiffuse*shade*.5+glow*facadeCloth,facadeCover)*facadeTrans*(1.-facadeDirt*.35);
       vec3 glass=behind*(1.-F)+totalSpecular*shade*(1.-facadeDirt*.3);
       glass+=facadeDirt*vec3(.36,.34,.3)*(irradiance+iblIrradiance)*RECIPROCAL_PI*.45;
+      // An insect screen: a fine grey mesh that takes a third of the room and
+      // of the reflection and scatters a little daylight back.
+      glass=mix(glass,(irradiance+iblIrradiance)*RECIPROCAL_PI*vec3(.11,.11,.105)*shade+glow*.25,facadeScreen*.4);
       outgoingLight=mix(outgoingLight,glass,facadeGlass);
     }
   }`;

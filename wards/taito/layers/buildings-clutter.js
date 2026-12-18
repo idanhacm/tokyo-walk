@@ -58,23 +58,34 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
       if (pipe && x1 > w / 2 - 0.3) return false;
       return open(x0, x1, y0, z);
     };
-    columns = reliefWindows(w, h, first, floors, fc, front, clear, look ? look.wall : 0xd0ccc3, !!(look && look.base && front && look.tower));
+    columns = reliefWindows(w, h, first, floors, fc, front, clear, look ? look.wall : 0xd0ccc3, !!(look && look.base && front && look.tower), seed);
     if (signs) tenantGlassSigns(w, b.height, first, b.floors, look, seed, (i) => reliefRect(fc, i));
     if (pipe) reliefPipe(w, h, -0.04, seed % 2 ? 0x918b82 : 0xbab9b1);
     reliefRoofOnce(seed);
   }
   const green = random(seed ^ Math.round(w * 733) ^ 0x2545f491);
-  if (cell === facadeCell.beige && w > 5)
+  if (cell === facadeCell.beige && w > 5) {
+    // Each building's own balustrade (towerBalconyLook in towers-relief.js):
+    // a solid parapet with its coping, steel bars, or ribbed or punched steel
+    // sheet, over a slab with a drip along its edge.
+    const d = typeof towerBalconyLook === 'function' ? towerBalconyLook(facadeCell.railing, seed) : null,
+      kind = d ? d.kind : (seed >> 3) % 2 ? 'parapet' : 'bars';
     for (let i = 1; i < floors; i++) {
-      const y = first + (i - 1) * storey,
-        solid = (seed >> 3) % 2;
-      box(0, y - 0.09, 0.07, w, 0.17, 0.8, 0xc9c2b6);
-      if (solid) wall(0, y + 0.08, 0.465, w, 0.92, 0xd8d0c2);
-      else {
-        wall(0, y, 0.47, w, 0.88, 0xbbbdba, 'rails', Math.round(w / 0.65), 1);
-        box(0, y + 0.88, 0.47, w, 0.055, 0.055, dark);
+      const y = first + (i - 1) * storey;
+      box(0, y - 0.09, 0.07, w, 0.17, 0.8, d ? towerTint(d.slab, 0.93) : 0xc9c2b6);
+      if (d) wall(0, y - 0.13, 0.47, w, 0.04, towerTint(d.slab, 0.72));
+      if (kind === 'parapet') {
+        wall(0, y + 0.08, 0.465, w, 0.92, d ? d.wall : 0xd8d0c2);
+        if (d) box(0, y + 0.98, 0.43, w, 0.05, 0.1, towerTint(d.wall, 0.86));
+      } else if (kind === 'bars') {
+        wall(0, y, 0.47, w, 0.88, d ? towerTint(d.rail, 1.35) : 0xbbbdba, 'rails', Math.round(w / 0.65), 1);
+        box(0, y + 0.88, 0.47, w, 0.055, 0.055, d ? d.rail : dark);
+      } else {
+        homeTiled(-w / 2, y + 0.1, w / 2, y + 0.92, 0.465, kind, kind === 'ribbed' ? 1.2 : 0.9, 0.82, d.panel);
+        box(0, y + 0.92, 0.47, w, 0.05, 0.05, d.rail);
       }
     }
+  }
   // A place inside one balcony bay for something of width span: the bay
   // and a fraction t across the room left in it.
   const inBay = (t, span) => {
