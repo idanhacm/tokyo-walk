@@ -87,10 +87,16 @@ function eachShopBay(w, seed, fn) {
 }
 // The picture house() puts on the shop bay centred at x of the wall frame.
 // Market bays show the mart variant, a stock room of shelves, whatever trade
-// the market layer gives their open front.
+// the market layer gives their open front; with rooms-interiors.js they take
+// picture numbers of their own (roomMarketPictures), drawn with the mart
+// picture, so the room behind is a kitchenware shop at Kappabashi and a stock
+// room at Ameyoko.
 function shopWallPicture(x, picture) {
   const [u, v] = world(x, 0);
-  return typeof marketBay === 'function' && (kitchenTown(u, v) || ameyokoLane(u, v)) ? 11 : picture;
+  if (typeof marketBay !== 'function') return picture;
+  const market = kitchenTown(u, v) ? 'kitchen' : ameyokoLane(u, v) ? 'ameyoko' : null;
+  if (!market) return picture;
+  return typeof roomMarketPictures === 'object' && layerKeys.has('shop' + roomMarketPictures[market]) ? roomMarketPictures[market] : 11;
 }
 // Runs in buildingDetail's wall frame for a shop edge (detail layer, within
 // 121 m). Every hook is optional. A market bay is left wholly to marketBay,
