@@ -235,6 +235,11 @@ function crownShade(C, A, B, P, s, tone, hue) {
     return [n, inner * low * under * tone, hue];
   };
 }
+// Inner masses in full crowns (growTree), held back until near crowns are full
+// on their own: a park's distant trees still draw over its near ones, since
+// farSync in src/sky.js shows every batch within 640 m, and the masses of
+// both levels close a crown seen from beneath.
+const crownMasses = false;
 // detail 1 builds the full tree, 0 the distant one. Planted trees come from
 // landmarks through tree(); park trees from the sector loader. shape, for a
 // tree in a tight spot, may name its kind, narrow its crown (narrow), keep
@@ -420,8 +425,10 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
   // it, smaller in the lighter crowns. They hide the far side of the crown,
   // so the leaf cards are left to make its ragged outline and the sunlit
   // clumps over them, with darker leaves showing in the hollows between.
+  // Held back (crownMasses): seen from beneath, or close by in shade, a mass
+  // reads as a dark lid with no sky through it.
   // Their own sequence, so the rest of the tree keeps its shape.
-  const core = share >= 1 && !blooming ? (kind.dense ? 0.36 : 0.3) : 0,
+  const core = crownMasses && share >= 1 && !blooming ? (kind.dense ? 0.36 : 0.3) : 0,
     lobes = [];
   if (core) {
     const L = random(Math.abs(Math.floor(X * 59 + Z * 83)) + 17);
