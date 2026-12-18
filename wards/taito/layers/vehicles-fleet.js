@@ -614,12 +614,13 @@ function vehicleMaterial(map, surface, far, { near = !far, driver = false, reach
     }
     if (shaded) {
       shader.uniforms.vehicleLook = vehicleLook;
+      shader.uniforms.vehicleRainOn = vehicleRain;
       if (near) Object.assign(shader.uniforms, vehicleCabinUniforms, (lit && vehicleStreetUniforms()) || {});
     }
     const cabin = shaded && near;
     shader.vertexShader =
       'attribute vec3 vehicleTint;\nattribute vec2 vehicleFinish;\nvarying vec3 vVehicleTint;\nvarying vec2 vVehicleFinish;\nvarying vec3 vVehicleSite;\nuniform vec2 vehicleLod;\n' +
-      (cabin ? 'attribute float vehicleKind;\nvarying float vVehicleKind;\nvarying vec3 vVehicleLocal;\nvarying vec3 vVehicleEye;\n' : '') +
+      (cabin ? 'attribute float vehicleKind;\nvarying float vVehicleKind;\nvarying vec3 vVehicleLocal;\nvarying vec3 vVehicleEye;\nvarying vec2 vVehicleFwd;\n' : '') +
       shader.vertexShader.replace(
         '#include <project_vertex>',
         `#include <project_vertex>
@@ -638,7 +639,8 @@ function vehicleMaterial(map, surface, far, { near = !far, driver = false, reach
             ? `
   vVehicleKind = vehicleKind;
   vVehicleLocal = position;
-  vVehicleEye = transpose(mat3(vehicleW)) * (cameraPosition - vehicleW[3].xyz);`
+  vVehicleEye = transpose(mat3(vehicleW)) * (cameraPosition - vehicleW[3].xyz);
+  vVehicleFwd = normalize(vehicleW[0].xz);`
             : ''),
       );
     const body = shaded ? vehicleShadingBody(near, driver, reach) : '';
@@ -671,7 +673,7 @@ function vehicleMaterial(map, surface, far, { near = !far, driver = false, reach
   float vehicleAge = fract(vVehicleFinish.y * 7.31 + vVehicleTint.g * 3.7) * vehiclePaint * vehicleLook.w;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.3, .59, .11))) * 1.04, vehicleAge * .14);
   roughnessFactor = clamp(roughnessFactor + vehicleGrime * .5 + vehicleAge * .1, .04, 1.);
-  ${shaded ? 'diffuseColor.rgb *= 1. - vehicleGlass;\n  metalnessFactor *= 1. - vehicleGlass;\n  roughnessFactor = mix(roughnessFactor, .05, vehicleGlass);' : ''}`,
+  ${shaded ? 'diffuseColor.rgb *= 1. - vehicleGlass;\n  metalnessFactor *= 1. - vehicleGlass;\n  roughnessFactor = mix(roughnessFactor, .05, vehicleGlass);\n  // Wet tyres in the rain: darker, with a sheen.\n  float vehicleTyre = step(.625, vMapUv.x) * step(vMapUv.x, .875) * step(.125, vMapUv.y) * step(vMapUv.y, .1875) * vehicleRainOn;\n  diffuseColor.rgb *= 1. - .35 * vehicleTyre;\n  roughnessFactor = mix(roughnessFactor, .32, vehicleTyre);' : ''}`,
         )
         .replace(
           '#include <opaque_fragment>',

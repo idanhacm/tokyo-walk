@@ -8,32 +8,60 @@
 // the sun's shadow of moving ones, which the shadow map does not hold.
 
 // Cabins by kind of model, in the model frame (x forward, y up, z right):
-// [dashboard x, front seat backs x, rear seat back (or back wall) x, belt y]
-// and [floor y, roof lining y, inside half width, layout]. Layouts: 0 car,
-// 1 taxi (lace seat covers), 2 van (cargo behind the front seats), 3 bus
-// (rows of seats), 4 truck cab (back wall behind the seats).
+// [dashboard x, front seat backs x, rear seat back (or back wall) x, belt y],
+// [floor y, roof lining y, inside half width, layout] and the windscreen
+// [cowl x, cowl y, header x, header y]. Layouts: 0 car, 1 taxi (lace seat
+// covers), 2 van (cargo behind the front seats), 3 bus (rows of seats), 4
+// truck cab (back wall behind the seats).
 const vehicleKinds = ['keiBox', 'keiVan', 'hatch', 'sedan', 'taxi', 'minivan', 'van', 'keiTruck', 'boxTruck', 'scooter', 'motorbike', 'bus'];
 const vehicleCabins = {
-  keiBox: [[1.1, 0.05, -0.95, 0.97], [0.36, 1.72, 0.64, 0]],
-  keiVan: [[1.22, 0.66, -1.55, 1.04], [0.42, 1.82, 0.64, 2]],
-  hatch: [[0.82, -0.28, -1.12, 0.95], [0.32, 1.45, 0.76, 0]],
-  sedan: [[0.66, -0.4, -1.18, 0.94], [0.3, 1.38, 0.78, 0]],
-  taxi: [[1.25, 0.3, -1.0, 1.02], [0.36, 1.68, 0.74, 1]],
-  minivan: [[1.5, 0.45, -0.62, 1.07], [0.38, 1.78, 0.76, 0]],
-  van: [[1.82, 1.06, -2.2, 1.1], [0.45, 1.9, 0.76, 2]],
-  keiTruck: [[1.52, 0.66, 0.44, 1.08], [0.45, 1.7, 0.64, 4]],
-  boxTruck: [[2.86, 2.06, 1.46, 1.25], [0.8, 2.18, 0.74, 4]],
-  bus: [[4.95, 4.4, -5.0, 1.32], [0.55, 2.95, 1.15, 3]],
+  keiBox: [[1.1, 0.05, -0.95, 0.97], [0.36, 1.72, 0.64, 0], [1.25, 0.92, 0.55, 1.71]],
+  keiVan: [[1.22, 0.66, -1.55, 1.04], [0.42, 1.82, 0.64, 2], [1.3, 1.07, 0.96, 1.82]],
+  hatch: [[0.82, -0.28, -1.12, 0.95], [0.32, 1.45, 0.76, 0], [0.95, 0.93, 0.15, 1.45]],
+  sedan: [[0.66, -0.4, -1.18, 0.94], [0.3, 1.38, 0.78, 0], [0.8, 0.93, 0.02, 1.41]],
+  taxi: [[1.25, 0.3, -1.0, 1.02], [0.36, 1.68, 0.74, 1], [1.42, 1.0, 0.72, 1.68]],
+  minivan: [[1.5, 0.45, -0.62, 1.07], [0.38, 1.78, 0.76, 0], [1.62, 1.06, 0.78, 1.79]],
+  van: [[1.82, 1.06, -2.2, 1.1], [0.45, 1.9, 0.76, 2], [1.92, 1.13, 1.42, 1.92]],
+  keiTruck: [[1.52, 0.66, 0.44, 1.08], [0.45, 1.7, 0.64, 4], [1.6, 1.02, 1.25, 1.74]],
+  boxTruck: [[2.86, 2.06, 1.46, 1.25], [0.8, 2.18, 0.74, 4], [2.97, 1.2, 2.8, 2.08]],
+  bus: [[4.95, 4.4, -5.0, 1.32], [0.55, 2.95, 1.15, 3], [5.2, 1.1, 4.96, 3.02]],
+};
+// Privacy glass: how much light the rear side windows and the back screen
+// let through, by kind (1 where they are clear).
+const vehiclePrivacy = { keiBox: 0.3, keiVan: 0.45, taxi: 0.28, minivan: 0.2, van: 0.3 };
+// The wipers' pivots at the foot of the screen (z across, the blade lying
+// towards -z from its pivot at rest) and their length: shared by the models
+// (vehicleWipers), the arcs they clear in the screen's dust and drops, and
+// traffic, which sweeps them in the rain.
+const vehicleWiperPivots = [
+  [-0.05, 0.57],
+  [0.56, 0.54],
+];
+// Rain on the vehicles: 1 while it rains (the rain lane's rainState when
+// there is one, else every night), for beads, running drops and wipers.
+const vehicleRain = {
+  get value() {
+    return typeof rainState === 'object' && rainState && 'amount' in rainState ? +rainState.amount || 0 : mode === 2 ? 1 : 0;
+  },
 };
 // The kind index of a model, as a per-vertex attribute of its geometry.
 function vehicleKindOf(geo, name) {
-  const k = Math.max(0, vehicleKinds.indexOf(name));
+  const k = Math.max(0, vehicleKinds.indexOf(name)),
+    hubs = geo.userData.wheels,
+    screen = vehicleCabins[name]?.[2];
+  // The wipers' corners carry 2 + the angle of the screen's slope (up it in
+  // x, y), about which moving vehicles sweep them (traffic-cars.js).
+  if (hubs && screen)
+    for (let i = 3; i < hubs.length; i += 4) if (hubs[i] >= 1.5) hubs[i] = 2 + Math.atan2(screen[3] - screen[1], screen[2] - screen[0]);
   geo.setAttribute('vehicleKind', new T.Float32BufferAttribute(new Float32Array(geo.attributes.position.count).fill(k), 1));
   return geo;
 }
 const vehicleCabinUniforms = {
   vehicleCab: { value: vehicleKinds.map((n) => new T.Vector4(...(vehicleCabins[n] || [[0, 0, 0, 0]])[0])) },
   vehicleRoom: { value: vehicleKinds.map((n) => new T.Vector4(...(vehicleCabins[n] || [0, [0, 0, 0, -1]])[1])) },
+  vehicleScreen: { value: vehicleKinds.map((n) => new T.Vector4(...(vehicleCabins[n] || [0, 0, [0, 0, 0, 0]])[2])) },
+  vehiclePrivacy: { value: vehicleKinds.map((n) => vehiclePrivacy[n] || 1) },
+  vehicleTime: lifeTime,
 };
 
 // The street that paint and glass mirror within reach of the eye: the canyon
@@ -190,7 +218,11 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
 function vehicleShadingHead(near, lit = false) {
   const street = near && lit && vehicleStreetUniforms();
   return `uniform vec4 vehicleLook;
+uniform float vehicleRainOn;
 ${lit ? '#define VEHICLE_LIT\n' : ''}${street ? '#define VEHICLE_LAMPS\n' + vehicleStreetGlsl() : ''}
+#ifndef VEHICLE_STREET
+float vehicleHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}
+#endif
 // The sky, blurred as the pixel's footprint widens.
 vec3 vehicleSky(vec3 r,float blur){
   #ifdef ENVMAP_TYPE_CUBE_UV
@@ -237,14 +269,21 @@ ${near ? vehicleCabinGlsl : ''}`;
 const vehicleCabinGlsl = `
 uniform vec4 vehicleCab[12];
 uniform vec4 vehicleRoom[12];
+uniform vec4 vehicleScreen[12];
+uniform float vehiclePrivacy[12];
+uniform float vehicleTime;
 varying float vVehicleKind;
 varying vec3 vVehicleLocal;
 varying vec3 vVehicleEye;
+varying vec2 vVehicleFwd;
+// The nearest box met (lo, hi), for its rounded edges.
+vec3 vehBoxLo,vehBoxHi;
 float vehicleBoxT(vec3 ro,vec3 ri,vec3 lo,vec3 hi,float best,inout vec3 n){
   vec3 a=(lo-ro)*ri,b=(hi-ro)*ri,mn=min(a,b),mx=max(a,b);
   float tn=max(max(mn.x,mn.y),mn.z),tf=min(min(mx.x,mx.y),mx.z);
   if(tn>tf||tn<0.||tn>=best)return best;
   n=tn==mn.x?vec3(-sign(ri.x),0.,0.):tn==mn.y?vec3(0.,-sign(ri.y),0.):vec3(0.,0.,-sign(ri.z));
+  vehBoxLo=lo;vehBoxHi=hi;
   return tn;
 }
 float vehicleBallT(vec3 ro,vec3 rd,vec3 c,float r){
@@ -252,13 +291,49 @@ float vehicleBallT(vec3 ro,vec3 rd,vec3 c,float r){
   if(h<0.)return 1e3;
   float t=-b-sqrt(h);return t>0.?t:1e3;
 }
+// An ellipsoid of radii r about c: headrests, heads and shoulders.
+float vehicleEllT(vec3 ro,vec3 rd,vec3 c,vec3 r,float best,inout vec3 n){
+  vec3 o=(ro-c)/r,d=rd/r;
+  float a=dot(d,d),b=dot(o,d),h=b*b-a*(dot(o,o)-1.);
+  if(h<0.)return best;
+  float t=(-b-sqrt(h))/a;
+  if(t<0.||t>=best)return best;
+  n=normalize((o+d*t)/r);
+  vehBoxLo=vec3(-9.);vehBoxHi=vec3(9.);
+  return t;
+}
+// A cushion: the box lo..hi with its edges and corners rounded off (the box
+// cut by an ellipsoid a third larger), for seats and headrests.
+float vehicleCushT(vec3 ro,vec3 rd,vec3 lo,vec3 hi,float best,inout vec3 n){
+  vec3 ri=1./rd,a=(lo-ro)*ri,b=(hi-ro)*ri,mn=min(a,b),mx=max(a,b);
+  float tn=max(max(mn.x,mn.y),mn.z),tf=min(min(mx.x,mx.y),mx.z);
+  vec3 c=(lo+hi)*.5,r=(hi-lo)*.66,o=(ro-c)/r,d=rd/r;
+  float A=dot(d,d),B=dot(o,d),h=B*B-A*(dot(o,o)-1.);
+  if(h<0.)return best;
+  h=sqrt(h);
+  float en=(-B-h)/A,t0=max(tn,en);
+  if(t0>min(tf,(-B+h)/A)||t0<0.||t0>=best)return best;
+  n=en>tn?normalize((o+d*en)/r):tn==mn.x?vec3(-sign(rd.x),0.,0.):tn==mn.y?vec3(0.,-sign(rd.y),0.):vec3(0.,0.,-sign(rd.z));
+  vehBoxLo=lo;vehBoxHi=hi;
+  return t0;
+}
+// A seat back leaning back by k (metres per metre up) from its foot at lo.y:
+// a box in sheared space.
+float vehicleBackT(vec3 ro,vec3 rd,vec3 lo,vec3 hi,float k,float best,inout vec3 n){
+  vec3 so=vec3(ro.x+(ro.y-lo.y)*k,ro.y,ro.z),sd=vec3(rd.x+rd.y*k,rd.y,rd.z),m=n;
+  float t=vehicleCushT(so,sd,lo,hi,best,m);
+  if(t<best){n=normalize(vec3(m.x,m.y+k*m.x,m.z));vehBoxLo=vec3(-9.);vehBoxHi=vec3(9.);}
+  return t;
+}
 // The cabin seen along rd from ro (model frame) on the glass: rgb, and a = 1
 // where the ray leaves by a far window (rgb is then unused). light: the
-// light inside per unit albedo; driver > 0 seats one, seed varies the car;
-// glow: a bus's saloon lamps (0 off, 1 full, at night in traffic).
-vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,float driver,float seed,float glow){
+// light inside per unit albedo, from the windows; sunL, sunC: the sun's
+// direction in the model frame and its light where it falls in through the
+// glass; driver > 0 seats one, seed varies the car; glow: a bus's saloon
+// lamps (0 off, 1 full, at night in traffic).
+vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,vec3 sunL,vec3 sunC,float driver,float seed,float glow){
   int k=int(vVehicleKind+.5);
-  vec4 cab=vehicleCab[k],room=vehicleRoom[k];
+  vec4 cab=vehicleCab[k],room=vehicleRoom[k],scr=vehicleScreen[k];
   float dash=cab.x,seat=cab.y,rear=cab.z,belt=cab.w,flo=room.x,roof=room.y,hw=room.z,lay=room.w;
   if(lay<0.)return vec4(.02*light,0.);
   glow*=step(2.5,lay)*step(lay,3.5);
@@ -266,21 +341,29 @@ vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,float driver,float seed,float glow)
   vec3 ri=1./rd,n=vec3(0.,1.,0.);
   float t=1e3,t2,id=0.,zs=hw*.52,hp=flo+(lay==3.?.5:.22);
   float back=lay<1.5?rear-.3:rear;
-  // Front seats, their headrests and cushions.
+  vehBoxLo=vec3(-9.);vehBoxHi=vec3(9.);
+  // Front seats: the cushion, the back leaning back and a rounded headrest
+  // on it (the bus's driver alone).
   for(int s=0;s<2;s++){
     float z=s==0?-zs:zs;
-    t2=vehicleBoxT(ro,ri,vec3(seat-.12,hp-.06,z-.24),vec3(seat+.05,hp+.55,z+.24),t,n);if(t2<t){t=t2;id=1.;}
-    t2=vehicleBoxT(ro,ri,vec3(seat-.1,hp+.6,z-.12),vec3(seat+.03,min(hp+.8,roof-.04),z+.12),t,n);if(t2<t){t=t2;id=2.;}
-    t2=vehicleBoxT(ro,ri,vec3(seat,hp-.12,z-.24),vec3(seat+.5,hp+.02,z+.24),t,n);if(t2<t){t=t2;id=1.;}
+    t2=vehicleCushT(ro,rd,vec3(seat,hp-.12,z-.25),vec3(seat+.5,hp+.04,z+.25),t,n);if(t2<t){t=t2;id=1.;}
+    t2=vehicleBackT(ro,rd,vec3(seat-.13,hp-.06,z-.25),vec3(seat+.04,min(hp+.58,roof-.2),z+.25),.2,t,n);if(t2<t){t=t2;id=1.;}
+    float hy=min(hp+.72,roof-.12);
+    float hx=seat-.15-(hy-hp-.6)*.2;
+    t2=vehicleCushT(ro,rd,vec3(hx-.055,hy-.09,z-.14),vec3(hx+.055,hy+.09,z+.14),t,n);if(t2<t){t=t2;id=2.;}
     if(lay==3.)break;
   }
   if(lay<1.5){
-    // The rear bench and its headrests.
-    t2=vehicleBoxT(ro,ri,vec3(rear-.12,hp-.1,-hw+.06),vec3(rear+.05,hp+.48,hw-.06),t,n);if(t2<t){t=t2;id=1.;}
+    // The rear bench, its back and two headrests.
+    t2=vehicleCushT(ro,rd,vec3(rear,hp-.14,-hw+.06),vec3(rear+.48,hp+.03,hw-.06),t,n);if(t2<t){t=t2;id=1.;}
+    t2=vehicleBackT(ro,rd,vec3(rear-.12,hp-.1,-hw+.06),vec3(rear+.04,min(hp+.5,roof-.22),hw-.06),.24,t,n);if(t2<t){t=t2;id=1.;}
     for(int s=0;s<2;s++){
-      float z=s==0?-zs:zs;
-      t2=vehicleBoxT(ro,ri,vec3(rear-.1,hp+.52,z-.12),vec3(rear+.02,min(hp+.72,roof-.04),z+.12),t,n);if(t2<t){t=t2;id=2.;}
+      float z=s==0?-zs:zs,hy=min(hp+.6,roof-.13);
+      float hx=rear-.16-(hy-hp-.5)*.24;
+      t2=vehicleCushT(ro,rd,vec3(hx-.05,hy-.075,z-.13),vec3(hx+.05,hy+.075,z+.13),t,n);if(t2<t){t=t2;id=2.;}
     }
+    // The console between the front seats.
+    t2=vehicleBoxT(ro,ri,vec3(seat+.02,flo,-.12),vec3(dash-.32,hp+.1,.12),t,n);if(t2<t){t=t2;id=12.;}
   }
   if(lay==3.){
     // Rows of seats either side of the aisle, the three rows the ray meets first.
@@ -305,54 +388,66 @@ vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,float driver,float seed,float glow)
         strap=fs<.022&&q.y>roof-.36&&q.y<roof-.1,
         ring=q.y>roof-.45&&q.y<roof-.34&&abs(length(vec2(fs-.011,q.y-(roof-.395)))-.042)<.009,
         pole=fp<.035&&q.y>flo&&q.y<roof;
-      if(rail||strap||ring||pole){t=tz;n=vec3(0.,0.,-sign(rd.z));id=pole?7.:rail?8.:9.;}
+      if(rail||strap||ring||pole){t=tz;n=vec3(0.,0.,-sign(rd.z));id=pole?7.:rail?8.:9.;vehBoxLo=vec3(-9.);vehBoxHi=vec3(9.);}
     }
   }
   // A saloon's parcel shelf under the back screen.
   if(lay<.5&&(k==3||k==4)){t2=vehicleBoxT(ro,ri,vec3(back-.45,belt-.05,-hw),vec3(rear-.02,belt-.01,hw),t,n);if(t2<t){t=t2;id=3.;}}
-  // Dashboard, and the steering wheel on the right.
+  // Dashboard, the instruments' hood over the wheel on the right, and the
+  // steering wheel on its column.
   t2=vehicleBoxT(ro,ri,vec3(dash-.42,flo,-hw),vec3(dash+.4,belt+.06,hw),t,n);if(t2<t){t=t2;id=3.;}
+  vec3 wc=vec3(dash-.5,max(belt-.02,hp+.32),lay==3.?hw-.42:zs),wa=normalize(vec3(-1.,lay==3.?1.6:.62,0.));
+  t2=vehicleEllT(ro,rd,vec3(dash-.4,belt+.06,wc.z),vec3(.11,.06,.17),t,n);if(t2<t){t=t2;id=3.;}
   // A taxi's vacancy sign on the dash before the left seat.
   if(lay==1.){t2=vehicleBoxT(ro,ri,vec3(dash-.06,belt+.06,-hw+.16),vec3(dash+.02,belt+.15,-hw+.46),t,n);if(t2<t){t=t2;id=11.;}}
-  vec3 wc=vec3(dash-.5,max(belt-.02,hp+.32),lay==3.?hw-.42:zs),wa=normalize(vec3(-1.,lay==3.?1.6:.62,0.));
   float den=dot(rd,wa);
   if(abs(den)>1e-3){
     float tw=dot(wc-ro,wa)/den;
-    if(tw>0.&&tw<t){float rr=length(ro+rd*tw-wc);if((rr>.15&&rr<.19)||rr<.05){t=tw;id=4.;n=-wa*sign(den);}}
+    if(tw>0.&&tw<t){float rr=length(ro+rd*tw-wc);if((rr>.155&&rr<.19)||rr<.055){t=tw;id=4.;n=-wa*sign(den);vehBoxLo=vec3(-9.);vehBoxHi=vec3(9.);}}
   }
-  // The driver: head, body and arms out to the wheel.
+  // The rear-view mirror under the top of the screen.
+  if(lay!=3.){
+    t2=vehicleBoxT(ro,ri,vec3(scr.z+.06,roof-.17,-.13),vec3(scr.z+.11,roof-.1,.13),t,n);if(t2<t){t=t2;id=10.;}
+    t2=vehicleBoxT(ro,ri,vec3(scr.z+.07,roof-.1,-.012),vec3(scr.z+.09,roof+.02,.012),t,n);if(t2<t){t=t2;id=10.;}
+  }
+  // The driver: head, neck, shoulders and arms out to the wheel.
   if(driver>0.){
     float zd=wc.z;
-    t2=vehicleBallT(ro,rd,vec3(seat+.13,hp+.68,zd),.1);if(t2<t){t=t2;id=5.;n=normalize(ro+rd*t2-vec3(seat+.13,hp+.68,zd));}
-    t2=vehicleBoxT(ro,ri,vec3(seat+.04,hp-.04,zd-.19),vec3(seat+.27,hp+.5,zd+.19),t,n);if(t2<t){t=t2;id=6.;}
-    t2=vehicleBoxT(ro,ri,vec3(seat+.2,wc.y-.02,zd-.23),vec3(wc.x+.02,wc.y+.08,zd-.15),t,n);if(t2<t){t=t2;id=6.;}
-    t2=vehicleBoxT(ro,ri,vec3(seat+.2,wc.y-.02,zd+.15),vec3(wc.x+.02,wc.y+.08,zd+.23),t,n);if(t2<t){t=t2;id=6.;}
+    vec3 hc=vec3(seat+.06,hp+.71,zd);
+    t2=vehicleEllT(ro,rd,hc,vec3(.1,.12,.08),t,n);if(t2<t){t=t2;id=5.;}
+    t2=vehicleEllT(ro,rd,vec3(seat+.04,hp+.34,zd),vec3(.13,.3,.21),t,n);if(t2<t){t=t2;id=6.;}
+    t2=vehicleBoxT(ro,ri,vec3(seat+.16,wc.y-.03,zd-.25),vec3(wc.x+.02,wc.y+.06,zd-.16),t,n);if(t2<t){t=t2;id=6.;}
+    t2=vehicleBoxT(ro,ri,vec3(seat+.16,wc.y-.03,zd+.16),vec3(wc.x+.02,wc.y+.06,zd+.25),t,n);if(t2<t){t=t2;id=6.;}
   }
-  // Where the ray leaves the cabin: lining, floor, trim, or a window.
+  // Where the ray leaves the cabin: lining, floor, door trim, or a window.
   vec3 lo=vec3(back,flo,-hw),hi=vec3(dash+.4,roof,hw);
   vec3 a=(lo-ro)*ri,b=(hi-ro)*ri,mx=max(a,b);
   float te=min(min(mx.x,mx.y),mx.z);
   vec3 alb;
   vec3 p=ro+rd*min(t,te);
+  float edge=1.;
   if(te<t){
     if(te==mx.y){
-      n=vec3(0.,-sign(rd.y),0.);alb=rd.y>0.?vec3(.42,.41,.39):vec3(.03);
+      n=vec3(0.,-sign(rd.y),0.);alb=rd.y>0.?vec3(.5,.49,.46):vec3(.045);
       // The saloon lamps: two strips along the roof over the seats.
       if(rd.y>0.&&glow>0.&&abs(abs(p.z)-hw*.5)<.07&&p.x<seat-.2)return vec4(vec3(2.2,2.3,2.4)*glow,0.);
     }
     else if(te==mx.z){
       n=vec3(0.,0.,-sign(rd.z));
-      if(p.y>belt+.01&&!(lay==2.&&p.x<seat-.35))return vec4(0.,0.,0.,1.);
-      alb=vec3(.05);
+      // The far side's windows, between the pillars and under the roof.
+      if(p.y>belt+.01&&p.y<roof-.05&&p.x>back+.12&&p.x<dash+.3&&(lay==3.||abs(p.x-seat-.08)>.05)&&!(lay==2.&&p.x<seat-.35))return vec4(0.,0.,0.,1.);
+      if(p.y>belt+.01){alb=vec3(.05);n=vec3(0.,0.,-sign(rd.z));}else
+      // Door trim: a grey card with an armrest along it, the pocket below.
+      alb=vec3(.1,.1,.105)*(abs(p.y-(belt-.2))<.03?1.6:p.y<flo+.25?.6:1.);
     }else{
       n=vec3(-sign(rd.x),0.,0.);
-      if(rd.x>0.&&p.y>belt-.02)return vec4(0.,0.,0.,1.);
-      if(rd.x<0.&&(lay<1.5||lay==3.)&&p.y>belt+.04)return vec4(0.,0.,0.,1.);
-      alb=vec3(.04);
+      if(rd.x>0.&&p.y>belt-.02&&p.y<roof-.05&&abs(p.z)<hw-.06)return vec4(0.,0.,0.,1.);
+      if(rd.x<0.&&(lay<1.5||lay==3.)&&p.y>belt+.04&&p.y<roof-.07&&abs(p.z)<hw-.1)return vec4(0.,0.,0.,1.);
+      alb=vec3(.06);
     }
   }else{
     float h=fract(seed*13.7);
-    vec3 cloth=h<.3?vec3(.05,.05,.055):h<.55?vec3(.12,.11,.1):h<.8?vec3(.16,.15,.13):vec3(.07,.065,.06);
+    vec3 cloth=h<.3?vec3(.06,.06,.065):h<.55?vec3(.15,.14,.13):h<.8?vec3(.21,.2,.18):vec3(.1,.09,.085);
     if(lay==3.)cloth=vec3(.07,.09,.16);
     #ifdef USE_MAP
     if(id==11.){
@@ -362,27 +457,43 @@ vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,float driver,float seed,float glow)
       return vec4(texture2D(map,vec2(.62891+.11719*clamp(f.x,0.,1.),.75391+.05469*clamp(f.y,0.,1.))).rgb*1.6,0.);
     }
     #endif
-    alb=id<2.5?cloth:id<3.5?vec3(.025):id<4.5?vec3(.02):id<5.5?vec3(.36,.25,.19):id<6.5?vec3(.5):id<7.5?vec3(.55,.38,.06):id<8.5?vec3(.45,.46,.47):vec3(.6,.6,.58);
-    if(id<2.5&&lay==1.&&p.y>hp+.28)alb=vec3(.62,.62,.6);
-    if(id==5.&&p.y>hp+.7)alb=vec3(.02);
+    alb=id<2.5?cloth:id<3.5?vec3(.035):id<4.5?vec3(.025):id<5.5?vec3(.42,.3,.23):id<6.5?vec3(.5):id<7.5?vec3(.55,.38,.06):id<8.5?vec3(.45,.46,.47):id<9.5?vec3(.6,.6,.58):vec3(.03);
+    if(id<2.5&&lay==1.&&p.y>hp+.28)alb=vec3(.66,.66,.64);
+    // Hair over the top and back of the head.
+    if(id==5.&&(p.y>hp+.75||p.x<seat+.03))alb=vec3(.025,.02,.018);
     if(id==6.){float c=fract(seed*29.3);alb=c<.4?vec3(.55,.56,.58):c<.6?vec3(.25,.32,.42):c<.8?vec3(.05):vec3(.22,.22,.21);}
+    // Box edges round off: darker towards them, as a cushion's seams.
+    vec3 de=min(p-vehBoxLo,vehBoxHi-p),fa=abs(n);
+    float dm=fa.x>.5?min(de.y,de.z):fa.y>.5?min(de.x,de.z):min(de.x,de.y);
+    edge=.62+.38*smoothstep(0.,.035,dm);
   }
-  return vec4(alb*light*(lay==3.?1.7:1.)*(.5+.5*max(n.y,0.)+.25*abs(n.z)),0.);
+  // Light from the windows round the cabin, and the sun where it falls in
+  // through the glass onto what faces it.
+  vec3 col=alb*light*(.34+.4*max(n.y,0.)+.3*abs(n.z)+.16*max(n.x,0.))*edge*(lay==3.?1.7:1.);
+  float sl=dot(n,sunL);
+  if(sl>0.&&te>=t){
+    vec3 si=1./sunL,ta=(lo-p)*si,tb=(hi-p)*si,tm=max(ta,tb);
+    float tx=min(min(tm.x,tm.y),tm.z);
+    vec3 q=p+sunL*tx;
+    float glass=tx==tm.y?0.:tx==tm.z?step(belt+.02,q.y)*step(q.y,roof-.04)*(lay==2.&&q.x<seat-.35?0.:1.):step(belt+.06,q.y)*step(q.y,roof-.04)*(sunL.x>0.||lay<1.5||lay==3.?1.:0.);
+    col+=alb*sunC*sl*glass*.55;
+  }
+  return vec4(col,0.);
 }`;
 // Fragment code at the end of the lit shading (before the street's contact
 // shade): clear coat over the paint, glass over the cabin. Expects
 // vehicleGlass, vehiclePaint and vehicleGrime from the surface patch. reach:
 // the distance by which the traced street has faded out (where the far
-// version takes over).
+// version takes over). Near versions also show, close by, the clear coat's
+// orange peel and the metallic flake glinting in the sun, the windscreen's
+// film of dust outside the wipers' arcs, sun falling into the cabin, the
+// street seen through it, and in the rain beads on the paint and glass and
+// drops running down the side windows.
 function vehicleShadingBody(near, driver, reach = 48) {
   return `{
     vec3 vehN=inverseTransformDirection(normal,viewMatrix);
     vec3 vehV=normalize(vVehicleSite-cameraPosition);
     float vehNV=clamp(-dot(vehV,vehN),0.,1.);
-    vec3 vehR=reflect(vehV,vehN);
-    // How far the reflected rays spread across one pixel: wide on tight
-    // curves and far away, where the mirror must blur rather than sparkle.
-    vec2 vehFw=vec2(length(dFdx(vehR)),length(dFdy(vehR)));
     vec3 vehAmb=(irradiance+iblIrradiance)*RECIPROCAL_PI,vehSun=vec3(0.),vehSunC=vec3(0.),vehSunD=vec3(0.,1.,0.);
     #if NUM_DIR_LIGHTS > 0
       vehSunC=directionalLights[0].color;
@@ -393,8 +504,96 @@ function vehicleShadingBody(near, driver, reach = 48) {
       vehSun=vehSunC*max(dot(vehN,vehSunD),0.)*.6*RECIPROCAL_PI;
     #endif
     float vehNear=${near ? `1.-smoothstep(${(reach * 0.58).toFixed(1)},${(reach * 0.97).toFixed(1)},distance(vVehicleSite,cameraPosition))` : '0.'};
+    vec3 vehRN=vehN;
+    float vehRim=0.,vehWetK=0.,vehDust=0.,vehSpark=0.;
+    ${
+      near
+        ? `// The model frame, and the pixel's footprint on the body in metres.
+    vec2 vehFw2=normalize(vVehicleFwd);
+    vec3 vehAx=vec3(vehFw2.x,0.,vehFw2.y),vehAz=vec3(-vehFw2.y,0.,vehFw2.x);
+    vec3 vehLN=vec3(dot(vehN,vehAx),vehN.y,dot(vehN,vehAz));
+    float vehFoot=length(fwidth(vVehicleLocal));
+    float vehClose=vehNear*(1.-smoothstep(.006,.02,vehFoot));
+    // The sun where it reaches this height (the canyon map's shadow of the
+    // roofs), for the flake and for the sun falling into the cabin.
+    float vehSeen=1.;
+    #ifdef VEHICLE_STREET
+      float vehShadeH=textureLod(vehicleStreetMap,vehicleStreetUv(vVehicleSite.xz),0.).g*64.;
+      vehSeen=smoothstep(vehShadeH-.4,vehShadeH+.4,vVehicleSite.y)*(1.-vehicleStreetNight.w);
+    #endif
+    // Orange peel: the clear coat's gentle ripple, seen in the reflections
+    // up close and gone where a pixel spans more than a ripple.
+    if(vehicleGlass<.5&&vehClose>0.){
+      vec3 q=vVehicleLocal;
+      vec3 peel=vec3(sin(dot(q,vec3(311.,173.,97.))+sin(q.z*157.)),sin(dot(q,vec3(-131.,293.,187.))+sin(q.x*211.)),sin(dot(q,vec3(167.,-89.,281.))+sin(q.y*199.)));
+      vehRN=normalize(vehN+peel*.0035*vehClose*vehiclePaint);
+    }
+    // Rain: beads on the body, dense on what faces up and fewer down the
+    // sides; on the windscreen of a car whose wipers run, none in the arcs.
+    vec2 vehUV;vec3 vehTu,vehTv;float vehCell;
+    if(abs(vehLN.y)>.6){vehUV=vVehicleLocal.xz;vehTu=vehAx;vehTv=vehAz;vehCell=.011;}
+    else if(abs(vehLN.z)>abs(vehLN.x)){vehUV=vVehicleLocal.xy;vehTu=vehAx;vehTv=vec3(0.,1.,0.);vehCell=.013;}
+    else{vehUV=vVehicleLocal.zy;vehTu=vehAz;vehTv=vec3(0.,1.,0.);vehCell=.013;}
+    // The windscreen: where it is, and the arcs its wipers sweep.
+    vec4 vehScr=vehicleScreen[int(vVehicleKind+.5)];
+    vec2 vehEu=normalize(vehScr.zw-vehScr.xy+vec2(1e-4));
+    float vehOnScreen=vehicleGlass*step(.3,vehLN.x)*step(vehScr.z-.05,vVehicleLocal.x),vehSwept=0.;
+    if(vehOnScreen>0.){
+      float u=dot(vVehicleLocal.xy-vehScr.xy,vehEu)-.08;
+      for(int i=0;i<2;i++){
+        vec2 pv=i==0?vec2(${vehicleWiperPivots[0][0].toFixed(3)},${vehicleWiperPivots[0][1].toFixed(3)}):vec2(${vehicleWiperPivots[1][0].toFixed(3)},${vehicleWiperPivots[1][1].toFixed(3)});
+        vec2 d=vec2(u,vVehicleLocal.z-pv.x);
+        float r=length(d),a=atan(d.x,-d.y);
+        vehSwept=max(vehSwept,smoothstep(.08,.13,r)*(1.-smoothstep(pv.y-.03,pv.y,r))*(1.-smoothstep(1.66,1.76,a))*step(-.2,a));
+      }
+      // A film of road dust over the screen, thickest low down, that the
+      // wipers have cleared in their arcs.
+      vehDust=(1.-vehSwept)*mix(.55,.25,clamp(u/.6,0.,1.))*${driver ? '.6' : '1.'}*(1.-vehicleRainOn);
+    }
+    if(vehicleRainOn>0.&&vehNear>0.){
+      vec2 g=vehUV/vehCell,id=floor(g),f=fract(g)-.5;
+      float h=vehicleHash(id),h2=vehicleHash(id+17.31);
+      vec2 o=(vec2(h,fract(h*7.13))-.5)*.44;
+      float r=mix(.12,.36,fract(h*3.71)*fract(h*5.9)),dry=step(h2,.45+.3*step(abs(vehLN.y),.6));
+      ${driver ? 'dry=max(dry,vehSwept);' : ''}
+      vec2 d=(f-o)/r;
+      float l=dot(d,d),vis=(1.-smoothstep(.5,2.,vehFoot/(vehCell*r*2.)))*vehNear*vehicleRainOn*(1.-dry)*step(l,1.);
+      vehRN=normalize(vehRN+(vehTu*d.x+vehTv*d.y)*.9*vis);
+      vehRim=smoothstep(.5,1.,l)*vis;
+      // The glint of a lamp above in each bead.
+      vec3 lr=reflect(vehV,vehRN);
+      vehSpark=pow(max(lr.y,0.),60.)*vis*(1.-vehRim)*step(.55,fract(h*11.3));
+      // Drops running down the side windows, each leaving a wet trail.
+      if(vehicleGlass>.5&&abs(vehLN.z)>.6){
+        float w=.032,cx=floor(vVehicleLocal.x/w),hc=vehicleHash(vec2(cx,7.7));
+        float sp=mix(.05,.16,fract(hc*5.3)),y0=vehScr.w-mod(vehicleTime*sp+hc*9.,1.2);
+        vec2 dd=vec2((vVehicleLocal.x-(cx+.5)*w-sin(vVehicleLocal.y*23.+hc*6.)*.004)/.0024,(vVehicleLocal.y-y0)/.0036);
+        float drop=step(.45,hc)*step(dot(dd,dd),1.),trail=step(.45,hc)*step(abs(dd.x),.4)*step(0.,dd.y)*(1.-smoothstep(10.,60.,dd.y));
+        vehRN=normalize(vehRN+vehAx*dd.x*.5*drop+vec3(0.,1.,0.)*dd.y*.5*drop);
+        vehSpark=max(vehSpark,drop*.8);
+        vehWetK=max(trail*.5,drop);
+      }
+    }
+    // Metallic flake: in the sun close by, single flakes under the coat glint.
+    if(vehicleGlass<.5&&vVehicleFinish.x>.25&&vehClose>0.){
+      vec3 c=floor(vVehicleLocal*520.);
+      float fh=vehicleHash(c.xy+c.z*7.13);
+      vec3 fn=normalize(vehN+(vec3(fract(fh*13.1),fract(fh*71.7),fract(fh*37.3))-.5)*.5);
+      float gl=pow(max(dot(fn,normalize(vehSunD-vehV)),0.),400.)*step(.75,fh);
+      outgoingLight+=vehSunC*gl*vehSeen*vVehicleFinish.x*vehiclePaint*(1.-vehicleGrime)*vehClose*3.5;
+    }`
+        : ''
+    }
+    vec3 vehR=reflect(vehV,vehRN);
+    // How far the reflected rays spread across one pixel: wide on tight
+    // curves and far away, where the mirror must blur rather than sparkle.
+    vec2 vehFw=vec2(length(dFdx(reflect(vehV,vehN))),length(dFdy(reflect(vehV,vehN))));
     float vehF=.04+.96*pow(1.-vehNV,5.);
     vec3 vehM=vehicleMirror(vehR,vVehicleSite,vehAmb,vehSunC,vehSunD,vehNear,vehFw);
+    ${near ? `#ifdef VEHICLE_LIT
+      // Lamps above glint in the beads and the running drops.
+      vehM+=vec3(1.,.82,.6)*lampPower*vehSpark*1.3*(.3+texture2D(streetField,clamp((vVehicleSite.xz-streetCenter)/96.+.5,0.,1.)).g);
+    #endif` : ''}
     if(vehicleGlass>.5){
       // Far off: the dark inside with the street showing through the far
       // windows.
@@ -402,16 +601,36 @@ function vehicleShadingBody(near, driver, reach = 48) {
       ${near ? `if(vehNear>0.){
         // (The version with a driver is traffic's, which declares trafficNight.)
         vec3 vehRd=normalize(vVehicleLocal-vVehicleEye);
-        vec4 vehC=vehicleCabin(vVehicleLocal+vehRd*.004,vehRd,vehAmb*.42,${driver ? '1.' : '0.'},dot(vVehicleTint,vec3(.31,.57,.83))+vVehicleFinish.y,${driver ? 'trafficNight' : '0.'});
-        // Out through the far glass: the street and the buildings round
-        // the horizon, the sky only well above it, behind a second pane
+        vec3 vehSunL=vec3(dot(vehSunD,vehAx),vehSunD.y,dot(vehSunD,vehAz));
+        vec3 vehCabL=vehAmb*.85;
+        #ifdef VEHICLE_LIT
+          // The street lamps above light the seats a little through the glass.
+          vehCabL+=vec3(1.,.82,.6)*lampPower*.16*texture2D(streetField,clamp((vVehicleSite.xz-streetCenter)/96.+.5,0.,1.)).g;
+        #endif
+        vec4 vehC=vehicleCabin(vVehicleLocal+vehRd*.004,vehRd,vehCabL,vehSunL,vehSunC*vehSeen,${driver ? '1.' : '0.'},dot(vVehicleTint,vec3(.31,.57,.83))+vVehicleFinish.y,${driver ? 'trafficNight' : '0.'});
+        // Out through the far glass: the street beyond, traced as the
+        // mirror is, or the street round the horizon, behind a second pane
         // tinted as this one.
-        vec3 vehOut=vehicleAround(vehV,vehAmb,vehSunC,vehSunD,.3)*.6*vColor;
-        vehIn=mix(vehIn,mix(vehC.rgb,vehOut,vehC.a),vehNear);
+        vec3 vehOut=vehicleAround(vehV,vehAmb,vehSunC,vehSunD,.3)*.6;
+        #ifdef VEHICLE_STREET
+          if(vehC.a>.5){
+            vec4 vehS=vehicleStreet(vVehicleSite,vehV,vehAmb,vehSunC,vehSunD,vec2(.004));
+            vehOut=mix(vehOut,vehS.rgb*.62*(1.-.4*vehicleStreetNight.w),vehS.a);
+          }
+        #endif
+        vehIn=mix(vehIn,mix(vehC.rgb,vehOut*vColor,vehC.a),vehNear);
+        // Privacy glass in the rear side windows and the back screen.
+        float vehBack=max(step(.5,abs(vehLN.z))*step(vVehicleLocal.x,vehicleCab[int(vVehicleKind+.5)].y-.05),step(vehLN.x,-.5));
+        vehIn*=mix(1.,vehiclePrivacy[int(vVehicleKind+.5)],vehBack*vehNear);
       }` : ''}
-      outgoingLight=mix(vehIn*vec3(.74,.8,.79)*vColor,vehM,vehF)+reflectedLight.directSpecular;
+      // Dust on the screen greys the view in and blurs the mirror.
+      vehIn=mix(vehIn,vehAmb*.2,vehDust*.5);
+      vehM=mix(vehM,vehicleAround(vehR,vehAmb,vehSunC,vehSunD,.5),vehDust);
+      outgoingLight=mix(vehIn*vec3(.74,.8,.79)*vColor*(1.-vehRim*.25),vehM,clamp(vehF+vehWetK*.15+vehDust*.06,0.,1.))+reflectedLight.directSpecular*(1.-vehDust*.5);
     }else{
-      outgoingLight=mix(outgoingLight,vehM,vehF*(vehiclePaint*(1.-vehicleGrime)*(1.-vehicleAge*.35)+vehicleLens*.85*vehicleLook.z));
+      // Water beads darken at their rims; wet paint mirrors more crisply.
+      outgoingLight*=1.-vehRim*.2;
+      outgoingLight=mix(outgoingLight,vehM,vehF*(vehiclePaint*(1.-vehicleGrime*(1.-vehicleRainOn*.6))*(1.-vehicleAge*.35)+vehicleLens*.85*vehicleLook.z)*(1.+vehicleRainOn*.35));
     }
   }`;
 }
@@ -465,6 +684,10 @@ void main() {
   vec2 h=vShadowBox.xy*.5;
   float d=shadowRect(vShadowP,h);
   float ao=(1.-smoothstep(-.25,.4,d))*(.55+.45*(1.-smoothstep(-.7,-.1,d)));
+  // Darkest where the tyres stand on the road (four wheels a car's width
+  // apart; not under two-wheelers).
+  vec2 tw=(abs(vShadowP)-vec2(h.x*.64,h.y-.13))/vec2(.3,.15);
+  ao=min(1.,ao+.4*exp(-dot(tw,tw))*step(.5,h.y));
   float sun=0.;
   if(vShadowBox.w>0.&&vehicleSun.z>0.){
     float dm=1e3;
