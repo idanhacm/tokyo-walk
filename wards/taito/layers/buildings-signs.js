@@ -26,7 +26,7 @@ const tenantFloors = [
 // Bands along the spandrel under an upper floor's windows.
 const tenantBands = ['英会話スクール', '歯科クリニック', '整体・マッサージ', 'ネイルサロン', '司法書士事務所', '学習塾 個別指導', 'ダンス教室', '鍼灸 接骨院'];
 // Lettering on window glass.
-const tenantGlass = ['英会話', '歯科', '整体', '麻雀', '学習塾', 'ネイル', '美容室', '事務所'];
+const tenantGlass = ['英会話', '歯科', 'スナック', '麻雀', '学習塾', 'ネイル', '美容室', 'BAR'];
 const tenantInks = [
   ['#f6f2e6', '#c1271d'], ['#d42a1e', '#fff8e4'], ['#1d4c8a', '#ffffff'], ['#f4c20d', '#1c1c1c'],
   ['#1d7746', '#ffffff'], ['#151515', '#ffd347'], ['#ffffff', '#1d4c8a'], ['#e5691b', '#ffffff'],
@@ -218,8 +218,9 @@ function tenantPlan(w, h, first, floors, look, seed) {
     // lightbox, a painted board or channel letters on the wall.
     const bw = Math.min(w * 0.6, 4.6),
       pick = r();
-    plan.items.push({ type: pick < 0.24 ? 'letters' : 'fascia', bw, cell: Math.floor(r() * 8), painted: pick > 0.78 });
-    plan.keep.push([-bw / 2 - 0.15, bw / 2 + 0.15, first, first + 1.05]);
+    const cell = Math.floor(r() * 8);
+    plan.items.push({ type: pick < 0.22 ? 'letters' : pick < 0.34 ? 'neon' : 'fascia', bw, cell: pick < 0.22 || pick >= 0.34 ? cell : cell < 4 ? 2 : 7, painted: pick > 0.78 });
+    plan.keep.push([-bw / 2 - 0.15, bw / 2 + 0.15, first, first + (pick < 0.34 ? 1.45 : 1.05)]);
   }
   // Bands under the windows of a few upper floors.
   if (top >= 3 && w > 4.5 && r() < 0.5) {
@@ -352,7 +353,21 @@ function tenantSigns(w, h, first, floors, look, seed) {
       else box(0, y0, d / 2, x1 - x0, y1 - y0, d, signFrames[f]);
       quad(pos(x0, y0, d + 0.003), pos(x1, y0, d + 0.003), pos(x1, y1, d + 0.003), pos(x0, y1, d + 0.003), white, 'signboard', u, v, ou, ov);
       signCode('signboard', x1 - x0, y1 - y0, it.painted ? signKind.painted : signKind.box, r(), f);
-    } else if (it.type === 'letters') signLetters(0, first + 0.55, Math.min(it.bw * 0.9, 2.6), it.cell, r());
+    } else if (it.type === 'letters') {
+      // Clear of the shop's eave below them.
+      const gw = Math.min(it.bw * 0.9, 2.4);
+      signLetters(0, first + 0.2 + gw / 4.2, gw, it.cell, r());
+    }
+    else if (it.type === 'neon') {
+      // Neon on a black board hung on the wall.
+      const [u, v, ou, ov] = signboardGlass(it.cell),
+        gw = Math.min(it.bw * 0.7, 1.9),
+        gh = gw / 2.1,
+        y = first + 0.3 + gh / 2;
+      box(0, y - gh / 2 - 0.06, 0.035, gw + 0.12, gh + 0.12, 0.07, 0x161618);
+      quad(pos(-gw / 2 - 0.06, y - gh / 2 - 0.06, 0.072), pos(gw / 2 + 0.06, y - gh / 2 - 0.06, 0.072), pos(gw / 2 + 0.06, y + gh / 2 + 0.06, 0.072), pos(-gw / 2 - 0.06, y + gh / 2 + 0.06, 0.072), white, 'signboard', u, v, ou, ov);
+      signCode('signboard', gw + 0.12, gh + 0.12, signKind.neon, r());
+    }
     else if (it.type === 'band') {
       const [u, v, ou, ov] = signboardBand(it.cell),
         x0 = it.cx - it.bw / 2,

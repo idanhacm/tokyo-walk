@@ -12,7 +12,9 @@
 // face's edge with a rounded profile; boxThin: a thin retainer where the face
 // sits in a built frame), a blank milky lightbox panel (blank), a painted or
 // vinyl board (painted), the metal back of a single-sided box (back), and
-// the face and returns of channel letters (letter, letterSide).
+// the face and returns of channel letters (letter, letterSide), and neon:
+// glass tubes bent to the lettering of a window-lettering cell on a black
+// board, glowing in one colour with a soft halo on the board (neon).
 //
 // By day the print fades (reds and yellows most), the acrylic yellows, dust
 // gathers along the foot and dirt washes down from the top in streaks, the
@@ -21,7 +23,7 @@
 // ends of the tubes and into the corners, with its own brightness and colour
 // temperature; a few are dark (an empty tenancy, a dead box) and some have a
 // dead tube. Every pattern finer than a pixel fades into its mean.
-const signKind = { box: 0, blank: 1, painted: 2, back: 3, letter: 4, letterSide: 5, boxThin: 6 };
+const signKind = { box: 0, blank: 1, painted: 2, back: 3, letter: 4, letterSide: 5, boxThin: 6, neon: 7 };
 // The frames of lightboxes: anodised silver, white, black and bronze; a
 // housing takes the tint of its face's frame.
 const signFrames = [0xb4b8bc, 0xe4e2dc, 0x2a2b2e, 0x4b3b2f];
@@ -85,9 +87,25 @@ const signGlsl = {
     float sg = mix(.055, .04, signLed);
     signTube = mix(.4, exp(-t * t / (2. * sg * sg)), clamp(span / signN / signPx / 4. - .25, 0., 1.));
   }
+  // Neon: the tubes are the lettering (the picture's alpha), the board is
+  // opaque and black, and the halo reads the lettering a few mip levels up.
+  float signNeon = 0., signHalo = 0.;
+  vec3 signNeonC = signH.z < .22 ? vec3(1., .1, .42) : signH.z < .42 ? vec3(.12, .42, 1.) : signH.z < .58 ? vec3(.18, 1., .32) : signH.z < .78 ? vec3(1., .42, .06) : signH.z < .9 ? vec3(1., .08, .05) : vec3(1., .82, .62);
+  #ifdef USE_MAP
+  {
+    vec2 ts = vec2(textureSize(map, 0));
+    float lod = max(3.2, log2(max(length(dFdx(vMapUv) * ts), length(dFdy(vMapUv) * ts))) + 1.5);
+    if (signK == 7.) {
+      signNeon = smoothstep(.35, .65, diffuseColor.a) * smoothstep(.15, .45, dot(diffuseColor.rgb, vec3(.3, .59, .11)));
+      signHalo = textureLod(map, vMapUv, lod).a;
+      diffuseColor.a = 1.;
+    }
+  }
+  #endif
   if (signK >= 0.) {
     vec3 c = diffuseColor.rgb;
     if (signK == 1.) c = vec3(.74, .73, .69);
+    if (signK == 7.) c = mix(vec3(.02), mix(signNeonC, vec3(1.), .5) * .5, signNeon);
     float foot = 1. - smoothstep(0., .12 + .2 * signH.z, signM.y);
     float sx = signM.x / .03;
     float streak = pow(fract(sin(floor(sx) * 78.233 + signSeed * .371) * 4375.85), 5.) * exp(-(signS.y - signM.y) / (.15 + .5 * signH.w));
@@ -109,6 +127,8 @@ const signGlsl = {
       c = mix(m, vec3(.2, .09, .035), rust * .7) * (1. - .45 * foot * dirt);
     } else if (signK == 5.) {
       c = c * .1 + .018;
+    } else if (signK == 7.) {
+      c *= 1. - .4 * foot * dirt;
     } else {
       // Sun fades the reds and yellows toward a chalky pale, the acrylic
       // yellows, dirt gathers.
@@ -159,6 +179,7 @@ const signGlsl = {
       vec3 e = signK == 1. ? emissive * vec3(.82, .82, .78) : totalEmissiveRadiance;
       totalEmissiveRadiance = e * glow * lit * tint;
     } else if (signK == 4.) totalEmissiveRadiance *= lit * tint * 1.1;
+    else if (signK == 7.) totalEmissiveRadiance = signNeonC * (signNeon * 2.8 + signHalo * .5) * emissive.g * step(.1, signG.x);
     else totalEmissiveRadiance *= signK == 2. ? .08 : 0.;
   }
 `,
