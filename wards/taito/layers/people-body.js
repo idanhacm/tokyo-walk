@@ -1376,6 +1376,9 @@ uint pFlags = uint(pStyle.x);
 uint pF3 = uint(pWear.w + .5);
 float pPhase = pGait.x, pSpeed = pGait.y, pKind = pGait.z, pParam = pGait.w;
 bool pCycle = abs(pKind - 2.) < .5, pPhone = abs(pKind - 1.) < .5, pSit = abs(pKind - 3.) < .5;
+// At prayer (pParam the seconds since they began): 4 at the incense burner,
+// 5 before the offertory box.
+bool pWaft = abs(pKind - 4.) < .5, pPray = abs(pKind - 5.) < .5, pRite = pWaft || pPray;
 // A suitcase trails a metre behind, a walker goes ahead.
 bool pCase = ((pF3 >> 18u) & 1u) == 1u && !pSit, pCart = ((pF3 >> 19u) & 1u) == 1u && !pSit;
 if (pCull(pMove.xyz, 1.3 * pHs + (pCycle ? .7 : pSit ? .5 : 0.) + (pCase || pCart ? .8 : 0.))) { gl_Position = vec4(0., 0., -2., 1.); return; }
@@ -1663,7 +1666,7 @@ vec3 pN0 = normal;
 if (pZone == 3 && v.y < .752) {
   float sd = sign(v.x);
   bool grip = pCart || pCycle || (sd < 0. ? pItem != 0u || pUmb > .5 || ((pF3 >> 16u) & 3u) != 0u || pCase || pPhone : ((pFlags >> 15u) & 1u) == 1u);
-  float curl = grip ? 1.7 : .75 + .4 * fract(pL * 5.1 + sd * .3);
+  float curl = grip ? 1.7 : pRite ? .3 : .75 + .4 * fract(pL * 5.1 + sd * .3);
   float k = curl / .072 * (peopleLevel < .5 ? .85 + .15 * clamp(floor((.0384 - v.z) / .0173), 0., 3.) : .8);
   float a = k * (.752 - v.y), ca = cos(a), sa = sin(a), ox = v.x - sd * .172;
   v.xy = vec2(sd * .172 - sd * (1. - ca) / k + ox * ca, .752 - sa / k - sd * ox * sa);
@@ -1680,7 +1683,7 @@ float pc = cos(6.2831853 * pPhase), ps = sin(6.2831853 * pPhase);
 // at a shop, at a friend).
 float pLookYaw = clamp(pAct.x, -.75, .75);
 // Talking: a friend in a group speaks now and then, with a hand.
-float pTalk = abs(pParam - 4.) < .5 ? smoothstep(.15, .75, sin(pT * .41 + pL * 30.)) : 0.;
+float pTalk = abs(pParam - 4.) < .5 && !pRite ? smoothstep(.15, .75, sin(pT * .41 + pL * 30.)) : 0.;
 // Standing still is never frozen. The weight moves from one leg to the
 // other every few seconds, now and then onto both (pRest: 1 on the left
 // leg, -1 on the right); the head turns to look about and holds; and in
@@ -1699,6 +1702,25 @@ if (pStand > 0.) {
   pGest = pHash(floor(gp) + pL * 13.);
   // A brief gesture lasts two or three seconds, a hold its whole while.
   pGenv = pGest > .55 && pGest < .73 ? smoothstep(.3, .9, gt) * smoothstep(3.3, 2.6, gt) : smoothstep(.3, 1.2, gt) * smoothstep(gl - .2, gl - 1.1, gt);
+}
+// Before the offertory box: a bow, the hands brought up to clap twice and
+// held together in prayer, a bow again (pBow how far down, pUp the hands up
+// in front, pGap how far apart between the claps). At the incense burner:
+// both hands waft the smoke toward the face, a few strokes at a time, then
+// rest (pWaftK in a bout, pScoop the stroke from out over the bowl to the
+// face).
+float pBow = 0., pUp = 0., pGap = 0., pWaftK = 0., pScoop = 0.;
+if (pPray) {
+  float t = pParam;
+  pBow = smoothstep(1., 1.6, t) * smoothstep(2.8, 2.2, t) + smoothstep(9.3, 9.9, t) * smoothstep(11., 10.4, t);
+  pUp = smoothstep(2.7, 3.2, t) * smoothstep(9.2, 8.7, t);
+  pGap = .065 * (smoothstep(3.15, 3.4, t) * smoothstep(3.62, 3.54, t) + smoothstep(3.66, 3.86, t) * smoothstep(4.12, 4.04, t));
+  pRest *= .3;
+} else if (pWaft) {
+  float b = mod(pParam + 9.5 * fract(pL * 7.3), 9.5);
+  pWaftK = smoothstep(.2, .8, b) * smoothstep(6.6, 6., b);
+  pScoop = .5 - .5 * cos(6.2832 * pParam / (1.3 + .3 * fract(pL * 3.1)));
+  pRest *= .5;
 }
 if (pCycle) {
   // Pedals turn with the phase; the hips sit on the saddle.
@@ -1754,7 +1776,11 @@ if (pCycle) {
   pGive = (exp(-d1 * d1 / .0049) + exp(-d2 * d2 / .0049)) * pWalk * (1. - pRun);
   pHip -= .022 * pBounceK * pGive;
   pHip += .045 * pRun * max(0., -cos(12.566371 * pPhase));
-  oP = vec3(pSway, pHip, 0.);
+  // A bow folds at the hips, which go back over the heels; at the burner
+  // the body leans in to the smoke.
+  pTilt += .12 * pBow;
+  pLean += .5 * pBow + .05 * pUp + .15 * pWaftK;
+  oP = vec3(pSway, pHip, -.035 * pBow);
   // Standing: a look about now and then.
   pHeadTurn = pLookYaw + (pParam < .5 && !pPhone ? pStand * pLookAbout : 0.);
 }
@@ -1764,6 +1790,7 @@ else if (pSit) pHeadDown = .1;
 if (pIdle > .5 && !pSit && pParam > .5 && pParam < 2.5) pHeadDown += .18;
 pHeadDown += .045 * sin(pT * 4.3) * pTalk;
 if (pStand > 0. && pParam < .5 && pGest > .65 && pGest < .73) pHeadDown += .32 * pGenv;
+pHeadDown += .45 * pBow + .22 * pUp + .12 * pWaftK;
 vec3 pivot = vec3(0., .88, 0.), pivotQ = pivot;
 // How far the joints of this part bend, for the creases the fragment shader
 // draws: the waist's forward lean; an arm's elbow and how far the upper arm
@@ -1825,7 +1852,7 @@ if (pBone == 13) {
     // Hands that reach for something: a walker's handlebar, a suitcase's
     // handle, a child's (or a parent's) hand, the coat's pockets, the other
     // arm (folded) or each other behind the back.
-    bool hold = abs(pAct.y) > .01 && side * pAct.y > 0.;
+    bool hold = abs(pAct.y) > .01 && side * pAct.y > 0. && !pRite;
     bool free = !hold && !pCart && !pCycle && !pSit && pKimono < .5 && pRun < .5 && pTalk * float(side < 0.) < .1 &&
       (side > 0. ? !handBag && pParam < 1.5 : !pPhone && pUmb < .5 && !stick && !folded && !pCase && !carry);
     // Standing, the hands change what they do now and then (pGest): into
@@ -1839,7 +1866,19 @@ if (pBone == 13) {
     bool strap = pWalk > .5 && fract(pL * 41.7) < .4;
     vec3 tgt = vec3(0.), pole = vec3(side * .45, -.2, -1.);
     bool ik = true, ease = standing;
-    if (pCart) { tgt = vec3(side * .17, .86, .3); pole = vec3(side * .7, -.4, -1.); ease = false; }
+    if (pRite) {
+      // At prayer the hands come to the front of the thighs for a bow, up
+      // to the chest to clap and to be held together, palm to palm; at the
+      // burner they scoop the smoke from over the bowl toward the face.
+      vec3 thigh = vec3(side * mix(.16, .045, pFem), .73, mix(.05, .13, pFem) + pBulk), chest = Rc * (vec3(side * (.012 + pGap), 1.25, .22 + 1.2 * pBulk) - vec3(0., 1.02, 0.)) + oC;
+      vec3 waft = Rc * (vec3(side * (.09 + .03 * pScoop), 1.16 + .24 * pScoop, .5 - .25 * pScoop + pBulk) - vec3(0., 1.02, 0.)) + oC;
+      float w = pPray ? smoothstep(.4, 1., pParam) * smoothstep(11.8, 11.2, pParam) : pWaftK;
+      tgt = mix(oS - Ru[1] * .3 - Rf[1] * .315, pPray ? mix(thigh, chest, pUp) : waft, w);
+      pole = vec3(side * (pPray ? .45 : .6), -1., pPray ? -.05 - .35 * (1. - pUp) : -.2);
+      ease = false;
+      if (w < .01) ik = false;
+    }
+    else if (pCart) { tgt = vec3(side * .17, .86, .3); pole = vec3(side * .7, -.4, -1.); ease = false; }
     else if (pCase && side < 0.) { tgt = vec3(-.25, .767, -.248); ease = false; }
     else if (hold) { tgt = pAct.yzw; ease = false; }
     else if (free && (pockets || (standing && idleArm < .3 && pOuter != 0u))) {

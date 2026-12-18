@@ -900,7 +900,7 @@ function crowdStand(a, rnd, time) {
 // in a ring facing in when chatting, in a row facing the shops when
 // browsing. blend eases between the two.
 function crowdPlace(a, dt) {
-  if (a.state === 3) return;
+  if (a.state >= 3) return;
   const k = a.state === 1 && a.stand === 2 ? 1 : 0;
   a.blend += clamp(k - a.blend, -dt * 1.2, dt * 1.2);
   if (!dt) a.blend = k;
@@ -1124,6 +1124,11 @@ function crowdUpdate(dt) {
   }
   const tick = (crowd.tick = (crowd.tick || 0) + 1);
   crowd.t = (crowd.t || 0) + dt;
+  // Now and then someone goes to pray at Sensō-ji (people-places.js).
+  if (crowd.t - (crowd.prayT ?? -9) > 2) {
+    crowd.prayT = crowd.t;
+    crowdPrayers(false);
+  }
   for (const a of crowd.agents) {
     if (!a.on) continue;
     const d = crowdLen(a.x - wx, a.z - wz);
@@ -1142,6 +1147,7 @@ function crowdUpdate(dt) {
       if (a.state === 1) crowdStill(a, t);
       else if (a.state === 2) crowdCross(a, t);
       else if (a.state === 3) crowdSit(a, t);
+      else if (a.state === 4) crowdRite(a, t);
       else crowdWalk(a, t, E, cells);
       if (a.on) crowdPlace(a, t);
     }
@@ -1186,8 +1192,8 @@ function crowdHead(a, m, dt) {
 function crowdDrop(a) {
   a.on = false;
   if (a.seat) a.seat.busy = null;
-  a.seat = a.cx = a.zeb = a.zebNext = null;
-  for (const m of a.members) (m.on = false), (m.hold = null), (m.talk = false), (m.hy = 0);
+  a.seat = a.cx = a.zeb = a.zebNext = a.rite = null;
+  for (const m of a.members) (m.on = false), (m.hold = null), (m.talk = false), (m.hy = 0), (m.y = undefined);
   a.members.length = 0;
   a.lead = 0;
 }
@@ -1464,6 +1470,8 @@ function crowdPopulate(full) {
     // Some sit on benches and the fountain's rim; a few queue at shops.
     crowdSeatPeople(rnd, false);
     for (let i = 0, q = 0; i < 8 && q < 3; i++) if (crowdQueueUp(rnd)) q++;
+    // Some at prayer at Sensō-ji.
+    crowdPrayers(true);
     for (let i = 0; i < want * 1.3 && crowd.agents.filter((a) => a.on).length < want; i++) crowdSpawn(rnd, false);
     // Let the first moments play out unseen so groups have spread and
     // turned at corners, the same way every time.
@@ -1522,7 +1530,7 @@ function crowdLists() {
     const a = m.agent,
       d = crowdLen(m.x - c.x, m.z - c.z);
     if (d > PEOPLE_RANGE + 2) continue;
-    const y = crowdFloor(m.x, m.z),
+    const y = m.y ?? crowdFloor(m.x, m.z),
       kind = a.bike ? 2 : m.pose === 1 && ((m.data[20] >> PEOPLE_F2.item) & 3) !== 0 ? 0 : m.pose;
     row[0] = m.x;
     row[1] = y;
@@ -1532,7 +1540,8 @@ function crowdLists() {
     row[5] = a.bike ? a.v : m.speed;
     row[6] = kind;
     // Walking friends talk now and then (4: gestures and nods).
-    row[7] = a.bike ? a.lean : a.state === 1 || a.state === 3 ? m.param : m.talk ? 4 : 0;
+    // At prayer, the seconds into it.
+    row[7] = a.bike ? a.lean : a.state === 1 || a.state >= 3 ? m.param : m.talk ? 4 : 0;
     row.set(m.data, 8);
     row[36] = m.hy;
     crowdHold(m, a, row);

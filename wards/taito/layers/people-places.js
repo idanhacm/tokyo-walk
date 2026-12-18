@@ -374,3 +374,251 @@ function crowdQueueUp(rnd) {
   }
   return false;
 }
+
+// People at prayer at Sensō-ji: round the incense burner in the court,
+// wafting its smoke over themselves, and in a row before the offertory box
+// at the top of the main hall's steps, where each bows, claps twice, prays
+// a while with joined hands, bows again and goes back down into the crowd.
+// The places are data (the burner and the box are the temple's own): the
+// burner's centre and how far round it people stand; the hall's frame
+// (mainHall(8, -453, 0.08)), its podium 1 m high with its front edge 20.5 m
+// from its centre and six steps of 0.48 m down from there; the places
+// before the box across the top step, in the hall's own x.
+const crowdPrayer = {
+  burner: { x: 3.1, z: -412, r: 1.5, n: 7 },
+  hall: { x: 8, z: -453, a: 0.08 },
+  box: { lz: 20.78, xs: [-2.1, -1.4, -0.7, 0, 0.7, 1.4, 2.1] },
+  // How many at each by light (day, golden hour, night).
+  many: { burner: [4, 3, 1], box: [4, 3, 1] },
+  slots: null,
+  rnd: null,
+  t: 0,
+};
+// A point of the hall's frame in the world.
+function crowdHallPoint(lx, lz) {
+  const H = crowdPrayer.hall,
+    c = Math.cos(H.a),
+    s = Math.sin(H.a);
+  return [H.x + c * lx + s * lz, H.z - s * lx + c * lz];
+}
+// The floor under a world point before the hall: the podium, the steps
+// (as one slope through the middle of each tread) and the court.
+function crowdStepY(x, z) {
+  const H = crowdPrayer.hall,
+    lz = Math.sin(H.a) * (x - H.x) + Math.cos(H.a) * (z - H.z),
+    y = lz < 20.5 ? 1 : lz < 20.75 ? 0.96 : lz < 23.15 ? 0.96 - (0.15 * (lz - 20.75)) / 0.48 : (0.21 * (23.55 - lz)) / 0.4;
+  return y > 0 ? y + 0.004 : undefined;
+}
+function crowdPrayerSlots() {
+  const P = crowdPrayer;
+  if (P.slots) return P.slots;
+  const B = P.burner,
+    out = [];
+  for (let i = 0; i < B.n; i++) {
+    const t = ((i + 0.5) / B.n) * 2 * PI,
+      x = B.x + Math.sin(t) * B.r,
+      z = B.z - Math.cos(t) * B.r;
+    out.push({ kind: 4, x, z, h: Math.atan2(B.x - x, -(B.z - z)), t, busy: null });
+  }
+  for (const lx of P.box.xs) {
+    const [x, z] = crowdHallPoint(lx, P.box.lz);
+    out.push({ kind: 5, lx, x, z, h: -P.hall.a, busy: null });
+  }
+  return (P.slots = out);
+}
+// The way to a place and back: before the box up the steps from the court
+// and down again; at the burner in from a little further out and back.
+function crowdRitePath(S, out) {
+  if (S.kind === 5) {
+    const zs = out ? [23.9, 26.5] : [26.5, 23.9, crowdPrayer.box.lz];
+    return zs.map((lz, i) => crowdHallPoint(S.lx + (out && i ? 0.4 * Math.sin(S.lx * 9) : 0), lz));
+  }
+  const B = crowdPrayer.burner,
+    r = out ? 3.2 : 2.8;
+  return out ? [[B.x + Math.sin(S.t) * r, B.z - Math.cos(S.t) * r]] : [[B.x + Math.sin(S.t) * r, B.z - Math.cos(S.t) * r], [S.x, S.z]];
+}
+// One person takes place S: someone already walking by (agent a), who
+// walks over, or a newcomer standing there already, some way into it.
+function crowdRiteStart(rnd, S, a) {
+  let m;
+  if (a) {
+    m = a.members[0];
+    a.state = 4;
+    a.v0 = Math.min(a.v0, 1.2);
+  } else {
+    a = crowd.agents.find((q) => !q.on);
+    m = crowd.members.find((q) => !q.on);
+    if (!a || !m) return false;
+    Object.assign(a, {
+      on: true, edge: -1, dir: 1, s: 0, o: 0, ot: 0, x: S.x, z: S.z, h: S.h, v: 0, vt: 0, v0: 1, next: -1, ndir: 1, no: 0,
+      state: 4, timer: 0, check: 0, place: CROWD_TEMPLE, bike: false, spread: 0, side: 1, turn: 0, stand: 0, pose: 0,
+      seed: Math.floor(rnd() * 1e9), blend: 0, lean: 0, squeeze: 0, hs: S.h, zeb: null, zebNext: null, cx: null, seat: null,
+    });
+    a.members.length = 0;
+    let kind = crowdKindOf(rnd, CROWD_TEMPLE, mode, S.x, S.z);
+    if (kind === 'jogger' || kind === 'child' || kind === 'rider') kind = 'adult';
+    a.v0 = crowdLook(rnd, kind, CROWD_TEMPLE, mode, m.data, 0);
+    // Both hands free: no umbrella, no bag or cup in hand, no stick.
+    m.data[4] &= ~((1 << PEOPLE_ZONES.umbrella) | (1 << PEOPLE_ZONES.handBag));
+    m.data[20] &= ~(3 << PEOPLE_F2.item);
+    m.data[27] &= ~((1 << (PEOPLE_ZONES.stick - 8)) | (1 << (PEOPLE_ZONES.suitcase - 8)) | (1 << (PEOPLE_ZONES.walker - 8)));
+    Object.assign(m, {
+      on: true, agent: a, i: 0, kind, phase: rnd(), speed: 0, x: S.x, z: S.z, h: S.h, pose: S.kind, param: 0,
+      lat: 0, fore: 0, turn: 0, kimono: !!(m.data[4] & (1 << PEOPLE_ZONES.obi)), hold: null, talk: false, hy: 0,
+    });
+    a.members.push(m);
+  }
+  const arrive = !m.pose;
+  a.rite = {
+    S, path: arrive ? crowdRitePath(S, false) : null, i: 0, out: false,
+    t: arrive ? 0 : rnd() * (S.kind === 5 ? 11 : 20),
+    dur: S.kind === 5 ? 12.4 : 18 + rnd() * 30,
+  };
+  m.y = S.kind === 5 ? crowdStepY(m.x, m.z) : undefined;
+  S.busy = a;
+  return true;
+}
+// A walker who could go to place S: alone, hands free, near the way in
+// and with nothing between.
+function crowdRiteWho(S) {
+  const [ax, az] = crowdRitePath(S, false)[0];
+  for (const a of crowd.agents) {
+    if (!a.on || a.state !== 0 || a.bike || a.members.length !== 1 || a.zeb) continue;
+    const m = a.members[0],
+      d = crowdLen(ax - a.x, az - a.z);
+    if (d > 16 || d < 1 || m.kind === 'child' || m.kind === 'jogger' || m.pose) continue;
+    if (m.data[4] & ((1 << PEOPLE_ZONES.umbrella) | (1 << PEOPLE_ZONES.handBag)) || m.data[20] & (3 << PEOPLE_F2.item)) continue;
+    if (m.data[27] & ((1 << (PEOPLE_ZONES.stick - 8)) | (1 << (PEOPLE_ZONES.suitcase - 8)) | (1 << (PEOPLE_ZONES.walker - 8)))) continue;
+    // Heading that way already, roughly.
+    if (Math.cos(Math.atan2(ax - a.x, -(az - a.z)) - a.h) < 0.3) continue;
+    let clear = true;
+    for (let k = 1; k * 0.5 < d && clear; k++) clear = crowdClear(a.x + ((ax - a.x) * k * 0.5) / d, a.z + ((az - a.z) * k * 0.5) / d, 0.3);
+    if (clear) return a;
+  }
+  return null;
+}
+// Keeps the places about as full as the light has them: on arrival some
+// are there already, partway through; later, passers-by come over (or,
+// out of sight, newcomers are there).
+function crowdPrayers(full) {
+  const P = crowdPrayer,
+    B = P.burner;
+  if (crowdLen(player.x - B.x, player.z - B.z) > PEOPLE_RANGE - 15) return;
+  if (full || !P.rnd) P.rnd = random(52711 + mode * 7919);
+  const rnd = P.rnd,
+    slots = crowdPrayerSlots();
+  for (const kind of [4, 5]) {
+    const mine = slots.filter((S) => S.kind === kind),
+      free = mine.filter((S) => !S.busy || !S.busy.on || S.busy.rite?.S !== S);
+    for (const S of free) S.busy = null;
+    let busy = mine.length - free.length;
+    const want = P.many[kind === 4 ? 'burner' : 'box'][mode];
+    for (let tries = 0; busy < want && tries < 4 && free.length; tries++) {
+      const S = free.splice(Math.floor(rnd() * free.length), 1)[0],
+        d = crowdLen(S.x - player.x, S.z - player.z);
+      if (kind === 4 && !crowdClear(S.x, S.z, 0.25)) continue;
+      if (full) {
+        if (d > 2 && crowdRiteStart(rnd, S, null)) busy++;
+        continue;
+      }
+      const a = crowdRiteWho(S);
+      if (a) {
+        a.members[0].pose = 0;
+        if (crowdRiteStart(rnd, S, a)) busy++;
+      } else if (d > 40 && (d > 95 || !crowdSeen(S.x, S.z)) && crowdRiteStart(rnd, S, null)) busy++;
+    }
+  }
+}
+// At prayer: walk to the place, through the rite, and away again into the
+// crowd on the nearest walk.
+function crowdRite(a, dt) {
+  const R = a.rite,
+    m = a.members[0];
+  if (!R.path) {
+    R.t += dt;
+    m.param = R.t;
+    a.vt = 0;
+    a.v = Math.max(0, a.v - 2 * dt);
+    a.h += crowdAngle(R.S.h - a.h) * Math.min(1, dt * 3);
+    if (R.t >= R.dur) {
+      R.path = crowdRitePath(R.S, true);
+      R.i = 0;
+      R.out = true;
+      m.pose = 0;
+      m.param = 0;
+      R.S.busy = null;
+    }
+  } else {
+    const [tx, tz] = R.path[R.i],
+      dx = tx - a.x,
+      dz = tz - a.z,
+      d = crowdLen(dx, dz),
+      last = R.i === R.path.length - 1,
+      onSteps = m.y !== undefined;
+    a.vt = Math.min(onSteps ? 0.6 : a.v0, last && !R.out ? 0.25 + d * 1.2 : 9);
+    a.v += clamp(a.vt - a.v, -2 * dt, 0.9 * dt);
+    // Turning round on the spot first, a step or two.
+    const turn = d > 0.05 ? crowdAngle(Math.atan2(dx, -dz) - a.h) : 0;
+    if (Math.abs(turn) > 1.2) a.v = Math.min(a.v, 0.3);
+    const step = Math.abs(turn) > 1.2 ? 0 : Math.min(d, Math.max(a.v, 0.05) * dt);
+    if (d > 1e-3) {
+      a.x += (dx / d) * step;
+      a.z += (dz / d) * step;
+      a.h += clamp(turn, -2.6 * dt, 2.6 * dt);
+    }
+    a.hs = a.h;
+    if (d - step < 0.02) {
+      R.i++;
+      if (R.i >= R.path.length) {
+        if (R.out) return crowdRiteDone(a);
+        R.path = null;
+        R.t = 0;
+        m.pose = R.S.kind;
+      }
+    }
+  }
+  m.x = a.x;
+  m.z = a.z;
+  m.h = a.h;
+  m.y = R.S.kind === 5 ? crowdStepY(a.x, a.z) : undefined;
+}
+// Back into the crowd: onto the nearest walk, going on the way they face,
+// or, with none near, gone once nobody is looking.
+function crowdRiteDone(a) {
+  const m = a.members[0];
+  let best = null,
+    bd = 4;
+  for (const id of crowd.local?.list || []) {
+    const e = crowd.edges[id],
+      A = crowd.nodes[e.a],
+      s = (a.x - A.x) * e.ux + (a.z - A.z) * e.uz,
+      o = (a.x - A.x) * e.uz - (a.z - A.z) * e.ux,
+      dd = Math.max(0, Math.abs(o) - e.hi) + Math.max(0, -s, s - e.len);
+    if (dd < bd && s > 0.5 && s < e.len - 0.5) (bd = dd), (best = id);
+  }
+  m.y = undefined;
+  if (best === null) {
+    a.v = a.vt = 0;
+    a.rite.path = [[a.x, a.z]];
+    a.rite.i = 0;
+    if (!crowdSeen(a.x, a.z) || crowdLen(a.x - player.x, a.z - player.z) > 60) crowdDrop(a);
+    return;
+  }
+  const e = crowd.edges[best],
+    dir = Math.cos(Math.atan2(e.ux, -e.uz) - a.h) >= 0 ? 1 : -1,
+    S = crowd.nodes[dir > 0 ? e.a : e.b],
+    ux = e.ux * dir,
+    uz = e.uz * dir;
+  a.edge = best;
+  a.dir = dir;
+  a.s = (a.x - S.x) * ux + (a.z - S.z) * uz;
+  a.o = (a.x - S.x) * uz - (a.z - S.z) * ux;
+  a.ot = e.lo > 0 ? (Math.sign(a.o) || 1) * clamp(Math.abs(a.o), e.lo, e.hi) : clamp(a.o, -e.hi, e.hi);
+  a.next = -1;
+  a.state = 0;
+  a.vt = a.v0;
+  a.timer = 20 + (a.seed % 30);
+  a.rite = null;
+  m.pose = 0;
+  m.param = 0;
+}
