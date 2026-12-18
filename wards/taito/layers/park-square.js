@@ -317,7 +317,7 @@ function parkSquare() {
     // Leaves blown against the kerb and into the corners.
     const leaves = buf('foliage');
     if (!leaves.n) leaves.n = [];
-    const tint = color(0xd6e0e8);
+    const tint = color(0xf0e6d8);
     let lift = 0.012;
     const lay = (u, v, size) => {
       const [px, pz] = world(u, v),
@@ -340,7 +340,7 @@ function parkSquare() {
     };
     if (typeof twigCells === 'object') {
       // The breeze is from the south-south-east: more on the kerb's lee.
-      for (let k = 0; k < 45; k++) {
+      for (let k = 0; k < 32; k++) {
         const side = r() < 0.6 ? 1 : -1,
           along = r() < 0.65;
         const u = along ? side * (W + 0.05 + r() * r() * 0.5) : (r() * 2 - 1) * W,
