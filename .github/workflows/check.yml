@@ -42,8 +42,13 @@ jobs:
     runs-on: ubuntu-latest
     # The map pin check reloads the ward about fifteen times and the tea stall
     # kettle check takes about 13 minutes on hosted runners, so the long checks
-    # are spread over jobs that each stay well inside this limit.
-    timeout-minutes: 40
+    # are spread over jobs that each stay well inside this limit. Hosted runners
+    # differ by a third or more from run to run (on bc75eb0 the pond job took
+    # 32 minutes where it had taken 22, the river walk 14 where it had taken
+    # 26), and the tea stall doorway check, alone in its job, went from 28
+    # minutes on 1e6b664 past 40 on bc75eb0 with frames there only 6% slower
+    # on the same browser, so the limit leaves room for a slow runner.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
