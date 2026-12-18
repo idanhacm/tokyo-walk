@@ -633,9 +633,13 @@ function peopleBody(level) {
         const a = f * 2 * PI,
           u = us[i],
           y = 1.704 - u * (1.704 - hairline(a)),
-          [x, , z] = peopleHeadAt(y, a, 0.0016 + 0.0174 * (1 - u) ** 0.8 + layer * (0.0035 + 0.004 * (1 - u))),
+          out = 0.0016 + 0.0174 * (1 - u) ** 0.8 + layer * (0.0035 + 0.004 * (1 - u)),
+          // Over the crown the hair stands up off the skull rather than
+          // out, so the top is a dome and not a peak.
+          up = smooth(1.655, 1.704, y),
+          [x, , z] = peopleHeadAt(y, a, out * (1 - 0.55 * up)),
           fringe = smooth(0.5, 1, u) * smooth(0.3, 0.85, Math.sin(a));
-        return [x, y, z, B.head, 0, Z.hair, u > 0.9 ? 0.85 : 1, f * reps, u, layer, fringe, 0];
+        return [x, y + out * 0.8 * up, z, B.head, 0, Z.hair, u > 0.9 ? 0.85 : 1, f * reps, u, layer, fringe, 0];
       }),
       last = first + (us.length - 1) * (n + 1),
       pole = vert(0, 1.716 + layer * 0.007, -0.004, B.head, 0, Z.hair, 1, reps / 2, 0, layer, 0, 0);
@@ -2105,7 +2109,7 @@ if (pZ == 0) {
     // Eyes. The opening: an almond tilted up at its outer corner, the upper
     // lid's fold over the inner corner; a crease above on some.
     float ew = .0134, ex = ax - .0313, ey = r.y - 1.5918 - .0016 * ex / ew, exn = clamp(ex / ew, -1., 1.);
-    float eu = .0044 * (1. - exn * exn) * (1. - .22 * exn) * (1. - .08 * old), el = .0027 * (1. - exn * exn) * (1. + .15 * exn);
+    float eu = .0049 * (1. - exn * exn) * (1. - .22 * exn) * (1. - .08 * old), el = .003 * (1. - exn * exn) * (1. + .15 * exn);
     float eye = smoothstep(-aa, aa, eu - ey) * smoothstep(-aa, aa, ey + el) * smoothstep(ew + aa, ew - aa, abs(ex)) * smoothstep(.07, .082, r.z);
     vec2 ic = vec2(ex + .0005, ey + .0004);
     float ir = length(ic), irR = .0057;
@@ -2361,7 +2365,7 @@ if (pZ == 0) {
   pAlpha = clamp(cn / max(fwidth(cn) * 1.2, .02) + .5, 0., 1.);
   // Grey hair is salt and pepper, a little yellowed: its strands differ
   // more, some still dark.
-  float grey = smoothstep(.12, .25, pCol.g) * (1. - smoothstep(.02, .06, pCol.r - pCol.b));
+  float grey = smoothstep(.12, .25, pCol.g) * (1. - smoothstep(.14, .3, (pCol.r - pCol.b) / max(pCol.r, .001)));
   pCol *= mix(vec3(.6 + .75 * st.g), (.12 + .5 * st.g) * vec3(1., .96, .9), grey);
   pCol = mix(pCol, vec3(.035, .03, .027), grey * .75 * step(.7, fract(st.g * 37.)) * pRes(.003));
   // Curls: each a little ball of light and shade.
@@ -3107,7 +3111,9 @@ const peopleLights = () =>
 		// terminator, which glows warm, while the lit side keeps its shape.
 		vec3 pWrap = clamp( ( vec3( pNL ) + vec3( .33, .14, .08 ) ) / vec3( 1.33, 1.14, 1.08 ), 0., 1. );
 		pWrap += vec3( .07, .012, .004 ) * smoothstep( -.3, .05, pNL ) * smoothstep( .5, .05, pNL );
-		pIrr = mix( pIrr, pWrap * directLight.color * pSunK, pSkinW );
+		// Where the face shades itself, light scattered in from the sunlit
+		// skin nearby keeps the shadow warm rather than grey.
+		pIrr = mix( pIrr, pWrap * directLight.color * ( pSunK + ( 1. - pSunK ) * vec3( .16, .05, .025 ) ), pSkinW );
 		// Light through the ears with the light behind them.
 		if ( pTrans > 0. ) reflectedLight.directDiffuse += directLight.color * pSunK * pTrans * pow( saturate( dot( - geometryViewDir, directLight.direction ) ), 2. ) * material.diffuseColor * vec3( .55, .12, .06 );
 	}
