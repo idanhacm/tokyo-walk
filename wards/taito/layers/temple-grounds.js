@@ -550,7 +550,7 @@ function groundsCandles(flames) {
 // roof or the bowl it fades out rather than cut a hard line. Life asleep
 // (or "Moving people and traffic" off) holds it all still as it stands.
 function groundsSmoke(source, flames) {
-  const billows = 30,
+  const billows = 40,
     plume = 46,
     count = billows + plume + flames.length,
     position = new Float32Array(count * 12),
@@ -672,7 +672,7 @@ void main() {
       // Up from the ash, out under the roof's soffit and round its eaves.
       y = 1.5 + 2.35 * (1. - exp(-ts / 2.1));
       r = mix(.12 + .42 * seed.z, 1.34 + .3 * seed.z, smoothstep(1.95, 2.6, y)) + .12 * max(y - 2.7, 0.);
-      size = .17 + .22 * smoothstep(1.5, 2.6, y) + .2 * max(y - 2.6, 0.);
+      size = .24 + .26 * smoothstep(1.5, 2.6, y) + .2 * max(y - 2.6, 0.);
       alpha = .36 * smoothstep(0., .12, age) * (1. - smoothstep(.55, 1., age));
     } else {
       // The column: born over the roof's upper slopes, drawn in over the
@@ -734,7 +734,7 @@ void main() {
   float lamp = 0.;
   if (lampPower > 0. && nearField > 0.) lamp = lampPower * .88 * nearField * textureLod(streetField, clamp(fuv, 0., 1.), 0.).g * exp(-abs(P.y - 2.5) * .38);
   vec3 local = albedo * vec3(1., .49, .18) * lamp;
-  local += vec3(1., .36, .1) * (.03 + .3 * lampPower) * (1. - smoothstep(1.6, 2.8, P.y)) * (1. - smoothstep(.9, 1.7, length(P.xz - smokeAt.xz)));
+  local += vec3(1., .36, .1) * (.03 + .45 * lampPower) * (1. - smoothstep(1.6, 2.8, P.y)) * (1. - smoothstep(.9, 1.7, length(P.xz - smokeAt.xz)));
   vSky += local;
   vGround += local;
   if (kind > 1.5) vLit.rgb = vec3(2.2 + 2.4 * lampPower);
