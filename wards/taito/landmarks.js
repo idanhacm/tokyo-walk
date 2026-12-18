@@ -283,10 +283,10 @@ function gate(large) {
     for (let u of [bay, w / 2])
       for (let v of [-2, 2]) {
         const cx = side * u;
-        templePole(cx, 0, v, 0.49, 0.24, 0xc2bbb1, 20);
+        pole(cx, 0, v, 0.49, 0.24, 0xc2bbb1, 12);
         templePole(cx, 0.22, v, 0.37, h - 0.17, scarlet, 24);
         templePole(cx, 0.23, v, 0.39, 0.69, dark, 24);
-        templePole(cx, 0.91, v, 0.396, 0.039, gold, 24);
+        pole(cx, 0.91, v, 0.396, 0.039, gold, 24);
         for (const level of [0.29, 0.84, h - 1.36]) {
           templePole(cx, level, v, 0.397, 0.062, dark, 24);
           for (let j = 0; j < 12; j++)

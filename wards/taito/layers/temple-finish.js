@@ -63,7 +63,9 @@ function templeNoiseTexture() {
   tex.magFilter = T.LinearFilter;
   tex.minFilter = T.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
-  tex.anisotropy = 4;
+  // Plain trilinear: the patterns are soft, and the streaks' stretched
+  // reads would multiply the samples of anisotropic filtering.
+  tex.anisotropy = 1;
   tex.needsUpdate = true;
   return tex;
 }
@@ -167,11 +169,12 @@ const templeGlsl = `
     // without a seam; across the ground plane on the tops.
     float tH = dot(site.xz, vec2(.83, .56));
     vec2 tQ = abs(tUp) > .72 ? site.xz : vec2(tH, site.y);
-    vec4 tBig = texture(templeNoise, tQ * .083);
-    vec4 tMid = texture(templeNoise, tQ * .37 + .31);
-    // Streaks run down the walls from the ledges: long and narrow.
-    float tStreak = texture(templeNoise, vec2(tQ.x * 1.6, tQ.y * .11) + .57).b;
-    float tFine = texture(templeNoise, vec2(tQ.x * 7.3, tQ.y * .9) + .13).a;
+    // Two reads serve the finishes: blotches of 2.3 m (r, b), 1.1 m (g)
+    // and 0.6 m (a), and, but on timber, streaks that run down the walls
+    // from the ledges.
+    vec4 tNz = texture(templeNoise, tQ * .11);
+    float tStreak = .5;
+    if (tKind != 1) tStreak = texture(templeNoise, vec2(tQ.x * 1.6, tQ.y * .11) + .57).b;
     float tFoot = 1. - smoothstep(.1, 1.9, site.y);
     float tSun = clamp(dot(tN, vec3(0., .5, .87)), 0., 1.);
     float tDown = smoothstep(.2, .8, -tUp);
@@ -180,89 +183,90 @@ const templeGlsl = `
     float tLum = dot(tCol, vec3(.3, .59, .11));
     if (tKind == 0 || tKind == 8 || tKind == 6) {
       // Lacquered or painted: batches differ a little in hue and depth.
-      tCol *= mix(vec3(1.07, .95, .93), vec3(.92, 1.02, 1.05), tBig.r) * (.9 + .2 * tMid.g);
+      tCol *= mix(vec3(1.07, .95, .93), vec3(.92, 1.02, 1.05), tNz.r) * (.9 + .2 * tNz.g);
       // Chalky where the sun reaches, most on the open faces: paler and a
       // little more orange, never in hard patches.
-      float chalk = tSun * (.3 + .7 * smoothstep(.15, .95, tBig.g * .55 + tMid.r * .45 + .2 * tStreak)) * .2;
+      float chalk = tSun * (.3 + .7 * smoothstep(.15, .95, tNz.b * .6 + tNz.g * .4 + .2 * tStreak)) * .2;
       tCol = mix(tCol, tCol * vec3(1.25, 1.18, 1.1) + vec3(.035, .02, .012), chalk);
       // Grime from hands, feet and splashes, and dirt washed down in streaks.
-      float grime = tFoot * (.4 + .6 * tMid.b) + .4 * smoothstep(.56, .86, tStreak) * (1. - tTop);
+      float grime = tFoot * (.4 + .6 * tNz.a) + .4 * smoothstep(.56, .86, tStreak) * (1. - tTop);
       tCol *= 1. - .42 * clamp(grime, 0., 1.);
       // Undersides keep the deep, fresh colour; tops collect dust.
-      float dust = tTop * (.45 + .55 * tMid.a);
+      float dust = tTop * (.45 + .55 * tNz.a);
       tCol = mix(tCol, vec3(.34, .31, .27), dust * .5);
       tCol *= 1. - .12 * tDown;
       // The coat's sheen breaks along the brush strokes.
-      roughnessFactor = clamp(roughnessFactor * (.62 + .5 * tMid.g + .3 * tFine) + .4 * chalk + .45 * dust + .2 * grime, .16, .95);
+      roughnessFactor = clamp(roughnessFactor * (.62 + .5 * tNz.g + .3 * tStreak) + .4 * chalk + .45 * dust + .2 * grime, .16, .95);
     } else if (tKind == 1) {
       // Timber: each member a little darker or redder, dust on the tops,
       // greyed where the weather reaches the faces in the sun.
-      tCol *= mix(vec3(1.1, .98, .9), vec3(.86, .88, .9), tBig.g) * (.85 + .3 * tMid.r);
-      tCol = mix(tCol, vec3(tLum * 1.2), .3 * tSun * tMid.b);
-      tCol *= 1. - .35 * tFoot * tMid.g;
-      tCol = mix(tCol, vec3(.3, .27, .23), tTop * .4 * tMid.a);
-      roughnessFactor = clamp(roughnessFactor + .25 * tTop + .15 * (tMid.r - .5), .3, .95);
+      tCol *= mix(vec3(1.1, .98, .9), vec3(.86, .88, .9), tNz.b) * (.85 + .3 * tNz.g);
+      tCol = mix(tCol, vec3(tLum * 1.2), .3 * tSun * tNz.r);
+      tCol *= 1. - .35 * tFoot * tNz.a;
+      tCol = mix(tCol, vec3(.3, .27, .23), tTop * .4 * tNz.a);
+      roughnessFactor = clamp(roughnessFactor + .25 * tTop + .15 * (tNz.g - .5), .3, .95);
     } else if (tKind == 2) {
       // Plaster: dirt washed down from the ledges, grey at the foot.
-      float washed = smoothstep(.5, .85, tStreak) * (.5 + .5 * tMid.g);
-      tCol *= (.93 + .1 * tBig.r) * (1. - .2 * washed) * (1. - .25 * tFoot);
+      float washed = smoothstep(.5, .85, tStreak) * (.5 + .5 * tNz.g);
+      tCol *= (.93 + .1 * tNz.r) * (1. - .2 * washed) * (1. - .25 * tFoot);
       tCol = mix(tCol, tCol * vec3(.94, .93, .96), .5 * tDown);
-      roughnessFactor = clamp(roughnessFactor + .1 * (tMid.a - .5), .6, 1.);
+      roughnessFactor = clamp(roughnessFactor + .1 * (tNz.a - .5), .6, 1.);
     } else if (tKind == 3 || (tKind == 5 && vColor.g > .06)) {
       // Glazed roof tiles: the glaze varies tile by tile, lichen and moss
-      // grow on the north slopes and the lowest courses, and the troughs
-      // hold dust. Tile-sized patterns fade as a tile shrinks below a pixel.
-      vec4 tTile = texture(templeNoise, site.xz * 1.7 + site.y * .4);
+      // grow on the north slopes, the troughs hold dust and rain streaks
+      // run down the slope. Tile-sized patterns fade as a tile shrinks
+      // below a pixel.
+      float tile = texture(templeNoise, site.xz * 1.7 + site.y * .4).a;
       float fade = 1. - smoothstep(.12, .35, length(fwidth(site.xz)) * 1.7);
-      float glaze = mix(.5, tTile.a, fade);
-      tCol *= mix(vec3(.82, .84, .9), vec3(1.12, 1.08, 1.04), glaze) * (.9 + .2 * tMid.r);
+      float glaze = mix(.5, tile, fade);
+      tCol *= mix(vec3(.82, .84, .9), vec3(1.12, 1.08, 1.04), glaze) * (.9 + .2 * tNz.g);
       // Most on the north slopes; a sunny slope keeps only the odd patch.
       float north = smoothstep(-.1, -.7, tN.z);
-      float lichen = smoothstep(.5, .78, tBig.b * .7 + tMid.a * .5 + .12 * north) * (.08 + .92 * north);
-      tCol = mix(tCol, mix(vec3(.08, .09, .05), vec3(.3, .3, .22), tMid.g), lichen * .45);
+      float lichen = smoothstep(.5, .78, tNz.b * .7 + tNz.a * .5 + .12 * north) * (.08 + .92 * north);
+      tCol = mix(tCol, mix(vec3(.08, .09, .05), vec3(.3, .3, .22), tNz.g), lichen * .45);
       float trough = 1. - smoothstep(.04, .14, tLum);
       tCol = mix(tCol, vec3(.2, .19, .17), trough * .35 * tTop);
-      float streak = smoothstep(.45, .8, texture(templeNoise, vec2(tH * 2.1, site.y * .2)).g);
+      float streak = smoothstep(.45, .8, tStreak);
       tCol *= 1. - .25 * streak;
       roughnessFactor = clamp(mix(.32, .62, 1. - glaze) + .35 * lichen + .1 * streak, .2, .95);
       metalnessFactor = tKind == 5 ? .22 * (1. - lichen) : 0.;
     } else if (tKind == 4) {
       // Gilt: tarnish in broad clouds, verdigris where the gold is worn
       // through to the copper, dust in the recesses of the undersides.
-      float tarnish = smoothstep(.35, .8, tBig.g * .6 + tMid.b * .6);
+      float tarnish = smoothstep(.35, .8, tNz.b * .6 + tNz.g * .6);
       tCol *= 1. - .45 * tarnish;
-      float verd = smoothstep(.66, .8, tMid.a + .25 * tStreak) * (.4 + .6 * tFoot + .5 * tTop);
+      float verd = smoothstep(.66, .8, tNz.a + .25 * tStreak) * (.4 + .6 * tFoot + .5 * tTop);
       tCol = mix(tCol, vec3(.2, .36, .3), clamp(verd, 0., 1.) * .8);
       metalnessFactor *= 1. - .85 * clamp(verd, 0., 1.);
-      roughnessFactor = clamp(roughnessFactor + .25 * tarnish + .4 * verd + .1 * (tFine - .5), .2, .9);
+      roughnessFactor = clamp(roughnessFactor + .25 * tarnish + .4 * verd, .2, .9);
     } else if (tKind == 5) {
       // Dark bronze and iron: a brown patina, rust where water runs.
-      float rust = smoothstep(.55, .85, tMid.g * .6 + tStreak * .6);
-      tCol = mix(tCol * (.85 + .3 * tBig.r), vec3(.12, .065, .035), rust * .5);
-      roughnessFactor = clamp(roughnessFactor + .25 * rust + .1 * (tMid.a - .5), .3, .95);
+      float rust = smoothstep(.55, .85, tNz.g * .6 + tStreak * .6);
+      tCol = mix(tCol * (.85 + .3 * tNz.r), vec3(.12, .065, .035), rust * .5);
+      roughnessFactor = clamp(roughnessFactor + .25 * rust + .1 * (tNz.a - .5), .3, .95);
       metalnessFactor *= 1. - .6 * rust;
     } else if (tKind == 7) {
       // Stone: tone from block to block, lichen on the tops and north faces,
       // a damp dark foot and soot washed down the faces.
-      tCol *= .88 + .2 * tBig.r;
+      tCol *= .88 + .2 * tNz.r;
       float north = smoothstep(.2, -.7, tN.z);
       // Lichen grows in small round colonies, clustered where it is damp
       // and shaded; patches of a few centimetres, faded out with distance.
       vec4 tSmall = texture(templeNoise, tQ * 3.1 + .7);
-      float colonies = smoothstep(.6, .78, tSmall.a * .75 + tMid.b * .35 + .12 * north + .08 * tTop);
+      float colonies = smoothstep(.6, .78, tSmall.a * .75 + tNz.g * .35 + .12 * north + .08 * tTop);
       tCol = mix(tCol, tCol * vec3(.98, 1.02, .86) + vec3(.035, .04, .02), colonies * .55);
-      float dark = smoothstep(.66, .8, tSmall.g * .8 + tBig.b * .3);
+      float dark = smoothstep(.66, .8, tSmall.g * .8 + tNz.b * .3);
       tCol *= 1. - .3 * dark * (.4 + .6 * north);
-      float moss = smoothstep(.62, .82, tMid.g + .25 * north) * tFoot;
+      float moss = smoothstep(.62, .82, tNz.a + .25 * north) * tFoot;
       tCol = mix(tCol, vec3(.15, .17, .09), moss * .35);
-      float damp = 1. - smoothstep(.05, .32 + .25 * tMid.r, site.y);
+      float damp = 1. - smoothstep(.05, .32 + .25 * tNz.r, site.y);
       tCol *= 1. - .4 * damp;
       tCol *= 1. - .3 * smoothstep(.55, .85, tStreak) * (1. - tTop);
       roughnessFactor = clamp(roughnessFactor - .2 * damp + .05 * colonies, .45, 1.);
     } else if (tKind == 9) {
       // Copper: verdigris thick in streaks, the brown metal where it is thin.
-      float bare = smoothstep(.6, .85, tMid.b * .7 + tStreak * .5);
-      tCol = mix(tCol * (.85 + .3 * tBig.g), vec3(.2, .12, .06), bare * .7);
+      float bare = smoothstep(.6, .85, tNz.a * .7 + tStreak * .5);
+      tCol = mix(tCol * (.85 + .3 * tNz.b), vec3(.2, .12, .06), bare * .7);
       metalnessFactor = mix(metalnessFactor * .5, .7, bare);
       roughnessFactor = clamp(roughnessFactor + .2 * (1. - bare), .3, .9);
     }
@@ -287,6 +291,8 @@ function templeShader(shader, kind) {
   diffuseColor *= sampledDiffuseColor;
 #endif`,
       )
+      // The normal map only where the finish has relief of its own.
+      .replace('#include <normal_fragment_maps>', 'if ( normalScale.x != 0. ) {\n#include <normal_fragment_maps>\n}')
       .replace('#include <emissivemap_fragment>', templeGlsl + '#include <emissivemap_fragment>');
 }
 
@@ -301,18 +307,18 @@ function templeMaterials() {
   for (const map of [plaster, metal]) {
     map.wrapS = map.wrapT = T.RepeatWrapping;
     map.colorSpace = T.SRGBColorSpace;
-    map.anisotropy = 8;
+    map.anisotropy = 4;
   }
   const settings = {
     lacquer: [materials.lacquer.map, 0.13],
     joinery: [materials.joinery.map, 0.48],
     plaster: [plaster, 0.42],
-    kawara: [materials.kawara.map, 0.22],
-    brass: [metal, 0.1],
+    kawara: [materials.kawara.map, 0],
+    brass: [metal, 0],
     iron: [metal, 0.48],
-    oxide: [materials.lacquer.map, 0.2],
+    oxide: [materials.lacquer.map, 0],
     stone: [materials.stone.map, 0.48],
-    door: [materials.door.map, 0.1],
+    door: [materials.door.map, 0],
   };
   for (const [key, [map, normal]] of Object.entries(settings)) templeMaterial(key, map, normal);
 }
