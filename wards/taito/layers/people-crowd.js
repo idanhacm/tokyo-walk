@@ -169,7 +169,12 @@ function crowdFloor(x, z) {
 // Looks. Colours seen in a Tokyo crowd: mostly black, navy, grey, white and
 // beige, muted colours and the odd bright one. [hex, weight]
 const crowdColours = {
-  skin: [['#dcb497', 6], ['#d4aa8a', 7], ['#c99f7f', 6], ['#be9373', 4], ['#b08462', 2], ['#e6c3aa', 1], ['#96644a', 0.5], ['#6e4630', 0.4]],
+  // Skin: East Asian tones, from fair to olive and tanned, and the tones of
+  // visitors from everywhere (skinTourist).
+  skin: [['#dbb59c', 6], ['#d3ad92', 7], ['#caa286', 6], ['#be9678', 4], ['#ae8769', 2], ['#e6c8b3', 1.2], ['#96674e', 0.5], ['#6b4733', 0.4], ['#4f3428', 0.2]],
+  skinTourist: [['#dbb59c', 4], ['#d3ad92', 4], ['#caa286', 3], ['#e9cbb7', 3], ['#f0d6c6', 1.5], ['#be9678', 2], ['#9a6a4f', 1.2], ['#6b4733', 0.8], ['#4f3428', 0.6]],
+  // Dyed browns, popular with the young.
+  dyed: [['#4a3020', 4], ['#5b3a24', 4], ['#6b4529', 3], ['#7d5434', 2], ['#8a6040', 1], ['#3b2a22', 2]],
   hair: [['#1a1411', 40], ['#221913', 24], ['#2f2119', 14], ['#45301f', 9], ['#64462e', 4], ['#7d5a3a', 1.5], ['#5b3b26', 4], ['#6a4a33', 3], ['#8b6b4f', 1], ['#a88560', 0.5], ['#4b2a26', 0.8]],
   grey: [['#85827d', 3], ['#9c9993', 3], ['#b3b0aa', 2], ['#5d5955', 2], ['#4a4744', 1]],
   top: [['#f1f0eb', 14], ['#e3dfd5', 6], ['#1c1c1e', 15], ['#38393c', 8], ['#88898b', 6], ['#bcbcb8', 5], ['#1f2a42', 9], ['#2c3b56', 3], ['#ccb999', 5], ['#ad8859', 3], ['#5d5f40', 3], ['#8e8365', 3], ['#4a6380', 4], ['#a8bdd4', 3], ['#5a4130', 3], ['#682a31', 2], ['#2e4939', 2], ['#d6a8a2', 2], ['#c3993b', 1], ['#b02b2a', 1], ['#2e5cae', 1], ['#d4732e', 1], ['#e6d8b6', 3]],
@@ -253,7 +258,7 @@ function crowdLook(rnd, kind, place, n, out, at) {
     topHem = rnd() < 0.5 ? 0.9 : 0.98,
     flare = 0.3;
   const C = crowdColours;
-  let skin = crowdPick(rnd, C.skin),
+  let skin = crowdPick(rnd, kind === 'tourist' ? C.skinTourist : C.skin),
     hair = kind === 'elder' ? crowdPick(rnd, rnd() < 0.75 ? C.grey : C.hair) : crowdPick(rnd, C.hair),
     top = crowdPick(rnd, C.top),
     bottom = crowdPick(rnd, C.bottom),
@@ -596,6 +601,24 @@ function crowdLook(rnd, kind, place, n, out, at) {
       cup = (kind === 'commuter' || kind === 'student' || kind === 'worker' ? 0.1 : kind === 'elder' ? 0.015 : 0.05) * (n === 2 ? 0.4 : 1);
     if (ri < shop) f2 |= 1 << F.item;
     else if (ri < shop + cup) f2 |= 2 << F.item;
+  }
+  // The face's age, make-up, permed or balding hair, dyed browns and grey
+  // coming in, and the build (slim, average or heavy), from the look so the
+  // seed keeps the rest (PEOPLE_F2).
+  const h1 = (look * 4723.17) % 1,
+    h2 = (look * 9127.71) % 1,
+    h3 = (look * 1361.37) % 1,
+    h4 = (look * 7753.13) % 1,
+    age = kind === 'elder' ? 2 : kind === 'child' || kind === 'student' ? 0 : kind === 'jogger' ? (h1 < 0.7 ? 0 : 1) : h1 < 0.42 ? 0 : h1 < 0.88 ? 1 : 2;
+  f2 |= age << F.age;
+  if (fem && kind !== 'child' && age < 2 && h2 < (kind === 'student' ? 0.12 : 0.62)) f2 |= 1 << F.makeup;
+  if (fem && age === 2 && h3 < 0.6) f2 |= 1 << F.curl;
+  if (!fem && kind !== 'child' && age >= 1 && h3 < (age === 2 ? 0.45 : 0.14)) f2 |= 1 << F.bald;
+  if (age === 0 && kind !== 'child' && kind !== 'student' && h3 > (fem ? 0.6 : 0.85)) hair = crowdHex(C.dyed[Math.floor(h2 * C.dyed.length)][0]);
+  else if (age === 1 && h3 > 0.86 && kind !== 'elder') hair = crowdHex(h2 < 0.5 ? '#4f4b47' : '#3e3a36');
+  if (kind !== 'child') {
+    if (h4 < (kind === 'elder' ? 0.3 : kind === 'commuter' || kind === 'worker' ? 0.22 : 0.16)) (build += 0.13 + 0.06 * h2), (f2 |= 1 << F.heavy);
+    else if (h4 > (fem ? 0.72 : 0.82)) build -= 0.05 + 0.03 * h2;
   }
   const morph = (k) => clamp(crowdGauss(rnd) * 0.55 * k, -1, 1);
   out.set([H, build, fem ? 1 : kind === 'child' ? 0.15 : 0, head, flags, skirtHem, legHem, sleeve, topHem, flare, stoop, look, skin, hair, top, bottom, shoes, bag, accent, legwear, f2, kind === 'child' ? -0.6 : morph(1), morph(1), 0, inner, scarf, hat, f3], at);
