@@ -383,11 +383,13 @@ function crowdQueueUp(rnd) {
 // burner's centre and how far round it people stand; the hall's frame
 // (mainHall(8, -453, 0.08)), its podium 1 m high with its front edge 20.5 m
 // from its centre and six steps of 0.48 m down from there; the places
-// before the box across the top step, in the hall's own x.
+// before the box in a row across the porch, in the hall's own x, between
+// the box (its front 19.1 m out, hall-entrance.js) and the porch's edge.
+// The walker may not climb the steps, but those who come to pray do.
 const crowdPrayer = {
   burner: { x: 3.1, z: -412, r: 1.5, n: 7 },
   hall: { x: 8, z: -453, a: 0.08 },
-  box: { lz: 20.78, xs: [-2.1, -1.4, -0.7, 0, 0.7, 1.4, 2.1] },
+  box: { lz: 19.75, xs: [-2.1, -1.4, -0.7, 0, 0.7, 1.4, 2.1] },
   // How many at each by light (day, golden hour, night).
   many: { burner: [4, 3, 1], box: [4, 3, 1] },
   slots: null,
