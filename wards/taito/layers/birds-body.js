@@ -634,11 +634,15 @@ vec3 birdPaint(out float rough, out float iris) {
 }`;
 // The material: three's standard lighting and the aerial haze, painted and
 // posed per instance. far: the far version (no legs, eyes or iridescence).
+// Both versions draw with one program: the near one's iridescence is behind a
+// uniform (birdNear), which the far one sets to 0.
 function birdMaterial(shapes, far) {
-  const m = new T.MeshStandardMaterial({ roughness: 0.8, metalness: 0 });
+  const m = new T.MeshStandardMaterial({ roughness: 0.8, metalness: 0 }),
+    near = { value: far ? 0 : 1 };
   m.onBeforeCompile = (shader) => {
     shader.uniforms.birdShape = shapes;
     shader.uniforms.birdTime = lifeTime;
+    shader.uniforms.birdNear = near;
     shader.vertexShader = shader.vertexShader
       .replace('void main() {', birdPoseGlsl + '\nvoid main() {')
       .replace(
@@ -653,7 +657,7 @@ function birdMaterial(shapes, far) {
       )
       .replace('#include <begin_vertex>', 'vec3 transformed = birdP;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', birdPaintGlsl + '\nvoid main() {')
+      .replace('void main() {', 'uniform float birdNear;\n' + birdPaintGlsl + '\nvoid main() {')
       .replace(
         '#include <color_fragment>',
         `float birdRough, birdIris;
@@ -673,16 +677,14 @@ function birdMaterial(shapes, far) {
       )
       .replace(
         '#include <emissivemap_fragment>',
-        far
-          ? ''
-          : `// Iridescent necks: green face-on, purple at a glance.
-  if (birdIris > 0.) {
+        `// Iridescent necks: green face-on, purple at a glance.
+  if (birdNear > .5 && birdIris > 0.) {
     float facing = abs(dot(normal, normalize(vViewPosition)));
     diffuseColor.rgb += birdIris * mix(vec3(.16, .02, .2), vec3(.02, .2, .08), smoothstep(.2, .8, facing)) * .55;
   }`,
       );
   };
-  m.customProgramCacheKey = () => 'bird' + (far ? 'f' : 'n');
+  m.customProgramCacheKey = () => 'bird';
   return m;
 }
 // Sun shadows of birds: a soft oval on the ground below and away from the

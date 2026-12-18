@@ -111,9 +111,15 @@ function lightShader(mat, key) {
     if (asphalt) reflectionShader(shader, key === 'water');
     if (typeof canyonShader === 'function') canyonShader(shader);
     closedFaceCull(shader);
+    // The street's programs carry the paper lanterns' ribs, off (0 rings)
+    // but on the lanterns (templeLanterns() in temple-finish.js), so a
+    // lantern draws with the program of the street finishes like it.
+    if (street && typeof templeRibsShader === 'function') templeRibsShader(shader, mat);
   };
   const own = asphalt || (typeof surfaceKey === 'function' && surfaceKey(key)),
-    room = typeof roomKey === 'function' && roomKey(key);
+    room = typeof roomKey === 'function' && roomKey(key),
+    street = !layers && !room && !facade && !own;
+  if (street) mat.userData.lit = 'street';
   mat.customProgramCacheKey = () => (layers ? key : room || (facade ? (key === 'facadeMix' ? key : 'apartment') : own ? key : 'street'));
 }
 // Pictures that differ only in their texture draw as one batch per sector:

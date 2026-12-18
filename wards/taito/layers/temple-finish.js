@@ -346,14 +346,22 @@ function templeMaterial(key, map, normal) {
   materials[name] = m;
   lightShader(m, name);
   const lit = m.onBeforeCompile;
+  // Every finish carries the floodlights of Hōzōmon and the main hall, dark
+  // (kind 2) unless floodlit() gives it a building's frame and kind, so the
+  // floodlit finishes draw with the same program as the rest.
   m.onBeforeCompile = (shader) => {
     lit(shader);
     templeShader(shader, kind);
+    if (typeof floodShader === 'function') floodShader(shader, templeFloodFrame, templeFloodNone);
   };
   m.customProgramCacheKey = () => 'temple';
+  m.userData.floodlights = typeof floodShader === 'function';
   templeSwap.set(base, m);
   return m;
 }
+// The floodlights' uniforms for a finish that is not floodlit.
+const templeFloodFrame = { value: new T.Vector4() },
+  templeFloodNone = { value: 2 };
 // The temple's finishes in place of the street's in a built group.
 function templeFinish(group) {
   if (!templeSwap.size) templeMaterials();
@@ -380,7 +388,12 @@ function templeSet(keys) {
 
 // The paper lanterns: the paper bulges between bamboo rings, which catch
 // the light as fine bands by day and darken the glow at night. ribs: rings
-// over the picture's height (its painted rib lines).
+// over the picture's height (its painted rib lines). A lantern lit as the
+// street is (lightShader() in materials.js, key 'street') keeps the street's
+// program, which carries the ribs behind a uniform (templeRibsShader); any
+// other takes them in a program of its own.
+const templeRibCounts = new Map(),
+  templeRibsNone = { value: 0 };
 function templeLanterns() {
   for (const [key, ribs] of [
     ['lantern雷門', 1024 / 15],
@@ -393,37 +406,51 @@ function templeLanterns() {
     const m = materials[key];
     if (!m || m.userData.templeRibs) continue;
     m.userData.templeRibs = ribs;
-    const before = m.onBeforeCompile,
-      count = { value: ribs };
+    const count = { value: ribs };
+    templeRibCounts.set(m, count);
+    if (m.userData.lit === 'street') continue;
+    const before = m.onBeforeCompile;
     m.onBeforeCompile = function (shader, renderer) {
       before.call(this, shader, renderer);
-      shader.uniforms.lanternRibs = count;
-      shader.fragmentShader =
-        'uniform float lanternRibs;\n' +
-        shader.fragmentShader
-          .replace(
-            '#include <normal_fragment_maps>',
-            `#include <normal_fragment_maps>
-  // The phase across a strip of paper between two rings, and how much of
-  // the bulge a pixel resolves.
-  float ribS = vMapUv.y * lanternRibs;
-  float ribQ = fract(ribS - lanternRibs + .1);
-  float ribFade = 1. - smoothstep(.2, .55, fwidth(ribS));
-  vec3 ribUp = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);
-  vec3 ribT = normalize(ribUp - normal * dot(ribUp, normal) + 1e-4);
-  normal = normalize(normal - ribT * .42 * cos(3.14159 * ribQ) * ribFade);`,
-          )
-          .replace(
-            '#include <emissivemap_fragment>',
-            `#include <emissivemap_fragment>
-  // At night the rings show dark against the glow, the paper between them
-  // brighter; the mean stays as it was.
-  totalEmissiveRadiance *= mix(1., (.5 + .65 * sin(3.14159 * ribQ)) / .914, ribFade);`,
-          );
+      templeRibsShader(shader, m);
     };
     const key0 = m.customProgramCacheKey.bind(m);
     m.customProgramCacheKey = () => key0() + '|ribs';
   }
+}
+// The ribs in a lit shader with a picture: on where the material is a
+// lantern (lanternRibs, the rings over the picture's height), else off.
+function templeRibsShader(shader, m) {
+  shader.uniforms.lanternRibs = templeRibCounts.get(m) || templeRibsNone;
+  const f = shader.fragmentShader;
+  if (f.includes('uniform float lanternRibs;') || !f.includes('#include <normal_fragment_maps>') || !f.includes('#include <emissivemap_fragment>')) return;
+  shader.fragmentShader =
+    'uniform float lanternRibs;\n' +
+    shader.fragmentShader
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+  // The phase across a strip of paper between two rings, and how much of
+  // the bulge a pixel resolves.
+  float ribQ = 0., ribFade = 0.;
+#ifdef USE_MAP
+  if (lanternRibs > 0.) {
+    float ribS = vMapUv.y * lanternRibs;
+    ribQ = fract(ribS - lanternRibs + .1);
+    ribFade = 1. - smoothstep(.2, .55, fwidth(ribS));
+    vec3 ribUp = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);
+    vec3 ribT = normalize(ribUp - normal * dot(ribUp, normal) + 1e-4);
+    normal = normalize(normal - ribT * .42 * cos(3.14159 * ribQ) * ribFade);
+  }
+#endif`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+  // At night the rings show dark against the glow, the paper between them
+  // brighter; the mean stays as it was.
+  if (lanternRibs > 0.) totalEmissiveRadiance *= mix(1., (.5 + .65 * sin(3.14159 * ribQ)) / .914, ribFade);`,
+      );
 }
 
 // A round post with smooth normals and its grain running along its length
