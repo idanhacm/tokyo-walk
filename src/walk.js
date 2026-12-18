@@ -1059,19 +1059,23 @@ function sceneTextures() {
   return [...found];
 }
 // Compiles the programs that the view from the camera can draw (compileView
-// in src/post.js). A mesh wholly out of view has its material set aside for
-// the call, and compiles after the loading card hides (compileLater), so the
-// load links no program that its first view does not draw.
+// in src/post.js). A mesh wholly out of view, or hidden (three.js compiles
+// hidden meshes too, such as the night's glows by day), has its material set
+// aside for the call, and compiles after the loading card hides
+// (compileLater), so the load links no program that its first view does not
+// draw.
 const seenFrustum = new T.Frustum(),
   seenMatrix = new T.Matrix4();
 function compileSeen() {
   scene.updateMatrixWorld();
   camera.updateMatrixWorld();
   seenFrustum.setFromProjectionMatrix(seenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-  const aside = [];
+  const aside = [],
+    shown = new Set();
+  scene.traverseVisible((o) => shown.add(o));
   scene.traverse((o) => {
-    if (!o.material || !(o.isMesh || o.isLine || o.isPoints || o.isSprite) || !o.frustumCulled) return;
-    if (o.isSprite ? seenFrustum.intersectsSprite(o) : seenFrustum.intersectsObject(o)) return;
+    if (!o.material || !(o.isMesh || o.isLine || o.isPoints || o.isSprite)) return;
+    if (shown.has(o) && (!o.frustumCulled || (o.isSprite ? seenFrustum.intersectsSprite(o) : seenFrustum.intersectsObject(o)))) return;
     aside.push(o, o.material);
     o.material = null;
   });

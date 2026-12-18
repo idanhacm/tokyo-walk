@@ -22,8 +22,10 @@ function floodlit(group, finishes, frame, kind) {
     if (!finishes.has(base)) continue;
     // The finish's own shader patches as they are now, before programs are
     // shared (sharePrograms() in programs-shared.js wraps them later).
+    // A finish that carries the floodlights already, dark (the temple's,
+    // templeMaterial() in temple-finish.js), keeps its program.
     const mat = base.clone(),
-      key = 'floodlit:' + base.customProgramCacheKey(),
+      key = (base.userData.floodlights ? '' : 'floodlit:') + base.customProgramCacheKey(),
       compile = base.onBeforeCompile,
       floodKind = { value: kind };
     mesh.material = mat;
