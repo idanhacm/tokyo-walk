@@ -1595,17 +1595,18 @@ function crowdLists() {
 // people-body.js), or zero, not holding, apart, in single file or a ring.
 // The hands go to the hold, and let go, over a quarter of a second (k, sent
 // with the head's turn in row 36); the hold point stays as it was while they
-// let go.
+// let go. Without dt (asked from outside the lists), as things are now.
 function crowdHold(m, a, row, dt) {
   const p = m.hold;
   let on = !!p && p.on && p.agent === a && a.state !== 3 && !(a.blend > 0.2) && (m.sq ?? 1) >= 0.85 && (p.sq ?? 1) >= 0.85;
   const gap = on ? crowdLen(p.x - m.x, p.z - m.z) : 0;
   if (gap > 1.1 || gap < 0.3) on = false;
-  m.hk = dt < 0 ? +on : clamp((m.hk ?? 0) + (on ? 4 : -4) * dt, 0, 1);
+  if (dt !== undefined) m.hk = dt < 0 ? +on : clamp((m.hk ?? 0) + (on ? 4 : -4) * dt, 0, 1);
   if (on) crowdHoldAt(m, p, gap, (m.ht = m.ht || [0, 0, 0]));
+  const k = dt === undefined ? +on : m.hk;
   row[37] = row[38] = row[39] = 0;
-  if (!(m.hk > 0) || !m.ht) return;
-  row[36] = clamp(m.hy, -0.75, 0.75) + 2 * Math.max(1, Math.round(m.hk * 20));
+  if (!(k > 0) || !m.ht) return;
+  row[36] = clamp(m.hy ?? 0, -0.75, 0.75) + 2 * Math.max(1, Math.round(k * 20));
   row[37] = m.ht[0];
   row[38] = m.ht[1];
   row[39] = m.ht[2];
