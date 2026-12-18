@@ -56,10 +56,15 @@ const vehicleCells = {
   plateG: [256, 768, 128, 64],
   plateB: [384, 768, 128, 64],
   plateLamp: [832, 576, 64, 64],
+  // LED strips: a head lamp's running light and a tail lamp's light guide;
+  // a taxi's vacancy sign (red LED characters on black, behind the screen).
+  ledHead: [512, 768, 64, 64],
+  ledTail: [576, 768, 64, 64],
+  vacant: [640, 768, 128, 64],
 };
 // Plain cells are sampled at their centre only, so no mip level ever reaches
 // into a neighbouring cell.
-const vehiclePlain = new Set(['glass', 'trim', 'chrome', 'under', 'amber', 'headPlain', 'tailPlain', 'seat', 'stop', 'roofLamp', 'cloth', 'plateLamp']);
+const vehiclePlain = new Set(['glass', 'trim', 'chrome', 'under', 'amber', 'headPlain', 'tailPlain', 'seat', 'stop', 'roofLamp', 'cloth', 'plateLamp', 'ledHead', 'ledTail']);
 function vehicleUV(name) {
   const [x, y, w, h] = vehicleCells[name];
   if (vehiclePlain.has(name)) return [(x + w / 2) / 1024, (y + h / 2) / 1024, (x + w / 2) / 1024, (y + h / 2) / 1024];
@@ -851,7 +856,7 @@ const vehicleDark = [0.05, 0.052, 0.056];
 // A lamp cluster at each corner: from th0 to th1 degrees round the corner,
 // bottom and top heights at its inner and outer ends ([yb0, yt0, yb1, yt1]),
 // the bottom edge sagging by sag. A dark rim frames the lens.
-function vehicleLamp(g, body, dir, spec, cell, rim = true) {
+function vehicleLamp(g, body, dir, spec, cell, rim = true, led = false) {
   const [yb0, yt0, yb1, yt1] = spec.y,
     [t0, t1] = spec.t,
     sag = spec.sag || 0,
@@ -869,6 +874,13 @@ function vehicleLamp(g, body, dir, spec, cell, rim = true) {
   const lift = rim ? (spec.lift ?? 0.012) : 0.013,
     hits = vehicleDecal(g, body, 8, 2, at(0), cell, vehicleWhite, lift);
   if (rim) vehicleWalls(g, hits, 8, 2, lift, 'trim', vehicleDark);
+  // LED strips over the lens: a running light along the foot of a head
+  // lamp, a light guide along the top of a tail lamp.
+  if (led && (cell === 'head' || cell === 'tail')) {
+    const [a0, a1, b0, b1] = cell === 'head' ? [0.06, 0.8, 0.1, 0.19] : [0.18, 0.96, 0.8, 0.88];
+    const strip = vehicleDecal(g, body, 8, 1, (u, v) => at(0)(a0 + (a1 - a0) * u, b0 + (b1 - b0) * v), cell === 'head' ? 'ledHead' : 'ledTail', vehicleWhite, lift + 0.003);
+    vehicleWalls(g, strip, 8, 1, lift + 0.003, 'trim', vehicleDark);
+  }
   if (cell === 'head' && spec.proj !== false) {
     const h = ((yt0 + yt1) / 2 - (yb0 + yb1) / 2) * 0.34;
     for (const [u, v, k, bowl] of spec.proj || [[0.2, 0.45, 1], [0.47, 0.45, 0.88]]) vehicleProjector(g, body, at(0), u, v, h * k * (bowl ? 0.62 : 0.5), lift, true, bowl);
@@ -1032,8 +1044,8 @@ function vehicleProjector(g, body, at, u, v, r, lift, mirror = true, bowl = fals
       b = vehicleCross(n, a);
     if (bowl) {
       // A reflector lamp: a bright bowl round the bulb's shield cap.
-      vehicleRing(g, o(lift + 0.001), n, r * 0.3, r, 14, 'chrome', vehicleTint(0xc9d0d6));
-      vehicleBlob(g, [[...o(lift + 0.001), r * 0.3, r * 0.3], [...o(lift + 0.006), r * 0.28, r * 0.28], [...o(lift + 0.012), r * 0.18, r * 0.18], [...o(lift + 0.014), 0.004, 0.004]], a, b, 10, 'chrome', vehicleTint(0xe4e8ec));
+      vehicleRing(g, o(lift + 0.001), n, r * 0.3, r, 14, 'headPlain', [2.3, 2.4, 2.5]);
+      vehicleBlob(g, [[...o(lift + 0.001), r * 0.3, r * 0.3], [...o(lift + 0.006), r * 0.28, r * 0.28], [...o(lift + 0.012), r * 0.18, r * 0.18], [...o(lift + 0.014), 0.004, 0.004]], a, b, 10, 'headPlain', [2.9, 2.9, 2.9]);
       continue;
     }
     // A projector: a dark bezel cone in to a glass dome.
@@ -1207,7 +1219,12 @@ function vehicleEnds(g, body, s) {
         }
       }
     }
-    if (fine && E.bumper && !E.bar) vehicleWrapLine(g, body, dir, E.bumper, dir > 0 ? s.axles[0] + s.R + 0.12 : s.axles[s.axles.length - 1] - s.R - 0.12);
+    if (fine && E.bumper && !E.bar) {
+      vehicleWrapLine(g, body, dir, E.bumper, dir > 0 ? s.axles[0] + s.R + 0.12 : s.axles[s.axles.length - 1] - s.R - 0.12);
+      // A car's bumper cover ends in a lip of unpainted resin along its foot.
+      const arch = dir > 0 ? s.axles[0] + s.R + (s.gap ?? 0.05) + 0.03 : s.axles[s.axles.length - 1] - s.R - (s.gap ?? 0.05) - 0.03;
+      vehicleBumper(g, body, dir, s.clear + 0.025, s.clear + 0.085, arch, { proud: 0.01, col: [1.3, 1.3, 1.35] });
+    }
     if (fine && E.grille) {
       // The grille: a surround standing out of the face, the dark opening
       // inside it and slats across it with depth, so the eye sees past them.
@@ -1233,7 +1250,7 @@ function vehicleEnds(g, body, s) {
       vehicleLamp(g, body, dir, { y: [y0, y1, y0, y1], t: E.fog.t }, dir > 0 ? 'headPlain' : 'tailPlain');
     }
     if (E.lamp) {
-      vehicleLamp(g, body, dir, E.lamp, dir > 0 ? 'head' : 'tail');
+      vehicleLamp(g, body, dir, E.lamp, dir > 0 ? 'head' : 'tail', true, E.lamp.led ?? !s.van);
       const [yb0, yt0, yb1, yt1] = E.lamp.y,
         hit = vehicleCast(body, ...vehicleRound(body, dir, (yb0 + yt0 + yb1 + yt1) / 4, (E.lamp.t[0] + E.lamp.t[1]) / 2));
       if (hit) lamps[dir > 0 ? 'head' : 'tail'] = [hit[0][0] + dir * 0.02, hit[0][1], hit[0][2]];
@@ -1300,8 +1317,29 @@ function vehicleSides(g, body, s) {
     vehicleSideLine(g, body, [[x - 0.08, y - 0.07], [x + 0.08, y - 0.07], [x + 0.08, y + 0.07], [x - 0.08, y + 0.07], [x - 0.08, y - 0.07]], 0.004, [0.3, 0.31, 0.32]);
   }
   if (s.rail) {
-    const [x0, x1, y] = s.rail;
-    vehicleSideLine(g, body, [[x0, y], [x1, y]], 0.022, [0.1, 0.105, 0.11]);
+    // The sliding door's rail: a channel standing out of the rear quarter.
+    const [x0, x1, y] = s.rail,
+      n = Math.max(2, Math.ceil(Math.abs(x1 - x0) / 0.12)),
+      pts = [];
+    for (let i = 0; i <= n; i++) {
+      const h = vehicleCast(body, ...vehicleAcross(x0 + ((x1 - x0) * i) / n, y));
+      if (h) pts.push(h);
+    }
+    const [u0, v0] = vehicleUV('trim'),
+      U = [[u0, v0], [u0, v0], [u0, v0], [u0, v0]],
+      up = [0, 1, 0],
+      dn = [0, -1, 0];
+    for (const m of [1, -1])
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [a, na] = pts[i],
+          [b, nb] = pts[i + 1],
+          o = (p, nn, l, dy) => [p[0] + nn[0] * l, p[1] + dy, (p[2] + nn[2] * l) * m],
+          out = [na[0], 0, na[2] * m],
+          dark = [0.1, 0.105, 0.11];
+        vehicleQuadOut(g, [o(a, na, 0, 0.012), o(b, nb, 0, 0.012), o(b, nb, 0.014, 0.012), o(a, na, 0.014, 0.012)], [up, up, up, up], U, [0.45, 0.46, 0.48], up);
+        vehicleQuadOut(g, [o(a, na, 0.014, 0.012), o(b, nb, 0.014, 0.012), o(b, nb, 0.014, -0.012), o(a, na, 0.014, -0.012)], [out, out, out, out], U, dark, out);
+        vehicleQuadOut(g, [o(a, na, 0, -0.012), o(b, nb, 0, -0.012), o(b, nb, 0.014, -0.012), o(a, na, 0.014, -0.012)], [dn, dn, dn, dn], U, dark, dn);
+      }
   }
   if (s.mirror) vehicleDoorMirror(g, body, s.mirror[0], s.mirror[1], s.mirrorCell || 'paint');
 }
@@ -1451,6 +1489,16 @@ function vehicleExtras(s) {
           vehicleBlob(g, [[x + 0.02, yb + 0.17, z + k * 0.07, 0.002, 0.002], [x + 0.02, yb + 0.17, z + k * 0.065, 0.035, 0.045], [x + 0.025, yb + 0.17, z - k * 0.03, 0.04, 0.05], [x + 0.03, yb + 0.17, z - k * 0.07, 0.002, 0.002]], vehicleX, vehicleY, 6, 'trim');
         }
     }
+    if (s.taxi && fine) {
+      // Smoked rain visors over the door windows, standing off the frame.
+      for (const [xa, xb] of [[1.34, 0.5], [0.34, -0.74]]) {
+        const visor = vehicleDecal(g, body, 10, 1, (u, v) => {
+          const x = xa + (xb - xa) * u;
+          return vehicleAcross(x, body.line(s.top, x) - 0.105 + 0.05 * v);
+        }, 'chrome', vehicleTint(0x2a2d31), 0.016);
+        vehicleWalls(g, visor, 10, 1, 0.016, 'chrome', vehicleTint(0x1d1f22));
+      }
+    }
     if (s.roofRails && fine) {
       const y = s.H - 0.01;
       for (const k of [-1, 1]) {
@@ -1497,6 +1545,13 @@ function vehicleKeiTruck(fine) {
     vehicleWipers(g, body, s);
     vehicleSides(g, body, s);
     for (let x = bx0 + 0.25; x < bx1; x += 0.5) for (const k of [-1, 1]) vehicleBox(g, x - 0.02, fy + 0.04, k * bz - 0.006, x + 0.02, fy + 0.26, k * bz + 0.006, 'chrome', vehicleTint(0x8a8f94));
+    // Gate posts at the bed's back corners, latches on them, and rope hooks
+    // under the drop sides.
+    for (const k of [-1, 1]) {
+      vehicleBox(g, bx0 - 0.004, fy - 0.07, k * bz - 0.04, bx0 + 0.05, fy + 0.31, k * bz + 0.004 * k, 'paint');
+      vehicleBox(g, bx0 - 0.012, fy + 0.2, k * bz - 0.03, bx0 + 0.002, fy + 0.25, k * bz - 0.01, 'chrome', vehicleTint(0x9aa0a6));
+      for (let x = bx0 + 0.45; x < bx1 - 0.2; x += 0.55) vehicleBox(g, x - 0.025, fy - 0.12, k * bz - 0.012, x + 0.025, fy - 0.07, k * bz + 0.012, 'trim', [1.4, 1.4, 1.45]);
+    }
     for (const k of [-1, 1]) {
       // Rear lamp units: stop and tail, an amber indicator outboard.
       vehicleBox(g, bx0 - 0.02, 0.4, k * 0.56 - 0.09, bx0 + 0.06, 0.53, k * 0.56 + 0.09, 'trim');
@@ -2135,6 +2190,12 @@ function vehicleBus(fine) {
       vehicleBox(g, 5.44, 2.05, k * 1.3 - 0.09, 5.52, 2.6, k * 1.3 + 0.09, 'trim');
     }
     vehicleSideLine(g, body, [[4.0, 0.36], [4.0, 1.18]]);
+    // Joints between the body's side panels, under the windows.
+    for (const k of [-1, 1])
+      for (const xs of [4.4, 1.9, 0.9, -0.2, -1.5, -3.4, -4.5]) {
+        if (k < 0 && doors.some(([a, b]) => xs > a - 0.06 && xs < b + 0.06)) continue;
+        side(xs - 0.004, xs + 0.004, 0.36, 1.3, k, 'trim', vehicleDark, s.W / 2 + 0.007);
+      }
     for (const x of [-4.2, 4.6]) vehicleDecal(g, body, 1, 1, (u, v) => vehicleAcross(x + 0.08 * u, 0.86 + 0.04 * v), 'amber', vehicleWhite, 0.003);
   }
   return g;

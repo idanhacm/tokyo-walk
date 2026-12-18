@@ -307,6 +307,8 @@ vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,float driver,float seed){
   if(lay<.5&&(k==3||k==4)){t2=vehicleBoxT(ro,ri,vec3(back-.45,belt-.05,-hw),vec3(rear-.02,belt-.01,hw),t,n);if(t2<t){t=t2;id=3.;}}
   // Dashboard, and the steering wheel on the right.
   t2=vehicleBoxT(ro,ri,vec3(dash-.42,flo,-hw),vec3(dash+.4,belt+.06,hw),t,n);if(t2<t){t=t2;id=3.;}
+  // A taxi's vacancy sign on the dash before the left seat.
+  if(lay==1.){t2=vehicleBoxT(ro,ri,vec3(dash-.06,belt+.06,-hw+.16),vec3(dash+.02,belt+.15,-hw+.46),t,n);if(t2<t){t=t2;id=11.;}}
   vec3 wc=vec3(dash-.5,max(belt-.02,hp+.32),lay==3.?hw-.42:zs),wa=normalize(vec3(-1.,lay==3.?1.6:.62,0.));
   float den=dot(rd,wa);
   if(abs(den)>1e-3){
@@ -343,6 +345,14 @@ vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,float driver,float seed){
     float h=fract(seed*13.7);
     vec3 cloth=h<.3?vec3(.05,.05,.055):h<.55?vec3(.12,.11,.1):h<.8?vec3(.16,.15,.13):vec3(.07,.065,.06);
     if(lay==3.)cloth=vec3(.07,.09,.16);
+    #ifdef USE_MAP
+    if(id==11.){
+      if(n.x<.5)return vec4(vec3(.02)*light,0.);
+      // Its face: red LED characters (vehicleCells.vacant), lit.
+      vec2 f=vec2((-hw+.46-p.z)/.3,1.-(p.y-belt-.06)/.09);
+      return vec4(texture2D(map,vec2(.62891+.11719*clamp(f.x,0.,1.),.75391+.05469*clamp(f.y,0.,1.))).rgb*1.6,0.);
+    }
+    #endif
     alb=id<2.5?cloth:id<3.5?vec3(.025):id<4.5?vec3(.02):id<5.5?vec3(.36,.25,.19):id<6.5?vec3(.5):id<7.5?vec3(.55,.38,.06):id<8.5?vec3(.45,.46,.47):vec3(.6,.6,.58);
     if(id<2.5&&lay==1.&&p.y>hp+.28)alb=vec3(.62,.62,.6);
     if(id==5.&&p.y>hp+.7)alb=vec3(.02);
@@ -391,7 +401,7 @@ function vehicleShadingBody(near, driver, reach = 48) {
       }` : ''}
       outgoingLight=mix(vehIn*vec3(.74,.8,.79)*vColor,vehM,vehF)+reflectedLight.directSpecular;
     }else{
-      outgoingLight=mix(outgoingLight,vehM,vehF*(vehiclePaint*(1.-vehicleGrime)+vehicleLens*.85*vehicleLook.z));
+      outgoingLight=mix(outgoingLight,vehM,vehF*(vehiclePaint*(1.-vehicleGrime)*(1.-vehicleAge*.35)+vehicleLens*.85*vehicleLook.z));
     }
   }`;
 }

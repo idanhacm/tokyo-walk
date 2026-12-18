@@ -279,6 +279,35 @@ function vehicleSheet() {
   plate('plateB', '#18191a', '#dcb424', 3104);
   plate('plate', '#e4e5df', '#1d4f30', 3105);
   cell('plateLamp', '#c9ccce', 0.05, 0.3);
+  cell('ledHead', '#e6ecf0', 0.05, 0.15);
+  cell('ledTail', '#d22a1e', 0.06, 0.15);
+  // The vacancy sign: two characters ("vacant car") in red LED dots on black.
+  {
+    const [x, y, w, h] = cell('vacant', '#060606', 0.3, 0);
+    const dw = 32,
+      dh = 16,
+      c = document.createElement('canvas');
+    c.width = dw;
+    c.height = dh;
+    const t = c.getContext('2d');
+    t.fillStyle = '#000';
+    t.fillRect(0, 0, dw, dh);
+    t.fillStyle = '#fff';
+    t.textBaseline = 'middle';
+    t.font = 'bold 15px sans-serif';
+    t.fillText('空車', 1, dh / 2 + 1, 30);
+    const px = t.getImageData(0, 0, dw, dh).data,
+      sx = w / dw,
+      sy = h / dh;
+    for (let j = 0; j < dh; j++)
+      for (let i = 0; i < dw; i++) {
+        const on = px[(j * dw + i) * 4] > 110;
+        alb.fillStyle = on ? '#ff3b26' : '#1a0c0a';
+        alb.beginPath();
+        alb.arc(x + (i + 0.5) * sx, y + (j + 0.5) * sy, Math.min(sx, sy) * (on ? 0.46 : 0.3), 0, 2 * PI);
+        alb.fill();
+      }
+  }
   // Tread: circumferential grooves and sipes.
   {
     const [x, y, w, h] = cell('tread', '#1d1d1f', 0.88, 0);
@@ -632,11 +661,16 @@ function vehicleMaterial(map, surface, far, { near = !far, driver = false, reach
   // Lamp lenses (head, tail and the plain lenses): a clear cover that
   // mirrors the street over what lies behind it.
   float vehicleLens = step(.625, vMapUv.x) * step(vMapUv.x, .875) * step(.0625, vMapUv.y) * step(vMapUv.y, .125)
-    + step(abs(vMapUv.y - .03125), .004) * (step(abs(vMapUv.x - .84375), .004) + step(abs(vMapUv.x - .90625), .004) + step(abs(vMapUv.x - .96875), .004));
+    + step(abs(vMapUv.y - .03125), .004) * (step(abs(vMapUv.x - .84375), .004) + step(abs(vMapUv.x - .90625), .004) + step(abs(vMapUv.x - .96875), .004))
+    + step(abs(vMapUv.y - .78125), .004) * (step(abs(vMapUv.x - .53125), .004) + step(abs(vMapUv.x - .59375), .004));
   diffuseColor.rgb *= mix(vec3(1.), vVehicleTint, vehiclePaint);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.2, .18, .155) * (.7 + .3 * diffuseColor.rgb), vehicleGrime * .85);
   metalnessFactor = mix(metalnessFactor, vVehicleFinish.x, vehiclePaint * (1. - vehicleGrime));
-  roughnessFactor = clamp(roughnessFactor + vehicleGrime * .5, .04, 1.);
+  // The paint's age, from the finish: older paint is duller and a little
+  // faded towards grey.
+  float vehicleAge = fract(vVehicleFinish.y * 7.31 + vVehicleTint.g * 3.7) * vehiclePaint * vehicleLook.w;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.3, .59, .11))) * 1.04, vehicleAge * .14);
+  roughnessFactor = clamp(roughnessFactor + vehicleGrime * .5 + vehicleAge * .1, .04, 1.);
   ${shaded ? 'diffuseColor.rgb *= 1. - vehicleGlass;\n  metalnessFactor *= 1. - vehicleGlass;\n  roughnessFactor = mix(roughnessFactor, .05, vehicleGlass);' : ''}`,
         )
         .replace(
