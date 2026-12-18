@@ -378,7 +378,7 @@ function templeSet(keys) {
   return set;
 }
 
-// The big paper lanterns: the paper bulges between bamboo rings, which catch
+// The paper lanterns: the paper bulges between bamboo rings, which catch
 // the light as fine bands by day and darken the glow at night. ribs: rings
 // over the picture's height (its painted rib lines).
 function templeLanterns() {
@@ -386,6 +386,9 @@ function templeLanterns() {
     ['lantern雷門', 1024 / 15],
     ['lantern小舟町', 1024 / 15],
     ['lanternBlessing', 512 / 8],
+    // The stalls' lanterns along Nakamise share the plain paper.
+    ['lanternPaper', 256 / 11],
+    ['lanternCrimson', 256 / 11],
   ]) {
     const m = materials[key];
     if (!m || m.userData.templeRibs) continue;
