@@ -384,7 +384,7 @@ const roomLayoutGlsl = `
       deep = 4. + .8 * r1; lid = clamp(lid, 2.4, 2.8);
       floorC = vec3(.2, .19, .18); wallC = vec3(.78, .77, .74); ceilC = vec3(.62, .6, .56);
       lightC = vec3(1., .9, .76); level = 1.05; tubes = step(.5, r2); tile = .3;
-      sideSt = 31.; backSt = 0.; closeP = .15; decal = 2.; staffC = vec3(.86, .86, .84);
+      sideSt = 31.; backSt = 0.; closeP = .06; decal = 2.; staffC = vec3(.86, .86, .84);
       lo0 = vec3(.3, 0., 1.5); hi0 = vec3(bw - .3, 1., 1.95); st0 = vec4(10., 27., 10., 0.); bc0 = vec3(.45, .3, .18);
       lo1 = vec3(.6, .6, 1.05); hi1 = vec3(bw - .3, .67, 1.36); rep1 = vec2(.62, .32); bc1 = vec3(.45, .06, .05);
       lo2 = vec3(.74, 0., 1.17); hi2 = vec3(bw - .3, .6, 1.24); rep2 = vec2(.62, .05); bc2 = vec3(.55);
@@ -591,20 +591,24 @@ function roomShopGlsl(layered) {
       float board = .045 / rh, v = (inRow - board) / (1. - board);
       float ih = mix(.55, .9, fract(h1 * 7.13));
       float s = sty > 9.5 ? 2. : sty;
-      vec4 item = roomItem(u, v, ih, s, goodsC, h1);
-      vec3 backing = mix(wallC * backTone, vec3(.9), fridge);
+      // Drinks in the fridges: water, green tea, juice, coffee, milk, cola.
+      float g = fract(h1 * 3.7);
+      vec3 drink = g < .25 ? vec3(.2, .45, .8) : g < .45 ? vec3(.25, .55, .2) : g < .6 ? vec3(.95, .55, .1) : g < .75 ? vec3(.35, .17, .07) : g < .88 ? vec3(.9, .9, .86) : vec3(.8, .12, .1);
+      vec3 itemC = mix(goodsC, drink, fridge);
+      vec4 item = roomItem(u, v, ih, s, itemC, h1);
+      vec3 backing = mix(wallC * backTone, vec3(.5, .56, .6), fridge);
       vec3 shelfC = mix(backing * mix(1., .55, smoothstep(.6, 1., inRow)), item.rgb, item.a * step(0., v));
       // The board's edge, with white price labels.
       float lab = step(.35, fract(sy.x / .17)) * step(fract(sy.x / .17), .75);
       shelfC = mix(shelfC, mix(vec3(.62, .62, .6), vec3(.92, .92, .88), lab * step(inRow, board * .8)), step(inRow, board));
       // Far away, shapes give way to their mean colour.
-      vec3 mean = mix(backing * .8, goodsC * .8 + .05, .6);
+      vec3 mean = mix(backing * .8, mix(goodsC, vec3(.5, .45, .4), fridge) * .8 + .05, .6);
       shelfC = mix(shelfC, mean, smoothstep(.15, .5, fp / iw));
       albedo = shelfC;
       // Inside a fridge, behind its glass door: lit, with frames and a sheen.
       if (fridge > .5) {
         float door = fract(Q.x / .78), frame = step(door, .05) + step(.97, door) + step(Q.y, .14) + step(1.92, Q.y);
-        emitA = (1. - min(frame, 1.)) * mix(.3, .08, closed) * step(Q.y, 1.98);
+        emitA = (1. - min(frame, 1.)) * mix(.22, .08, closed) * step(Q.y, 1.98);
         albedo = mix(albedo, vec3(.08, .085, .09), min(frame, 1.));
         albedo = Q.y > 1.98 ? mix(vec3(.85), vec3(.15, .45, .3), step(abs(Q.y - 2.1), .05)) : albedo;
         // The door's glass catches the room's light in a soft streak.
