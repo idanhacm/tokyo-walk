@@ -266,7 +266,8 @@ float roomLightAt(vec3 Q,vec3 n,float lid,float tubes){
   vec2 g=(floor((Q.xz+n.xz*.65)/vec2(1.3,1.4))+.5)*vec2(1.3,1.4);
   vec3 a=vec3(g.x-Q.x,lid-.05-Q.y,g.y-Q.z);
   float l=length(a)+1e-4;a/=l;
-  return max(dot(n,a),0.)*a.y*a.y/(l*l+.3)*2.4+.16;
+  // A downlight's beam: the wall just under the ceiling stays in shade.
+  return max(dot(n,a),0.)*a.y*a.y*smoothstep(.7,.9,a.y)/(l*l+.3)*2.4+.16;
 }
 `;
 // Inserted just before main(), so it may read the environment map.
@@ -384,10 +385,11 @@ const roomLayoutGlsl = `
       floorC = vec3(.26, .17, .1); wallC = vec3(.4, .35, .29); ceilC = vec3(.1, .095, .09);
       tubes = 0.; tile = .14; floorSt = 2.;
     } else if (rk == 5) {
-      // A bookshop: shelves of books down both sides, boards, downlights.
+      // A bookshop: shelves of books up to the ceiling down both sides,
+      // boards, downlights.
       deep = 3.6 + 1.2 * r1;
       floorC = vec3(.3, .22, .14); wallC = vec3(.55, .52, .47); ceilC = vec3(.2);
-      tubes = 0.; tile = .12; floorSt = 2.;
+      tubes = 0.; tile = .12; floorSt = 2.; stack = 1.;
     } else if (rk == 6) {
       // A florist: plants up both sides, a wet concrete floor.
       deep = 3. + .8 * r1;
