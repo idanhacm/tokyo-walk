@@ -617,8 +617,9 @@ void main() {
   // (A streak finer than a pixel spreads its light over one, as the lens
   // and the eye's own blur would, a little more than in proportion.)
   float strength = pow(min(1., px / wpx), .6) * fade / (1. + 4. * blur / (width + blur));
-  // The drops in a lamp's light stand for the many more that fall there.
-  vLight = lit * strength * (cone >= 0. ? 6. : 3.);
+  // The drops in a lamp's light stand for the many more that fall there; a
+  // drip, a big drop beside the bulbs, glints as it hangs and falls.
+  vLight = lit * strength * (cone >= 0. ? 6. : kind > 2.5 ? 12. : 3.);
   vec2 corner = position.xy;
   vec4 clip = corner.y < .5 ? h : t;
   vec2 across = vec2(-dir.y, dir.x) * corner.x * wpx * .5;
