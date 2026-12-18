@@ -153,7 +153,26 @@ function reflectWard(steady = false) {
   const stars = typeof skyUniforms === 'object' ? skyUniforms.skyNight.value.x : 0;
   if (stars) skyUniforms.skyNight.value.x = 0;
   renderer.setRenderTarget(r.targets[r.front]);
-  renderer.render(scene, eye);
+  if (r.farCity === undefined) r.farCity = reflectFarCity();
+  if (r.farCity) {
+    // First the far city and the sky, out to the horizon, then the near
+    // scene over them within its usual reach.
+    eye.near = 40;
+    eye.far = 7000;
+    eye.layers.set(2);
+    eye.updateProjectionMatrix();
+    renderer.render(scene, eye);
+    eye.near = 0.1;
+    eye.far = 245;
+    eye.layers.set(1);
+    eye.updateProjectionMatrix();
+    const clearColor = renderer.autoClearColor;
+    renderer.autoClearColor = false;
+    skyDome.layers.disable(1);
+    renderer.render(scene, eye);
+    skyDome.layers.enable(1);
+    renderer.autoClearColor = clearColor;
+  } else renderer.render(scene, eye);
   renderer.setRenderTarget(null);
   if (stars) skyUniforms.skyNight.value.x = stars;
   renderer.shadowMap.needsUpdate = update;
@@ -167,6 +186,19 @@ function reflectWard(steady = false) {
     r.blend.value = 1;
   } else r.blend.value = 0;
   return r.blend.value < 1;
+}
+// The far city (src/sky.js) beyond the capture's 245 m: the buildings across
+// the Sumida and their lit windows, which the river mirrors in long columns
+// at night. They and the sky go on layer 2 with the capture's lights, and
+// are drawn first, from 40 m out. Null where there is no far city.
+function reflectFarCity() {
+  if (typeof farMaterial === 'undefined' || !farMaterial || typeof skyDome === 'undefined' || !skyDome) return null;
+  const far = scene.children.filter((o) => o.isMesh && o.material === farMaterial);
+  if (!far.length) return null;
+  for (const m of far) m.layers.enable(2);
+  skyDome.layers.enable(2);
+  scene.traverse((o) => o.isLight && o.layers.isEnabled(1) && o.layers.enable(2));
+  return far;
 }
 function reflectionShader(shader, water) {
   shader.uniforms.mirrorTransform = reflection.matrix;
@@ -196,7 +228,7 @@ const waterMirrorGlsl = `
     vec2 wo = vec2(-2. * dot(waterSlope, vec2(-wf.y, wf.x)) * wv.y, 2. * dot(waterSlope, wf)) * mirrorScale;
     float ws = sqrt(waterVar * .5);
     vec2 wb = vec2(2. * ws * wv.y, 1.4 * ws) * mirrorScale;
-    float wl = log2(1. + wb.x * 512. + wb.y * 40.) + .9;
+    float wl = log2(1. + wb.x * 512. + wb.y * 16.) + .8;
     vec4 proj = mirrorTransform * vec4(site.x, 0., site.z, 1.);
     vec2 u0 = proj.xy / max(.01, proj.w) * .5 + .5 + wo;
     vec3 imageR = textureLod(mirrorImage, u0 + vec2(0., wb.y), wl).rgb * .3 + textureLod(mirrorImage, u0, wl).rgb * .4 + textureLod(mirrorImage, u0 - vec2(0., wb.y), wl).rgb * .3;
