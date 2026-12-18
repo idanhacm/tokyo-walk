@@ -709,7 +709,8 @@ void main() {
     float f = 1. + .13 * sin(t * 11. + seed.x * 40.) + .08 * sin(t * 23. + seed.y * 30.) + .05 * sin(t * 37. + seed.z * 20.);
     P = spot.xyz;
     vec3 toEye = eye - P;
-    right = normalize(vec3(-toEye.z, 0., toEye.x));
+    // The camera's right, level (the other way round the quad faces away and is culled).
+    right = normalize(vec3(toEye.z, 0., -toEye.x));
     up = vec3(0., 1., 0.);
     float lift = c.y * .5 + .5;
     P += right * c.x * .0095 * (1. + .2 * lift) + up * (lift * .046 * f - .006);
