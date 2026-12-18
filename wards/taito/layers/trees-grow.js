@@ -16,7 +16,7 @@
 const treeKinds = {
   zelkova: {
     cell: 0, scale: 1.08, fork: 0.26, limbs: 7, aim: [0.35, 0.95], reach: [0.45, 0.62], crown: [0.66, 0.47, 0.31],
-    clump: 0.095, clumps: 46, cards: 3, leaf: 1.25, fill: 0.4, bark: 0xb8ab9a, tint: 0xf2f4e4,
+    clump: 0.095, clumps: 46, cards: 3, leaf: 1.25, fill: 0.55, bark: 0xb8ab9a, tint: 0xf2f4e4,
   },
   ginkgo: {
     cell: 1, scale: 1.25, fork: 0.14, limbs: 13, aim: [0.45, 0.85], reach: [0.7, 1], crown: [0.56, 0.21, 0.42],
@@ -598,9 +598,11 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
   // A cherry in flower fills its core with blossom sprays instead.
   growLobes(6);
   // A street tree stands in the shade of the buildings, where a full core
-  // would read as a dark mass against the walls: it keeps a lighter one.
-  const inner = Math.round(want * kind.fill * (planted ? 0.4 : 1)),
-    fill = lobes.length ? 0 : share < 1 ? (share > 0.75 ? Math.round(inner * share * share) : 0) : inner,
+  // would read as a dark mass against the walls: it keeps a lighter one. A
+  // cherry in full bloom is a cloud of blossom, its sprays open and airy, so
+  // it takes twice the core.
+  const inner = Math.round(want * kind.fill * (planted ? 0.4 : 1) * (blooming ? 2 : 1)),
+    fill = lobes.length ? 0 : share < 1 && !blooming ? (share > 0.75 ? Math.round(inner * share * share) : 0) : inner,
     turned = share < 1 || season?.turn > 0.02 || season?.fresh > 0.02,
     mean = turned && leafMeans[kind.cell],
     base = turned && leafMeans[leafCells.crown],
