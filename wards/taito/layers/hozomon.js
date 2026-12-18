@@ -3,11 +3,10 @@
 function hozomon(x, z, yaw) {
   surface('straw', strawSheet(), 0.94);
   lightShader(materials.straw, 'straw');
-  const group = combine(() => at(x, z, yaw, () => gate(true)));
+  const group = templeFinish(combine(() => at(x, z, yaw, () => gate(true))));
   const frameXZ = { value: new T.Vector4(x, z, Math.cos(yaw), Math.sin(yaw)) };
-  floodlit(group, new Set([
-    materials.lacquer, materials.joinery, materials.plaster, materials.door, materials.straw,
-    materials.kawara, materials.iron, materials.medallion, materials.brass, materials.oxide,
+  floodlit(group, templeSet([
+    'lacquer', 'joinery', 'plaster', 'door', 'straw', 'kawara', 'iron', 'medallion', 'brass', 'oxide',
   ]), frameXZ, 0);
 }
 // The floodlit landmarks, Hōzōmon (kind 0) and the main hall (kind 1), each

@@ -1,12 +1,11 @@
 // The south porch is visible all the way from Hōzōmon, well beyond the
 // player-centred lamp field. Keep its evening light in the hall's own frame.
 function mainHall(x, z, yaw) {
-  const group = combine(() => hall(x, z, yaw, 44, 41, 14, 'temple'));
+  const group = templeFinish(combine(() => hall(x, z, yaw, 44, 41, 14, 'temple')));
   const hallFrame = { value: new T.Vector4(x, z, Math.cos(yaw), Math.sin(yaw)) };
   // Lit with Hōzōmon's programs (floodlit() in hozomon.js).
-  floodlit(group, new Set([
-    materials.lacquer, materials.joinery, materials.plaster, materials.door, materials.stone,
-    materials.kawara, materials.iron, materials.medallion, materials.brass,
+  floodlit(group, templeSet([
+    'lacquer', 'joinery', 'plaster', 'door', 'stone', 'kawara', 'iron', 'medallion', 'brass',
   ]), hallFrame, 1);
 }
 
