@@ -14,7 +14,7 @@
 // its pixel grows and nothing shimmers far off. The big paper lanterns show
 // their bamboo ribs in the light by day and darker through the glow at night
 // (templeLanterns()).
-const templeKinds = ['lacquer', 'joinery', 'plaster', 'kawara', 'brass', 'iron', 'oxide', 'stone', 'door', 'patina'],
+const templeKinds = ['lacquer', 'joinery', 'plaster', 'kawara', 'brass', 'iron', 'oxide', 'stone', 'door', 'patina', 'bronze'],
   templeSwap = new Map(),
   templeState = { noise: null };
 
@@ -269,6 +269,42 @@ const templeGlsl = `
       tCol = mix(tCol * (.85 + .3 * tNz.b), vec3(.2, .12, .06), bare * .7);
       metalnessFactor = mix(metalnessFactor * .5, .7, bare);
       roughnessFactor = clamp(roughnessFactor + .2 * (1. - bare), .3, .9);
+    } else if (tKind == 10) {
+      // The court's cast metal (temple-grounds.js), told apart by its tint
+      // before the picture: grey light (steel) or dark (ash), else bronze.
+      vec3 tTint = vColor.rgb;
+      float tSat = max(tTint.r, max(tTint.g, tTint.b)) - min(tTint.r, min(tTint.g, tTint.b)),
+        tGrey = dot(tTint, vec3(.3, .59, .11));
+      if (tSat < .012 && tGrey > .2) {
+        // Steel and tin: bright, with fine streaks and a duller top.
+        tCol *= .88 + .2 * tNz.a;
+        roughnessFactor = clamp(.26 + .3 * tNz.g + .2 * tTop, .18, .7);
+        metalnessFactor = .85;
+      } else if (tSat < .012) {
+        // Ash, grey and powdery, charred in patches, with embers that
+        // glow through it after dark.
+        float tChar = smoothstep(.55, .8, tNz.a * .7 + tNz.g * .5);
+        tCol *= (.7 + .5 * tNz.r) * (1. - .55 * tChar);
+        roughnessFactor = 1.;
+        metalnessFactor = 0.;
+        float tEmber = smoothstep(.72, .9, texture(templeNoise, site.xz * 2.3).a * .7 + tNz.g * .45);
+        totalEmissiveRadiance += vec3(1., .3, .06) * tEmber * (.05 + .5 * lampPower);
+      } else {
+        // Bronze: dark brown under a green-brown bloom, thickest on the
+        // tops and down the streaks; burnished bright where hands reach
+        // (a band at hand height, and the paler tints of rims and rings).
+        // Only the warm tints are bronze that hands reach; greener ones
+        // (incense, a weathered roof) just weather.
+        float reach = smoothstep(.8, 1.1, site.y) * (1. - smoothstep(1.6, 1.85, site.y)) * (1. - tTop * .5);
+        float rubbed = step(tTint.g * 1.15, tTint.r) * clamp(smoothstep(.07, .16, tGrey) + .7 * reach * smoothstep(.35, .75, tNz.a + .25 * tNz.g), 0., 1.);
+        float bloom = smoothstep(.4, .78, tNz.b * .5 + tNz.g * .4 + .25 * tTop + .25 * smoothstep(.5, .8, tStreak) + .15 * tDown) * (1. - .9 * rubbed);
+        tCol *= .75 + .5 * tNz.r;
+        tCol = mix(tCol, mix(vec3(.045, .06, .038), vec3(.12, .15, .09), tNz.a), bloom * .8);
+        tCol = mix(tCol, tCol * vec3(1.6, 1.3, .95) + vec3(.025, .014, .004), rubbed * .55);
+        tCol = mix(tCol, vec3(.26, .25, .23), tTop * .4 * smoothstep(.45, .8, tNz.a) * (1. - rubbed));
+        roughnessFactor = clamp(mix(.62, .3, rubbed) + .3 * bloom, .2, .95);
+        metalnessFactor = mix(.4, .85, rubbed) * (1. - .75 * bloom);
+      }
     }
     diffuseColor.rgb = tCol;
   }
@@ -332,16 +368,24 @@ function templeMaterials() {
 }
 function templeMaterial(key, map, normal) {
   const base = materials[key],
-    kind = { value: templeKinds.indexOf(key) },
-    name = 'temple' + key[0].toUpperCase() + key.slice(1);
+    m = templeOwn('temple' + key[0].toUpperCase() + key.slice(1), key, map, normal, base);
+  templeSwap.set(base, m);
+  return m;
+}
+// A material of its own on the temple's program, under the name name: the
+// finish kind (a key of templeKinds), its picture, the depth of its normal
+// map and the roughness and metalness of like. The grounds' bronze and
+// drawers are made so (temple-grounds.js), with no street finish to swap.
+function templeOwn(name, key, map, normal, like) {
+  const kind = { value: templeKinds.indexOf(key) };
   const m = new T.MeshStandardMaterial({
     side: T.DoubleSide,
     vertexColors: true,
     map,
     normalMap: materials.lacquer.normalMap,
     normalScale: new T.Vector2(normal, normal),
-    roughness: base.roughness,
-    metalness: base.metalness,
+    roughness: like.roughness,
+    metalness: like.metalness,
   });
   materials[name] = m;
   lightShader(m, name);
@@ -356,7 +400,6 @@ function templeMaterial(key, map, normal) {
   };
   m.customProgramCacheKey = () => 'temple';
   m.userData.floodlights = typeof floodShader === 'function';
-  templeSwap.set(base, m);
   return m;
 }
 // The floodlights' uniforms for a finish that is not floodlit.
