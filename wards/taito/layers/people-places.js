@@ -396,18 +396,19 @@ const crowdPrayer = {
   rnd: null,
   t: 0,
 };
-// A point of the hall's frame in the world.
+// A point of the hall's frame in the world (as at() and world() in
+// src/engine.js turn it).
 function crowdHallPoint(lx, lz) {
   const H = crowdPrayer.hall,
     c = Math.cos(H.a),
     s = Math.sin(H.a);
-  return [H.x + c * lx + s * lz, H.z - s * lx + c * lz];
+  return [H.x + c * lx - s * lz, H.z + s * lx + c * lz];
 }
 // The floor under a world point before the hall: the podium, the steps
 // (as one slope through the middle of each tread) and the court.
 function crowdStepY(x, z) {
   const H = crowdPrayer.hall,
-    lz = Math.sin(H.a) * (x - H.x) + Math.cos(H.a) * (z - H.z),
+    lz = Math.cos(H.a) * (z - H.z) - Math.sin(H.a) * (x - H.x),
     y = lz < 20.5 ? 1 : lz < 20.75 ? 0.96 : lz < 23.15 ? 0.96 - (0.15 * (lz - 20.75)) / 0.48 : (0.21 * (23.55 - lz)) / 0.4;
   return y > 0 ? y + 0.004 : undefined;
 }
@@ -424,7 +425,7 @@ function crowdPrayerSlots() {
   }
   for (const lx of P.box.xs) {
     const [x, z] = crowdHallPoint(lx, P.box.lz);
-    out.push({ kind: 5, lx, x, z, h: -P.hall.a, busy: null });
+    out.push({ kind: 5, lx, x, z, h: P.hall.a, busy: null });
   }
   return (P.slots = out);
 }
