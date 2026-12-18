@@ -416,6 +416,20 @@ function waterShader(shader, head) {
       waterAmp.zw += foam * .05;
     }
     ${octaves}
+    // Rain (rain.js): rings and splashes near the eye, and the roughness of
+    // the rings too fine to see farther off.
+    float rainSplash = 0.;
+    #ifdef RAIN_GROUND
+    if (rainGround > 0.) {
+      float rainNear = 1. - smoothstep(18., 30., waterFar);
+      if (rainNear > 0.) {
+        vec3 rainHit = rainRipple(site.xz, waterFoot);
+        waterSlope += rainHit.xy * .06 * rainNear;
+        rainSplash = rainHit.z * rainNear;
+      }
+      waterVar += .0012;
+    }
+    #endif
     // The resolved slope tilts the normal; what the pixel cannot hold widens
     // the highlight (alpha squared grows by the slope variance).
     vec3 waterN = normalize(vec3(-waterSlope.x, 1., -waterSlope.y));
@@ -430,7 +444,7 @@ function waterShader(shader, head) {
     // The surface's own reflection is drawn after the lighting (reflections.js):
     // the sun's glint and the sky (or the captured scene) over the body by
     // Fresnel's law. Hold them out of the lit body here.
-    vec3 waterSun = reflectedLight.directSpecular;
+    vec3 waterSun = reflectedLight.directSpecular + vec3(.03, .029, .027) * rainSplash;
     reflectedLight.directSpecular = vec3(0.);
     reflectedLight.indirectSpecular = vec3(0.);
     float waterCos = max(dot(geometryViewDir, normal), 0.);

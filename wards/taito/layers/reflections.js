@@ -271,6 +271,18 @@ const streetMirrorGlsl = `
     vec3 bumps=vec3(mapN.xy/max(normalScale,vec2(.01)),mapN.z);
     float mirrorLod=mix(2.4,.3,puddleMask);
     vec2 wobble=bumps.xy*vec2(.009,.035)*(1.-.9*puddleMask);
+    // While it rains (rain.js), rings spread in the puddles and break the
+    // mirror up, and drops splash on the wet ground, near the eye; farther
+    // off the puddles' mirror only blurs.
+    vec3 rainHit=vec3(0.);
+    #ifdef RAIN_GROUND
+    if(rainGround>0.&&wetAmount>.05){
+      float rainFar=length(vViewPosition),rainNear=(1.-smoothstep(14.,22.,rainFar))*(1.-rainShelter);
+      if(rainNear>0.)rainHit=rainRipple(site.xz,length(fwidth(site.xz)))*rainNear;
+      wobble+=rainHit.xy*vec2(.014,.026)*mix(.25,1.,puddleMask);
+      mirrorLod+=puddleMask*(1.-rainShelter)*smoothstep(6.,30.,rainFar)*1.1;
+    }
+    #endif
     vec3 imageN=textureLod(mirrorImage,uvR+wobble,mirrorLod).rgb;
     vec3 imageO=textureLod(mirrorImageOld,uvO+wobble,mirrorLod).rgb;
     float valid=mix(validO,validN,mirrorBlend)*mirrorAmount;
@@ -281,4 +293,6 @@ const streetMirrorGlsl = `
     outgoingLight+=imageR*valid*night*((.08+glint)*sheen*(1.-wetAmount)+wetAmount*(.04+.42*fresnel));
     outgoingLight=mix(outgoingLight,imageR,valid*puddleMask*(.28+.64*fresnel));
     outgoingLight+=bounce*wetAmount*(.03+.5*fresnel)*(1.+puddleMask);
+    // A splash throws up a crown of droplets that catch the light about.
+    outgoingLight+=(imageR*valid*.6+bounce*1.6+vec3(.02,.022,.025))*rainHit.z*wetAmount*night;
     }`;

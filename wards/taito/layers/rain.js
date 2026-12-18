@@ -6,7 +6,8 @@
 // anchored to the world (a drop keeps its place as the eye moves, and wraps
 // to the far side of its box past the edge, where it has faded out), so the
 // rain is densest near the eye and thins with distance, where the faint far
-// streaks blur into a grey veil. A drop shows only by the light it scatters,
+// streaks blur into a grey veil; more drops fall in the light of the nearest
+// lamps and shop fronts, where rain shows most. A drop shows only by the light it scatters,
 // mostly forward: invisible against the dark sky, bright in the cone under a
 // street lamp, in front of a lit shop and in a car's head lamps, glinting
 // when it falls between the eye and a light. The drops lean and gust with the
@@ -25,7 +26,9 @@ const RAIN_COVER_SIZE = 96,
   RAIN_COVER_RES = 384,
   RAIN_LIGHTS = 16,
   RAIN_BEAMS = 6,
-  RAIN_DRIP_SPOTS = 256;
+  RAIN_DRIP_SPOTS = 256,
+  RAIN_CONES = 12,
+  RAIN_CONE_DROPS = 256;
 // The boxes of falling drops: half width (m), top (m), how far the box's
 // centre lies ahead of the eye (m), and the number of drops in it.
 const rainBoxes = [
@@ -63,6 +66,11 @@ const rainState = {
   lightCount: { value: 0 },
   beams: Array.from({ length: RAIN_BEAMS }, () => new T.Vector4()),
   beamCount: { value: 0 },
+  // The lights 4 to 35 m off whose light the most drops fall through: x,
+  // the light's height, z and its power (less than 0 for a street lamp's,
+  // lighting down), in slots that keep their light while it stays.
+  cones: Array.from({ length: RAIN_CONES }, () => new T.Vector4()),
+  coneLamps: new Array(RAIN_CONES).fill(null),
   ahead: { value: new T.Vector2(0, -1) },
   screen: { value: new T.Vector3(640, 360, 1) },
   // The cover map: its centre (x, z) and 1 / its size.
@@ -70,6 +78,8 @@ const rainState = {
   cover: { value: null },
   coverAt: null,
   coverMode: -1,
+  coverFixtures: -1,
+  coverTime: 0,
   coverCanvas: null,
   drips: { value: null },
   dripCount: { value: 0 },
@@ -107,7 +117,8 @@ function rainCoverTexture() {
 }
 // The covers near (x, z) that hold the rain off below their underside, as
 // [ring, top, under], from the canyon's shapes (temple halls and gates, the
-// market stalls' roofs) and the viaduct's deck.
+// market stalls' roofs) and the viaduct's deck (marked deck: its tracks'
+// decks leave slivers between them, which the paint closes).
 function rainCovers(x, z, reach) {
   const out = [];
   if (typeof canyonShapes === 'function')
@@ -117,9 +128,59 @@ function rainCovers(x, z, reach) {
       edges(p, (a, b, c, d) => {
         if (Math.max(a, c) < x - reach || Math.min(a, c) > x + reach || Math.max(b, d) < z - reach || Math.min(b, d) > z + reach) return;
         const deck = canyonDeck(a, b, c, d);
-        if (deck) out.push(deck);
+        if (deck) out.push({ ring: deck.ring, top: deck.top, under: deck.under, deck: true });
       });
   return out;
+}
+// Ameyoko's tarps, found by their bulbs: markets.js hangs one (power 0.72)
+// 0.2 m inside each tarp's edge and 0.3 m below it; the tarp runs out from
+// the shop front past it, its valance hanging 0.2 m below the edge. Each as
+// [front x, z, along x, z, out x, z, how far out (m), the edge's height].
+function rainTarps(x, z, reach, heights) {
+  const tarps = [];
+  if (!heights) return tarps;
+  for (const f of fixtures.values()) {
+    if (f[2] !== 0.72 || f[3] > 2.05 || Math.abs(f[0] - x) > reach || Math.abs(f[1] - z) > reach) continue;
+    let best = null;
+    const i0 = Math.floor(f[0] / 16),
+      j0 = Math.floor(f[1] / 16);
+    for (let i = i0 - 1; i <= i0 + 1; i++)
+      for (let j = j0 - 1; j <= j0 + 1; j++)
+        for (const ring of solids.get(i * 10000 + j) || []) {
+          if (!heights.has(ring)) continue;
+          for (let k = 0; k < ring.length; k += 2) {
+            const a = ring[k],
+              b = ring[k + 1],
+              c = ring[(k + 2) % ring.length],
+              d = ring[(k + 3) % ring.length],
+              len = Math.hypot(c - a, d - b);
+            if (len < 0.5) continue;
+            const tx = (c - a) / len,
+              tz = (d - b) / len,
+              s = clamp((f[0] - a) * tx + (f[1] - b) * tz, 0, len),
+              px = a + tx * s,
+              pz = b + tz * s,
+              dist = Math.hypot(f[0] - px, f[1] - pz);
+            if (!best || dist < best[0]) best = [dist, px, pz, tx, tz];
+          }
+        }
+    if (!best || best[0] < 0.4 || best[0] > 1.6) continue;
+    const [dist, px, pz, tx, tz] = best;
+    tarps.push([px, pz, tx, tz, (f[0] - px) / dist, (f[1] - pz) / dist, dist + 0.2, f[3] + 0.3, 1.7]);
+  }
+  // A tarp spans its bay but the door: from the next tarp along the same
+  // front, the bay's width.
+  for (const t of tarps) {
+    let bay = Infinity;
+    for (const o of tarps) {
+      if (o === t) continue;
+      const along = Math.abs((o[0] - t[0]) * t[2] + (o[1] - t[1]) * t[3]),
+        across = Math.abs((o[0] - t[0]) * t[4] + (o[1] - t[1]) * t[5]);
+      if (across < 0.6 && along > 1.5) bay = Math.min(bay, along);
+    }
+    if (bay < 8) t[8] = clamp((bay - Math.min(1.1, bay * 0.4)) / 2, 0.6, 2.3);
+  }
+  return tarps;
 }
 // Paints the cover map around (x, z), and finds the drip spots along the
 // edges of the covers within 26 m of the walker.
@@ -138,6 +199,11 @@ function rainCoverPaint(x, z) {
       c.moveTo(ring[0], ring[1]);
       for (let i = 2; i < ring.length; i += 2) c.lineTo(ring[i], ring[i + 1]);
       c.closePath();
+    },
+    // A tarp's outline, from the shop front out to off metres past its edge.
+    tarpRing = (t, off) => {
+      const [px, pz, tx, tz, nx, nz, out, , H] = t;
+      return [px - tx * H, pz - tz * H, px + tx * H, pz + tz * H, px + tx * H + nx * (out + off), pz + tz * H + nz * (out + off), px - tx * H + nx * (out + off), pz - tz * H + nz * (out + off)];
     };
   c.save();
   c.setTransform(1, 0, 0, 1, 0, 0);
@@ -147,9 +213,7 @@ function rainCoverPaint(x, z) {
   c.setTransform(k, 0, 0, k, (half - x) * k, (half - z) * k);
   c.lineJoin = 'round';
   const covers = rainCovers(x, z, reach),
-    awnings = [];
-  // Ameyoko's shops keep their awnings out over the street (light-canyon.js).
-  const heights = typeof canyonHeights === 'function' ? canyonHeights() : null,
+    heights = typeof canyonHeights === 'function' ? canyonHeights() : null,
     built = [],
     seen = new Set();
   for (let i = Math.floor((x - reach) / 16); i <= Math.floor((x + reach) / 16); i++)
@@ -160,31 +224,31 @@ function rainCoverPaint(x, z) {
         const b = heights && heights.get(ring);
         if (b) built.push(b);
       }
-  if (typeof marketStreet === 'function' && typeof marketStreets === 'object')
-    for (const b of built) if (marketStreet(b.x, b.z, marketStreets.ameyoko, 22)) awnings.push(b);
+  const tarps = rainTarps(x, z, reach, heights);
   // The wet band where the drips land, just outside each cover's edge.
   c.strokeStyle = 'rgb(0,255,0)';
+  c.fillStyle = 'rgb(0,255,0)';
   c.lineWidth = 0.9;
   for (const s of covers)
-    if (s.under > 0) {
+    if (s.under > 0 && !s.deck) {
       trace(s.ring);
       c.stroke();
     }
-  c.lineWidth = 3.5 + 0.9;
-  for (const b of awnings) {
-    trace(b.p);
-    c.stroke();
+  for (const t of tarps) {
+    trace(tarpRing(t, 0.4));
+    c.fill();
   }
   // Covers, then what stands solid: the rain stops at the top of each.
-  c.lineWidth = 3.5;
-  c.strokeStyle = `rgb(${byte(3.1)},0,0)`;
-  for (const b of awnings) {
-    trace(b.p);
-    c.stroke();
-  }
+  c.lineWidth = 0.8;
   for (const s of covers) {
-    c.fillStyle = `rgb(${byte(s.top)},0,0)`;
+    c.fillStyle = c.strokeStyle = `rgb(${byte(s.top)},0,0)`;
     trace(s.ring);
+    c.fill();
+    if (s.deck) c.stroke();
+  }
+  for (const t of tarps) {
+    c.fillStyle = `rgb(${byte(t[7] + 0.22)},0,0)`;
+    trace(tarpRing(t, 0));
     c.fill();
   }
   for (const b of built) {
@@ -197,11 +261,13 @@ function rainCoverPaint(x, z) {
   rainState.coverFrame.value.set(x, z, 1 / RAIN_COVER_SIZE);
   rainState.coverAt = [x, z];
   rainState.coverMode = mode;
-  rainDripSpots(x, z, covers, awnings, c);
+  rainState.coverFixtures = fixtures.size;
+  rainDripSpots(x, z, covers, tarps, c);
 }
 // Drip spots every 0.4 m along the edges of the covers within 26 m, where
-// the ground just outside is open to the sky: nearest first.
-function rainDripSpots(x, z, covers, awnings, c) {
+// the ground just outside is open to the sky, and every 0.3 m along the
+// tarps' valances: nearest first.
+function rainDripSpots(x, z, covers, tarps, c) {
   const S = RAIN_COVER_RES,
     k = S / RAIN_COVER_SIZE,
     half = RAIN_COVER_SIZE / 2,
@@ -239,8 +305,14 @@ function rainDripSpots(x, z, covers, awnings, c) {
         }
       }
     };
-  for (const s of covers) if (s.under > 0) edge(s.ring, s.under, 0.3);
-  for (const b of awnings) edge(b.p, 2.65, 1.75 + 0.3);
+  for (const s of covers) if (s.under > 0 && !s.deck) edge(s.ring, s.under, 0.3);
+  for (const [px0, pz0, tx, tz, nx, nz, out, low, H] of tarps)
+    for (let s = -H + 0.15; s < H; s += 0.3) {
+      const u = px0 + tx * s + nx * (out + 0.03),
+        v = pz0 + tz * s + nz * (out + 0.03);
+      if (Math.hypot(u - x, v - z) > 26 || !open(u + nx * 0.3, v + nz * 0.3)) continue;
+      spots.push([Math.hypot(u - x, v - z), u, v, low - 0.2, rnd()]);
+    }
   spots.sort((p, q) => p[0] - q[0]);
   const data = rainState.dripData,
     n = Math.min(RAIN_DRIP_SPOTS, spots.length);
@@ -268,10 +340,25 @@ function rainLightsNear(x, z) {
   const n = Math.min(RAIN_LIGHTS, best.length);
   for (let i = 0; i < n; i++) {
     const [u, v, p, h] = best[i][1];
-    // A lamp on a pole lights downward; a shop's light spreads out of it.
-    s.lights[i].set(u, h - 0.2, v, h >= 4 ? -p : p);
+    // A street lamp lights downward; a shop's light spreads out of it.
+    s.lights[i].set(u, h - 0.2, v, h >= 3.4 ? -p : p);
   }
   s.lightCount.value = n;
+  // The lamps and shop lights 4 to 35 m off, nearest first (a street lamp
+  // counting as nearer): a light keeps its slot while it stays.
+  const reach = (f) => Math.hypot(f[0] - x, f[1] - z) / (f[3] >= 3.4 ? 1.5 : 1),
+    lamps = s.near
+      .filter((f) => f[2] >= 0.45 && Math.hypot(f[0] - x, f[1] - z) > 4 && Math.hypot(f[0] - x, f[1] - z) < 35)
+      .sort((a, b) => reach(a) - reach(b))
+      .slice(0, RAIN_CONES);
+  for (let i = 0; i < RAIN_CONES; i++) if (s.coneLamps[i] && !lamps.includes(s.coneLamps[i])) s.coneLamps[i] = null;
+  for (const f of lamps)
+    if (!s.coneLamps.includes(f)) s.coneLamps[s.coneLamps.indexOf(null)] = f;
+  for (let i = 0; i < RAIN_CONES; i++) {
+    const f = s.coneLamps[i];
+    if (f) s.cones[i].set(f[0], f[3] - 0.2, f[1], f[3] >= 3.4 ? -f[2] : f[2]);
+    else s.cones[i].set(0, 0, 0, 0);
+  }
 }
 // The head lamps of the nearest moving cars with their lights on.
 function rainBeamsNear(x, z) {
@@ -295,12 +382,99 @@ function rainBeamsNear(x, z) {
   }
   s.beamCount.value = n;
 }
+// A tileable sheet of the rings that drops make on standing water (after
+// Lagarde's rain ripples): 44 drops on a 256 texel tile, each a disc of 20
+// to 32 texels: R 1 at its centre falling to 0 at its rim, G and B the way
+// out from the centre, A when in its cycle the drop lands.
+function rainRippleTexture() {
+  if (rainState.ripples.value) return rainState.ripples.value;
+  const S = 256,
+    rnd = random(9157),
+    bytes = new Uint8Array(S * S * 4),
+    best = new Float32Array(S * S);
+  for (let k = 0; k < S * S; k++) (bytes[k * 4 + 1] = 128), (bytes[k * 4 + 2] = 128);
+  for (let n = 0; n < 44; n++) {
+    const cx = rnd() * S,
+      cy = rnd() * S,
+      R = 20 + rnd() * 12,
+      t = rnd();
+    for (let y = Math.floor(cy - R); y <= Math.ceil(cy + R); y++)
+      for (let x = Math.floor(cx - R); x <= Math.ceil(cx + R); x++) {
+        const dx = x + 0.5 - cx,
+          dy = y + 0.5 - cy,
+          d = Math.hypot(dx, dy);
+        if (d >= R) continue;
+        const k = ((y + S) % S) * S + ((x + S) % S),
+          v = 1 - d / R;
+        if (v <= best[k]) continue;
+        best[k] = v;
+        bytes[k * 4] = Math.round(255 * v);
+        bytes[k * 4 + 1] = Math.round(127.5 + (127.5 * dx) / Math.max(d, 1e-3));
+        bytes[k * 4 + 2] = Math.round(127.5 + (127.5 * dy) / Math.max(d, 1e-3));
+        bytes[k * 4 + 3] = Math.round(255 * t);
+      }
+  }
+  const tex = new T.DataTexture(bytes, S, S);
+  tex.wrapS = tex.wrapT = T.RepeatWrapping;
+  tex.minFilter = tex.magFilter = T.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.colorSpace = T.NoColorSpace;
+  tex.needsUpdate = true;
+  rainState.ripples.value = tex;
+  return tex;
+}
+// GLSL for the ground and the water (surfaces-ground.js, reflections.js and
+// surfaces-water.js), after rainGroundShader() adds its uniforms.
+const rainGroundGlsl = `
+#define RAIN_GROUND
+uniform sampler2D rainRipples, rainCover;
+uniform float rainGround, rainClock;
+uniform vec3 rainCoverFrame;
+// The cover map at p: the height at which the rain stops (m) and the wet
+// band where the drips from a cover's edge land.
+vec2 rainCoverAt(vec2 p) {
+  vec2 c = (p - rainCoverFrame.xy) * rainCoverFrame.z + .5;
+  if (any(lessThan(c, vec2(0.))) || any(greaterThan(c, vec2(1.)))) return vec2(0.);
+  return textureLod(rainCover, c, 0.).rg * vec2(32., 1.);
+}
+// The rings spreading where drops land on standing water, from two layers
+// of the ripple sheet: the tilt of the surface (xy, up to about 1) and the
+// splash of a drop as it lands (z). foot: the pixel's footprint in metres;
+// the rings fade as they grow too fine for it.
+vec3 rainRipple(vec2 p, float foot) {
+  vec3 sum = vec3(0.);
+  float keep = 1. - smoothstep(.012, .045, foot);
+  if (keep <= 0.) return sum;
+  for (int i = 0; i < 2; i++) {
+    vec2 q = i == 0 ? p * 1.13 : mat2(.8, .6, -.6, .8) * p * 1.41 + .37;
+    vec4 r = textureLod(rainRipples, q, 0.);
+    float age = fract(r.a + rainClock * 1.25 + float(i) * .5);
+    float wave = sin(clamp((r.r - 1. + age) * 9., 0., 3.) * 3.14159) * r.r * max(0., 1. - age * 1.3);
+    sum.xy += (r.gb * 2. - 1.) * wave;
+    sum.z += smoothstep(.8, .96, r.r) * (1. - smoothstep(0., .08, age));
+  }
+  return sum * keep;
+}`;
+// Adds the rain's uniforms and GLSL to a ground or water shader.
+function rainGroundShader(shader) {
+  rainRippleTexture();
+  rainCoverTexture();
+  Object.assign(shader.uniforms, {
+    rainRipples: rainState.ripples,
+    rainCover: rainState.cover,
+    rainCoverFrame: rainState.coverFrame,
+    rainGround: rainState.ground,
+    rainClock: rainState.time,
+  });
+  return rainGroundGlsl;
+}
 // The GLSL of the falling drops and the drips.
 function rainVertexShader() {
   return `
 uniform float rainTime, rainOn, rainLightCount, rainBeamCount, rainDripCount;
 uniform vec4 rainLights[${RAIN_LIGHTS}];
 uniform vec4 rainBeams[${RAIN_BEAMS}];
+uniform vec4 rainCones[${RAIN_CONES}];
 uniform vec2 rainAhead;
 uniform vec3 rainScreen, rainCoverFrame;
 uniform sampler2D rainCover, rainDrips;
@@ -317,19 +491,26 @@ float rainPhase(vec3 toLight, vec3 toEye) {
   float c = dot(-toLight, toEye);
   return .07 + .5 * .36 / pow(1.36 - 1.2 * c, 1.5);
 }
-vec3 rainLit(vec3 P, vec3 toEye) {
+// A light at L.xyz of power |L.w|: a street lamp (w < 0) lights the cone
+// below it; a shop's light falls out of it every way.
+// (Past 4 m its light on the drops thins faster, to a quarter past 12 m,
+// so that the drops far from any light stay dark against the sky.)
+float rainLamp(vec3 P, vec3 toEye, vec4 L) {
+  vec3 d = L.xyz - P;
+  float d2 = dot(d, d) + .3;
+  vec3 l = d * inversesqrt(d2);
+  float cone = L.w < 0. ? smoothstep(.05, .55, l.y) : 1.;
+  return abs(L.w) * cone * rainPhase(l, toEye) / d2 * (1. - .75 * smoothstep(16., 144., d2));
+}
+vec3 rainLit(vec3 P, vec3 toEye, float cone) {
   vec3 lit = vec3(0.);
-  for (int i = 0; i < ${RAIN_LIGHTS}; i++) {
-    if (float(i) >= rainLightCount) break;
-    vec4 L = rainLights[i];
-    vec3 d = L.xyz - P;
-    float d2 = dot(d, d) + .3;
-    vec3 l = d * inversesqrt(d2);
-    // A street lamp lights the cone below it; a shop's light falls out of it.
-    float cone = L.w < 0. ? smoothstep(.05, .55, l.y) : 1.;
-    lit += abs(L.w) * cone * rainPhase(l, toEye) / d2;
-  }
-  lit *= vec3(1., .8, .55);
+  if (cone >= 0.) lit.r = rainLamp(P, toEye, rainCones[int(cone)]);
+  else
+    for (int i = 0; i < ${RAIN_LIGHTS}; i++) {
+      if (float(i) >= rainLightCount) break;
+      lit.r += rainLamp(P, toEye, rainLights[i]);
+    }
+  lit = lit.r * vec3(1., .8, .55);
   for (int i = 0; i < ${RAIN_BEAMS}; i++) {
     if (float(i) >= rainBeamCount) break;
     vec4 B = rainBeams[i];
@@ -340,11 +521,12 @@ vec3 rainLit(vec3 P, vec3 toEye) {
     float beam = smoothstep(.88, .985, dot(-l.xz, B.zw) * inversesqrt(max(1e-4, 1. - l.y * l.y))) * smoothstep(-.18, .04, l.y) * (1. - smoothstep(.1, .3, l.y));
     lit += vec3(.95, .93, .88) * 9. * beam * rainPhase(l, toEye) / d2;
   }
-  // The lamps' pools beyond the nearest few, from the street's light field.
+  // The lamps' pools beyond the nearest few, from the street's light field,
+  // under the lamps; and the city's glow, faint.
   vec2 fuv = (P.xz - streetCenter) / 96. + .5;
   if (all(greaterThan(fuv, vec2(0.))) && all(lessThan(fuv, vec2(1.))))
-    lit += vec3(1., .72, .45) * lampPower * .05 * textureLod(streetField, fuv, 0.).g * exp(-abs(P.y - 2.5) * .38);
-  return lit + vec3(.006, .007, .009);
+    lit += vec3(1., .72, .45) * lampPower * .025 * textureLod(streetField, fuv, 0.).g * (1. - smoothstep(2.5, 6., P.y));
+  return lit + vec3(.0015, .0018, .0024);
 }
 float rainFloor(vec2 p) {
   vec2 c = (p - rainCoverFrame.xy) * rainCoverFrame.z + .5;
@@ -352,10 +534,29 @@ float rainFloor(vec2 p) {
   return textureLod(rainCover, c, 0.).r * 32.;
 }
 void main() {
-  float kind = floor(drop.w), seed = fract(drop.w);
+  float kind = floor(drop.w), seed = fract(drop.w), cone = -1.;
   vec3 P, vel;
   float fade = rainOn, width = .0016;
-  if (kind < 2.5) {
+  if (kind > 3.5) {
+    // A drop in the light of a lamp or a shop front: in a disc round it,
+    // densest at its middle (under a street lamp as wide as the lamp is high),
+    // falling from a little above the light.
+    cone = floor(drop.x * ${RAIN_CONES}.);
+    vec4 L = rainCones[int(cone)];
+    if (L.w == 0.) { gl_Position = vec4(0., 0., 2., 1.); return; }
+    float lamp = step(L.w, 0.), top = mix(max(3.4, L.y + 1.2), L.y + .3, lamp), H = top, speed = 4. + 3. * seed;
+    float fall = drop.y * H + speed * rainTime, cycle = floor(fall / H), age = fall - cycle * H;
+    vec2 h = fract(vec2(fract(drop.x * ${RAIN_CONES}.), drop.z) + cycle * vec2(.7548777, .5698403));
+    vec2 base = L.xz + mix(2.6, L.y * .85, lamp) * h.x * vec2(cos(6.2832 * h.y), sin(6.2832 * h.y));
+    float G = windGust(base, windTime);
+    vec2 drift = windDir * (.6 + 2.2 * G) * min(1., windTime * .4);
+    vec2 xz = base + drift * (age / speed);
+    P = vec3(xz.x, top - age, xz.y);
+    vel = vec3(drift.x, -speed, drift.y);
+    // Near the eye the drops of the boxes are enough.
+    fade *= (1. - smoothstep(top - .8, top, P.y)) * (1. - smoothstep(25., 35., distance(L.xz, cameraPosition.xz))) * smoothstep(3., 6., distance(P, cameraPosition));
+    width = .0012 + .0012 * seed;
+  } else if (kind < 2.5) {
     vec3 box = kind < .5 ? vec3(${rainBoxes[0].slice(0, 3).map((v) => v.toFixed(1)).join(', ')}) : kind < 1.5 ? vec3(${rainBoxes[1].slice(0, 3).map((v) => v.toFixed(1)).join(', ')}) : vec3(${rainBoxes[2].slice(0, 3).map((v) => v.toFixed(1)).join(', ')});
     float R = box.x, top = box.y, H = top + .6;
     // Drops of 0.5 to 2 mm fall at 4 to 7 m/s.
@@ -378,7 +579,7 @@ void main() {
     float i = floor(drop.x * ${RAIN_DRIP_SPOTS}.);
     if (i >= rainDripCount) { gl_Position = vec4(0., 0., 2., 1.); return; }
     vec4 spot = texelFetch(rainDrips, ivec2(int(i), 0), 0);
-    float rate = .55 + .9 * fract(spot.w * 7.3 + drop.y * 3.1);
+    float rate = .8 + 1.2 * fract(spot.w * 7.3 + drop.y * 3.1);
     float phase = fract(rainTime * rate + spot.w + drop.y * .5);
     float drop2 = sqrt(2. * spot.z / 9.8), falling = drop2 * rate;
     float t = phase / rate;
@@ -387,11 +588,12 @@ void main() {
     if (phase < falling) {
       P.y -= 4.9 * t * t;
       vel.y = -9.8 * t - .05;
-    } else fade *= smoothstep(falling, 1., phase) * .6;
-    width = .0028;
+    } else fade *= .25 + .5 * smoothstep(falling, 1., phase);
+    width = .0045;
   }
-  // Held off below the cover over it, and gone at the ground.
-  float floorY = rainFloor(P.xz);
+  // Held off below the cover over it (a drip falls clear of its own), and
+  // gone at the ground.
+  float floorY = kind < 2.5 || kind > 3.5 ? rainFloor(P.xz) : 0.;
   if (P.y < floorY + .01 || P.y < 0.) fade = 0.;
   vec3 V = cameraPosition - P;
   float dist = length(V);
@@ -399,7 +601,7 @@ void main() {
   // Only drops in front of the eye.
   vec4 head = viewMatrix * vec4(P, 1.);
   if (fade < .002 || head.z > -.3) { gl_Position = vec4(0., 0., 2., 1.); return; }
-  vec3 lit = rainLit(P, V / dist);
+  vec3 lit = rainLit(P, V / dist, cone);
   // The streak: the drop's path over the exposure, at least a pixel wide (a
   // drop is less) and as much fainter. Close drops are out of focus.
   vec4 tail = viewMatrix * vec4(P - vel / 30., 1.);
@@ -412,8 +614,11 @@ void main() {
   float blur = .006 * (1. - smoothstep(.6, 2.4, dist));
   float px = (width + blur) * rainScreen.z / dist;
   float wpx = max(px, rainScreen.z * .0011 + .9);
-  float strength = min(1., px / wpx) * fade / (1. + 4. * blur / (width + blur));
-  vLight = lit * strength * 2.4;
+  // (A streak finer than a pixel spreads its light over one, as the lens
+  // and the eye's own blur would, a little more than in proportion.)
+  float strength = pow(min(1., px / wpx), .6) * fade / (1. + 4. * blur / (width + blur));
+  // The drops in a lamp's light stand for the many more that fall there.
+  vLight = lit * strength * (cone >= 0. ? 6. : 3.);
   vec2 corner = position.xy;
   vec4 clip = corner.y < .5 ? h : t;
   vec2 across = vec2(-dir.y, dir.x) * corner.x * wpx * .5;
@@ -442,7 +647,8 @@ function rainSetup() {
   if (rainState.mesh) return rainState.mesh;
   const counts = rainBoxes.map((b) => b[3]),
     drips = RAIN_DRIP_SPOTS * 2,
-    total = counts.reduce((a, b) => a + b, 0) + drips,
+    cones = RAIN_CONES * RAIN_CONE_DROPS,
+    total = counts.reduce((a, b) => a + b, 0) + drips + cones,
     seeds = new Float32Array(total * 4),
     rnd = random(2713);
   let n = 0;
@@ -450,6 +656,7 @@ function rainSetup() {
     for (let i = 0; i < count; i++, n++) seeds.set([rnd(), rnd(), rnd(), kind + Math.min(0.999, rnd())], n * 4);
   });
   for (let i = 0; i < drips; i++, n++) seeds.set([(Math.floor(i / 2) + 0.5) / RAIN_DRIP_SPOTS, (i % 2) * 0.5 + rnd() * 0.1, 0, 3 + rnd() * 0.999], n * 4);
+  for (let i = 0; i < cones; i++, n++) seeds.set([(Math.floor(i / RAIN_CONE_DROPS) + Math.min(0.999, rnd())) / RAIN_CONES, rnd(), rnd(), 4 + Math.min(0.999, rnd())], n * 4);
   const g = new T.InstancedBufferGeometry();
   g.setAttribute('position', new T.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3));
   g.setIndex([0, 1, 2, 0, 2, 3]);
@@ -464,6 +671,7 @@ function rainSetup() {
     rainLightCount: rainState.lightCount,
     rainBeams: { value: rainState.beams },
     rainBeamCount: rainState.beamCount,
+    rainCones: { value: rainState.cones },
     rainAhead: rainState.ahead,
     rainScreen: rainState.screen,
     rainCover: rainState.cover,
@@ -517,7 +725,12 @@ function rainFrame(r, cam) {
   const target = r.getRenderTarget(),
     size = target ? rainScratch.size.set(target.width, target.height) : r.getDrawingBufferSize(rainScratch.size);
   s.screen.value.set(size.x / 2, size.y / 2, size.y / 2 / Math.tan((cam.fov * PI) / 360));
-  if (!s.coverAt || s.coverMode !== mode || Math.hypot(x - s.coverAt[0], z - s.coverAt[1]) > 16) rainCoverPaint(x, z);
+  // Repainted every 16 m walked, and as the shops' lights stream in.
+  const now = performance.now();
+  if (!s.coverAt || s.coverMode !== mode || Math.hypot(x - s.coverAt[0], z - s.coverAt[1]) > 16 || (s.coverFixtures !== fixtures.size && now - s.coverTime > 2000)) {
+    s.coverTime = now;
+    rainCoverPaint(x, z);
+  }
   rainLightsNear(x, z);
   rainBeamsNear(x, z);
 }
