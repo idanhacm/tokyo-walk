@@ -318,10 +318,10 @@ function kerbAtlas() {
       for (let y = 26; y < h - 6; y += 9)
         for (let x = 8; x < w - 8; x += 14) if (rnd() < 0.7) c.fillRect(x, y, 9, 3);
     });
-    cell('solid', (w, h) => {
-      c.fillStyle = '#f4f2ea';
-      c.fillRect(0, 0, w, h);
-    });
+    // The stop line and 止まれ of the plan's stop marks are painted with the
+    // other markings (roadsStopMarks in roads-paint.js), so these cells stay
+    // empty and the alpha test drops the plan's quads.
+    cell('solid', () => {});
     cell('foliage', (w, h) => {
       for (let i = 0; i < 260; i++) {
         const x = 14 + rnd() * (w - 28),
@@ -334,15 +334,7 @@ function kerbAtlas() {
         c.fill();
       }
     });
-    cell('stopText', (w) => {
-      ['止', 'ま', 'れ'].forEach((ch, i) => {
-        c.save();
-        c.translate(w / 2, 64 + i * 128);
-        c.scale(1, 1.06);
-        text(ch, 0, 2, 100, '#f4f2ea');
-        c.restore();
-      });
-    });
+    cell('stopText', () => {});
     // Roller shutter: pressed steel slats with a bottom rail and grime.
     cell('shutter', (w, h) => {
       c.fillStyle = '#c3c7c9';

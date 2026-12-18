@@ -308,149 +308,237 @@ function surfaceShader(shader, key) {
   else if (key === 'dirty_concrete') bareGroundShader(shader);
   else if (key === 'tactile') tactileShader(shader);
 }
+// Integer hashes for the road shaders, the same on every GPU (a sine hash
+// drifts with the precision of sin()). Arguments are whole numbers.
+const roadsHashGLSL = `
+float roadHash(float a, float b, float c) {
+  uvec3 q = uvec3(ivec3(a, b, c)) * uvec3(1597334673u, 3812015801u, 2798796415u);
+  uint n = (q.x ^ q.y ^ q.z) * 1597334673u;
+  n ^= n >> 15u;
+  return float(n >> 8u) * (1. / 16777216.);
+}
+`;
+// The asphalt of every road. Tokyo's dense-graded wearing course ages from
+// black to a mid grey that looks light in sunshine, as the binder wears back
+// from pale stone and dust settles in it; main roads are mostly porous
+// drainage asphalt, dark and coarse. On that: resurfaced stretches each of
+// their own age, utility cuts and trenches for mains beside the kerb, sealed
+// with tar at their seams; cracks filled with tar; polished wheel paths and
+// a band of oil down each lane; cast-iron covers in the lanes every 30 to
+// 60 m and small valve, cable and hydrant lids near the kerbs; grit against
+// the gutter. Everything is sized to read from 5 to 80 m and fades into its
+// average tone as a pixel grows past it.
 function asphaltShader(shader, head) {
   shader.uniforms.asphaltRelief = { value: surfaceTextures.relief };
-  shader.fragmentShader = 'uniform sampler2D asphaltRelief;\n' + shader.fragmentShader
+  shader.fragmentShader = 'uniform sampler2D asphaltRelief;\n' + roadsHashGLSL + shader.fragmentShader
     // The aggregate sheet (asphaltGrain) repeats every 1.5 m; the road's
     // texture coordinates run in 6 m and carry its lanes (road(), below).
     .replace('#include <map_fragment>', 'vec4 grain = texture2D(map, vMapUv * 4.);')
     .replace(
       '#include <color_fragment>',
-      `${head}float trackMask = 0., coverMask = 0., tar = 0., freshFlat = 0., drip = 0., patchFresh = 0., mainRoad = 0., ageC = 0., waitTrack = 0.;
+      `${head}float trackMask = 0., coverMask = 0., lidMask = 0., tar = 0., freshFlat = 0., drip = 0., ageC = 0., dense = 1., polish = 0., metal = 0., metalRough = .6;
     {
     ${groundSamples}
     // road() stores the width rank in whole multiples of 16 across the road.
     float rank = floor(vMapUv.y / 16. + .5);
     float across = (vMapUv.y - 16. * rank) * 6.;
     float halfW = rank < .5 ? 1.225 : rank < 1.5 ? 2.275 : rank < 2.5 ? 3.825 : rank < 3.5 ? 6.4 : 9.5;
-    float laneW = rank < 1.5 ? 2. * halfW : halfW / max(1., rank - 1.);
+    float lanes = max(1., rank - 1.);
+    float laneW = rank < 1.5 ? 2. * halfW : halfW / lanes;
     float lx = rank < 1.5 ? across : mod(abs(across), laneW) - .5 * laneW;
-    float kerb = smoothstep(halfW - 1.2, halfW - .1, abs(across));
-    // Main roads are newer and darker; lanes greyer, older and patched.
-    mainRoad = step(2.5, rank);
-    float lane = 1. - step(1.5, rank);
+    float alongM = vMapUv.x * 6.;
+    // The pixel's footprint along and across the road, in metres.
+    float fwL = fwidth(alongM) + 1e-4, fwA = fwidth(across) + 1e-4, fw = max(fwL, fwA);
+    float mainRoad = step(2.5, rank), lane = 1. - step(1.5, rank);
     // Whole numbers: the hashes below would turn interpolation error into noise.
     float seed = floor(vColor.b + .5);
+    float side = across < 0. ? -1. : 1.;
     // Metres behind the stop line, for traffic heading to the nearer end.
     float queue = across < 0. ? vColor.r : vColor.g;
     float waiting = smoothstep(.2, 1.5, queue) * (1. - smoothstep(9., 22., queue));
-    trackMask = exp(-pow((abs(lx) - .78) / .2, 2.)) * (1. - kerb);
-    waitTrack = waiting;
-    float centre = exp(-lx * lx * 7.) * (1. - kerb);
-    float crack = 1. - gFine.g;
-    // Each 38 m stretch of a road was resurfaced at its own time: fresh
-    // stretches are black, their chips still coated; old ones grey, the
-    // binder worn back from pale stone, and crazed. A sealed transverse
-    // joint marks where two stretches meet.
-    float alongM = vMapUv.x * 6.;
-    float stretch = floor(alongM / 38.);
-    float ageR = clamp(fract(sin(stretch * 91.17 + rank * 7.31 + seed * 1.93) * 43758.5453) + .3 * lane - .2 * mainRoad, 0., 1.);
-    float fresh = 1. - smoothstep(.08, .16, ageR), aged = smoothstep(.66, .8, ageR);
-    float jointD = abs(alongM - stretch * 38.);
-    float joint = (1. - smoothstep(.03, .08, jointD)) * step(1., stretch);
-    crack *= mix(1., .25, fresh) * mix(1., 1.35, aged) * (1. + .3 * lane - .45 * mainRoad);
-    freshFlat = fresh * .25;
-    // Generic manhole covers in the lane centres: a frame, a gap, a plain rim
-    // and a field of diamond studs (no emblem).
-    float coverCell = floor(alongM / 23.);
-    float coverH = fract(sin(coverCell * 12.9898 + rank * 78.233 + seed * 3.71) * 43758.5453);
-    float coverAcross = rank < 1.5 ? (coverH - .5) * .6 : sign(coverH - .5) * min(halfW * .5, laneW * .5);
-    vec2 coverD = vec2(alongM - (coverCell + .25 + .5 * fract(coverH * 7.7)) * 23., across - coverAcross);
-    float coverR = length(coverD);
-    float hasCover = step(coverH, .55);
+    // Metres of asphalt out from the concrete apron or gutter at the edge
+    // (streets-edge.js).
+    float dk = halfW - abs(across) - (rank < 1.5 ? .42 : .26);
+    float kerbZone = 1. - smoothstep(0., .9, dk);
+    // The detail sheet along the road, stretched: the paver's streaks in its
+    // tone and cracks that run mostly with the traffic.
+    vec4 gRoad = texture2D(groundDetail, vec2(alongM * .0104, across * .0417 + seed * .37));
+    // Each stretch was resurfaced at its own time, a main road one direction
+    // at a time.
+    float stretchL = mix(37., 61., mainRoad);
+    float stretch = floor(alongM / stretchL);
+    // Many main roads are laid in porous drainage asphalt, which wears to a
+    // coarse dark grey within a few years.
+    float porous = mainRoad * step(roadHash(seed, rank, 5.), mix(.35, .55, step(3.5, rank)));
+    float ageR = roadHash(stretch, seed + 300. * mainRoad * step(0., across), rank);
+    ageR = porous > 0. ? .3 + .7 * ageR : clamp(ageR + .28 * lane - .12 * mainRoad, 0., 1.);
+    float fresh = 1. - smoothstep(.06, .16, ageR), aged = smoothstep(.6, .85, ageR);
+    float joint = (1. - smoothstep(.03, .03 + fwL, abs(alongM - stretch * stretchL))) * min(1., .06 / fwL) * step(1., stretch);
     // Utility cuts, saw-cut straight and sealed, slightly wavy at the seams:
-    // trenches across the road or along a lane, small squares, and squares
-    // round some of the covers.
-    float pCell = floor(alongM / 14.);
-    vec3 ph = fract(sin(vec3(pCell * 1.731 + seed * .917, pCell * 2.393 + rank * 5.1 + seed * .37, pCell * .617 + seed * 1.21)) * vec3(43758.55, 22578.15, 19642.35));
-    float often = mix(1., .45, mainRoad) + .35 * lane;
-    vec4 box = vec4(1e3, 0., 0., 0.);
-    if (ph.x < .2 * often) box = fract(ph.z * 7.) < .45 ? vec4((pCell + .2 + .6 * ph.y) * 14., 0., .28 + .3 * ph.z, halfW + .3)
-      : vec4((pCell + .2 + .6 * ph.y) * 14., sign(ph.z - .5) * halfW * .5, .28 + .3 * ph.z, halfW * .5 + .15);
-    else if (ph.x < .36 * often) box = vec4((pCell + .5) * 14., (ph.z * 2. - 1.) * max(halfW - .9, .2), 3.5 + 3. * ph.y, .24 + .2 * fract(ph.y * 11.));
-    else if (ph.x < .5 * often) box = vec4((pCell + .2 + .6 * ph.y) * 14., (ph.z * 2. - 1.) * max(halfW - 1., .2), .45 + .5 * fract(ph.z * 13.), .4 + .45 * fract(ph.y * 5.));
-    vec2 pq = abs(vec2(alongM - box.x, across - box.y)) - box.zw;
+    // trenches across the road or half of it, along a lane, small squares,
+    // squares round some of the covers, and long trenches for mains beside
+    // the kerb. Each has the age of its own repair.
     float wavy = (gFine.r - .5) * .05;
-    float pd = max(pq.x, pq.y) + wavy;
-    float coverSq = max(abs(coverD.x), abs(coverD.y)) - .6 - .25 * fract(coverH * 31.);
-    if (hasCover > 0. && fract(coverH * 17.) < .65) pd = min(pd, coverSq + wavy * .6);
-    float fw = max(fwidth(alongM), fwidth(across)) + 1e-4;
-    float inPatch = 1. - smoothstep(-fw, fw, pd);
-    // The seam is sealed with a band of tar a few centimetres wide.
-    float seam = (1. - smoothstep(.045, .045 + fw, abs(pd))) * min(1., .09 / fw);
-    float newer = step(.35, fract(ph.y * 3.7 + coverH * step(coverSq, 0.)));
-    patchFresh = inPatch * newer;
-    crack *= 1. - inPatch * mix(.45, .9, newer);
-    freshFlat = max(freshFlat, .3 * patchFresh);
-    // Most stretches had their cracks filled with hot tar, which leaves
-    // glossy black snakes; on the rest they stay open and dusty.
-    float sealed = step(.35, fract(stretch * .618 + seed * .137 + rank * .29));
-    tar = max(max(smoothstep(.22, .55, crack) * sealed, joint), seam);
-    // Albedo: dark bitumen and sand round the chips, which show more as the
-    // binder wears; a patch has the age of its own repair.
-    float age = mix(mix(.3 + .7 * ageR, .03, fresh), mix(min(1., ageR + .45), .04, newer), inPatch);
-    ageC = smoothstep(0., 1., age);
-    float expose = mix(.12, .8, ageC) * (1. - .4 * trackMask);
-    vec3 c = vec3(mix(.045, .125, ageC) * (1. - expose * grain.g) * (.86 + .28 * grain.a))
-      + .34 * expose * (vec3(grain.r) + vec3(.06, 0., -.07) * (grain.b - .5 * grain.g));
-    // Blotches a few metres across where the mix laid richer or leaner.
-    float blot = texture2D(groundDetail, mat2(.6, -.8, .8, .6) * site.xz * .085 + .37).a;
-    c *= vec3(1., .975, .94) * (1. + .2 * macroTone + .16 * (gFine.r - .5) + .16 * (blot - .5)) * (1. + .05 * lane - .04 * mainRoad);
-    c *= 1. + .08 * (gWide.a - .5) * inPatch;
-    // Tyres polish the wheel paths and leave rubber on them, most on busy
-    // roads and where cars wait at the lights; between them the surface is
-    // lighter, but cars drip oil down the middle of each lane.
-    c *= 1. - (.13 + .1 * mainRoad + .12 * waiting) * trackMask * (.6 + .8 * gWide.a);
-    c *= 1. + .07 * smoothstep(.2, .45, abs(lx)) * (1. - smoothstep(.5, .62, abs(lx))) * (1. - kerb);
-    drip = (1. - smoothstep(.3, .8, gFine.b)) * centre * (.2 + .8 * waiting);
-    float oily = centre * (.3 + .7 * waiting) * smoothstep(.35, .8, gFine.a * .7 + gWide.a * .5);
-    float stain = smoothstep(.58, .82, gFine.a * .55 + gFine.r * .7 - .12) * max(centre * (.35 + .65 * waiting), kerb * .7);
-    c *= (1. - .28 * oily) * (1. - .4 * stain) * (1. - .55 * drip);
-    // Grit and dust gather in the gutter by the kerb.
-    c = mix(c, c * vec3(1.12, 1.08, 1.) + vec3(.012, .011, .009), .6 * kerb * (1. - stain));
-    c *= 1. - .5 * crack * (1. - sealed);
-    c = mix(c, vec3(.022, .021, .02), tar * .9);
-    wetAmount = wetness;
-    float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerb + .1 * trackMask - .08 * crack + .05 * inPatch * (1. - newer);
-    float level = mix(1.5, .73, wetAmount);
-    puddleMask = smoothstep(level, level + .035, field);
-    coverMask = hasCover * (1. - smoothstep(.335, .345, coverR));
-    if (coverMask > 0.) {
-      vec2 g = mat2(.7071, .7071, -.7071, .7071) * coverD * 18.;
-      vec2 gf = abs(fract(g) - .5);
-      float fineC = 1. - smoothstep(.2, .45, max(fwidth(g.x), fwidth(g.y)));
-      float stud = mix(.3, step(max(gf.x, gf.y), .3), fineC) * step(coverR, .24);
-      float rim = smoothstep(.252, .258, coverR) * (1. - smoothstep(.282, .288, coverR));
-      float gap = smoothstep(.288, .294, coverR) * (1. - smoothstep(.302, .308, coverR));
-      vec3 iron = vec3(.055, .052, .05) * (1. + 1.1 * stud + .7 * rim) * (1. - .75 * gap) * (.85 + .3 * gFine.r);
-      c = mix(c, iron, coverMask);
-      puddleMask = 0.;
+    float pCell = floor(alongM / 14.);
+    vec3 ph = vec3(roadHash(pCell, seed, 1.), roadHash(pCell, seed, 2.), roadHash(pCell, seed + 7., rank));
+    float often = mix(1., .5, mainRoad) + .45 * lane;
+    vec4 box = vec4(1e3, 0., 0., 0.);
+    if (ph.x < .2 * often) box = fract(ph.z * 7.) < .45 ? vec4((pCell + .2 + .6 * ph.y) * 14., 0., .3 + .45 * ph.z, halfW + .3)
+      : vec4((pCell + .2 + .6 * ph.y) * 14., sign(ph.z - .5) * halfW * .5, .3 + .45 * ph.z, halfW * .5 + .15);
+    else if (ph.x < .36 * often) box = vec4((pCell + .5) * 14., (ph.z * 2. - 1.) * max(halfW - 1., .2), 3.5 + 3. * ph.y, .3 + .25 * fract(ph.y * 11.));
+    else if (ph.x < .52 * often) box = vec4((pCell + .2 + .6 * ph.y) * 14., (ph.z * 2. - 1.) * max(halfW - 1., .2), .45 + .6 * fract(ph.z * 13.), .4 + .5 * fract(ph.y * 5.));
+    vec2 pq = abs(vec2(alongM - box.x, across - box.y)) - box.zw;
+    float pd = max(pq.x, pq.y) + wavy, pAge = fract(ph.y * 3.7);
+    float tCell = floor(alongM / 47.);
+    vec3 th = vec3(roadHash(tCell, seed, 41.), roadHash(tCell, seed, 42.), roadHash(tCell, seed, 43.));
+    if (th.x < .4 * often) {
+      float tw = .3 + .25 * th.z;
+      vec2 tq = abs(vec2(alongM - (tCell + .5) * 47. - (th.y - .5) * 8., across - sign(th.z - .5) * (halfW - .3 - tw))) - vec2(6. + 16. * fract(th.y * 7.), tw);
+      float td = max(tq.x, tq.y) + wavy;
+      if (td < pd) {
+        pd = td;
+        pAge = fract(th.y * 13.);
+      }
     }
-    // Rain soaks into the open texture and darkens it.
-    c = mix(c, c * .36, wetAmount * .95);
-    diffuseColor.rgb = mix(c, c * .35, puddleMask * (1. - coverMask));
+    // Cast-iron covers every 30 to 60 m in the middle of a lane, or of a
+    // lane street, some reset in a square of newer asphalt.
+    float cCell = floor(alongM / 43.);
+    float ch = roadHash(cCell, seed, rank + 11.);
+    float hasCover = step(ch, mix(.85, .7, lane));
+    float cAcross = rank < 1.5 ? (fract(ch * 7.31) - .5) * .4 : sign(fract(ch * 3.7) - .5) * (floor(fract(ch * 5.13) * lanes) + .5) * laneW;
+    vec2 coverD = vec2(alongM - (cCell + .2 + .6 * fract(ch * 17.9)) * 43., across - cAcross);
+    float coverR = length(coverD);
+    float coverSq = max(abs(coverD.x), abs(coverD.y)) - .55 - .25 * fract(ch * 31.) + wavy * .6;
+    if (hasCover > 0. && fract(ch * 23.) < .6 && coverSq < pd) {
+      pd = coverSq;
+      pAge = fract(ch * 41.);
+    }
+    float inPatch = 1. - smoothstep(-fw, fw, pd);
+    // The seam is sealed with a band of tar a few centimetres wide, laid by
+    // hand: it wanders, thins and breaks.
+    float seamW = .012 + .035 * gRoad.a;
+    float seam = (1. - smoothstep(seamW, seamW + fw, abs(pd + .015 * (gFine.g - .5)))) * min(1., 2. * seamW / fw) * smoothstep(.15, .35, gFine.a + .2);
+    float patchNew = 1. - smoothstep(.3, .45, pAge);
+    // Wheel paths, and the middle of each lane between them.
+    float pathD = abs(abs(lx) - .8);
+    trackMask = exp(-pathD * pathD * 10.) * (1. - kerbZone);
+    float centre = exp(-lx * lx * 4.) * (1. - kerbZone);
+    // Albedo: black bitumen round the chips when fresh; aged, the binder
+    // worn back from pale stone and greyed with dust, a mid grey. A patch
+    // has the age of its own repair, the blackest of all when new.
+    float age = mix(ageR, pAge * .9, inPatch);
+    ageC = smoothstep(0., 1., age);
+    dense = 1. - porous * (1. - inPatch);
+    float expose = mix(.1, .9, ageC) * (1. + .25 * trackMask * ageC);
+    float binder = mix(.035, .13, ageC);
+    vec3 c = vec3(binder * (1. - expose * grain.g) * (.88 + .24 * grain.a)) + .55 * expose * (vec3(grain.r) + vec3(.06, 0., -.07) * (grain.b - .5 * grain.g));
+    c = mix(c, vec3(.3, .29, .27), .2 * aged * (1. - inPatch));
+    if (dense < 1.) {
+      // Drainage asphalt: single-sized chips in a thick binder over voids.
+      float chip = smoothstep(.2, .65, grain.g);
+      vec3 open = vec3(.012) + chip * (vec3(.06 + .08 * ageR) + .16 * ageR * grain.r);
+      c = mix(open, c, dense);
+    }
+    // Tone that varies at every scale: the city's wear, blotches where the
+    // mix laid richer or leaner, and streaks along the paver's run.
+    c *= vec3(1., .985, .955) * (1. + .22 * macroTone + .2 * (gFine.r - .5) + .26 * (gRoad.r - .5)) * (1. + .06 * lane - .03 * mainRoad);
+    c *= 1. + .12 * (gWide.a - .5) * inPatch;
+    // Tyres polish the wheel paths: pale stone on old asphalt, rubber on new.
+    polish = trackMask * (.4 + .6 * ageC) * dense;
+    c *= 1. + trackMask * mix(-.08, .14, ageC) * dense;
+    // Oil drips down the middle of each lane, densest where cars queue.
+    float oil = centre * (.45 + .55 * smoothstep(.25, .7, gFine.a * .6 + gWide.a * .5 + .2 * waiting));
+    c *= 1. - (.22 + .14 * waiting) * oil;
+    drip = (1. - smoothstep(.3, .8, gFine.b)) * centre * (.3 + .7 * waiting);
+    float stain = smoothstep(.6, .85, gFine.a * .55 + gFine.r * .7 - .12) * max(centre * (.35 + .65 * waiting), kerbZone * .6);
+    c *= (1. - .35 * stain) * (1. - .5 * drip);
+    // Grit, sand and dust gather against the gutter; damp darkens the joint.
+    float grit = 1. - smoothstep(0., .3 + .35 * gFine.a, dk);
+    c = mix(c, vec3(.21, .195, .17) * (.75 + .5 * gFine.r) * (.8 + .4 * grain.a), grit * .7 * (1. - stain));
+    c *= 1. - .4 * (1. - smoothstep(0., .04 + fwA, dk));
+    // Cracks, mostly filled with hot tar, which leaves glossy black snakes;
+    // on the rest they stay open and dusty.
+    float crack = (1. - gRoad.g) * mix(1., .2, fresh) * mix(1., 1.4, aged) * (1. + .3 * lane - .3 * mainRoad) * (1. - inPatch * mix(.5, .92, patchNew)) * dense;
+    float sealed = step(.3, roadHash(stretch, seed, 31.));
+    tar = max(max(smoothstep(.2, .5, crack) * sealed, joint), seam);
+    c *= 1. - .55 * crack * (1. - sealed);
+    c = mix(c, vec3(.03, .029, .027), tar * .92);
+    freshFlat = max(fresh * .25 * dense, .3 * inPatch * patchNew);
+    // Water stands in the ruts of old roads, against the kerb and in sunken
+    // patches; porous asphalt drains it away and holds only a thin sheen.
+    wetAmount = wetness * mix(.72, 1., dense);
+    float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerbZone + .22 * trackMask * ageC * dense - .08 * crack + .12 * inPatch * (1. - patchNew) - .2 * (1. - dense);
+    float level = mix(1.5, .73, wetness);
+    puddleMask = smoothstep(level, level + .035, field);
+    float detail = 1. - smoothstep(.008, .03, fw);
+    coverMask = hasCover * (1. - smoothstep(.355 - fw * .7, .355 + fw * .7, coverR));
+    // Some covers sit in a ring of newer asphalt where the frame was reset.
+    float ring = hasCover * step(.5, fract(ch * 61.)) * (1. - smoothstep(.5 - fw, .5 + fw, coverR));
+    c = mix(c, c * .5, ring * (1. - coverMask));
+    if (coverMask > 0.) {
+      // A generic lid: a frame, a gap, a ring of grooves round a field of
+      // studs and a plain boss; tyres polish the raised tops and dirt and
+      // rust fill the recesses.
+      vec2 g = mat2(.7071, .7071, -.7071, .7071) * coverD * 26.;
+      vec2 gf = abs(fract(g) - .5);
+      float raised = coverR < .08 ? 1. : coverR < .245 ? step(max(gf.x, gf.y), .3) : coverR < .3 ? step(.45, fract(coverR * 50.)) : coverR < .316 ? 1. : coverR < .326 ? 0. : 1.;
+      raised = mix(.55, raised, detail);
+      vec3 rust = mix(vec3(.042, .04, .038), vec3(.068, .045, .03), smoothstep(.45, .75, gFine.r));
+      vec3 iron = mix(rust, vec3(.13, .127, .123) * (.85 + .3 * gFine.g), raised * mix(.5, .8, ageC));
+      c = mix(c, iron, coverMask);
+      metal = coverMask * raised * .45;
+      metalRough = mix(.8, .45, raised);
+    }
+    // Small lids near the kerb, in about half of the 9 m cells on each side:
+    // round valve and gas lids, oblong cable pits, and hydrants painted
+    // yellow in a yellow frame.
+    float lCell = floor(alongM / 9.);
+    float lh = roadHash(lCell, seed + 61. * side, 21.);
+    vec2 lidD = vec2(alongM - (lCell + .2 + .6 * fract(lh * 29.)) * 9., abs(across) - halfW + (rank < 1.5 ? .7 : .55) + .4 * fract(lh * 41.));
+    if (lh < .45 && max(abs(lidD.x), abs(lidD.y)) < .5) {
+      float kind = fract(lh * 7.3);
+      float hydrant = step(.8, kind);
+      float lr = kind < .45 ? length(lidD) - .1 - .06 * fract(lh * 3.1) : max(abs(lidD.x) - .3, abs(lidD.y) - .2);
+      lidMask = 1. - smoothstep(-fw * .7, fw * .7, lr);
+      vec2 kq = abs(fract(lidD * 32.) - .5);
+      float knurl = mix(.5, step(max(kq.x, kq.y), .3), detail);
+      vec3 lid = mix(vec3(.05, .046, .043), vec3(.17, .165, .16), knurl * .7);
+      lid = mix(lid, vec3(.55, .42, .08) * (.65 + .35 * gFine.r) * (.8 + .3 * knurl), hydrant);
+      c = mix(c, lid, lidMask);
+      float frame = hydrant * (1. - smoothstep(.05, .05 + fw, abs(max(abs(lidD.x) - .45, abs(lidD.y) - .33)))) * min(1., .1 / fw);
+      c = mix(c, vec3(.5, .38, .07) * (.7 + .3 * grain.a), frame * .85);
+      metal = max(metal, lidMask * (1. - hydrant) * knurl * .4);
+      metalRough = mix(metalRough, .45, lidMask);
+    }
+    puddleMask *= (1. - coverMask) * (1. - lidMask);
+    // Rain darkens the open texture.
+    c = mix(c, c * .36, wetness * .95);
+    diffuseColor.rgb = mix(c, c * .35, puddleMask);
     }`,
     )
     .replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
     // Old open-textured surfaces are rough, fresh binder less so; tyres
-    // polish the wheel paths, and the tar fills are glossy.
-    roughnessFactor = mix(.76, .93, ageC) * (1. - (.17 + .07 * mainRoad + .08 * waitTrack) * trackMask) * mix(1., .5, wetAmount) * (1. - .35 * drip) * (1. - .1 * patchFresh);
-    roughnessFactor = mix(roughnessFactor, mix(.34, .12, wetAmount), tar);
+    // polish the wheel paths, and the tar fills are glossy. Drainage asphalt
+    // stays matte even wet.
+    roughnessFactor = mix(.76, .93, ageC) * (1. - .22 * polish) * mix(1., .5, wetAmount) * (1. - .35 * drip) * (1. - .1 * freshFlat);
+    roughnessFactor = mix(roughnessFactor, .95, 1. - dense);
+    roughnessFactor = mix(roughnessFactor, mix(.36, .12, wetAmount), tar);
     roughnessFactor = mix(roughnessFactor, .04, puddleMask);
-    roughnessFactor = mix(roughnessFactor, mix(.42, .16, wetAmount), coverMask);`,
+    roughnessFactor = mix(roughnessFactor, metalRough * mix(1., .5, wetAmount), max(coverMask, lidMask));`,
     )
+    .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n    metalnessFactor = metal;')
     .replace(
       '#include <normal_fragment_maps>',
       `#include <normal_fragment_maps>
     // The coarser relief of the photographed sheet: wet, it breaks the
     // reflections into the glitter of a real rainy street, while water
-    // fills the finer texture between the chips.
+    // fills the finer texture between the chips. Drainage asphalt is coarser.
     vec3 relief = texture2D(asphaltRelief, vMapUv).xyz * 2. - 1.;
-    mapN = vec3(mapN.xy * mix(1., .35, wetAmount) + relief.xy * mix(.3, .8, wetAmount), mapN.z);
+    mapN = vec3(mapN.xy * mix(1., .35, wetAmount) * (2. - dense) + relief.xy * mix(.3, .8, wetAmount), mapN.z);
     normal = normalize(tbn * mapN);
-    normal = normalize(mix(normal, nonPerturbedNormal, max(max(puddleMask * .9, coverMask), max(freshFlat, tar * .7))));
+    normal = normalize(mix(normal, nonPerturbedNormal, max(max(puddleMask * .9, max(coverMask, lidMask) * .75), max(freshFlat, tar * .7))));
     // Specular anti-aliasing for wet grain, as on open water.
     vec3 grainDx = dFdx(normal), grainDy = dFdy(normal);
     roughnessFactor = sqrt(roughnessFactor * roughnessFactor + min(2. * (dot(grainDx, grainDx) + dot(grainDy, grainDy)), .3));`,
@@ -458,19 +546,25 @@ function asphaltShader(shader, head) {
 }
 // Thermoplastic paint, beaded and grainy, a little soft and ragged at its
 // edges where grime collects, worn through in chunks and polished thin by
-// wheels. Markings laid by roads-paint.js carry in their texture coordinates
-// their wear (roadsLevel: 0 for crisp to 1 for worn through) and where each
-// point lies between their edges; others are midway and have no edges here.
+// wheels, standing a couple of millimetres proud with a rounded edge that
+// catches the light. Markings laid by roads-paint.js carry in their texture
+// coordinates their wear (roadsLevel: 0 for crisp to 1 for worn through) and
+// where each point lies between their edges; others are midway and have no
+// edges here. Road text (roadsText) carries its place in the glyph sheet
+// instead, and its edges come from the sheet's soft coverage.
 function laneShader(shader) {
   shader.uniforms.laneGrain = { value: surfaceTextures.grain };
-  shader.vertexShader = 'varying float laneWear;varying vec2 laneEdge;\n' + shader.vertexShader.replace(
+  shader.uniforms.laneGlyphs = { value: typeof roadsGlyphSheet === 'function' ? roadsGlyphSheet() : surfaceTextures.grain };
+  shader.vertexShader = 'varying float laneWear;varying vec2 laneEdge, laneGlyph;\n' + shader.vertexShader.replace(
     '#include <uv_vertex>',
     `#include <uv_vertex>
-    float laneCode = uv.y - 100., laneLevel = floor(laneCode * .5);
-    laneWear = uv.y > 50. ? laneLevel / 32. : .5;
-    laneEdge = uv.y > 50. ? vec2(uv.x, laneCode - 2. * laneLevel) : vec2(.5);`,
+    float laneCode = uv.y - 100., laneLevel = floor(laneCode * .5), glyphLevel = floor(uv.x * .5);
+    bool glyph = uv.y > 190.;
+    laneWear = glyph ? glyphLevel / 32. : uv.y > 50. ? laneLevel / 32. : .5;
+    laneEdge = uv.y > 50. && !glyph ? vec2(uv.x, laneCode - 2. * laneLevel) : vec2(.5);
+    laneGlyph = glyph ? vec2(uv.x - 2. * glyphLevel, uv.y - 200.) : vec2(-1.);`,
   );
-  shader.fragmentShader = 'varying float laneWear;varying vec2 laneEdge;uniform sampler2D laneGrain;\n' + shader.fragmentShader.replace(
+  shader.fragmentShader = 'varying float laneWear;varying vec2 laneEdge, laneGlyph;uniform sampler2D laneGrain, laneGlyphs;\n' + shader.fragmentShader.replace(
     '#include <color_fragment>',
     `#include <color_fragment>
     vec2 laneSlope = vec2(0.);
@@ -484,16 +578,30 @@ function laneShader(shader) {
     float loose = texture2D(groundDetail, mat2(.8, .6, -.6, .8) * site.xz * .067 + .17).a;
     // Metres to the nearest edge of the mark: how fast its edge fractions
     // change across the ground gives its width and length.
-    vec2 ex = dFdx(site.xz), ey = dFdy(site.xz), sx = dFdx(laneEdge), sy = dFdy(laneEdge);
+    vec2 ex = dFdx(site.xz), ey = dFdy(site.xz);
     float det = ex.x * ey.y - ex.y * ey.x;
     det = abs(det) < 1e-12 ? 1e-12 : det;
-    vec2 gS = vec2(sx.x * ey.y - sy.x * ex.y, sy.x * ex.x - sx.x * ey.x) / det;
-    vec2 gT = vec2(sx.y * ey.y - sy.y * ex.y, sy.y * ex.x - sx.y * ey.x) / det;
-    vec2 room = min(laneEdge, 1. - laneEdge) / max(vec2(length(gS), length(gT)), 1e-3);
-    float edge = min(room.x, room.y);
+    float edge;
+    if (laneGlyph.x < 0.) {
+      vec2 sx = dFdx(laneEdge), sy = dFdy(laneEdge);
+      vec2 gS = vec2(sx.x * ey.y - sy.x * ex.y, sy.x * ex.x - sx.x * ey.x) / det;
+      vec2 gT = vec2(sx.y * ey.y - sy.y * ex.y, sy.y * ex.x - sx.y * ey.x) / det;
+      vec2 room = min(laneEdge, 1. - laneEdge) / max(vec2(length(gS), length(gT)), 1e-3);
+      edge = min(room.x, room.y);
+    } else {
+      // Road text: the glyph sheet's coverage ramps over a few centimetres
+      // across each stroke's edge, so its slope gives the distance to it.
+      float cover = texture2D(laneGlyphs, laneGlyph).r;
+      float cx = dFdx(cover), cy = dFdy(cover);
+      vec2 gC = vec2(cx * ey.y - cy * ex.y, cy * ex.x - cx * ey.x) / det;
+      // The ramp reads only a few centimetres in: start the edge's wear a
+      // little outside it, so strokes keep their painted width.
+      edge = .014 + (cover - .5) / max(length(gC), 1.);
+    }
     // The paint lies over the chips of the asphalt and takes their relief,
-    // a millimetre or so (laneSlope tilts the normal below).
-    float relief = .0012 * grain.g + .0003 * grain.a;
+    // a millimetre or so, and stands proud of it with a rounded edge
+    // (laneSlope tilts the normal below).
+    float relief = .0012 * grain.g + .0003 * grain.a + .0022 * smoothstep(0., .012, edge);
     laneSlope = vec2(dFdx(relief), dFdy(relief));
     // Edges wear first and lose a centimetre or two raggedly, chip by chip.
     float wear = gFine.r * .55 + (gChip.a * .6 + loose * .4) * .75 - .18 + (laneWear - .5) * .75 + .22 * (1. - smoothstep(0., .05, edge));
