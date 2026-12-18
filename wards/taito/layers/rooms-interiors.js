@@ -1,26 +1,22 @@
 // Rooms behind the glass. Each shop bay and each bare window pane is drawn as
 // glass over a room found in the fragment shader ("interior mapping"), so the
-// floor, walls, ceiling, furniture and the people inside keep their depth as
-// you walk past, with no extra geometry. The room is measured in metres in the
-// wall's own frame: x across the bay from its left edge as seen from the
-// street, y up, z into the room from the glass; up is world up, the normal
-// comes from the wall and the bay width from the screen derivatives of its uv.
+// floor, walls and ceiling keep their depth as you walk past, with no extra
+// geometry. The room is measured in metres in the wall's own frame: x across
+// the bay from its left edge as seen from the street, y up, z into the room
+// from the glass; up is world up, the normal comes from the wall and the bay
+// width from the screen derivatives of its uv.
 //
-// Shop bays: one ray-box intersection finds the shell (floor, side walls,
-// ceiling, back wall), up to four more find the shop's furniture (gondolas,
-// counters, tables, stools, display tables, rows of them with gaps), and a
-// plane per person finds up to three people standing or sitting. Each kind
-// of shop lays these out its own way, seeded per bay (roomLayoutGlsl), and
-// stocks its shelves with goods drawn as shapes (packets, bottles, cartons,
-// stacked bowls, pans, books, tins, bread, flowers) in colours picked from
-// its storefront picture: one texture read per pixel, the picture as the back
-// wall where the kind keeps it, or the colour of the item it falls on. The
-// room is lit by its fixtures (tubes or downlights, with falloff and darker
-// corners), fridges glow, some shops are shut at night, and the glass mirrors
-// the street (roomMirror) under posters and stickers. Patterns fade into
-// their mean colour as their pixel footprint grows, and beyond about 40 m the
-// furniture and people fade out and the room is a plain lit box with its
-// picture at the back. The top fifth of the bay keeps the picture as a
+// Shop bays: one ray-box intersection finds the floor, side walls, ceiling
+// or back wall. The storefront pictures are photographs of real-looking shop
+// interiors, the most real thing in a shop, so the room is built from them:
+// the back wall is the inside of the bay's picture and the side walls are
+// lined with crops of it (its fridges, shelves of books or tea, its kitchen,
+// bread or plants) at the picture's own scale, one texture read per pixel.
+// The floor (tiles, stone flags or boards) and the ceiling with its tubes or
+// downlights are drawn per kind; the picture keeps its own light, a little
+// darker into the corners and further in, while floor and ceiling take the
+// fixtures' falloff; glossy floors mirror the fixtures, and the glass mirrors
+// the street (roomMirror). The top fifth of the bay keeps the picture as a
 // fascia, and the bottom its sill, for the storefront frames to sit on.
 
 // Per room kind (shopKindNames for 0 to 7; 8 the kitchenware shops of
@@ -177,20 +173,24 @@ vec4 roomPerson(vec2 q,float pose,float back,float k,float fp,vec3 staff){
   float legs=pose<.5?max(max(x-.125,max(q.y-hip,-q.y)),mix(-1.,.02-x,step(q.y,.78)))
     :max(x-.14,max(q.y-seat-.02,-q.y));
   float sd=min(min(head,neck),min(torso,legs));
-  float a=1.-smoothstep(-fp,fp,sd);
-  vec3 coat=fract(k*7.)<.5
-    ?(fract(k*13.)<.33?vec3(.05,.06,.1):fract(k*13.)<.66?vec3(.11,.11,.12):vec3(.035))
-    :(fract(k*17.)<.25?vec3(.42,.35,.26):fract(k*17.)<.5?vec3(.55,.55,.53):fract(k*17.)<.75?vec3(.24,.07,.08):vec3(.2,.22,.15));
+  // A soft edge, never sharper than a couple of centimetres: seen through
+  // glass and across a room, nobody has a cut-out's outline.
+  float a=1.-smoothstep(-max(fp,.018),max(fp,.018),sd);
+  // Clothes from the crowd's December palette, muted.
+  float ck=fract(k*7.),cj=fract(k*13.);
+  vec3 coat=ck<.3?vec3(.045,.05,.075):ck<.5?vec3(.09,.09,.095):ck<.62?vec3(.03):ck<.74?vec3(.3,.25,.19):ck<.84?vec3(.36,.36,.35):ck<.92?vec3(.17,.06,.06):vec3(.14,.15,.11);
+  coat*=.85+.3*cj;
   vec3 skin=vec3(.6,.43,.34)*(.8+.35*fract(k*23.));
   vec3 hair=fract(k*29.)<.8?vec3(.03,.025,.022):vec3(.32,.3,.29);
   if(back>1.5){coat=staff;back=0.;}
-  vec3 c=q.y<hip-.05?mix(vec3(.04,.045,.06),vec3(.1,.13,.22),step(.6,fract(k*31.))):coat;
+  vec3 c=q.y<hip-.05?mix(vec3(.035,.04,.05),vec3(.08,.1,.16),step(.6,fract(k*31.))):coat;
   float face=(1.-back)*step(q.y,hy+.035)*step(x,.07);
   c=q.y>sh+.01?mix(hair,skin,max(face,step(q.y,sh+.11)*(1.-back*.6))):c;
-  // Hands at the hips, a collar of skin or shirt at the neck.
-  c=mix(c,skin,(1.-back)*step(abs(q.y-hip+.02),.05)*step(abs(x-tw+.02),.03));
-  // Round: lit from above and in front, darker at the sides.
-  c*=(.62+.38*sqrt(max(1.-pow(q.x/(tw+.02),2.),0.)))*(.85+.25*smoothstep(sh-.3,sh,q.y));
+  // Rounded and lit from the fittings above: bright across the shoulders
+  // and the top of the head, falling off round the sides and into shadow
+  // below the waist.
+  float round_=sqrt(max(1.-pow(q.x/(q.y>sh?.11:tw+.02),2.),0.));
+  c*=(.45+.55*round_)*mix(.35,1.,smoothstep(.1,sh+.05,q.y))*(1.+.35*smoothstep(sh-.12,sh+.02,q.y)*step(q.y,sh+.06)*round_);
   return vec4(c,a);
 }
 vec4 roomItem(float u,float v,float ih,float style,vec3 c,float k){
@@ -636,10 +636,13 @@ function roomCore(bay, glass) {
         vec3 light = roomHome.x + lit * roomHome.y * tone * (.6 + .5 * roomB);
         // A lamp's warm pool in a corner of some homes, and a television's
         // blue glow in others, at night.
-        float telly = lit * (1. - office) * step(.62, fract(roomA * 5.9)) * step(.5, roomHome.y);
+        float telly = lit * (1. - office) * step(.86, fract(roomA * 5.9)) * step(.5, roomHome.y);
         vec2 lampAt = vec2(mix(.4, bayW - .4, step(.5, fract(roomB * 3.3))), 1.25);
         float corner = lit * (1. - office) * step(.4, fract(roomB * 13.1)) * back * (1. - smoothstep(.0, .9, length(Q.xy - lampAt)));
-        light += roomHome.y * (corner * vec3(1., .62, .3) * 1.4 + telly * vec3(.35, .5, .9) * (.5 + .5 * smoothstep(wDeep, 0., Q.z)));
+        // A room watching television keeps its main light low: the screen's
+        // cool flicker falls on the walls around it, not over the whole room.
+        light = mix(light, roomHome.x + lit * roomHome.y * tone * .3, telly);
+        light += roomHome.y * (corner * vec3(1., .62, .3) * 1.4 + telly * vec3(.1, .15, .3) * (.3 + .7 * smoothstep(1.6, 0., abs(Q.x - bayW * .5) + abs(Q.z - wDeep) * .5)));
         inside = alb * ao * fall * light + lamp * lit * roomHome.y * 2.6 * tone;
         if (wNear > 0.) {
           // Monitors on the desks, their backs to the street, a glow round them at night.
