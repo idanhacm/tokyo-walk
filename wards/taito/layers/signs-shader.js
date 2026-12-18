@@ -62,46 +62,50 @@ const signGlsl = {
     signSeed = floor((signB - 4. * signK) * 1024.);
   } else diffuseColor.rgb *= vColor;
   #endif
-  // The look from the seed's step (a whole number), the frame from its top.
-  float signFrame = floor(signSeed / 256.);
-  vec4 signH = fract(sin(signSeed * vec4(12.9898, 78.233, 37.719, 4.581) + vec4(1.3, 4.1, 2.7, 7.9)) * 43758.5453);
-  vec4 signG = fract(sin(signSeed * vec4(53.37, 19.79, 43.13, 23.91) + vec4(3.1, .7, 5.3, 2.2)) * 43758.5453);
-  // Metres from the first corner and from the nearest edges; the size of a
-  // pixel on the face, for fading what is finer.
-  vec2 signM = signP * signS;
-  vec2 signD = min(signM, signS - signM);
-  float signE = min(signD.x, signD.y);
-  float signPx = max(max(fwidth(signM.x), fwidth(signM.y)), 1e-4);
-  bool signBox = signK == 0. || signK == 1. || signK == 6.;
-  signRimW = signK < 1.5 ? .03 + .016 * signH.w : signK == 6. ? .012 : 0.;
-  float signRim = signRimW > 0. ? 1. - smoothstep(signRimW - .5 * signPx, signRimW + .5 * signPx, signE) : 0.;
-  vec3 signRimC = signFrame < .5 ? vec3(.46, .47, .48) : signFrame < 1.5 ? vec3(.74, .73, .69) : signFrame < 2.5 ? vec3(.026) : vec3(.075, .05, .032);
-  // Tubes along the long side, about 25 cm apart, or LED modules closer.
-  bool signAcross = signS.x > signS.y;
-  float signLed = step(.68, signG.y);
-  {
+  // Only a coded face does more than test its colour. The look from the
+  // seed's step (a whole number), the frame from its top.
+  float signFrame = 0., signE = 1., signPx = 1., signRim = 0., signNeon = 0., signHalo = 0.;
+  vec4 signH = vec4(.5), signG = vec4(.5);
+  vec2 signM = vec2(.5), signD = vec2(.5);
+  vec3 signRimC = vec3(.5), signNeonC = vec3(1.);
+  bool signBox = false, signAcross = false;
+  float signLed = 0.;
+  if (signK >= 0.) {
+    signFrame = floor(signSeed / 256.);
+    signH = fract(sin(signSeed * vec4(12.9898, 78.233, 37.719, 4.581) + vec4(1.3, 4.1, 2.7, 7.9)) * 43758.5453);
+    signG = fract(sin(signSeed * vec4(53.37, 19.79, 43.13, 23.91) + vec4(3.1, .7, 5.3, 2.2)) * 43758.5453);
+    // Metres from the first corner and from the nearest edges; the size of
+    // a pixel on the face, for fading what is finer.
+    signM = signP * signS;
+    signD = min(signM, signS - signM);
+    signE = min(signD.x, signD.y);
+    signPx = max(max(fwidth(signM.x), fwidth(signM.y)), 1e-4);
+    signBox = signK == 0. || signK == 1. || signK == 6.;
+    signRimW = signK < 1.5 ? .03 + .016 * signH.w : signK == 6. ? .012 : 0.;
+    signRim = signRimW > 0. ? 1. - smoothstep(signRimW - .5 * signPx, signRimW + .5 * signPx, signE) : 0.;
+    signRimC = signFrame < .5 ? vec3(.46, .47, .48) : signFrame < 1.5 ? vec3(.74, .73, .69) : signFrame < 2.5 ? vec3(.026) : vec3(.075, .05, .032);
+    // Tubes along the long side, about 25 cm apart, or LED modules closer.
+    signAcross = signS.x > signS.y;
+    signLed = step(.68, signG.y);
     float span = signAcross ? signS.y : signS.x;
     float cc = signAcross ? signP.y : signP.x;
     signN = max(1., floor(span / mix(.25, .12, signLed) + .5));
     float t = (fract(cc * signN) - .5) * span / signN;
     float sg = mix(.055, .04, signLed);
     signTube = mix(.4, exp(-t * t / (2. * sg * sg)), clamp(span / signN / signPx / 4. - .25, 0., 1.));
-  }
-  // Neon: the tubes are the lettering (the picture's alpha), the board is
-  // opaque and black, and the halo reads the lettering a few mip levels up.
-  float signNeon = 0., signHalo = 0.;
-  vec3 signNeonC = signH.z < .22 ? vec3(1., .1, .42) : signH.z < .42 ? vec3(.12, .42, 1.) : signH.z < .58 ? vec3(.18, 1., .32) : signH.z < .78 ? vec3(1., .42, .06) : signH.z < .9 ? vec3(1., .08, .05) : vec3(1., .82, .62);
-  #ifdef USE_MAP
-  {
-    vec2 ts = vec2(textureSize(map, 0));
-    float lod = max(3.2, log2(max(length(dFdx(vMapUv) * ts), length(dFdy(vMapUv) * ts))) + 1.5);
+    // Neon: the tubes are the lettering (the picture's alpha), the board is
+    // opaque and black, and the halo reads the lettering a few mip levels up.
+    signNeonC = signH.z < .22 ? vec3(1., .1, .42) : signH.z < .42 ? vec3(.12, .42, 1.) : signH.z < .58 ? vec3(.18, 1., .32) : signH.z < .78 ? vec3(1., .42, .06) : signH.z < .9 ? vec3(1., .08, .05) : vec3(1., .82, .62);
+    #ifdef USE_MAP
     if (signK == 7.) {
+      vec2 ts = vec2(textureSize(map, 0));
+      float lod = max(3.2, log2(max(length(dFdx(vMapUv) * ts), length(dFdy(vMapUv) * ts))) + 1.5);
       signNeon = smoothstep(.35, .65, diffuseColor.a) * smoothstep(.15, .45, dot(diffuseColor.rgb, vec3(.3, .59, .11)));
       signHalo = textureLod(map, vMapUv, lod).a;
       diffuseColor.a = 1.;
     }
+    #endif
   }
-  #endif
   if (signK >= 0.) {
     vec3 c = diffuseColor.rgb;
     if (signK == 1.) c = vec3(.74, .73, .69);
@@ -149,10 +153,10 @@ const signGlsl = {
 `,
   // After the normal: the frame's rounded edge.
   normal: `
-  {
+  if (signRim > 0. && signRimW > .02) {
     vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition);
     vec2 s0 = dFdx(signP), s1 = dFdy(signP);
-    if (signRim > 0. && signRimW > .02) {
+    {
       vec3 q1p = cross(q1, normal), q0p = cross(normal, q0);
       vec3 o = signD.x < signD.y ? (q1p * s0.x + q0p * s1.x) * sign(signP.x - .5) : (q1p * s0.y + q0p * s1.y) * sign(signP.y - .5);
       float ol = length(o);
