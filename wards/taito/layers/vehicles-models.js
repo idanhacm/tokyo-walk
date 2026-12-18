@@ -410,7 +410,7 @@ function vehicleLoft(g, s, fine) {
   const flareOut = (x) => {
     let f = 0;
     for (const a of axles) f = Math.max(f, Math.exp(-(((x - a) / (Ra * 1.25)) ** 2)));
-    return f * (s.flare ?? 0.018);
+    return f * (s.flare ?? 0.024);
   };
   const lipAt = (x) => {
     let f = 0;
@@ -418,10 +418,10 @@ function vehicleLoft(g, s, fine) {
       const d = Math.abs(x - a);
       f = Math.max(f, d < Ra ? 1 : d < Ra + flare ? 1 - (d - Ra) / flare : 0);
     }
-    return f * (s.lip ?? 0.014);
+    return f * (s.lip ?? 0.019);
   };
   const tuck = s.tuck ?? 0.07,
-    tumble = s.tumble ?? 0.035,
+    tumble = s.tumble ?? 0.052,
     crease = s.crease ?? 0.8,
     crownH = s.crown ?? 0.05;
   // Rows of the fine half section, bottom to top, as [z, y]: 0-1 the sill's
@@ -440,16 +440,16 @@ function vehicleLoft(g, s, fine) {
     let wr = s.roofW * W2;
     if (x > s.xf) wr = lerp(wr, w - 0.1, clamp((x - s.xf) / (s.xc - s.xf), 0, 1));
     else if (x < s.xr) wr = lerp(wr, w - 0.1, clamp((s.xr - x) / (s.xr - s.xt), 0, 1));
-    const wb = w - tumble - 0.012;
+    const wb = w - tumble - 0.014;
     wr = Math.min(wr, wb - 0.03);
     const side = [
       [w - tuck - 0.035, sl],
-      [w - tuck * 0.45 + lp * 0.4, sl + Math.min(0.014, h * 0.06)],
-      [w - 0.016 + lp, sl + Math.min(0.045, h * 0.16)],
-      [w - 0.006 + lp * 0.35 + fo * 0.7, sl + Math.min(0.1, h * 0.3)],
-      [w + fo, sl + h * 0.44],
-      [w - 0.004 + fo * 0.5, sl + h * 0.66],
-      [w - 0.009 + fo * 0.2, sl + h * crease],
+      [w - tuck * 0.5 + lp * 0.4, sl + Math.min(0.014, h * 0.06)],
+      [w - 0.03 + lp, sl + Math.min(0.045, h * 0.16)],
+      [w - 0.011 + lp * 0.35 + fo * 0.7, sl + Math.min(0.1, h * 0.3)],
+      [w + fo, sl + h * 0.47],
+      [w - 0.006 + fo * 0.5, sl + h * 0.66],
+      [w - 0.015 + fo * 0.2, sl + h * crease],
       [w - tumble, b - Math.min(0.016, h * 0.1)],
       [wb, b],
     ];
@@ -474,14 +474,14 @@ function vehicleLoft(g, s, fine) {
   const corner = (x0, r, dir, steps) => {
     for (let i = 0; i <= steps; i++) xs.push(x0 + dir * r * (1 - Math.sin((i / steps) * PI * 0.5)));
   };
-  corner(xF - cf, cf, 1, fine ? 5 : 1);
-  corner(xB + cb, cb, -1, fine ? 4 : 1);
+  corner(xF - cf, cf, 1, fine ? 8 : 1);
+  corner(xB + cb, cb, -1, fine ? 7 : 1);
   // The ends round over: the last few centimetres of each end draw in
   // towards the middle of its face, so no edge of the face is sharp.
   const filF = fine ? (s.filletF ?? 0.07) : 0,
     filB = fine ? (s.filletB ?? 0.06) : 0;
   if (fine) {
-    for (const f of [0.5, 0.13]) xs.push(xF - filF * f, xB + filB * f);
+    for (const f of [0.7, 0.42, 0.2, 0.06]) xs.push(xF - filF * f, xB + filB * f);
     xs.push(xF - filF, xB + filB);
   }
   for (const a of axles) {
@@ -505,15 +505,15 @@ function vehicleLoft(g, s, fine) {
   for (const x of [s.xc, s.xf, s.xr, s.xt, ...(s.header ? [xHead] : []), ...s.top.map((p) => p[0]), ...(fine ? [xFrit, xCowl, ...(s.rearGlass ? [xRear] : []), ...(s.glass || []).flat(), ...(s.pillars || []).flat()] : [])])
     if (x > xB && x < xF) xs.push(x);
   xs.sort((a, b) => b - a);
-  const step = fine ? 0.3 : 1.2;
+  const step = fine ? 0.24 : 1.2;
   for (let i = 0; i < xs.length - 1; i++)
     if (xs[i] - xs[i + 1] > step) xs.splice(i + 1, 0, xs[i] - Math.min(step, (xs[i] - xs[i + 1]) / 2));
   const st = [];
   for (const x of xs) if (x <= xF && x >= xB && (!st.length || st[st.length - 1] - x > (fine || (s.header && x === xHead) ? 0.0005 : 0.16))) st.push(x);
   if (st[st.length - 1] > xB + 1e-4) st.push(xB);
-  const rows = fine ? [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16] : [0, 4, 6, 8, 12, 14, 16];
+  const rows = fine ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] : [0, 4, 6, 8, 12, 14, 16];
   const roles = fine
-    ? ['rocker', 'rocker', 'sill', 'side', 'side', 'upper', 'shoulder', 'belt', 'seal', 'glass', 'glass', 'frame', 'top', 'top']
+    ? ['rocker', 'rocker', 'sill', 'side', 'side', 'side', 'upper', 'shoulder', 'belt', 'seal', 'glass', 'glass', 'frame', 'top', 'top', 'top']
     : ['side', 'side', 'upper', 'glass', 'frame', 'top'];
   // A station's ring as built: the section, its ends drawn in. [x, y, z] per row.
   const ringAt = (x) => {

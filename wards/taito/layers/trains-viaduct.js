@@ -19,7 +19,9 @@ const TRAIN_CAR = 20,
   TRAIN_PITCH = 20.5,
   TRAIN_CARS = 10,
   TRAIN_RAIL = 6.35,
-  TRAIN_BOGIE = 6.9;
+  TRAIN_BOGIE = 6.9,
+  // Cars nearer than this draw their detailed version.
+  TRAIN_NEAR = 110;
 const trainBands = [
   [0.47, 0.73, 0.16],
   [0.0, 0.62, 0.86],
@@ -257,8 +259,10 @@ function trainsStart() {
   for (const t of trains.tracks) trainPlan(t, trains.tracks);
   const [map, mask] = trainSheet(),
     material = trainMaterial(map, mask);
-  trains.meshes = ['mid', 'panto', 'cab'].map((kind) => {
-    const g = trainGeometry(kind),
+  // The detailed versions of a middle car, one with a pantograph and a cab
+  // car, then their far versions.
+  trains.meshes = ['mid', 'panto', 'cab', 'mid', 'panto', 'cab'].map((kind, i) => {
+    const g = trainGeometry(kind, i > 2),
       cap = kind === 'cab' ? 48 : 160;
     g.setAttribute('trainBand', new T.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(T.DynamicDrawUsage));
     // Per car: a seed for its passengers, the doors open on its right and
@@ -352,13 +356,24 @@ function trainSheet() {
     c.fillRect(20, 256 + 26, 216, 100);
     c.fillStyle = '#16181a';
     c.fillRect(124, 256 + 20, 8, 112);
+    // The destination display over the screen: amber dots on black,
+    // blurred past reading.
+    c.fillStyle = '#060606';
+    c.fillRect(74, 256 + 27, 108, 20);
+    for (let i = 0; i < 26; i++) {
+      c.fillStyle = 'rgba(214,128,30,' + (0.35 + 0.4 * rnd()) + ')';
+      c.fillRect(80 + i * 3.7 + rnd(), 256 + 31 + rnd() * 3, 2.4, 6 + rnd() * 6);
+    }
     for (const x of [40, 216]) {
+      // A lamp housing: the head lamp's lens over the tail lamp.
+      c.fillStyle = '#16191c';
+      c.fillRect(x - 17, 256 + 180, 34, 50);
       c.fillStyle = '#e8eef2';
       c.beginPath();
       c.arc(x, 256 + 196, 11, 0, 2 * PI);
       c.fill();
       c.fillStyle = '#9b1a14';
-      c.fillRect(x - 10, 256 + 216, 20, 8);
+      c.fillRect(x - 12, 256 + 214, 24, 10);
     }
     c.fillStyle = '#4b5056';
     c.fillRect(100, 256 + 172, 56, 74);
@@ -433,6 +448,22 @@ function trainMaterial(map, mask) {
         )
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .08, trainM.r);')
         .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+  {
+    // Beads pressed along the stainless panels under the windows, every
+    // 4.5 cm, catching the light; gone on the door leaves, and faded out
+    // where a pixel spans more than a bead.
+    float by = vTrainLocal.y, ax = abs(vTrainLocal.x), dd = abs(ax - (ax < 4.9 ? 2.45 : 7.35));
+    float bead = step(1.3, abs(vTrainLocal.z)) * step(.5, vMapUv.y) * step(1.14, by) * step(by, 1.94) * step(.7, dd) * step(ax, 9.85) * (1. - trainGap);
+    bead *= 1. - smoothstep(.006, .018, fwidth(by));
+    if (bead > 0.) {
+      vec3 trUp = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);
+      normal = normalize(normal + trUp * sin(by * 139.6) * .13 * bead);
+    }
+  }`,
+        )
+        .replace(
           '#include <opaque_fragment>',
           `{
     // Windows and open doorways: the lit inside with its passengers seen
@@ -455,6 +486,18 @@ function trainMaterial(map, mask) {
       float trF = (.04 + .96 * pow(1. - trNV, 5.)) * (1. - trainGap);
       vec3 trM = vehicleMirror(reflect(trV, trN), vec3(0.), trN, trAmb, vec3(0.), 0.);
       outgoingLight = mix(trIn * mix(vec3(.72, .8, .78), vec3(1.), trainGap), trM, trF) + reflectedLight.directSpecular * (1. - trainGap);
+    }
+    // The cab: head lamps lit at the front of the train, tail lamps at the
+    // back, and the destination display's amber dots, too blurred to read.
+    if (vMapUv.x < .25 && vMapUv.y < .5) {
+      vec3 tc = sampledDiffuseColor.rgb;
+      float trRear = step(5., vTrainInfo.x),
+        trWhite = smoothstep(.55, .75, min(tc.r, min(tc.g, tc.b))) * (1. - trainM.g),
+        trRed = step(.2, tc.r - tc.g * 3.) * step(tc.g, .06),
+        trAmber = step(.1, tc.r) * step(.03, tc.g) * step(tc.b, .03) * step(tc.g * 1.5, tc.r);
+      outgoingLight += vec3(1., .95, .86) * trWhite * (1. - trRear) * (.6 + 4.2 * trainLit)
+        + vec3(1., .07, .03) * trRed * trRear * (.5 + 2.6 * trainLit)
+        + vec3(1., .55, .12) * trAmber * (.3 + 1.2 * trainLit);
     }
   }
   #include <opaque_fragment>`,
@@ -544,99 +587,285 @@ vec4 trainInside(vec3 ro,vec3 rd,vec4 info,vec3 light,vec3 lamp){
 }
 `;
 // A car: origin at its middle on the rail top, length along x (front +x).
-function trainGeometry(kind) {
+// Near (far false): a wide body that bulges out above the skirt and leans
+// in under the cantrail, beaded below the windows (in the shader), rubber
+// bellows of folds at the gangways, a cab with a raked screen standing
+// proud of the body on chamfered corners, bogies with side frames, axle
+// boxes, coil springs and brake units, equipment cases under the floor and
+// air conditioners with their fans on the roof. Far: the same outline in a
+// few faces.
+function trainGeometry(kind, far = false) {
   const p = [],
     n = [],
     u = [],
     c = [],
     idx = [],
     U = (x, y) => [x / 1024, 1 - y / 512];
-  const quad = (a, b, d, e, uv, col = [1, 1, 1]) => {
+  const quadN = (a, b, d, e, uv, col, ns) => {
     const base = p.length / 3,
       nn = vehicleNorm(vehicleCross(vehicleSub(d, a), vehicleSub(e, b)));
-    for (const v of [a, b, d, e]) p.push(...v), n.push(...nn), c.push(...col);
+    [a, b, d, e].forEach((v, i) => {
+      p.push(...v);
+      n.push(...(ns ? ns[i] : nn));
+      c.push(...col);
+    });
     u.push(...uv[0], ...uv[1], ...uv[2], ...uv[3]);
     idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
+  const quad = (a, b, d, e, uv, col = [1, 1, 1], ns = null) => quadN(a, b, d, e, uv, col, ns);
   const plain = (px, py) => {
     const t = U(px, py);
     return [t, t, t, t];
   };
-  const box = (x0, y0, z0, x1, y1, z1, uv, col) => {
+  const box = (x0, y0, z0, x1, y1, z1, uv, col, bottom = false) => {
     quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], uv, col);
     quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], uv, col);
     quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], uv, col);
     quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], uv, col);
     quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], uv, col);
+    if (bottom) quad([x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], uv, col);
+  };
+  // A tube along x (or y when up) of radius r with seg sides.
+  const tube = (a, b, r, seg, uv, col, axis = 'x') => {
+    for (let i = 0; i < seg; i++) {
+      const a0 = (i / seg) * 2 * PI,
+        a1 = ((i + 1) / seg) * 2 * PI,
+        P = (o, t) => (axis === 'x' ? [o[0], o[1] + Math.cos(t) * r, o[2] + Math.sin(t) * r] : [o[0] + Math.cos(t) * r, o[1], o[2] + Math.sin(t) * r]),
+        N = (t) => (axis === 'x' ? [0, Math.cos(t), Math.sin(t)] : [Math.cos(t), 0, Math.sin(t)]);
+      if (axis === 'x') quad(P(a, a1), P(b, a1), P(b, a0), P(a, a0), uv, col, [N(a1), N(a1), N(a0), N(a0)]);
+      else quad(P(a, a0), P(b, a0), P(b, a1), P(a, a1), uv, col, [N(a0), N(a0), N(a1), N(a1)]);
+    }
   };
   const L = 9.9,
     Wd = 1.475,
     y0 = 1.05,
     y1 = 3.25,
-    roof = 3.62;
-  // Sides.
-  for (const s of [-1, 1]) {
-    const z = s * Wd,
-      uv = s > 0 ? [U(0, 255), U(1024, 255), U(1024, 0), U(0, 0)] : [U(1024, 255), U(0, 255), U(0, 0), U(1024, 0)];
-    if (s > 0) quad([-L, y0, z], [L, y0, z], [L, y1, z], [-L, y1, z], uv);
-    else quad([L, y0, z], [-L, y0, z], [-L, y1, z], [L, y1, z], uv);
-  }
-  // The roof: four facets curving over.
-  const arc = [[Wd, y1], [Wd - 0.12, y1 + 0.18], [Wd - 0.45, roof - 0.06], [0.8, roof], [-0.8, roof], [-Wd + 0.45, roof - 0.06], [-Wd + 0.12, y1 + 0.18], [-Wd, y1]];
+    roof = 3.62,
+    dark = plain(640, 384),
+    grey = plain(384, 384),
+    sideV = (y) => 1 - (255 * (1 - (y - 1.05) / 2.2)) / 512;
+  // The body's section, skirt to cantrail, as [z, y].
+  const sec = far
+    ? [[Wd - 0.05, y0], [Wd, 1.6], [Wd - 0.04, y1]]
+    : [[Wd - 0.085, y0], [Wd - 0.035, 1.16], [Wd - 0.006, 1.38], [Wd, 1.75], [Wd, 2.45], [Wd - 0.014, 2.95], [Wd - 0.042, y1]];
+  // Normals at each row: across the section, smoothed between strips.
+  const secN = sec.map((_, i) => {
+    const a = sec[Math.max(0, i - 1)],
+      b = sec[Math.min(sec.length - 1, i + 1)],
+      dz = b[0] - a[0],
+      dy = b[1] - a[1],
+      l = Math.hypot(dz, dy) || 1;
+    return [0, -dz / l, dy / l];
+  });
+  for (const s of [-1, 1])
+    for (let i = 0; i + 1 < sec.length; i++) {
+      const [za, ya] = sec[i],
+        [zb, yb] = sec[i + 1],
+        na = [0, secN[i][1], secN[i][2] * s],
+        nb = [0, secN[i + 1][1], secN[i + 1][2] * s],
+        va = sideV(ya),
+        vb = sideV(yb);
+      if (s > 0) quad([-L, ya, za], [L, ya, za], [L, yb, zb], [-L, yb, zb], [[0, va], [1, va], [1, vb], [0, vb]], [1, 1, 1], [na, na, nb, nb]);
+      else quad([L, ya, -za], [-L, ya, -za], [-L, yb, -zb], [L, yb, -zb], [[1, va], [0, va], [0, vb], [1, vb]], [1, 1, 1], [na, na, nb, nb]);
+    }
+  // The roof: an arc from the cantrail over the top, smooth shaded.
+  const top = sec[sec.length - 1][0],
+    arc = far
+      ? [[top, y1], [Wd - 0.4, roof - 0.07], [-(Wd - 0.4), roof - 0.07], [-top, y1]]
+      : [[top, y1], [top - 0.1, y1 + 0.15], [Wd - 0.42, roof - 0.08], [0.75, roof - 0.01], [-0.75, roof - 0.01], [-(Wd - 0.42), roof - 0.08], [-(top - 0.1), y1 + 0.15], [-top, y1]];
+  const arcN = arc.map((_, i) => {
+    const a = arc[Math.max(0, i - 1)],
+      b = arc[Math.min(arc.length - 1, i + 1)],
+      dz = b[0] - a[0],
+      dy = b[1] - a[1],
+      l = Math.hypot(dz, dy) || 1;
+    return [0, -dz / l, dy / l];
+  });
   for (let i = 0; i + 1 < arc.length; i++) {
     const [za, ya] = arc[i],
-      [zb, yb] = arc[i + 1];
-    quad([-L, ya, za], [L, ya, za], [L, yb, zb], [-L, yb, zb], plain(384, 384));
+      [zb, yb] = arc[i + 1],
+      na = arcN[i],
+      nb = arcN[i + 1];
+    quad([-L, ya, za], [L, ya, za], [L, yb, zb], [-L, yb, zb], grey, [1, 1, 1], [na, na, nb, nb]);
   }
-  // Ends: a cab front, or a gangway end.
-  for (const e of [-1, 1]) {
-    const x = e * L,
-      cab = kind === 'cab' && e > 0,
-      uv = cab ? [U(0, 511), U(256, 511), U(256, 256), U(0, 256)] : [U(768, 511), U(1024, 511), U(1024, 256), U(768, 256)];
-    quad([x, y0, e * Wd], [x, y0, -e * Wd], [x, y1, -e * Wd], [x, y1, e * Wd], uv);
-    // The end of the roof's curve.
+  // The ends: a gangway end, or a cab.
+  const endFace = (x, e, cell) => {
+    // Strips following the section, the end's cell spread over them.
+    const [cu0, cu1] = cell;
+    for (let i = 0; i + 1 < sec.length; i++) {
+      const [za, ya] = sec[i],
+        [zb, yb] = sec[i + 1],
+        V = (y) => 1 - (511 - ((y - y0) / (y1 - y0)) * 255) / 512,
+        Uz = (z) => (cu0 + ((Wd - e * z) / (2 * Wd)) * (cu1 - cu0)) / 1024;
+      quad([x, ya, e * za], [x, ya, -e * za], [x, yb, -e * zb], [x, yb, e * zb], [[Uz(e * za), V(ya)], [Uz(-e * za), V(ya)], [Uz(-e * zb), V(yb)], [Uz(e * zb), V(yb)]]);
+    }
+    // The end of the roof's arc.
     for (let i = 0; i + 1 < arc.length; i++) {
       const [za, ya] = arc[i],
         [zb, yb] = arc[i + 1];
-      if (e > 0) quad([x, y1, 0], [x, y1, 0], [x, yb, zb], [x, ya, za], plain(384, 384));
-      else quad([x, y1, 0], [x, y1, 0], [x, ya, za], [x, yb, zb], plain(384, 384));
+      if (e > 0) quad([x, y1, 0], [x, y1, 0], [x, yb, zb], [x, ya, za], grey);
+      else quad([x, y1, 0], [x, y1, 0], [x, ya, za], [x, yb, zb], grey);
     }
-    if (cab) {
-      // A skirt under the cab and a coupler.
-      box(L - 0.25, 0.55, -1.3, L + 0.05, y0, 1.3, plain(640, 384), [0.8, 0.8, 0.8]);
-      box(L, 0.75, -0.12, L + 0.35, 0.95, 0.12, plain(640, 384));
+  };
+  for (const e of [-1, 1]) {
+    const cab = kind === 'cab' && e > 0;
+    if (!cab) {
+      endFace(e * L, e, [768, 1024]);
+      continue;
     }
+    if (far) {
+      endFace(L, 1, [0, 256]);
+      box(L - 0.25, 0.55, -1.3, L + 0.05, y0, 1.3, dark, [0.8, 0.8, 0.8]);
+      continue;
+    }
+    // The cab: its face stands 0.3 m proud of the body on chamfered
+    // corners, upright to the waist and raked back above it to the roof.
+    const xs = L + 0.3,
+      xt = L + 0.07,
+      yw = 2.06,
+      wn = Wd - 0.24,
+      fx = (y) => (y <= yw ? xs : xs + ((xt - xs) * (y - yw)) / (y1 - yw)),
+      V = (y) => 1 - (511 - ((y - y0) / (y1 - y0)) * 255) / 512,
+      Uz = (z) => ((wn - z) / (2 * wn)) * 0.25,
+      rows = [y0, 1.38, 1.75, yw, 2.6, y1],
+      zs = (y) => {
+        let z = sec[0][0];
+        for (let i = 0; i + 1 < sec.length; i++) if (y >= sec[i][1] && y <= sec[i + 1][1]) z = sec[i][0] + ((sec[i + 1][0] - sec[i][0]) * (y - sec[i][1])) / (sec[i + 1][1] - sec[i][1] || 1);
+        return z;
+      };
+    for (let i = 0; i + 1 < rows.length; i++) {
+      const ya = rows[i],
+        yb = rows[i + 1],
+        xa = fx(ya),
+        xb = fx(yb);
+      // The face, across the cab texture.
+      quad([xa, ya, wn], [xa, ya, -wn], [xb, yb, -wn], [xb, yb, wn], [[Uz(wn), V(ya)], [Uz(-wn), V(ya)], [Uz(-wn), V(yb)], [Uz(wn), V(yb)]]);
+      // The chamfered corners back to the body's side, the cab's paint
+      // and band carried round them.
+      for (const k of [-1, 1]) {
+        const ua = 0.004,
+          A = [L, ya, k * zs(ya)],
+          B = [L, yb, k * zs(yb)],
+          C = [xb, yb, k * wn],
+          D = [xa, ya, k * wn],
+          uv = [[ua, V(ya)], [ua, V(yb)], [ua, V(yb)], [ua, V(ya)]];
+        if (k > 0) quad(A, B, C, D, uv);
+        else quad(A, D, C, B, [uv[0], uv[3], uv[2], uv[1]]);
+      }
+    }
+    // The cab roof over the raked screen, back to the body's roof.
+    const zt = zs(y1);
+    quad([L, y1, zt], [L, y1, -zt], [xt, y1, -wn], [xt, y1, wn], grey);
+    for (let i = 0; i + 1 < arc.length; i++) {
+      const [za, ya] = arc[i],
+        [zb, yb] = arc[i + 1];
+      quad([L, y1, 0], [L, y1, 0], [L, yb, zb], [L, ya, za], grey);
+    }
+    // The skirt under the cab, the coupler and its cover.
+    box(L - 0.2, 0.5, -1.25, xs + 0.02, y0, 1.25, dark, [0.85, 0.85, 0.85], true);
+    box(xs, 0.72, -0.13, xs + 0.32, 0.92, 0.13, dark, [1.2, 1.2, 1.2]);
+    // Wiper arms lying on the screen.
+    for (const z of [-0.45, 0.45]) quad([fx(2.2) + 0.012, 2.2, z - 0.4], [fx(2.2) + 0.012, 2.2, z + 0.02], [fx(2.24) + 0.012, 2.24, z + 0.02], [fx(2.24) + 0.012, 2.24, z - 0.4], dark, [0.6, 0.6, 0.6]);
   }
-  // Rubber gangway bellows meeting the next car's in the 0.5 m between.
+  // Rubber gangway bellows of folds, meeting the next car's in the gap.
   for (const e of [-1, 1]) {
     if (kind === 'cab' && e > 0) continue;
-    const a = e * L,
-      b = e * (L + 0.245);
-    box(Math.min(a, b), 1.2, -0.62, Math.max(a, b), 3.08, 0.62, plain(640, 384), [0.55, 0.55, 0.55]);
+    if (far) {
+      box(Math.min(e * L, e * (L + 0.245)), 1.2, -0.62, Math.max(e * L, e * (L + 0.245)), 3.08, 0.62, dark, [0.55, 0.55, 0.55]);
+      continue;
+    }
+    for (let f = 0; f < 5; f++) {
+      const a = e * (L + f * 0.05),
+        b = e * (L + f * 0.05 + 0.05),
+        w = f % 2 ? 0.6 : 0.66,
+        h = f % 2 ? 0.03 : 0;
+      box(Math.min(a, b), 1.18 + h, -w, Math.max(a, b), 3.1 - h, w, dark, f % 2 ? [0.45, 0.45, 0.45] : [0.7, 0.7, 0.72]);
+    }
   }
-  // Underframe equipment and the bogies.
-  box(-5.2, 0.5, -1.25, 5.2, y0, 1.25, plain(640, 384));
+  // Under the floor: the sole bar and equipment cases of several sizes,
+  // an air tank.
+  if (far) box(-5.2, 0.5, -1.25, 5.2, y0, 1.25, dark);
+  else {
+    box(-L + 0.4, 0.92, -1.32, L - 0.4, y0, 1.32, dark, [0.7, 0.7, 0.7]);
+    for (const [xa, xb, ya, d, k] of [[-5.1, -3.0, 0.42, 1.18, 1.1], [-2.7, -0.4, 0.5, 1.22, 0.95], [-0.1, 1.5, 0.36, 1.1, 1.25], [1.8, 3.4, 0.55, 1.2, 1.0], [3.7, 5.0, 0.45, 1.15, 1.15]])
+      box(xa, ya, -d, xb, 0.92, d, dark, [k, k, k * 1.02], true);
+    tube([-2.6, 0.62, -0.85], [-0.5, 0.62, -0.85], 0.2, 8, dark, [1.3, 1.3, 1.3]);
+  }
+  // The bogies: wheel sets, and near ones their side frames with axle
+  // boxes and coil springs over them, brake units and a bolster.
   for (const bx of [-TRAIN_BOGIE, TRAIN_BOGIE]) {
-    box(bx - 1.35, 0.32, -1.05, bx + 1.35, 0.78, 1.05, plain(640, 384), [1.4, 1.4, 1.4]);
+    if (far) {
+      box(bx - 1.35, 0.25, -1.05, bx + 1.35, 0.8, 1.05, dark, [1.2, 1.2, 1.2]);
+      continue;
+    }
+    for (const k of [-1, 1]) {
+      const z = k * 0.86;
+      // Side frame: deep in the middle, lifting over the axle boxes.
+      box(bx - 0.55, 0.42, z - 0.08, bx + 0.55, 0.72, z + 0.08, dark, [1.35, 1.35, 1.35]);
+      for (const s of [-1, 1]) {
+        box(bx + s * 0.55, 0.62, z - 0.07, bx + s * 1.45, 0.76, z + 0.07, dark, [1.35, 1.35, 1.35]);
+        // Axle box and the coil spring over it.
+        box(bx + s * 1.05 - 0.16, 0.3, z - 0.1, bx + s * 1.05 + 0.16, 0.52, z + 0.1, dark, [1.1, 1.1, 1.1]);
+        tube([bx + s * 1.05, 0.52, z], [bx + s * 1.05, 0.64, z], 0.085, 8, dark, [0.8, 0.8, 0.8], 'y');
+        // A brake unit inside the wheel.
+        box(bx + s * 0.62, 0.34, z - 0.42 * k - 0.09, bx + s * 0.82, 0.56, z - 0.42 * k + 0.09, dark, [0.9, 0.9, 0.9]);
+      }
+    }
+    // The bolster across, with the air springs under the body.
+    box(bx - 0.3, 0.55, -1.0, bx + 0.3, 0.74, 1.0, dark, [1.2, 1.2, 1.2]);
+    for (const k of [-1, 1]) tube([bx, 0.74, k * 0.98], [bx, 0.9, k * 0.98], 0.2, 10, dark, [0.7, 0.7, 0.7], 'y');
+    // Wheels: tread and flange, a face with its hub.
     for (const wx of [-1.05, 1.05])
       for (const wz of [-0.535, 0.535]) {
         const R = 0.43,
-          seg = 10;
+          seg = 14;
         for (let i = 0; i < seg; i++) {
           const a0 = (i / seg) * 2 * PI,
             a1 = ((i + 1) / seg) * 2 * PI,
-            P = (a, z) => [bx + wx + Math.cos(a) * R, R + Math.sin(a) * R, wz + z];
-          quad(P(a0, 0.07), P(a1, 0.07), P(a1, -0.07), P(a0, -0.07), plain(640, 384), [1.6, 1.6, 1.6]);
-          quad([bx + wx, R, wz + 0.07 * Math.sign(wz)], [bx + wx, R, wz + 0.07 * Math.sign(wz)], P(wz > 0 ? a0 : a1, 0.07 * Math.sign(wz)), P(wz > 0 ? a1 : a0, 0.07 * Math.sign(wz)), plain(640, 384), [1.2, 1.2, 1.2]);
+            P = (a, z, r = R) => [bx + wx + Math.cos(a) * r, R + Math.sin(a) * r, wz + z],
+            sg = Math.sign(wz);
+          quad(P(a0, 0.07), P(a1, 0.07), P(a1, -0.07), P(a0, -0.07), dark, [1.7, 1.7, 1.7], [[Math.cos(a0), Math.sin(a0), 0], [Math.cos(a1), Math.sin(a1), 0], [Math.cos(a1), Math.sin(a1), 0], [Math.cos(a0), Math.sin(a0), 0]]);
+          // The face, dished to the hub.
+          const hub = [bx + wx, R, wz + 0.09 * sg];
+          if (sg > 0) quad(P(a0, 0.07), P(a1, 0.07), P(a1, 0.08, R * 0.3), P(a0, 0.08, R * 0.3), dark, [1.15, 1.15, 1.15]);
+          else quad(P(a1, -0.07), P(a0, -0.07), P(a0, -0.08, R * 0.3), P(a1, -0.08, R * 0.3), dark, [1.15, 1.15, 1.15]);
+          quad(hub, hub, P(sg > 0 ? a1 : a0, 0.08 * sg, R * 0.3), P(sg > 0 ? a0 : a1, 0.08 * sg, R * 0.3), dark, [1.4, 1.4, 1.4]);
         }
       }
   }
-  // Air conditioners on the roof.
-  for (const ax of [-4.6, 4.6]) box(ax - 1.4, roof - 0.02, -0.75, ax + 1.4, roof + 0.32, 0.75, plain(384, 384), [1.15, 1.15, 1.15]);
+  // Air conditioners on the roof: a low case on a plinth, a darker top
+  // with two fans in their rings.
+  for (const ax of [-4.6, 4.6]) {
+    if (far) {
+      box(ax - 1.4, roof - 0.02, -0.75, ax + 1.4, roof + 0.32, 0.75, grey, [1.15, 1.15, 1.15]);
+      continue;
+    }
+    box(ax - 1.45, roof - 0.04, -0.8, ax + 1.45, roof + 0.05, 0.8, grey, [0.8, 0.8, 0.8]);
+    box(ax - 1.38, roof + 0.05, -0.74, ax + 1.38, roof + 0.3, 0.74, grey, [1.2, 1.2, 1.2]);
+    for (const fx of [-0.7, 0.7]) {
+      tube([ax + fx, roof + 0.3, 0], [ax + fx, roof + 0.33, 0], 0.36, 12, grey, [1.0, 1.0, 1.0], 'y');
+      const seg = 12,
+        y = roof + 0.33;
+      for (let i = 0; i < seg; i++) {
+        const a0 = (i / seg) * 2 * PI,
+          a1 = ((i + 1) / seg) * 2 * PI,
+          C = [ax + fx, y - 0.04, 0],
+          P = (a) => [ax + fx + Math.cos(a) * 0.36, y, Math.sin(a) * 0.36];
+        quad(C, C, P(a0), P(a1), dark, [0.5, 0.5, 0.5]);
+      }
+    }
+  }
+  if (!far) {
+    // A roof walkway of grating along the middle and the antenna at the cab.
+    box(-3.0, roof - 0.01, -0.2, 3.0, roof + 0.03, 0.2, dark, [0.9, 0.9, 0.9]);
+    if (kind === 'cab') box(L - 1.4, roof - 0.01, 0.3, L - 1.0, roof + 0.18, 0.34, dark, [0.8, 0.8, 0.8]);
+  }
   if (kind === 'panto') {
-    // A single-arm pantograph raised to the contact wire 4.95 m up.
+    // A single-arm pantograph raised to the contact wire 4.95 m up, on
+    // insulators over its base frame.
     const g = [0.35, 0.36, 0.38];
     box(1.2, roof, -0.55, 2.4, roof + 0.18, 0.55, plain(640, 384), g);
+    if (!far) for (const [ix, iz] of [[1.3, -0.45], [1.3, 0.45], [2.3, -0.45], [2.3, 0.45]]) tube([ix, roof - 0.02, iz], [ix, roof + 0.16, iz], 0.05, 6, grey, [1.4, 1.35, 1.2], 'y');
     const arm = (a, b, w) => {
       const dx = b[0] - a[0],
         dy = b[1] - a[1],
@@ -676,7 +905,7 @@ function trainsMove(dt, time) {
     r = trains.r,
     run = trains.run || (trains.run = [0, 0, 0]),
     cars = trains.cars || (trains.cars = new Float32Array(TRAIN_CARS * 5)),
-    counts = [0, 0, 0],
+    counts = [0, 0, 0, 0, 0, 0],
     M = trains.meshes.map((m) => m.instanceMatrix.array),
     B = trains.meshes.map((m) => m.geometry.attributes.trainBand.array),
     I = trains.meshes.map((m) => m.geometry.attributes.trainInfo.array),
@@ -743,7 +972,7 @@ function trainsMove(dt, time) {
         const o = i * 5;
         if (!cars[o + 4]) continue;
         const cab = i === 0 || i === TRAIN_CARS - 1,
-          kind = cab ? 2 : i % 2 ? 1 : 0,
+          kind = (cab ? 2 : i % 2 ? 1 : 0) + (Math.hypot(cars[o] - x, cars[o + 1] - z) > TRAIN_NEAR ? 3 : 0),
           j = counts[kind]++;
         if (j >= trains.meshes[kind].instanceMatrix.count) continue;
         // The rear cab faces backwards.
@@ -775,7 +1004,8 @@ function trainsMove(dt, time) {
           left = Math.max(0, back ? doors : -doors),
           f = I[kind],
           n = j * 4;
-        f[n] = roadsHash(ti * 31 + i, k, 53);
+        // A cab at the back of the train shows its tail lamps (+10).
+        f[n] = roadsHash(ti * 31 + i, k, 53) + (back ? 10 : 0);
         f[n + 1] = right;
         f[n + 2] = left;
         f[n + 3] = crowd;
@@ -793,7 +1023,7 @@ function trainsMove(dt, time) {
     m.geometry.attributes.trainBand.needsUpdate = true;
     m.geometry.attributes.trainInfo.needsUpdate = true;
   });
-  trains.drawn = counts[0] + counts[1] + counts[2];
+  trains.drawn = counts.reduce((a, b) => a + b, 0);
   return busy;
 }
 lifeMovers.push({ move: trainsMove });
