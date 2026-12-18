@@ -489,7 +489,8 @@ varying vec3 vStreak;
 // it: a lobe forward (the light behind the drop) and a little every way.
 float rainPhase(vec3 toLight, vec3 toEye) {
   float c = dot(-toLight, toEye);
-  return .07 + .5 * .36 / pow(1.36 - 1.2 * c, 1.5);
+  float q = 1.36 - 1.2 * c;
+  return .07 + .18 / (q * sqrt(q));
 }
 // A light at L.xyz of power |L.w|: a street lamp (w < 0) lights the cone
 // below it; a shop's light falls out of it every way.
@@ -598,16 +599,17 @@ void main() {
   vec3 V = cameraPosition - P;
   float dist = length(V);
   fade *= smoothstep(.45, 1.2, dist);
-  // Only drops in front of the eye.
+  // Only drops in front of the eye, and in view.
   vec4 head = viewMatrix * vec4(P, 1.);
   if (fade < .002 || head.z > -.3) { gl_Position = vec4(0., 0., 2., 1.); return; }
-  vec3 lit = rainLit(P, V / dist, cone);
   // The streak: the drop's path over the exposure, at least a pixel wide (a
   // drop is less) and as much fainter. Close drops are out of focus.
   vec4 tail = viewMatrix * vec4(P - vel / 30., 1.);
   tail.z = min(tail.z, -.25);
   vec4 h = projectionMatrix * head, t = projectionMatrix * tail;
   vec2 hs = h.xy / h.w, ts = t.xy / t.w;
+  if (any(greaterThan(min(hs, ts), vec2(1.02))) || any(lessThan(max(hs, ts), vec2(-1.02)))) { gl_Position = vec4(0., 0., 2., 1.); return; }
+  vec3 lit = rainLit(P, V / dist, cone);
   vec2 dir = (hs - ts) * rainScreen.xy;
   float len = length(dir);
   dir = len > .01 ? dir / len : vec2(0., 1.);
