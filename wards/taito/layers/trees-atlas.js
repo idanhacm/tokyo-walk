@@ -708,6 +708,16 @@ function paintFoliage() {
           q[1] = by + (q[1] - by) * k;
         }
         draw(paths, o.bark, o.tip);
+        // The last leaves of the year hang on, one here and there at a
+        // twig's end: dry brown on the zelkova, yellow on the ginkgo.
+        const st = o.last && typeof seasonSpecies === 'object' && seasonSpecies[o.last],
+          last = st && st.cover < 0.45 ? Math.round(5 * Math.min(1, st.cover / 0.04)) : 0;
+        const ends = paths.filter(([, w]) => w < 1.6);
+        for (let k = 0; k < last && ends.length; k++) {
+          const [path] = ends[Math.floor(r() * ends.length)],
+            [x, y] = path[path.length - 1];
+          leaf(x, y, PI / 2 + (r() - 0.5) * 1.4, (o.last === 'ginkgo' ? 16 : 13) + 6 * r(), kinds[o.last], 0, 24 + 16 * r(), false, o.last === 'ginkgo' ? (r() < 0.7 ? 4 : 6) : r() < 0.85 ? 6 : 5);
+        }
         // Ginkgo spurs: short, thick and knobbed; cherry flower buds in clusters.
         for (const [x, y, a, depth] of knots) {
           if (o.spur) {
@@ -737,12 +747,12 @@ function paintFoliage() {
     // Zelkova: a broom of fine, many-times-forked twigs all reaching up.
     twigSpray(twigCells.zelkova, {
       shoots: 3, fan: 0.6, reach: 0.5, width: 2.8, depth: 3, nodes: 6, zig: 0.17, wobble: 0.22, aim: -PI / 2, rise: 0.12, branch: 0.72, spread: 0.44, shrink: 0.66,
-      bark: '#97918b', tip: '#a39a94',
+      bark: '#97918b', tip: '#a39a94', last: 'zelkova',
     });
     // Ginkgo: few stiff shoots angled up, studded with short spurs.
     twigSpray(twigCells.ginkgo, {
       shoots: 3, fan: 0.8, reach: 0.62, width: 3.4, depth: 3, nodes: 6, zig: 0.04, wobble: 0.07, aim: -PI / 2, rise: 0.05, branch: 0.45, spread: 0.72, shrink: 0.62, knot: 0.75, spur: true,
-      bark: '#97918b', tip: '#aaa298',
+      bark: '#97918b', tip: '#aaa298', last: 'ginkgo',
     });
     // Cherry: spreading, dark twigs with clusters of flower buds on spurs.
     twigSpray(twigCells.cherry, {
@@ -1011,7 +1021,8 @@ function foliageShader(shader, core) {
     diffuseColor.a *= smoothstep(.16, .5, edgeOn);
     // A bare limb's broom stands for its twigs only from afar; close by, the
     // twig sprays and branches show instead.
-    if (leafLit < .5 && vMapUv.x > 1.75) diffuseColor.a *= smoothstep(10., 24., length(vViewPosition));
+    // From afar it is a thin haze the sky shows through, not a mass.
+    if (leafLit < .5 && vMapUv.x > 1.75) diffuseColor.a *= smoothstep(10., 24., length(vViewPosition)) * .72;
     }
     #include <alphatest_fragment>`,
       )
