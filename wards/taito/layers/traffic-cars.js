@@ -126,7 +126,7 @@ function trafficMaterial(map, surface, near) {
     base(shader, r);
     shader.uniforms.trafficNight = traffic.night;
     shader.vertexShader =
-      'attribute vec4 vehicleLamps;\nattribute vec4 vehicleWheel;\nattribute vec4 vehicleDrive;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\n' +
+      'attribute vec4 vehicleLamps;\nattribute vec4 vehicleWheel;\nattribute vec4 vehicleDrive;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\n' +
       shader.vertexShader
         .replace(
           '#include <beginnormal_vertex>',
@@ -145,10 +145,15 @@ function trafficMaterial(map, surface, near) {
   transformed.xz = vehicleWheel.xz + steerTurn * (transformed.xz - vehicleWheel.xz);
   vTrafficLamps = vehicleLamps.xyz;
   vTrafficBlink = position.z > 0. ? vehicleDrive.z : vehicleDrive.y;
-  vTrafficRear = step(position.x, 0.);`,
+  vTrafficRear = step(position.x, 0.);
+  #ifdef USE_INSTANCING
+    vTrafficFwd = (modelMatrix * instanceMatrix * vec4(1., 0., 0., 0.)).xyz;
+  #else
+    vTrafficFwd = (modelMatrix * vec4(1., 0., 0., 0.)).xyz;
+  #endif`,
         );
     shader.fragmentShader =
-      'varying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nuniform float trafficNight;\n' +
+      'varying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\nuniform float trafficNight;\n' +
       shader.fragmentShader.replace(
         '#include <opaque_fragment>',
         `#ifdef USE_MAP
@@ -170,14 +175,21 @@ function trafficMaterial(map, surface, near) {
   inHead += inLedHead;
   inTail += inLedTail;
   outgoingLight += vec3(.5, .54, .56) * vColor * inSaloon${near ? ` * smoothstep(${(TRAFFIC_NEAR * 0.58).toFixed(1)}, ${(TRAFFIC_NEAR * 0.97).toFixed(1)}, distance(vVehicleSite, cameraPosition))` : ''};
-  // Lamps light through their lenses: brightest at the bulbs and reflectors
-  // of a head lamp and the red core of a tail lamp, dimmer round them, and
-  // never on the white of a reversing lamp.
+  // Lamps light through their lenses: brightest at the bulbs, projector
+  // lenses and reflectors of a head lamp and the red core of a tail lamp,
+  // the dark housing round them barely lit, and never the white of a
+  // reversing lamp. A head lamp throws its light ahead: seen from in front,
+  // in its beam, it dazzles; from the side only its lenses and running
+  // light glow, so the lamp keeps its shape. A tail lamp spreads wider.
   float lampLum = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)),
-    headK = mix(1., .45 + 1.3 * smoothstep(.04, .45, lampLum), vehicleLook.z),
+    lampAxis = dot(normalize(cameraPosition - vVehicleSite), normalize(vTrafficFwd)),
+    headBeam = mix(1., .13 + .87 * pow(clamp(lampAxis, 0., 1.), 6.), vehicleLook.z),
+    tailBeam = mix(1., .5 + .5 * pow(clamp(-lampAxis, 0., 1.), 2.), vehicleLook.z),
+    headCore = smoothstep(.12, .5, lampLum),
+    headK = mix(1., .03 + 1.5 * headCore * headCore, vehicleLook.z),
     tailK = mix(1., .05 + 2.6 * clamp(diffuseColor.r - diffuseColor.g * 1.5, 0., 1.), vehicleLook.z);
-  outgoingLight += vec3(1., .92, .78) * inHead * headK * vTrafficLamps.x * (1.2 + 7. * trafficNight)
-    + vec3(1., .05, .025) * inTail * tailK * (vTrafficLamps.y * (.6 + 1.8 * trafficNight) + vTrafficLamps.z * (2.6 + 3.4 * trafficNight))
+  outgoingLight += vec3(1., .93, .82) * inHead * headK * vTrafficLamps.x * (1.2 + 6.2 * trafficNight * headBeam)
+    + vec3(1., .05, .025) * inTail * tailK * (vTrafficLamps.y * (.6 + 1.5 * trafficNight * tailBeam) + vTrafficLamps.z * (2.6 + 3. * trafficNight * tailBeam))
     + vec3(1., .05, .025) * inStop * vTrafficLamps.z * (3. + 3.4 * trafficNight)
     + vec3(1., .8, .46) * inRoof * (.3 + 2.6 * trafficNight)
     + vec3(1., .52, .1) * inDest * (.8 + 2.4 * trafficNight)
@@ -194,6 +206,17 @@ function trafficMaterial(map, surface, near) {
   };
   m.customProgramCacheKey = () => 'trafficVehicle' + (typeof localLighting === 'object' ? 1 : 0) + (near ? 'n' : 'f');
   return m;
+}
+// How much of a lamp's glare (traffic-lights.js) reaches the eye: a head
+// lamp (dir 1) dazzles only from within its beam ahead, a tail lamp (dir -1)
+// shows over a wider angle behind; from the side the glare shrinks to the
+// lens, so a lamp seen across the street keeps its shape.
+function trafficLampBeam(c, px, py, pz, dir) {
+  const ex = camera.position.x - px,
+    ey = camera.position.y - py,
+    ez = camera.position.z - pz,
+    a = Math.max(0, (dir * (c.hx * ex + c.hz * ez)) / (Math.hypot(ex, ey, ez) || 1));
+  return dir > 0 ? 0.08 + 0.92 * a ** 6 : 0.3 + 0.7 * a * a;
 }
 function trafficPick(list, rnd) {
   let pick = rnd() * list.reduce((s, c) => s + c[1], 0);

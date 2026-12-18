@@ -42,7 +42,7 @@ void main() {
   float d = -mv.z;
   vColor = flareColor * exp(-d * .0045);
   mv.xy += position.xy * flare.w * max(1., d / 45.);
-  mv.z += min(.45, d * .5);
+  mv.xyz *= 1. - min(.45, d * .5) / max(d, .01);
   gl_Position = projectionMatrix * mv;
 }`,
       fragmentShader: `varying vec2 vUv;
@@ -76,19 +76,31 @@ void main() {
 attribute vec3 poolSize;
 varying vec2 vUv;
 varying float vPower;
+varying vec2 vSize;
 void main() {
   vUv = uv;
   vPower = poolSize.z;
+  vSize = poolSize.xy;
   vec2 dir = pool.zw, left = vec2(dir.y, -dir.x);
   vec2 p = pool.xy + dir * (uv.y * poolSize.x) + left * ((uv.x - .5) * poolSize.y * (.45 + .55 * uv.y));
   gl_Position = projectionMatrix * viewMatrix * vec4(p.x, .006, p.y, 1.);
 }`,
       fragmentShader: `varying vec2 vUv;
 varying float vPower;
+varying vec2 vSize;
 void main() {
-  float across = 1. - smoothstep(.15, .5, abs(vUv.x - .5));
-  float along = smoothstep(0., .12, vUv.y) * (1. - vUv.y) * (1. - vUv.y);
-  gl_FragColor = vec4(vec3(1., .88, .68) * across * along * vPower, 1.);
+  // Metres ahead of the bumper, and to the left of the middle.
+  float d = vUv.y * vSize.x, s = (vUv.x - .5) * vSize.y * (.45 + .55 * vUv.y);
+  // Two low beams from lamps either side, each a cone spreading wider on
+  // the kerb side (left) than towards oncoming traffic, brightest some
+  // metres out where they meet the road, fading with distance.
+  float lobe = 0.;
+  for (int i = 0; i < 2; i++) {
+    float a = (s - (i == 0 ? .62 : -.62)) / (d + .9), w = a > 0. ? .44 : .3;
+    lobe += exp(-a * a / (w * w));
+  }
+  float fall = smoothstep(.6, 6., d) / (1. + d * d / 150.) * (1. - smoothstep(.8, 1., vUv.y)) * (1. - smoothstep(.4, .5, abs(vUv.x - .5)));
+  gl_FragColor = vec4(vec3(1., .9, .74) * lobe * .55 * fall * vPower, 1.);
 }`,
       blending: T.AdditiveBlending,
       transparent: true,
@@ -196,16 +208,17 @@ function trafficLightsDraw() {
     const sides = spots.one ? [1] : [-1, 1];
     if (night > 0) {
       for (const sd of sides) {
-        const [px, py, pz] = at(spots.head, sd);
-        glow(px, py, pz, 0.75, 1.5 * night, 1.36 * night, 1.12 * night);
+        const [px, py, pz] = at(spots.head, sd),
+          k = typeof trafficLampBeam === 'function' ? trafficLampBeam(c, px, py, pz, 1) : 1;
+        glow(px, py, pz, 0.75 * (0.4 + 0.6 * k), 1.5 * night * k, 1.36 * night * k, 1.12 * night * k);
       }
       if (np < 300 && !e.bike) {
         pa[np * 4] = c.x + hx * (c.len / 2 + 0.3);
         pa[np * 4 + 1] = c.z + hz * (c.len / 2 + 0.3);
         pa[np * 4 + 2] = hx;
         pa[np * 4 + 3] = hz;
-        ps[np * 3] = 11;
-        ps[np * 3 + 1] = Math.max(2.4, c.wid + 1.2);
+        ps[np * 3] = 18;
+        ps[np * 3 + 1] = Math.max(4.4, c.wid * 2.6);
         ps[np * 3 + 2] = 0.55 * night;
         np++;
       }
@@ -213,8 +226,9 @@ function trafficLightsDraw() {
     if (night > 0 || c.brake) {
       const red = c.brake ? 1.0 : 0.32;
       for (const sd of sides) {
-        const [px, py, pz] = at(spots.tail, sd);
-        glow(px, py, pz, night > 0 ? 0.55 : 0.3, red * (night > 0 ? 1.4 : 0.35), red * 0.08, red * 0.04);
+        const [px, py, pz] = at(spots.tail, sd),
+          k = typeof trafficLampBeam === 'function' ? trafficLampBeam(c, px, py, pz, -1) : 1;
+        glow(px, py, pz, (night > 0 ? 0.55 : 0.3) * (0.4 + 0.6 * k), red * (night > 0 ? 1.4 : 0.35) * k, red * 0.08 * k, red * 0.04 * k);
       }
     }
   }
