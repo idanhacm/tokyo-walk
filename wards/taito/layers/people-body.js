@@ -2269,6 +2269,9 @@ float pHairShift = 0., pHairR = .085, pHairE = 80.;
 // sun's direction in the view, to know it among the lights.
 float pSelf = 1., pCav = 1., pTrans = 0.;
 vec3 pSunV = vec3(0., 1., 0.);
+// Skin's oily sheen, a second, sharper lobe over its own (forehead, nose,
+// cheekbones and chin most), broken by its pores.
+float pOil = 0.;
 // How much light passes a capsule from a to b of radius rad on its way
 // from ro along rd (1 when ro lies on it).
 float pCap(vec3 ro, vec3 rd, vec3 a, vec3 b, float rad) {
@@ -2388,6 +2391,16 @@ if (pZ == 0) {
   float age = float((pF2 >> ${PEOPLE_F2.age}u) & 3u), old = step(1.5, age), mid = step(.5, age);
   bool makeup = ((pF2 >> ${PEOPLE_F2.makeup}u) & 1u) == 1u;
   float ax = abs(r.x);
+  // Skin in daylight reads less saturated and a little pinker than its
+  // paint: the sun and the light scattered under the skin warm it already.
+  pCol = mix(vec3(dot(pCol, vec3(.3, .55, .15))), pCol, .86) * vec3(1., .985, 1.04);
+  // Its sheen: oilier down the forehead, the nose and the chin and over the
+  // cheekbones, drier on the cheeks; older skin drier, powder mattes it.
+  pOil = .22 + .55 * smoothstep(1.6, 1.64, r.y) * smoothstep(.06, .02, ax)
+    + .6 * exp(-pow(r.x / .011, 2.)) * smoothstep(1.53, 1.545, r.y) * smoothstep(1.615, 1.59, r.y)
+    + .35 * exp(-pow((ax - .042) / .013, 2.) - pow((r.y - 1.572) / .009, 2.))
+    + .25 * exp(-pow(r.x / .014, 2.) - pow((r.y - 1.478) / .01, 2.));
+  pOil *= (1. - .3 * old) * (makeup ? .5 : 1.) * step(.0, r.z) * smoothstep(1.455, 1.47, r.y);
   // The person's own hash, from their skin and hair tones.
   float ph = fract(vPColA.r * 97.31 + vPColB.g * 53.7);
   if (r.y > 1.5) {
@@ -2437,14 +2450,16 @@ if (pZ == 0) {
     // Eyes. The opening: an almond tilted up at its outer corner, the upper
     // lid's fold over the inner corner; a crease above on some.
     float ew = .0134, ex = ax - .0313, ey = r.y - 1.5918 - .0016 * ex / ew, exn = clamp(ex / ew, -1., 1.);
-    float eu = .0049 * (1. - exn * exn) * (1. - .22 * exn) * (1. - .08 * old), el = .003 * (1. - exn * exn) * (1. + .15 * exn);
+    // (The lids cover much of the eye: the iris shows as a disc cut off by
+    // the upper lid, and a little by the lower.)
+    float eu = .0044 * (1. - exn * exn) * (1. - .22 * exn) * (1. - .1 * old), el = .0028 * (1. - exn * exn) * (1. + .15 * exn);
     float eye = smoothstep(-aa, aa, eu - ey) * smoothstep(-aa, aa, ey + el) * smoothstep(ew + aa, ew - aa, abs(ex)) * smoothstep(.07, .082, r.z);
     vec2 ic = vec2(ex + .0005, ey + .0004);
     float ir = length(ic), irR = .0057;
     // The white is never white: greyish, pinker toward the corners, in the
     // shadow of the upper lid and its lashes along the top.
-    vec3 sclera = mix(pCol, vec3(.62, .58, .55), .62) * (.7 + .3 * smoothstep(ew, .004, abs(ex)));
-    sclera *= 1. - .55 * smoothstep(.0022, -.0002, eu - ey);
+    vec3 sclera = mix(pCol, vec3(.56, .53, .5), .5) * (.64 + .3 * smoothstep(ew, .004, abs(ex)));
+    sclera *= 1. - .6 * smoothstep(.0032, -.0002, eu - ey);
     // The iris: dark brown with lighter streaks round the pupil, a darker
     // ring at its rim; blue, grey, green or hazel in some fair faces.
     float light = step(.7, vPColA.r) * step(fract(ph * 7.13), .55);
@@ -2519,6 +2534,8 @@ if (pZ == 0) {
     pCol *= 1. - .6 * smoothstep(.003, .0012, length(vec2((ax - .0074) * .9, (r.y - 1.5404) * 1.7)));
     float alar = abs(length(vec2(ax - .0128, (r.y - 1.5435) * 1.15)) - .0068);
     pCol *= 1. - .1 * smoothstep(.0016 + aa * .5, 0., alar) * step(1.539, r.y) * step(.008, ax);
+    // The nose's wings are thin: with the light behind them they glow red.
+    pTrans = max(pTrans, .5 * smoothstep(.009, .003, length(vec2(ax - .0128, (r.y - 1.5435) * 1.15))));
     pRough -= .16 * noseT + .1 * smoothstep(1.62, 1.66, r.y) + .06 * exp(-pow(r.x / .014, 2.) - pow((r.y - 1.48) / .01, 2.));
     // The philtrum: a groove between two ridges from the nose to the lip.
     float phx = ax / .0045;
@@ -2547,7 +2564,15 @@ if (pZ == 0) {
     pCol *= 1. - .16 * exp(-pow((ax - .0238) / .0026, 2.) - pow((r.y - 1.5183) / .0022, 2.));
     // Fine vertical lines across the lips, near by.
     pBump -= lip * .00004 * (.5 + .5 * sin(ax * 2400. + ph * 9.)) * pRes(.0026) * pNear;
-    pCol *= mix(vec3(1.), vec3(.84, .86, .92), beardA * (1. - lip) * (((pF2 >> ${PEOPLE_F2.stubble}u) & 1u) == 1u ? .5 : .2 * mid * (1. - pFem)));
+    bool stub = ((pF2 >> ${PEOPLE_F2.stubble}u) & 1u) == 1u;
+    pCol *= mix(vec3(1.), vec3(.8, .82, .88), beardA * (1. - lip) * (stub ? .6 : .2 * mid * (1. - pFem)));
+    // Close by, the stubble is dots: each hair's cut end, dark, and a
+    // matt skin between them.
+    if (stub && pPx < .0015) {
+      float fol = smoothstep(.62, .8, pNoise(r * 3600. + ph * 7.)) * pRes(.0007);
+      pCol *= 1. - .45 * fol * beardA * (1. - lip);
+      pOil *= 1. - .6 * beardA;
+    }
     // The folds and lines of a face, deepening with age: from each nose
     // wing round the mouth, at the outer corners of the eyes, under the
     // eyes, across the forehead, from the mouth's corners down.
@@ -2652,7 +2677,10 @@ if (pZ == 0) {
     if (pPx < .003) {
       float pore = pNoise(r * 2300. + ph * 31.);
       pBump -= .000025 * smoothstep(.55, .85, pore) * pRes(.0012) * (1. - .5 * pFem);
-      pBump += .00004 * (pNoise(r * 900. + 5.) - .5) * pRes(.0028);
+      pBump += .00006 * (pNoise(r * 900. + 5.) - .5) * pRes(.0028);
+      // The pores break the oily sheen into a fine stipple, and where they
+      // are too fine to see they still dull it a little.
+      pOil *= 1. - mix(.25, .8 * smoothstep(.5, .8, pore), pRes(.0012));
       pRough += .06 * (pore - .5) * (1. - pRes(.0012)) * smoothstep(1.53, 1.56, r.y) * smoothstep(.003, .0015, pPx);
     }
   }
@@ -3530,6 +3558,14 @@ const peopleLights = () =>
 		pIrr = mix( pIrr, pWrap * directLight.color * ( pSunK + ( 1. - pSunK ) * vec3( .16, .05, .025 ) ), pSkinW );
 		// Light through the ears with the light behind them.
 		if ( pTrans > 0. ) reflectedLight.directDiffuse += directLight.color * pSunK * pTrans * pow( saturate( dot( - geometryViewDir, directLight.direction ) ), 2. ) * material.diffuseColor * vec3( .55, .12, .06 );
+#ifndef PEOPLE_FAR
+		// The oily film's own, sharper sheen over the skin's.
+		if ( pOil > 0. ) {
+			PhysicalMaterial pM = material;
+			pM.roughness = .3;
+			reflectedLight.directSpecular += irradiance * pOil * pSkinW * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, pM );
+		}
+#endif
 	}
 	if ( pHairW > 0. ) {
 		// Hair, after Kajiya and Kay with Marschner's two lobes: light glances
