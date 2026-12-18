@@ -15,6 +15,13 @@
 // takes over at 30 m, where a figure stands some 55 pixels tall on a 1080p
 // screen and it looks the same as the mid one: most of a busy view's people
 // are beyond it, at a sixth of the mid one's triangles.
+
+// Each step of the crowd runs these for everyone, so they make no garbage:
+// a plain length (Math.hypot allocates in V8) and, for crowdPoint, an
+// optional array to write into.
+const crowdLen = (x, z) => Math.sqrt(x * x + z * z),
+  crowdEmpty = (list) => (list.length = 0),
+  crowdAt = [0, 0];
 const PEOPLE_RANGE = 165,
   PEOPLE_CLOSE = 4.5,
   PEOPLE_NEAR = 15,
@@ -101,7 +108,7 @@ function crowdDensity(e) {
     z = e.mz;
   let d = [e.k >= 3 ? 0.12 : 0.07, 0.02, z > -300 ? 2 : 0.7, 0.3, 2.8][e.kind];
   if ((e.kind === CROWD_STREET || e.kind === CROWD_LANE) && shoppingArea(x, z)) d *= 2;
-  for (const [bx, bz, r, f] of crowdBusy) if (Math.hypot(x - bx, z - bz) < r) d *= f;
+  for (const [bx, bz, r, f] of crowdBusy) if (crowdLen(x - bx, z - bz) < r) d *= f;
   return d;
 }
 // The light: fewer people at golden hour, far fewer at night but for the
@@ -133,7 +140,7 @@ function crowdGraph() {
         b = node(p[i + 2], p[i + 3]),
         A = nodes[a],
         B = nodes[b],
-        len = Math.hypot(B.x - A.x, B.z - A.z);
+        len = crowdLen(B.x - A.x, B.z - A.z);
       if (a === b || len < 0.6) continue;
       const e = { a, b, k, len, ux: (B.x - A.x) / len, uz: (B.z - A.z) / len, mx: (A.x + B.x) / 2, mz: (A.z + B.z) / 2, kind: 0, lo: 0, hi: 0, day: 0, p: p.slice(i, i + 4), seats: undefined };
       if (crowdKind(e) < 0) continue;
@@ -154,13 +161,16 @@ function crowdGraph() {
     }
   Object.assign(crowd, { nodes, edges, grid });
 }
-// Where the walk band is free at s along edge e (in the direction of
-// travel dir) at offset o: the point and whether a person fits there.
-function crowdPoint(e, dir, s, o) {
+// The point at s along edge e (in the direction of travel dir) at offset
+// o, written into out when given.
+function crowdPoint(e, dir, s, o, out) {
   const S = crowd.nodes[dir > 0 ? e.a : e.b],
     ux = e.ux * dir,
-    uz = e.uz * dir;
-  return [S.x + ux * s + uz * o, S.z + uz * s - ux * o];
+    uz = e.uz * dir,
+    p = out || [0, 0];
+  p[0] = S.x + ux * s + uz * o;
+  p[1] = S.z + uz * s - ux * o;
+  return p;
 }
 function crowdFloor(x, z) {
   return templeWay(x, z) ? 0.024 : -0.016;
@@ -631,7 +641,7 @@ function crowdKindOf(rnd, place, n, x, z) {
   if (place === CROWD_PARK) return n === 0 && r < 0.08 ? 'jogger' : r < 0.55 ? 'adult' : r < 0.72 ? 'tourist' : r < 0.9 ? 'elder' : 'student';
   if (place === CROWD_MARKET) return r < 0.55 ? 'adult' : r < 0.75 ? 'tourist' : r < 0.88 ? 'elder' : r < 0.95 ? 'commuter' : 'worker';
   if (place === CROWD_LANE) return r < 0.4 ? 'adult' : r < 0.66 ? 'elder' : r < 0.8 && n === 0 ? 'student' : r < 0.88 ? 'worker' : 'adult';
-  const station = crowdBusy.slice(1, 4).some(([bx, bz, rr]) => Math.hypot(x - bx, z - bz) < rr);
+  const station = crowdBusy.slice(1, 4).some(([bx, bz, rr]) => crowdLen(x - bx, z - bz) < rr);
   if (n === 2) return r < 0.5 ? 'adult' : r < 0.82 ? 'commuter' : r < 0.92 ? 'worker' : 'elder';
   return r < 0.42 ? 'adult' : r < (station ? 0.72 : 0.6) ? 'commuter' : r < 0.74 ? 'elder' : r < 0.86 ? 'student' : r < 0.92 ? 'worker' : 'tourist';
 }
@@ -687,7 +697,7 @@ function crowdReady() {
     if (view !== camera || !crowd.local) return;
     if (typeof shadowAim === 'function') crowd.sun.material.userData.sun.value.set(...shadowAim()).normalize();
     if (crowd.mode !== mode) peopleStream(true);
-    else if (Math.hypot(view.position.x - crowd.listAt[0], view.position.z - crowd.listAt[1]) > 0.5) crowdLists();
+    else if (crowdLen(view.position.x - crowd.listAt[0], view.position.z - crowd.listAt[1]) > 0.5) crowdLists();
   };
   for (let i = 0; i < PEOPLE_AGENTS; i++) crowd.agents.push({ on: false, members: [] });
   for (let i = 0; i < PEOPLE_CAP; i++) crowd.members.push({ on: false, data: new Float32Array(28), agent: null, hold: null, talk: false, hy: 0 });
@@ -735,7 +745,7 @@ function crowdLocal(x, z) {
         if (seen.has(id)) continue;
         seen.add(id);
         const e = crowd.edges[id];
-        const d = Math.hypot(e.mx - x, e.mz - z);
+        const d = crowdLen(e.mx - x, e.mz - z);
         if (d > PEOPLE_RANGE - 5) continue;
         // Fewer far away, where people are small and mostly hidden: the
         // budget goes to the streets about the walker.
@@ -783,7 +793,7 @@ function crowdSpawn(rnd, far) {
       side = rnd() < (place === CROWD_STREET ? 0.5 : 0.62) ? 1 : -1,
       o = crowdOffset(e, rnd, side, spread),
       [x, z] = crowdPoint(e, dir, s, o),
-      d = Math.hypot(x - player.x, z - player.z);
+      d = crowdLen(x - player.x, z - player.z);
     if (d > PEOPLE_RANGE - 3 || d < (far ? 40 : 3)) continue;
     if (far && d < 95 && crowdSeen(x, z)) continue;
     if (!crowdOpen(x, z, 0.36 + spread)) continue;
@@ -855,7 +865,7 @@ function crowdSeen(x, z) {
     dz = z - c.z,
     fx = Math.sin(player.yaw),
     fz = -Math.cos(player.yaw),
-    d = Math.hypot(dx, dz) || 1;
+    d = crowdLen(dx, dz) || 1;
   return (dx * fx + dz * fz) / d > Math.cos(((camera.fov * camera.aspect) / 2 + 12) * (PI / 180));
 }
 // A group stops: to browse a shop front or stall, read a phone, wait or
@@ -927,7 +937,7 @@ function crowdPlace(a, dt) {
     if (n > 1) {
       const px = x - player.x,
         pz = z - player.z,
-        pd = Math.hypot(px, pz);
+        pd = crowdLen(px, pz);
       if (pd < 0.6 && pd > 1e-3) (x += (px * (0.6 - pd)) / pd), (z += (pz * (0.6 - pd)) / pd);
     }
     // Never into anything: a member whose place is blocked waits a moment
@@ -1100,7 +1110,11 @@ function crowdUpdate(dt) {
     wx = player.x,
     wz = player.z,
     cells = crowd.cells;
-  cells.clear();
+  // The 3 m cells' lists are emptied and kept for the next step; the map
+  // is cleared only when it has gathered many more cells than the crowd
+  // stands in.
+  if (cells.size > 4096) cells.clear();
+  else cells.forEach(crowdEmpty);
   for (const a of crowd.agents) {
     if (!a.on) continue;
     const key = Math.floor(a.x / 3) * 100003 + Math.floor(a.z / 3);
@@ -1112,7 +1126,7 @@ function crowdUpdate(dt) {
   crowd.t = (crowd.t || 0) + dt;
   for (const a of crowd.agents) {
     if (!a.on) continue;
-    const d = Math.hypot(a.x - wx, a.z - wz);
+    const d = crowdLen(a.x - wx, a.z - wz);
     if (d > PEOPLE_RANGE + 8) {
       crowdDrop(a);
       continue;
@@ -1157,7 +1171,7 @@ function crowdHead(a, m, dt) {
     want = -clamp((a.lead || 0) * 0.9, -0.7, 0.7);
     const dx = player.x - m.x,
       dz = player.z - m.z,
-      d = Math.hypot(dx, dz),
+      d = crowdLen(dx, dz),
       rel = crowdAngle(Math.atan2(dx, -dz) - m.h),
       k = (a.seed >>> (m.i * 4)) & 15,
       t = crowd.t + k * 1.7,
@@ -1197,7 +1211,7 @@ function crowdStill(a, dt) {
   a.hs = a.h;
   const wx = a.x - player.x,
     wz = a.z - player.z,
-    wd = Math.hypot(wx, wz);
+    wd = crowdLen(wx, wz);
   if (wd < 0.95 && wd > 0.01) {
     const nx = a.x + (wx / wd) * 0.5 * dt,
       nz = a.z + (wz / wd) * 0.5 * dt;
@@ -1225,6 +1239,8 @@ function crowdStill(a, dt) {
     if (!(e.lo > 0)) a.ot = clamp(a.o, -e.hi, e.hi);
   }
 }
+// Sideways steps tried round an obstacle ahead.
+const crowdSteps = [0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8];
 function crowdWalk(a, dt, E, cells) {
   let e = E[a.edge];
   const S = crowd.nodes[a.dir > 0 ? e.a : e.b],
@@ -1267,9 +1283,9 @@ function crowdWalk(a, dt, E, cells) {
   const quick = a.squeeze > 0 ? 1.5 : 0.7;
   a.o += clamp(a.ot - a.o, -quick * dt, quick * dt);
   if (a.squeeze > 0) a.squeeze -= dt;
-  let cx, cz;
-  if (a.s + look <= e.len || a.next < 0) [cx, cz] = crowdPoint(e, a.dir, Math.min(a.s + look, e.len), a.o);
-  else [cx, cz] = crowdPoint(E[a.next], a.ndir, a.s + look - e.len, a.no);
+  const carrot = a.s + look <= e.len || a.next < 0 ? crowdPoint(e, a.dir, Math.min(a.s + look, e.len), a.o, crowdAt) : crowdPoint(E[a.next], a.ndir, a.s + look - e.len, a.no, crowdAt),
+    cx = carrot[0],
+    cz = carrot[1];
   // Speed: the group's own, slowed by people ahead and by the walker.
   let vt = a.v0;
   const hx = Math.sin(a.h),
@@ -1279,8 +1295,10 @@ function crowdWalk(a, dt, E, cells) {
   const kx = Math.floor((a.x + hx * 1.5) / 3),
     kz = Math.floor((a.z + hz * 1.5) / 3);
   for (let i = -1; i <= 1; i++)
-    for (let j = -1; j <= 1; j++)
-      for (const b of cells.get((kx + i) * 100003 + kz + j) || []) {
+    for (let j = -1; j <= 1; j++) {
+      const cell = cells.get((kx + i) * 100003 + kz + j) || crowdNone;
+      for (let q = 0; q < cell.length; q++) {
+        const b = cell[q];
         if (b === a) continue;
         const rx = b.x - a.x,
           rz = b.z - a.z,
@@ -1294,6 +1312,7 @@ function crowdWalk(a, dt, E, cells) {
           if (a.v0 > b.v + 0.15) shift += (lat > 0 ? 1 : -1) * 0.5;
         } else shift += (b.state === 0 && same < -0.3 ? 1 : lat > 0 ? 1 : -1) * 0.6 * (1 - along / 3);
       }
+    }
   // The walker: give way, step aside and slow down; the walker comes first
   // (others nearby only nudge the way out).
   {
@@ -1353,12 +1372,12 @@ function crowdWalk(a, dt, E, cells) {
       const sgn = Math.sign(a.ot) || 1,
         lo = e.lo > 0 ? Math.max(0.35, widths[e.k] / 2 - 0.9) : 0,
         hi = e.hi + (e.lo > 0 ? 0 : 0.4);
-      for (const d of [0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8]) {
+      for (const d of crowdSteps) {
         let o = a.ot + d;
         if (e.lo > 0 && (o * sgn < lo || o * sgn > hi)) continue;
         if (!(e.lo > 0) && Math.abs(o) > hi) continue;
-        const [qx, qz] = crowdPoint(e, a.dir, a.s + reach, o);
-        if (crowdClear(qx, qz, r)) {
+        const q = crowdPoint(e, a.dir, a.s + reach, o, crowdAt);
+        if (crowdClear(q[0], q[1], r)) {
           found = o;
           break;
         }
@@ -1459,7 +1478,7 @@ function crowdPopulate(full) {
         const dx = m.x - x,
           dz = m.z - z,
           f = dx * fx + dz * fz;
-        return Math.hypot(dx, dz) < 1.5 || (f > 0 && f < 3.5 && Math.abs(dx * fz - dz * fx) < 1.4);
+        return crowdLen(dx, dz) < 1.5 || (f > 0 && f < 3.5 && Math.abs(dx * fz - dz * fx) < 1.4);
       })) {
         crowdDrop(a);
         gone++;
@@ -1501,7 +1520,7 @@ function crowdLists() {
   for (const m of crowd.members) {
     if (!m.on) continue;
     const a = m.agent,
-      d = Math.hypot(m.x - c.x, m.z - c.z);
+      d = crowdLen(m.x - c.x, m.z - c.z);
     if (d > PEOPLE_RANGE + 2) continue;
     const y = crowdFloor(m.x, m.z),
       kind = a.bike ? 2 : m.pose === 1 && ((m.data[20] >> PEOPLE_F2.item) & 3) !== 0 ? 0 : m.pose;
@@ -1566,7 +1585,7 @@ function crowdHold(m, a, row) {
   const p = m.hold;
   row[37] = row[38] = row[39] = 0;
   if (!p || !p.on || p.agent !== a || a.state === 3 || a.blend > 0.2 || (m.sq ?? 1) < 0.85 || (p.sq ?? 1) < 0.85) return;
-  const gap = Math.hypot(p.x - m.x, p.z - m.z);
+  const gap = crowdLen(p.x - m.x, p.z - m.z);
   if (gap > 1.1 || gap < 0.3) return;
   const parent = m.kind === 'child' ? p : m,
     child = parent === m ? p : m,
@@ -1590,7 +1609,7 @@ function crowdInView() {
   const sphere = crowdInView.sphere || (crowdInView.sphere = new T.Sphere(new T.Vector3(), 1.4));
   for (const m of crowd.members) {
     if (!m.on) continue;
-    if (Math.hypot(m.x - player.x, m.z - player.z) > PEOPLE_RANGE) continue;
+    if (crowdLen(m.x - player.x, m.z - player.z) > PEOPLE_RANGE) continue;
     sphere.center.set(m.x, 0.9, m.z);
     if (crowd.frustum.intersectsSphere(sphere)) return true;
   }
@@ -1600,7 +1619,7 @@ function crowdInView() {
 // crowd for the place, on a walk a top-up and the lists.
 function peopleStream(force) {
   if (!crowdReady()) return;
-  const moved = Math.hypot(player.x - crowd.at[0], player.z - crowd.at[1]);
+  const moved = crowdLen(player.x - crowd.at[0], player.z - crowd.at[1]);
   if (force || crowd.mode !== mode || !(moved < 60)) crowdPopulate(true);
   else crowdPopulate(false);
   crowd.at = [player.x, player.z];

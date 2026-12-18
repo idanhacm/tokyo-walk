@@ -2320,13 +2320,15 @@ if (pZ == 0) {
     if (ft > -.08 && ft < 1.05 && abs(r.x) > .145) {
       float dors = hs * (r.x - hs * (.172 - .021 * pow(max(ft, 0.), 1.7)));
       float dz = r.z - (.003 + fz + .003 * ft);
-      float nail = smoothstep(.75, .8, ft) * smoothstep(.0004, .0018, dors) * smoothstep(.0064, .0048, abs(dz)) * pRes(.005);
-      pCol = mix(pCol, pCol * vec3(1.1, 1.0, .98) + .025, nail * .85);
-      pCol *= 1. - .25 * nail * smoothstep(.95, 1.02, ft);
+      float nail = smoothstep(.75, .8, ft) * smoothstep(.0004, .0018, dors) * smoothstep(.0064, .0048, abs(dz)) * pRes(.009);
+      pCol = mix(pCol, pCol * vec3(1.06, .93, .93) + vec3(.05, .042, .042), nail * .85);
+      // The fold of skin round the nail's root, its pale free edge.
+      pCol *= 1. - .18 * nail * smoothstep(.025, .0, abs(ft - .765));
+      pCol = mix(pCol, vec3(.7, .66, .6), .5 * nail * smoothstep(.95, 1.01, ft));
       pRough = mix(pRough, .28, nail);
       pSpec = mix(pSpec, 1.3, nail);
       float jt = min(abs(ft - .42), abs(ft - .72)) * fl;
-      pCol *= 1. - (dors < 0. ? .22 : .12) * smoothstep(.0011, .0, jt) * pRes(.003);
+      pCol *= 1. - (dors < 0. ? .22 : .12) * smoothstep(.0011, .0, jt) * pRes(.0045);
       pCol *= 1. + .06 * smoothstep(.006, .0, abs(ft) * fl) * step(0., dors);
       pCav *= 1. - .3 * smoothstep(.0045, .0085, abs(dz)) * step(0., ft);
     }
