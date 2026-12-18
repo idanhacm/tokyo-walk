@@ -18,9 +18,11 @@ const shoreFrame = [3080, 2300, 4300];
 const waterLane = {
   slopes: { value: null },
   noise: { value: null },
-  // The capture's spread: texture units per radian across and up.
+  // Boats' wakes (boats-sumida.js): the stern (x, z) and heading (cos, sin),
+  // and the speed, the length of water run since the boat set out (at most
+  // the wake's reach) and the wake's size (1 a water bus).
   wakes: { value: Array.from({ length: 6 }, () => new T.Vector4(0, 0, 0, 0)) },
-  wakeTrails: { value: Array.from({ length: 6 }, () => new T.Vector4(0, 0, 0, 0)) },
+  wakeRuns: { value: Array.from({ length: 6 }, () => new T.Vector4(0, 0, 0, 0)) },
   farHalf: null,
   near: { x: Infinity, z: Infinity, on: false },
 };
@@ -252,7 +254,7 @@ const waterGlsl = `
 uniform sampler2D waveSlopes, waterNoise;
 uniform float waterTime;
 const vec2 waterWind = vec2(-.342, -.94), waterAcross = vec2(.94, -.342);
-vec2 waterSlope;
+vec2 waterSlope, waterDx, waterDy;
 float waterVar;
 // The gust fronts of wind.js, so a gust that bends the trees roughens the water.
 float waterTri(float x) {
@@ -268,10 +270,49 @@ float waterGustFront(vec2 p, float t) {
 // averages away into waterVar.
 void waterOctave(vec2 p, float L, vec2 d, float c, float amp) {
   vec2 e = vec2(-d.y, d.x);
-  vec4 s = texture(waveSlopes, vec2(dot(p, d) - c * waterTime, dot(p, e)) / L);
+  // Explicit gradients: an octave is skipped by distance, a branch that
+  // pixels of one quad may take differently.
+  vec4 s = textureGrad(waveSlopes, vec2(dot(p, d) - c * waterTime, dot(p, e)) / L, vec2(dot(waterDx, d), dot(waterDx, e)) / L, vec2(dot(waterDy, d), dot(waterDy, e)) / L);
   vec2 m = (s.rg * 2. - 1.) * 3.;
   waterVar += max(0., s.b * 12. - dot(m, m)) * amp * amp;
   waterSlope += (m.x * d + m.y * e) * amp;
+}
+// Wakes. Behind a boat at speed U the Kelvin pattern stands still with it:
+// at tan a = y / x off its track, x metres astern, two systems of waves meet
+// the stationary phase, transverse ones across the track (13 m long behind a
+// water bus) and divergent ones that crowd into the cusp line at 19.5
+// degrees; each tilts the surface along its own wave vector. Waves shorter
+// than a pixel give their slope to the roughness. Behind the hull the screw
+// churns a trail of foam and silt that smooths the ripples.
+uniform vec4 wakeBoats[6], wakeRuns[6];
+float wakeFoam, wakeCalm;
+void waterWakes(vec2 p, float foot) {
+  wakeFoam = 0.;
+  wakeCalm = 0.;
+  for (int i = 0; i < 6; i++) {
+    vec4 b = wakeBoats[i], r = wakeRuns[i];
+    if (r.x <= 0.) continue;
+    vec2 d = p - b.xy, side = vec2(-b.w, b.z);
+    float x = -dot(d, b.zw), y = dot(d, side), ay = abs(y);
+    if (x < -1. || x > r.y || ay > x * .42 + 5.) continue;
+    float xs = max(x, .5), a = ay / (xs + 4. * r.z), g = 9.81 / (r.x * r.x);
+    float amp = .42 * r.z * (1. - smoothstep(r.y * .55, r.y, x)) * inversesqrt(1. + x / 18.) * (1. - smoothstep(.33, .37, a)), cusp = exp(-pow((a - .345) / .03, 2.));
+    if (amp > 0.) {
+      float q = sqrt(max(0., 1. - 8. * a * a)), aa = max(a, .002);
+      float tt = (1. - q) / (4. * aa), td = (1. + q) / (4. * aa);
+      float pt = g * xs * (1. + aa * tt) * sqrt(1. + tt * tt), pd = g * xs * (1. + aa * td) * sqrt(1. + td * td);
+      float kt = g * (1. + tt * tt), kd = g * (1. + td * td);
+      float wt = amp * .55, wd = amp * (1. + 1.8 * cusp) * smoothstep(3.6, 1.6, td);
+      float ft = smoothstep(.45, .12, foot * kt * .159), fd = smoothstep(.45, .12, foot * kd * .159);
+      vec2 s = -sin(pt) * wt * kt * ft * vec2(1., tt) * inversesqrt(1. + tt * tt) - sin(pd) * wd * kd * fd * vec2(1., td) * inversesqrt(1. + td * td);
+      waterSlope += -s.x * b.zw + s.y * sign(y) * side;
+      waterVar += .5 * (wt * kt * wt * kt * (1. - ft * ft) + wd * kd * wd * kd * (1. - fd * fd));
+    }
+    float trail = exp(-ay * ay / (2.5 * r.z + .012 * x * x)) * (1. - smoothstep(r.y * .45, r.y, x)) * step(0., x);
+    // The arms break into a line of foam close astern.
+    wakeFoam = max(wakeFoam, max(trail * exp(-x / (26. * r.z)), amp * cusp * exp(-x / 22.) * 1.2));
+    wakeCalm = max(wakeCalm, trail);
+  }
 }
 `;
 function waterShader(shader, head) {
@@ -279,6 +320,8 @@ function waterShader(shader, head) {
   shader.uniforms.waveSlopes = waterLane.slopes;
   shader.uniforms.waterNoise = waterLane.noise;
   shader.uniforms.waterTime = lifeTime;
+  shader.uniforms.wakeBoats = waterLane.wakes;
+  shader.uniforms.wakeRuns = waterLane.wakeRuns;
   const shoreAt = (p) => `texture2D(shoreMask, (${p} + vec2(${shoreFrame[0]}., ${shoreFrame[1]}.)) / ${shoreFrame[2]}.).r`;
   const octaves = waterOctaves
     .map(([L, turn, c, far], i) => {
@@ -310,6 +353,9 @@ function waterShader(shader, head) {
     // Wind waves. Fetch: how much open water lies upwind, 10 m for the
     // ripples and 40 m for the longer waves.
     float waterFar = length(vViewPosition);
+    waterDx = dFdx(site.xz);
+    waterDy = dFdy(site.xz);
+    float waterFoot = max(length(waterDx), length(waterDy));
     float waterFetch = smoothstep(.5, .9, ${shoreAt('site.xz - waterWind * 10.')}),
       waterFetchL = waterFetch * smoothstep(.45, .9, ${shoreAt('site.xz - waterWind * 40.')});
     // Gusts and cat's paws ride downwind; slicks lie in streaks along it.
@@ -327,13 +373,21 @@ function waterShader(shader, head) {
     }
     waterSlope = vec2(0.);
     waterVar = 0.;
+    if (!waterPond) {
+      waterWakes(site.xz, waterFoot);
+      waterAmp.zw *= 1. - .75 * wakeCalm;
+      // Foam and churned silt in the trail, bubbly where it is fresh.
+      float foam = wakeFoam * smoothstep(.25, .75, textureGrad(waterNoise, site.xz / 3.1 + waterTime * .02, waterDx / 3.1, waterDy / 3.1).a + .35 * wakeFoam);
+      diffuseColor.rgb = mix(diffuseColor.rgb * (1. + 1.2 * wakeCalm), vec3(.55, .58, .56), foam * .8);
+      waterAmp.zw += foam * .05;
+    }
     ${octaves}
     // The resolved slope tilts the normal; what the pixel cannot hold widens
     // the highlight (alpha squared grows by the slope variance).
     vec3 waterN = normalize(vec3(-waterSlope.x, 1., -waterSlope.y));
     normal = normalize((viewMatrix * vec4(waterN, 0.)).xyz);
-    vec3 waterDx = dFdx(waterN), waterDy = dFdy(waterN);
-    float waterA2 = .00022 + waterVar + min(.5 * (dot(waterDx, waterDx) + dot(waterDy, waterDy)), .04);
+    vec3 waterNx = dFdx(waterN), waterNy = dFdy(waterN);
+    float waterA2 = .00022 + waterVar + min(.5 * (dot(waterNx, waterNx) + dot(waterNy, waterNy)), .04);
     roughnessFactor = sqrt(sqrt(waterA2));`,
     )
     .replace(
