@@ -20,9 +20,11 @@ const waterLane = {
   noise: { value: null },
   // Boats' wakes (boats-sumida.js): the stern (x, z) and heading (cos, sin),
   // and the speed, the length of water run since the boat set out (at most
-  // the wake's reach) and the wake's size (1 a water bus).
+  // the wake's reach) and the wake's size (1 a water bus); only the wakes in
+  // view, the first wakeCount.
   wakes: { value: Array.from({ length: 6 }, () => new T.Vector4(0, 0, 0, 0)) },
   wakeRuns: { value: Array.from({ length: 6 }, () => new T.Vector4(0, 0, 0, 0)) },
+  wakeCount: { value: 0 },
   farHalf: null,
   near: { x: Infinity, z: Infinity, on: false },
 };
@@ -294,13 +296,14 @@ void waterOctave(vec2 p, float L, vec2 d, float c, float amp) {
 // than a pixel give their slope to the roughness. Behind the hull the screw
 // churns a trail of foam and silt that smooths the ripples.
 uniform vec4 wakeBoats[6], wakeRuns[6];
+uniform int wakeCount;
 float wakeFoam, wakeCalm;
 void waterWakes(vec2 p, float foot) {
   wakeFoam = 0.;
   wakeCalm = 0.;
   for (int i = 0; i < 6; i++) {
+    if (i >= wakeCount) break;
     vec4 b = wakeBoats[i], r = wakeRuns[i];
-    if (r.x <= 0.) continue;
     vec2 d = p - b.xy, side = vec2(-b.w, b.z);
     float x = -dot(d, b.zw), y = dot(d, side), ay = abs(y);
     if (x < -1. || x > r.y || ay > x * .42 + 5.) continue;
@@ -331,12 +334,16 @@ function waterShader(shader, head) {
   shader.uniforms.waterTime = lifeTime;
   shader.uniforms.wakeBoats = waterLane.wakes;
   shader.uniforms.wakeRuns = waterLane.wakeRuns;
+  shader.uniforms.wakeCount = waterLane.wakeCount;
   const shoreAt = (p) => `texture2D(shoreMask, (${p} + vec2(${shoreFrame[0]}., ${shoreFrame[1]}.)) / ${shoreFrame[2]}.).r`;
+  // Past this many tiles per pixel an octave is all variance: half a tile
+  // where filtering is plain (software), two where it is anisotropic.
+  const footCut = softwareRendered() ? 0.5 : 2;
   const octaves = waterOctaves
     .map(([L, turn, c, far], i) => {
       const dx = -0.342 * Math.cos(turn) + 0.94 * Math.sin(turn),
         dz = -0.94 * Math.cos(turn) - 0.342 * Math.sin(turn);
-      return `if (waterFar < ${far.toFixed(1)}) waterOctave(site.xz, ${L.toFixed(2)}, vec2(${dx.toFixed(4)}, ${dz.toFixed(4)}), ${c.toFixed(2)}, waterAmp.${'xyzw'[i]});
+      return `if (waterFar < ${far.toFixed(1)} && waterFoot < ${(L * footCut).toFixed(2)}) waterOctave(site.xz, ${L.toFixed(2)}, vec2(${dx.toFixed(4)}, ${dz.toFixed(4)}), ${c.toFixed(2)}, waterAmp.${'xyzw'[i]});
     else waterVar += waterAmp.${'xyzw'[i]} * waterAmp.${'xyzw'[i]};`;
     })
     .join('\n    ');
@@ -359,14 +366,14 @@ function waterShader(shader, head) {
     .replace(
       '#include <normal_fragment_maps>',
       `
-    // Wind waves. Fetch: how much open water lies upwind, 10 m for the
-    // ripples and 40 m for the longer waves.
+    // Wind waves. Fetch: how much open water lies upwind; the ripples need
+    // a few metres of it, the longer waves a few tens.
     float waterFar = length(vViewPosition);
     waterDx = dFdx(site.xz);
     waterDy = dFdy(site.xz);
     float waterFoot = max(length(waterDx), length(waterDy));
-    float waterFetch = smoothstep(.5, .9, ${shoreAt('site.xz - waterWind * 10.')}),
-      waterFetchL = waterFetch * smoothstep(.45, .9, ${shoreAt('site.xz - waterWind * 40.')});
+    float waterUp = ${shoreAt('site.xz - waterWind * 24.')};
+    float waterFetch = smoothstep(.36, .8, waterUp), waterFetchL = smoothstep(.55, .95, waterUp);
     // Gusts and cat's paws ride downwind; slicks lie in streaks along it.
     vec2 waterDrift = site.xz - waterWind * 3.6 * waterTime;
     float waterGust = waterGustFront(site.xz, waterTime) * .4 + texture(waterNoise, waterDrift / 190.).r * .75 + texture(waterNoise, waterDrift / 57. + .31).b * .55 - .62;

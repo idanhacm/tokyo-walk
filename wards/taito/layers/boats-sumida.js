@@ -517,15 +517,22 @@ function boatsPlace(t) {
         stern = kind === 'bus' ? 14 : 3.8;
       if (typeof waterLane === 'object' && waking < 6) {
         const c = Math.cos(heading),
-          s = Math.sin(heading);
-        waterLane.wakes.value[waking].set(out[0] - c * stern, out[1] - s * stern, c, s);
-        waterLane.wakeRuns.value[waking++].set(v, Math.min(run, kind === 'bus' ? 340 : 200), kind === 'bus' ? 1 : 0.55, 0);
+          s = Math.sin(heading),
+          reach = Math.min(run, kind === 'bus' ? 340 : 200),
+          mid = stern + reach / 2;
+        // Only a wake in view and near enough for its waves to show.
+        boats.sphere.center.set(out[0] - c * mid, 0, out[1] - s * mid);
+        boats.sphere.radius = 0.66 * reach + 6;
+        if (Math.hypot(boats.sphere.center.x - x, boats.sphere.center.z - z) < 700 + boats.sphere.radius && boats.frustum.intersectsSphere(boats.sphere)) {
+          waterLane.wakes.value[waking].set(out[0] - c * stern, out[1] - s * stern, c, s);
+          waterLane.wakeRuns.value[waking++].set(v, reach, kind === 'bus' ? 1 : 0.55, 0);
+        }
       }
       boats.sphere.center.set(out[0], 1.5, out[1]);
       boats.sphere.radius = L;
       if (boats.frustum.intersectsSphere(boats.sphere)) seen = true;
     });
-  if (typeof waterLane === 'object') for (let k = waking; k < 6; k++) waterLane.wakeRuns.value[k].x = 0;
+  if (typeof waterLane === 'object') waterLane.wakeCount.value = waking;
   for (const kind of ['bus', 'launch']) {
     const mesh = boats[kind],
       n = counts[kind];
