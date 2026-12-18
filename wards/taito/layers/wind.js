@@ -12,7 +12,7 @@
 // its position (windSet) and gathered by combine() (windAttribute). Every
 // batch of a key in windKeys gets the attribute, zero where nothing was
 // marked, as a shader must never read an attribute that its mesh lacks.
-// For trees (foliage and bark) the bytes are
+// For trees (foliage, the crowns' inner masses and bark) the bytes are
 //   x  the trunk's bend at that height (0 at the foot, 1 atop a big tree)
 //   y  the tree's phase    z  the limb's phase
 //   w  how freely the limb moves there (0 at the trunk, about 1 at its tips)
@@ -22,7 +22,7 @@
 //   y  phase    z  kind (windKind)    w  its size in metres, halved
 // The plain material has no texture, so laundry in it carries its marks in
 // the texture coordinates instead (windLinen).
-const windKeys = new Set(['foliage', 'bark_willow_02', 'noren', 'frontAtlas', 'streetKit']),
+const windKeys = new Set(['foliage', 'crown', 'bark_willow_02', 'noren', 'frontAtlas', 'streetKit']),
   windKind = { curtain: 0.25, banner: 0.5, lantern: 0.75 };
 // Sets the wind bytes of vertex k of batch g, padding what lies before it.
 function windSet(g, k, a, b, c, d) {
@@ -139,7 +139,7 @@ vec3 windCloth(vec3 p, vec4 a, float t, inout vec3 n) {
 `;
 function windShader(shader, key) {
   shader.uniforms.windTime = lifeTime;
-  const tree = key === 'foliage' || key === 'bark_willow_02',
+  const tree = key === 'foliage' || key === 'crown' || key === 'bark_willow_02',
     plain = key === 'plain';
   // A leaf card's tip, from its place in its cell of the foliage sheet; the
   // clipped azalea cell does not flutter and the pine needles little.
