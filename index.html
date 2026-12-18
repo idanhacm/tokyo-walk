@@ -863,9 +863,11 @@ function at(x, z, angle, fn) {
 function world(x, z) {
   return [frame[0] + frame[2] * x - frame[3] * z, frame[1] + frame[3] * x + frame[2] * z];
 }
+// world() with the height between, in one array: every corner of the static
+// geometry passes through here.
 function pos(x, y, z) {
-  const [a, b] = world(x, z);
-  return [a, y, b];
+  const f = frame;
+  return [f[0] + f[2] * x - f[3] * z, y, f[1] + f[3] * x + f[2] * z];
 }
 function combine(build) {
   const old = batch;
@@ -921,17 +923,28 @@ function* combineMeshes(made) {
   const group = new T.Group();
   for (const [key, b] of shared) {
     let g = new T.BufferGeometry();
-    for (let [name, a, n] of [
-      ['position', b.p, 3],
-      ['color', b.c, 3],
-      ['uv', b.u, 2],
-    ])
-      g.setAttribute(name, new T.Float32BufferAttribute(a, n));
-    g.setIndex(b.i);
+    if (b instanceof BatchBuffers && !b.a) {
+      // Straight from the typed arrays, which then go back for reuse.
+      const { f, v, x } = b;
+      g.setAttribute('position', new T.BufferAttribute(f.p.slice(0, v * 3), 3));
+      g.setAttribute('color', new T.BufferAttribute(f.c.slice(0, v * 3), 3));
+      g.setAttribute('uv', new T.BufferAttribute(f.u.slice(0, v * 2), 2));
+      g.setIndex(new T.BufferAttribute(v > 65535 ? f.i.slice(0, x) : new Uint16Array(f.i.subarray(0, x)), 1));
+      if (b.layers) g.setAttribute('layer', new T.BufferAttribute(f.l.slice(0, v), 1));
+      b.done();
+    } else {
+      for (let [name, a, n] of [
+        ['position', b.p, 3],
+        ['color', b.c, 3],
+        ['uv', b.u, 2],
+      ])
+        g.setAttribute(name, new T.Float32BufferAttribute(a, n));
+      g.setIndex(b.i);
+      if (b.l) g.setAttribute('layer', new T.Float32BufferAttribute(b.l, 1));
+    }
     // Foliage brings normals bent out of each crown.
     if (b.n) g.setAttribute('normal', new T.Float32BufferAttribute(b.n, 3));
     else g.computeVertexNormals();
-    if (b.l) g.setAttribute('layer', new T.Float32BufferAttribute(b.l, 1));
     // Whatever sways in the wind brings how freely each vertex moves (wind.js).
     if (typeof windAttribute === 'function') windAttribute(g, b, key);
     if (b.k && !b.n) closedFaces(g, b.k);
@@ -958,20 +971,19 @@ function combineShared() {
   for (const [key, b] of batch) {
     const [into, index] = layerKeys.get(key) || [];
     if (into && materials[into] && !b.n && !b.w) {
-      if (!out.has(into)) out.set(into, { p: [], u: [], c: [], i: [], l: [] });
-      const t = out.get(into),
-        n = t.p.length / 3;
-      for (const k of ['p', 'u', 'c']) for (const v of b[k]) t[k].push(v);
-      for (const i of b.i) t.i.push(i + n);
-      for (let j = b.p.length / 3; j > 0; j--) t.l.push(index);
-      if (b.k) for (const v of b.k) (t.k ||= []).push(v + n);
+      if (!out.has(into)) out.set(into, new BatchBuffers(into));
+      out.get(into).add(b, index);
       continue;
     }
     const m = materials[key],
       same = m && !m.transparent && first.get(m);
     if (same && combineCasts(same) === combineCasts(key) && !batch.get(same).n === !b.n) {
-      const into = out.get(same),
-        n = into.p.length / 3;
+      const into = out.get(same);
+      if (!b.n) {
+        into.add(b);
+        continue;
+      }
+      const n = into.p.length / 3;
       for (const k of ['p', 'u', 'c', 'n']) if (b[k]) for (const v of b[k]) into[k].push(v);
       for (const i of b.i) into.i.push(i + n);
       if (b.k) for (const v of b.k) (into.k ||= []).push(v + n);
@@ -1017,8 +1029,141 @@ function closedFaces(g, starts) {
     }
   }
 }
+// A batch's vertices for one material key. quad() writes corners, colours,
+// texture coordinates and indices into typed arrays that double as they fill
+// and go back, once the mesh is made, to a spare list of that key for the
+// next sector: a sector streaming in while you walk leaves no growing arrays
+// behind for the garbage collector. Code that reaches into a batch itself
+// (g.p.push, g.p.length) gets plain arrays: the first such access copies
+// what quad() wrote into them, and that batch goes on in arrays.
+const batchSpare = new Map();
+// The spare arrays' bytes, kept under a budget (done()).
+let batchSpareBytes = 0;
+const batchBytes = (f) => f.p.byteLength + f.u.byteLength + f.c.byteLength + f.i.byteLength + (f.l ? f.l.byteLength : 0);
+class BatchBuffers {
+  constructor(key) {
+    this.key = key;
+    const spare = batchSpare.get(key)?.pop();
+    if (spare) batchSpareBytes -= batchBytes(spare);
+    this.f = spare || { p: new Float32Array(192), u: new Float32Array(128), c: new Float32Array(192), i: new Uint32Array(96), l: null };
+    // Vertices and indices written, and the arrays once anything reads them.
+    this.v = 0;
+    this.x = 0;
+    this.a = null;
+  }
+  get vertices() {
+    return this.a ? this.a.p.length / 3 : this.v;
+  }
+  // Room for v more vertices and x more indices.
+  room(v, x) {
+    const f = this.f;
+    if ((this.v + v) * 3 > f.p.length) {
+      let n = f.p.length;
+      while (n < (this.v + v) * 3) n *= 2;
+      const grow = (a, size, used) => {
+        const b = new Float32Array(size);
+        b.set(a.subarray(0, used));
+        return b;
+      };
+      f.p = grow(f.p, n, this.v * 3);
+      f.c = grow(f.c, n, this.v * 3);
+      f.u = grow(f.u, (n / 3) * 2, this.v * 2);
+      if (f.l) f.l = grow(f.l, n / 3, this.v);
+    }
+    if (this.x + x > f.i.length) {
+      let n = f.i.length;
+      while (n < this.x + x) n *= 2;
+      const b = new Uint32Array(n);
+      b.set(f.i.subarray(0, this.x));
+      f.i = b;
+    }
+  }
+  arrays() {
+    if (!this.a) {
+      const { f, v, x } = this;
+      this.a = { p: Array.from(f.p.subarray(0, v * 3)), u: Array.from(f.u.subarray(0, v * 2)), c: Array.from(f.c.subarray(0, v * 3)), i: Array.from(f.i.subarray(0, x)) };
+      if (this.layers) this.l = Array.from(f.l.subarray(0, v));
+      this.done();
+    }
+    return this.a;
+  }
+  get p() {
+    return this.arrays().p;
+  }
+  set p(a) {
+    this.arrays().p = a;
+  }
+  get u() {
+    return this.arrays().u;
+  }
+  set u(a) {
+    this.arrays().u = a;
+  }
+  get c() {
+    return this.arrays().c;
+  }
+  set c(a) {
+    this.arrays().c = a;
+  }
+  get i() {
+    return this.arrays().i;
+  }
+  set i(a) {
+    this.arrays().i = a;
+  }
+  // Adds another batch's vertices after these (combineShared()), with the
+  // picture it reads (layer) for every vertex when given. b is spent.
+  add(b, layer) {
+    const n = this.vertices,
+      typed = b instanceof BatchBuffers && !b.a,
+      count = typed ? b.v : b.p.length / 3;
+    if (this.a) {
+      const a = this.a;
+      for (const k of ['p', 'u', 'c']) for (const v of b[k]) a[k].push(v);
+      for (const i of b.i) a.i.push(i + n);
+      if (layer !== undefined) for (let j = count; j > 0; j--) (this.l ||= []).push(layer);
+    } else {
+      const indices = typed ? b.x : b.i.length;
+      this.room(count, indices);
+      const f = this.f,
+        src = typed ? b.f : b;
+      f.p.set(typed ? src.p.subarray(0, count * 3) : src.p, n * 3);
+      f.u.set(typed ? src.u.subarray(0, count * 2) : src.u, n * 2);
+      f.c.set(typed ? src.c.subarray(0, count * 3) : src.c, n * 3);
+      for (let j = 0, i = src.i; j < indices; j++) f.i[this.x + j] = i[j] + n;
+      if (layer !== undefined) {
+        if (!f.l || f.l.length < f.p.length / 3) {
+          const l = new Float32Array(f.p.length / 3);
+          if (f.l && this.layers) l.set(f.l.subarray(0, n));
+          f.l = l;
+        }
+        f.l.fill(layer, n, n + count);
+        this.layers = true;
+      }
+      this.v += count;
+      this.x += indices;
+    }
+    if (b.k) for (const v of b.k) (this.k ||= []).push(v + n);
+    if (typed) b.done();
+  }
+  // Gives the typed arrays back for the next batch of this key.
+  // A batch of over a million floats of corners (a ward-wide one, built
+  // once at load) is left to the collector, as are batches past 48 MB of
+  // spares in all: a sector's batches are far smaller.
+  done() {
+    const f = this.f;
+    if (!f) return;
+    this.f = null;
+    const bytes = batchBytes(f);
+    if (f.p.length > 1 << 20 || batchSpareBytes + bytes > 48 << 20) return;
+    let spare = batchSpare.get(this.key);
+    if (!spare) batchSpare.set(this.key, (spare = []));
+    spare.push(f);
+    batchSpareBytes += bytes;
+  }
+}
 function buf(key) {
-  if (!batch.has(key)) batch.set(key, { p: [], u: [], c: [], i: [] });
+  if (!batch.has(key)) batch.set(key, new BatchBuffers(key));
   return batch.get(key);
 }
 function quad(a, b, c, d, tint, key = 'plain', u = 1, v = 1, ox = 0, oy = 0) {
@@ -1034,15 +1179,56 @@ function quad(a, b, c, d, tint, key = 'plain', u = 1, v = 1, ox = 0, oy = 0) {
     }
   }
   const g = buf(key),
-    n = g.p.length / 3,
     col = color(tint),
     { r, g: G, b: B } = col;
+  // Corners are [x, y, z] arrays, written one by one into the batch's typed
+  // arrays (BatchBuffers) while nothing else has reached into it.
+  if (!g.a && a.length === 3 && b.length === 3 && c.length === 3 && d.length === 3) {
+    const n = g.v;
+    if (boxing) (g.k ||= []).push(n);
+    g.room(4, 6);
+    const { p: P, c: C, u: U, i: I } = g.f,
+      o = n * 3,
+      t = n * 2,
+      x = g.x;
+    P[o] = a[0];
+    P[o + 1] = a[1];
+    P[o + 2] = a[2];
+    P[o + 3] = b[0];
+    P[o + 4] = b[1];
+    P[o + 5] = b[2];
+    P[o + 6] = c[0];
+    P[o + 7] = c[1];
+    P[o + 8] = c[2];
+    P[o + 9] = d[0];
+    P[o + 10] = d[1];
+    P[o + 11] = d[2];
+    for (let k = o; k < o + 12; k += 3) {
+      C[k] = r;
+      C[k + 1] = G;
+      C[k + 2] = B;
+    }
+    U[t] = ox;
+    U[t + 1] = oy;
+    U[t + 2] = u + ox;
+    U[t + 3] = oy;
+    U[t + 4] = u + ox;
+    U[t + 5] = v + oy;
+    U[t + 6] = ox;
+    U[t + 7] = v + oy;
+    I[x] = n;
+    I[x + 1] = n + 1;
+    I[x + 2] = n + 2;
+    I[x + 3] = n;
+    I[x + 4] = n + 2;
+    I[x + 5] = n + 3;
+    g.v = n + 4;
+    g.x = x + 6;
+    return;
+  }
+  const n = g.p.length / 3;
   if (boxing) (g.k ||= []).push(n);
-  // Corners are [x, y, z] arrays: pushed one by one, as spreading them costs
-  // more than the rest of the quad while a ward is built.
-  if (a.length === 3 && b.length === 3 && c.length === 3 && d.length === 3)
-    g.p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]);
-  else g.p.push(...a, ...b, ...c, ...d);
+  g.p.push(...a, ...b, ...c, ...d);
   g.c.push(r, G, B, r, G, B, r, G, B, r, G, B);
   g.u.push(ox, oy, u + ox, oy, u + ox, v + oy, ox, v + oy);
   g.i.push(n, n + 1, n + 2, n, n + 2, n + 3);
@@ -1122,8 +1308,37 @@ function horizontal(rings, y, tint, key = 'plain', repeat = 4) {
   });
   const tris = T.ShapeUtils.triangulateShape(paths[0], paths.slice(1)),
     g = buf(key),
-    n = g.p.length / 3,
     col = color(tint);
+  if (!g.a) {
+    // Into the batch's typed arrays, as quad() writes.
+    const points = paths.flat(),
+      n = g.v;
+    g.room(points.length, tris.length * 3);
+    const { p: P, c: C, u: U, i: I } = g.f;
+    for (let j = 0; j < points.length; j++) {
+      const { x, y: z } = points[j],
+        o = (n + j) * 3,
+        t = (n + j) * 2;
+      P[o] = x;
+      P[o + 1] = y;
+      P[o + 2] = z;
+      C[o] = col.r;
+      C[o + 1] = col.g;
+      C[o + 2] = col.b;
+      U[t] = x / repeat;
+      U[t + 1] = -z / repeat;
+    }
+    let x = g.x;
+    for (const [a, b, c] of tris) {
+      I[x++] = n + c;
+      I[x++] = n + b;
+      I[x++] = n + a;
+    }
+    g.v = n + points.length;
+    g.x = x;
+    return;
+  }
+  const n = g.p.length / 3;
   for (const p of paths.flat()) {
     g.p.push(p.x, y, p.y);
     g.c.push(col.r, col.g, col.b);
@@ -1580,19 +1795,55 @@ void main(){
   for(int i=0;i<SHAFT_TAPS;i++){sum+=texture2D(source,uv).rgb*w;total+=w;w*=.93;uv+=stride;}
   gl_FragColor=vec4(sum/total,1.);
 }`;
+// The last pass runs on every pixel of the screen, so what does not change
+// from pixel to pixel is worked out before it: the exposure the eye chose
+// (read once per vertex, not per pixel), the corner and fringe offsets
+// (linear across the screen), and on the CPU the constants of a light
+// (kneeScale, bloomTint). Its terms that are the same in every light (a
+// contrast and a gamma of 1) compile out (POST_CONTRAST, POST_GAMMA). At full
+// scale (VIEW_EXACT) every read of the view, its depth and the occlusion
+// lands on a texel's centre, so it fetches that texel without filtering; a
+// view drawn at a smaller scale is read filtered, as it is stretched.
+const postFinalVertex = `
+uniform sampler2D eye;uniform vec3 balance;uniform float trim,grain,aspect,fringe;uniform vec2 viewTexel;
+varying vec2 vUv,vCorner,vFringe;
+flat varying vec4 vExpose;
+void main(){
+  vUv=uv;
+  vCorner=(uv-.5)*vec2(aspect,1.)/length(vec2(aspect,1.)*.5);
+  vFringe=(uv-.5)*fringe/viewTexel;
+  float ev=texelFetch(eye,ivec2(0),0).r;
+  ev=abs(ev)<8.?ev:0.;
+  vExpose=vec4(balance*trim*exp2(ev),grain*exp2(.5*max(ev,0.)));
+  gl_Position=vec4(position.xy,0.,1.);
+}`;
 const postFinalShader = `
 #include <tonemapping_pars_fragment>
-uniform sampler2D view,bloom,depth,occlusion,shafts,eye;uniform vec2 viewTexel,occlusionTexel,clip,viewScale,viewLimit;
-uniform float strength,threshold,knee,trim,sharpen,soften,fringe,contrast,pivot,saturation,vibrance,polarizer,vignette,aspect,exposure,occlude,grain,seed;
-uniform vec3 balance,lift,gamma,gain,shadows,highlights,shaftTint,glow;
-varying vec2 vUv;
+uniform sampler2D view,bloom,depth,occlusion,shafts;uniform vec2 viewTexel,occlusionTexel,clip,viewScale,viewLimit;
+uniform float strength,threshold,knee,kneeScale,sharpen,soften,contrast,pivot,saturation,vibrance,polarizer,vignette,exposure,occlude,seed;
+uniform vec3 lift,gamma,gain,shadows,highlights,shaftTint,bloomTint;
+varying vec2 vUv,vCorner,vFringe;
+flat varying vec4 vExpose;
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+#ifdef VIEW_EXACT
+#define VIEW_AT(dx,dy) texelFetch(view,clamp(p+ivec2(dx,dy),ivec2(0),last),0).rgb
+#else
 vec3 viewTap(vec2 uv){return texture2D(view,min(uv*viewScale,viewLimit)).rgb;}
+#endif
 float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 void main(){
+#ifdef VIEW_EXACT
+  // The texel under the pixel and its neighbours, clamped at the edges as
+  // the filtered reads clamp.
+  ivec2 p=ivec2(gl_FragCoord.xy),last=textureSize(view,0)-1;
+  vec3 c=texelFetch(view,p,0).rgb,up=VIEW_AT(0,1),dn=VIEW_AT(0,-1),rt=VIEW_AT(1,0),lf=VIEW_AT(-1,0);
+  float zd=texelFetch(depth,p,0).r;
+#else
   vec3 c=viewTap(vUv);
   vec3 up=viewTap(vUv+vec2(0.,viewTexel.y)),dn=viewTap(vUv-vec2(0.,viewTexel.y));
   vec3 rt=viewTap(vUv+vec2(viewTexel.x,0.)),lf=viewTap(vUv-vec2(viewTexel.x,0.));
+  float zd=texture2D(depth,min(vUv*viewScale,viewLimit)).r;
+#endif
   vec3 lo=min(c,min(min(up,dn),min(rt,lf))),hi=max(c,max(max(up,dn),max(rt,lf)));
   // A lens resolves fine, faint detail but cannot draw a hard edge between
   // light and dark as crisply as a renderer: sharpen where the neighbours
@@ -1602,21 +1853,21 @@ void main(){
   // Lateral colour: the red image is a little larger than the blue, so
   // toward the edges red comes from nearer the centre and blue from further
   // out, read along the local slope of each channel.
-  vec2 s=(vUv-.5)*fringe/viewTexel;
   vec3 gx=(rt-lf)*.5,gy=(up-dn)*.5;
-  c.r=clamp(c.r-s.x*gx.r-s.y*gy.r,lo.r,hi.r);
-  c.b=clamp(c.b+s.x*gx.b+s.y*gy.b,lo.b,hi.b);
+  c.r=clamp(c.r-vFringe.x*gx.r-vFringe.y*gy.r,lo.r,hi.r);
+  c.b=clamp(c.b+vFringe.x*gx.b+vFringe.y*gy.b,lo.b,hi.b);
   // Occlusion, upsampled from the four nearest half-resolution pixels by how
   // close their depth is to this one's. It shades the light from the sky and
   // the surroundings, so practical lights and sunlit surfaces, which owe
   // most of their light to the lamp or the sun, keep most of theirs; the sky
-  // has none to lose.
-  float zd=texture2D(depth,min(vUv*viewScale,viewLimit)).r;
+  // has none to lose. The four are read whole, clamped at the edges.
   if(zd<1.&&occlude>0.){
     float rz=clip.x*clip.y/(clip.y-(clip.y-clip.x)*zd);
-    vec2 t=vUv/occlusionTexel-.5,f=fract(t),o=(floor(t)+.5)*occlusionTexel;
-    vec2 a=texture2D(occlusion,o).rg,e=texture2D(occlusion,o+vec2(occlusionTexel.x,0.)).rg;
-    vec2 g=texture2D(occlusion,o+vec2(0.,occlusionTexel.y)).rg,h=texture2D(occlusion,o+occlusionTexel).rg;
+    vec2 t=vUv/occlusionTexel-.5,f=fract(t);
+    ivec2 i0=ivec2(floor(t)),i1=min(i0+1,textureSize(occlusion,0)-1);
+    i0=max(i0,ivec2(0));
+    vec2 a=texelFetch(occlusion,i0,0).rg,e=texelFetch(occlusion,ivec2(i1.x,i0.y),0).rg;
+    vec2 g=texelFetch(occlusion,ivec2(i0.x,i1.y),0).rg,h=texelFetch(occlusion,i1,0).rg;
     vec4 w=vec4((1.-f.x)*(1.-f.y),f.x*(1.-f.y),(1.-f.x)*f.y,f.x*f.y)/(abs(vec4(a.y,e.y,g.y,h.y)-rz)/rz*60.+.02);
     float ao=dot(w,vec4(a.x,e.x,g.x,h.x))/max(dot(w,vec4(1.)),1e-6);
     c*=mix(1.,ao,occlude*(1.-.7*smoothstep(.25,1.2,luma(c)*exposure)));
@@ -1629,16 +1880,19 @@ void main(){
   // so the glow makes no light. Smooth enough at half resolution for one
   // filtered tap.
   float bright=max(c.r,max(c.g,c.b))*exposure,soft=clamp(bright-threshold+knee,0.,2.*knee);
-  soft=soft*soft/(4.*knee+1e-4);
-  c=c*(1.-strength*max(soft,bright-threshold)/max(bright,1e-4))+texture2D(bloom,vUv).rgb*glow*strength;
+  soft=soft*soft*kneeScale;
+  c=c*(1.-strength*max(soft,bright-threshold)/max(bright,1e-4))+texture2D(bloom,vUv).rgb*bloomTint;
   // Natural vignetting: light falls off toward the corners as cos^4 of the
   // angle off the axis would, scaled down to a gentle half stop or so. The
-  // eye's adaptation sets the exposure, in EV from the light's base.
-  vec2 d=(vUv-.5)*vec2(aspect,1.)/length(vec2(aspect,1.)*.5);
-  float k=1.+vignette*dot(d,d),ev=texelFetch(eye,ivec2(0),0).r;
-  ev=abs(ev)<8.?ev:0.;
-  c*=balance*trim*exp2(ev)/(k*k);
+  // eye's adaptation sets the exposure, in EV from the light's base, with
+  // the white balance (vExpose).
+  float k=1.+vignette*dot(vCorner,vCorner);
+  c*=vExpose.rgb/(k*k);
+#ifdef POST_CONTRAST
   c=pivot*pow(max(c,0.)/pivot,vec3(contrast));
+#else
+  c=max(c,0.);
+#endif
   float top=max(c.r,max(c.g,c.b)),y=luma(c);
   float muted=1.-(top-min(c.r,min(c.g,c.b)))/max(top,1e-4);
   float sky=polarizer*smoothstep(.18,.5,(c.b-max(c.r,c.g))/max(c.b,1e-4));
@@ -1648,7 +1902,11 @@ void main(){
   vec3 v=gl_FragColor.rgb;
   float l=luma(v);
   v+=shadows*(1.-smoothstep(0.,.5,l))+highlights*smoothstep(.4,1.,l);
+#ifdef POST_GAMMA
   v=pow(max(gain*(v+lift*(1.-v)),0.),1./gamma);
+#else
+  v=max(v+lift*(1.-v),0.);
+#endif
   // Grain: strongest in the shadows, fading toward white where a sensor's
   // noise is smallest against the signal, and stronger as the exposure opens
   // up in the dark, as a camera's at a higher sensitivity. Two hashes make it
@@ -1657,11 +1915,11 @@ void main(){
   vec2 q=gl_FragCoord.xy+seed;
   float n=hash(q)+hash(q.yx+17.17)-1.;
   float ign=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-  gl_FragColor=vec4(v+n*grain*exp2(.5*max(ev,0.))*(1.-.65*smoothstep(.45,1.,l))+(ign-.5)/255.,1.);
+  gl_FragColor=vec4(v+n*vExpose.a*(1.-.65*smoothstep(.45,1.,l))+(ign-.5)/255.,1.);
 }`;
-function postPass(fragmentShader, uniforms, defines = {}) {
+function postPass(fragmentShader, uniforms, defines = {}, vertexShader = postVertex) {
   return new T.ShaderMaterial({
-    vertexShader: postVertex,
+    vertexShader,
     fragmentShader,
     uniforms,
     defines,
@@ -1781,9 +2039,16 @@ function postSetup() {
     knee: s.knee,
     ...scaled,
   };
-  for (const k of [...postScalars, 'strength', 'trim', 'aspect', 'occlude', 'seed']) uniforms[k] = { value: 1 };
-  for (const k of [...postColors, 'shaftTint']) uniforms[k] = { value: new T.Vector3() };
-  postFx.final = postPass(postFinalShader, uniforms);
+  for (const k of [...postScalars, 'strength', 'trim', 'aspect', 'occlude', 'seed', 'kneeScale']) uniforms[k] = { value: 1 };
+  for (const k of [...postColors, 'shaftTint', 'bloomTint']) uniforms[k] = { value: new T.Vector3() };
+  // Two programs of the last pass share these uniforms: one for a view drawn
+  // at full scale, one for a smaller one. Terms that every light leaves at
+  // 1 stay out of both.
+  const defines = {};
+  if (postLooks.some((l) => l.contrast !== 1)) defines.POST_CONTRAST = '';
+  if (postLooks.some((l) => l.gamma.some((v) => v !== 1) || l.gain.some((v) => v !== 1))) defines.POST_GAMMA = '';
+  postFx.final = postPass(postFinalShader, uniforms, { ...defines, VIEW_EXACT: '' }, postFinalVertex);
+  postFx.finalScaled = postPass(postFinalShader, uniforms, defines, postFinalVertex);
   postFx.passes.push(postFx.final);
   const triangle = new T.BufferGeometry();
   triangle.setAttribute('position', new T.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
@@ -1881,11 +2146,12 @@ function postResize() {
 }
 // Every pass material, for compiling and for dropping freed textures.
 function postEffectPasses() {
-  return postFx.ao ? [postFx.ao, ...postFx.blur, postFx.mask, ...postFx.shaft, postFx.eye, ...postFx.passes] : postFx.passes;
+  return postFx.ao ? [postFx.ao, ...postFx.blur, postFx.mask, ...postFx.shaft, postFx.eye, ...postFx.passes, postFx.finalScaled] : postFx.passes;
 }
 // The passes of one frame in order, each with the target it draws into (null
 // for the canvas). Shafts are drawn only while the sun is in or near the view.
-// The eye adapts after the bloom chain and before the last pass.
+// The eye adapts after the bloom chain and before the last pass, whose
+// program depends on the scale the view was drawn at (all: both).
 function postSteps(all = false) {
   const [occA, occB, shaftA, shaftB] = postFx.extra,
     steps = [
@@ -1896,8 +2162,13 @@ function postSteps(all = false) {
   if (all || postFx.final.uniforms.shaftTint.value.lengthSq() > 0)
     steps.push([postFx.mask, shaftA], [postFx.shaft[0], shaftB], [postFx.shaft[1], shaftA]);
   const targets = [...postFx.down, ...postFx.up.slice().reverse()];
+  const scaled = postFx.shared.viewScale.value;
   postFx.passes.forEach((pass, i) => {
-    if (pass === postFx.final) steps.push([postFx.eye, postEye.state[1 - postEye.front]]);
+    if (pass === postFx.final) {
+      steps.push([postFx.eye, postEye.state[1 - postEye.front]]);
+      if (all) steps.push([postFx.finalScaled, null]);
+      else if (scaled.x < 1 || scaled.y < 1) pass = postFx.finalScaled;
+    }
     steps.push([pass, targets[i] || null]);
   });
   return steps;
@@ -1997,6 +2268,8 @@ function postGrade(look) {
   s.knee.value = look.threshold * look.knee;
   s.scatter.value = look.scatter;
   f.strength.value = look.bloom;
+  f.bloomTint.value.fromArray(look.glow).multiplyScalar(look.bloom);
+  f.kneeScale.value = 1 / (4 * s.knee.value + 1e-4);
   f.trim.value = look.exposure;
   f.occlude.value = look.ao;
   const near = camera.near,
@@ -3059,21 +3332,21 @@ const skyModes = [
     density: 0.0007, height: 340, forward: 5, disc: [60, 55, 46, 0.99996],
     glow: [0.42, 0.38, 0.3, 14], aureole: [0.0026, 0.0023, 0.0018, 0.93],
     lit: [0.95, 0.92, 0.86], shade: [0.3, 0.36, 0.46], below: [0.1, 0.095, 0.09], haze: 0.4, cover: 1, mid: 0.45,
-    cirrus: [1.15, 1.15, 1.18, 0.5], stars: 0, env: 0.4,
+    cirrus: [1.15, 1.15, 1.18, 1], stars: 0, env: 0.4,
   },
   {
     sun: [82, 25, 46], zenith: [0.07, 0.1, 0.22], away: [0.5, 0.42, 0.44], toward: [1.6, 0.9, 0.45],
     density: 0.0009, height: 300, forward: 4, disc: [46, 22, 7, 0.99995],
     glow: [1.1, 0.55, 0.2, 9], aureole: [0.006, 0.0035, 0.0014, 0.9],
     lit: [2.0, 1.15, 0.66], shade: [0.2, 0.19, 0.28], below: [0.11, 0.075, 0.055], haze: 0.45, cover: 1, mid: 0.7,
-    cirrus: [1.9, 1.0, 0.62, 0.5], stars: 0, env: 0.3,
+    cirrus: [1.75, 1.1, 0.74, 1], stars: 0, env: 0.3,
   },
   {
     sun: [-60, 38, 86], zenith: [0.005, 0.0055, 0.008], away: [0.085, 0.058, 0.037], toward: [0.09, 0.062, 0.041],
     density: 0.0008, height: 300, forward: 10, disc: [2.4, 2.35, 2.15, 0.99993],
     glow: [0.012, 0.014, 0.018, 60], aureole: [0.00012, 0.00013, 0.00016, 0.95],
     lit: [0.018, 0.02, 0.026], shade: [0.005, 0.005, 0.007], below: [0.032, 0.023, 0.016], haze: 0.5, cover: 1, mid: 0.5,
-    cirrus: [0.05, 0.04, 0.035, 0.25], stars: 1, env: 0.75,
+    cirrus: [0.05, 0.04, 0.035, 0.6], stars: 1, env: 0.75,
   },
 ];
 // The air mass toward the horizon: 1 / (sin(elevation) + SKY_AIR).
@@ -3243,10 +3516,10 @@ vec4 skyClouds(vec2 uv) {
 }
 #endif
 // The cirrus, 9 km up, in tiles of their map (cloudCirrusMap) per unit of
-// horizontal offset over height. Small tiles keep the trails fine and many:
-// at a larger scale each trail spans as much sky as a cumulus and reads as a
-// brush stroke rather than ice fibres far above.
-#define SKY_HIGH .6
+// horizontal offset over height, drifting east-northeast with the wind
+// aloft, five times as fast as the cumulus below but slower across the sky.
+#define SKY_HIGH ${9000 / CIRRUS_TILE}
+#define SKY_HIGH_DRIFT vec2(${(-5 * Math.cos(-0.3)) / CIRRUS_TILE}, ${(-5 * Math.sin(-0.3)) / CIRRUS_TILE})
 float skyHash(vec3 p) {
   p = fract(p * vec3(.1031, .103, .0973));
   p += dot(p, p.yxz + 33.33);
@@ -3279,13 +3552,21 @@ void main() {
     face *= 1. - seas;
   }
   sky = mix(sky, face, disc);
-  if (d.y > .02) {
-    // Cirrus, bright toward the sun, fading into the haze low down. Each
-    // fibre is about as wide as a pixel at most: the map's finer levels show
-    // only where they fit, and far off the fibres blur into a thin veil.
-    vec2 high = d.xz / max(d.y, .015) * SKY_HIGH + vec2(.31, .67), fw = fwidth(high);
-    float veil = textureLod(cloudCirrus, high, log2(max(max(fw.x, fw.y) * 1024., 1e-3))).r * skyCirrus.w * smoothstep(.02, .3, d.y);
-    sky = mix(sky, skyCirrus.rgb * (.55 + .45 * skyPhase(mu, .6)), veil);
+  // Cirrus: thin ice, faint overhead and thicker toward the horizon, where
+  // the view crosses more of the layer, until the haze below hides them.
+  // They scatter the sun forward strongly, so they shine round the sun and
+  // stay brighter than the sky elsewhere; dense parts toward the sun dim
+  // what they pass on. The map's finer levels show only where they fit,
+  // and far off the strokes blur into a soft veil along the horizon.
+  // Low down, seen through a hundred kilometres of air, they soften further
+  // and fade.
+  vec2 high = d.xz / max(d.y, .015) * SKY_HIGH + cloudOffset.x * SKY_HIGH_DRIFT + vec2(.31, .67), fw = fwidth(high);
+  float soft = 1. + 2.5 * (1. - smoothstep(.05, .35, d.y));
+  if (d.y > .015) {
+    float tau = textureLod(cloudCirrus, high, log2(max(max(fw.x, fw.y) * soft * ${CIRRUS_RES}., 1e-3))).r;
+    tau *= tau * 4. * skyCirrus.w;
+    float hide = (1. - exp(-tau / max(d.y, .2))) * exp(-.2 / d.y) * smoothstep(.015, .05, d.y);
+    sky = mix(sky, skyCirrus.rgb * (.5 + .5 * skyPhase(mu, .7) * exp(-.6 * tau)), hide);
   }
   #ifdef SKY_DIRECT
   // The water mirrors mostly sky the main view sees too: take the clouds
@@ -4482,8 +4763,11 @@ float cloudCore(vec3 q, vec4 w, float tall) {
   cloudLow = y;
   if (d > 95. + 140. * big || y < -CLOUD_SAG - 20.) return max(d, 30.);
   vec4 n = textureLod(cloudShape, q * CLOUD_SHAPE, 0.);
-  float lift = mix(.9, 1., smoothstep(0., min(.4 * tall, 300.), y));
-  d += lift * cloudForm.x * (big * (85. - 225. * n.g) + 1.2 * (40. - 112. * n.b) + .4 * (20. - 56. * n.a));
+  // The domes stand out on the upper part of a cloud, and the deeper the
+  // cloud the bigger they grow: a shallow heap is gently lumpy, not a pile
+  // of balls, and down the sides they flatten into a skin that frays.
+  float lift = mix(.4, 1., smoothstep(0., max(.65 * tall, 60.), y)), deep = mix(.45, 1.2, smoothstep(120., 700., tall));
+  d += lift * cloudForm.x * (big * (85. - 225. * n.g) + deep * (40. - 112. * n.b) + .4 * (20. - 56. * n.a));
   float base = (n.r - .5) * 2. * CLOUD_SAG;
   cloudLow = y - base;
   return cloudSmax(d, base - y, clamp(.35 * tall, 30., 150.));
@@ -4510,7 +4794,9 @@ float cloudWater(float y, float tall) {
 float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
   float d = cloudCore(q, w, tall), wet = cloudWater(cloudLow, tall);
   if (bulk) return clamp(.25 - d / 160., 0., 1.) * wet;
-  float edge = 22.;
+  // Crisp over the growing tops, softer down the sides, where the cloud
+  // evaporates into the dry air round it.
+  float edge = mix(38., 22., smoothstep(.3, .75, cloudLow / max(tall, 60.)));
   if (fine) {
     if (d > 40.) return 0.;
     vec2 keep = 1. - smoothstep(vec2(14., 7.), vec2(28., 14.), vec2(cloudFoot));
@@ -4520,7 +4806,7 @@ float cloudDensity(vec3 q, vec4 w, float tall, bool fine, bool bulk) {
       d += keep.x * (16. - 42. * b.b) + keep.y * (8. - 21. * b.a);
       // Wisps: where the billows run high the skin thins over a longer
       // reach, lower on the cloud more than on its crisp top.
-      edge += keep.x * 40. * b.r * b.r * (1.3 - wet);
+      edge += keep.x * 56. * b.r * b.r * (1.3 - wet);
     }
   }
   return clamp(-d / edge, 0., 1.) * wet;
@@ -4695,8 +4981,11 @@ vec4 cloudTrace(vec3 eye, vec3 d, float jitter, float steps, float lightSteps) {
         vec4 cell = textureLod(cloudDetail, at, 0.);
         // Cells packed into a sheet with gaps where the patch is thick,
         // thinning to scattered smaller cells toward its edge: lone flecks
-        // all over would read as popcorn.
-        float lumps = max(cell.g, cell.b * mix(.6, .95, cell.r)) * .75 + cell.r * .35, body = smoothstep(-.05, .65, lumps - .62 + 1.1 * sheet);
+        // all over would read as popcorn. The billows run through each cell,
+        // so none is a plain disc: they bulge, dent and merge into their
+        // neighbours.
+        float lumps = max(cell.g * (.45 + .75 * cell.r), cell.b * mix(.45, .95, cell.a)) * .8 + cell.r * .3;
+        float body = smoothstep(-.05, .65, lumps - .62 + 1.1 * sheet);
         // The side of a cell toward the sun is lit, the far side shaded by
         // the cell itself.
         float toward = textureLod(cloudDetail, at + vec3(hazeSun.x, 0., hazeSun.z) * (.05 / max(length(hazeSun.xz), .1)), 0.).g;
@@ -4812,13 +5101,19 @@ function cloudNoise(size, kind) {
 // cumulus. Each sets the share of days it takes, the cover of cumulus and
 // the range and spread of their radii (texels of 40 m; the slope of a power
 // law), the cover of the stratocumulus sheet, where the altocumulus
-// patches and the cirrus begin (lower takes more of the sky), and how high
+// patches begin (lower takes more of the sky), the groups of cirrus in a
+// tile of their map and the shares of their kinds (fibratus, uncinus,
+// spissatus, cirrocumulus, cirrostratus; cloudCirrusStrokes), and how high
 // the domes on the cumulus stand.
 const CLOUD_DAYS = [
-  { name: 'fair', share: 0.5, cover: 0.2, r0: 6.5, r1: 40, slope: 1.3, sheet: 0, alto: 0.6, cirrus: 0.42, dome: 1 },
-  { name: 'alto', share: 0.2, cover: 0.09, r0: 6, r1: 26, slope: 1.4, sheet: 0, alto: 0.44, cirrus: 0.3, dome: 1 },
-  { name: 'strato', share: 0.15, cover: 0.06, r0: 6, r1: 20, slope: 1.5, sheet: 0.6, alto: 0.8, cirrus: 0.62, dome: 0.5 },
-  { name: 'cirrus', share: 0.15, cover: 0.04, r0: 5.5, r1: 16, slope: 1.6, sheet: 0, alto: 0.7, cirrus: 0.2, dome: 1 },
+  { name: 'fair', share: 0.5, cover: 0.12, r0: 6.5, r1: 40, slope: 1.3, sheet: 0, alto: 0.6,
+    cirrus: { groups: 6, kinds: [0.4, 0.34, 0.1, 0.08, 0.08] }, dome: 1 },
+  { name: 'alto', share: 0.2, cover: 0.055, r0: 6, r1: 26, slope: 1.4, sheet: 0, alto: 0.44,
+    cirrus: { groups: 9, kinds: [0.32, 0.24, 0.1, 0.14, 0.2] }, dome: 1 },
+  { name: 'strato', share: 0.15, cover: 0.04, r0: 6, r1: 20, slope: 1.5, sheet: 0.6, alto: 0.8,
+    cirrus: { groups: 4, kinds: [0.4, 0.3, 0.1, 0.05, 0.15] }, dome: 0.5 },
+  { name: 'cirrus', share: 0.15, cover: 0.025, r0: 5.5, r1: 16, slope: 1.6, sheet: 0, alto: 0.7,
+    cirrus: { groups: 24, kinds: [0.34, 0.22, 0.1, 0.08, 0.26] }, dome: 1 },
 ];
 // Today's sky: the day number (in Tokyo), its kind and the seed of its
 // weather map. ?sky=<day number or kind> in the address picks another day,
@@ -4903,12 +5198,11 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
   const crowd = (u, v) => {
     const w = fbm(u, v, 2, 2, 2, 7) - 0.5,
       street = 0.5 + 0.5 * Math.cos(2 * Math.PI * (7 * (v + 0.2 * w) + fbm(u, v, 4, 2, 2, 11)));
-    return 0.4 * street ** 2 * fbm(u, v, 8, 2, 2, 13) * 1.8 + 0.6 * fbm(u + 0.1 * w, v + 0.3 * w, 2, 6, 3, 19);
+    return 0.55 * street ** 3 * fbm(u, v, 8, 2, 2, 13) * 2.2 + 0.45 * fbm(u + 0.1 * w, v + 0.3 * w, 2, 6, 3, 19);
   };
   // Sizes from a power law: many small cumulus, fewer middling ones and a few
   // large, which keep apart; the small ones fall anywhere their crowd allows,
-  // but not right beside a larger cloud, where they would read as pieces
-  // broken off it.
+  // a little apart from a larger cloud (the fragments below come closer).
   const { r0: R0, r1: R1, slope } = kind,
     clouds = [];
   let cover = 0;
@@ -4924,7 +5218,7 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
       if (R < 9 && o.R < 9) continue;
       const dx = ((x - o.x + 1.5 * N) % N) - 0.5 * N,
         dy = ((y - o.y + 1.5 * N) % N) - 0.5 * N,
-        gap = R > 9 && o.R > 9 ? 0.9 : 1.25;
+        gap = R > 9 && o.R > 9 ? 0.9 : 1.15;
       if (dx * dx + dy * dy < (gap * (R + o.R)) ** 2) {
         near = true;
         break;
@@ -4934,16 +5228,46 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
     clouds.push({ x, y, R, big });
     cover += 2.2 * R * R;
   }
+  // Fragments: shreds and small puffs a hundred or two metres across, many
+  // of them, round the larger clouds (pieces breaking off as they evaporate,
+  // or new growth) and along the streets.
+  const main = clouds.length;
+  let shreds = 0;
+  for (let k = 0; k < 5000 && main && shreds < 0.2 * kind.cover * N * N; k++) {
+    let x = rand() * N,
+      y = rand() * N;
+    if (rand() < 0.65) {
+      const o = clouds[Math.floor(rand() * main)],
+        a = rand() * 2 * Math.PI,
+        f = 1.15 + 0.8 * rand();
+      x = (o.x + Math.cos(a) * o.R * f * 1.3 + N) % N;
+      y = (o.y + Math.sin(a) * o.R * f + N) % N;
+    } else if (rand() > smooth(0.42, 0.58, crowd(x / N, y / N))) continue;
+    const R = 2 + 2.4 * rand();
+    let near = false;
+    for (const o of clouds) {
+      const dx = ((x - o.x + 1.5 * N) % N) - 0.5 * N,
+        dy = ((y - o.y + 1.5 * N) % N) - 0.5 * N;
+      if (dx * dx + dy * dy < (1.05 * (R + o.R * (o.shred ? 1 : 1.25))) ** 2) {
+        near = true;
+        break;
+      }
+    }
+    if (near) continue;
+    clouds.push({ x, y, R, big: 0, shred: true });
+    shreds += 2.2 * R * R;
+  }
   // Each cloud is a few lobes, each with its own turret: a main body and, the
   // larger the cloud, more turrets round and on it, the tallest near its
   // middle. A lobe's footprint is drawn out a little along the wind; inside
   // holds how far in from its edge a texel lies, in metres (a distance field
   // that blends smoothly between texels), and tall the height of the turret
-  // over it: a dome on a low cloud, a column with a domed cap about as tall
-  // as it is wide on a tower.
+  // over it: a loaf, flat on top and rounded at its edges, on a low cloud
+  // (flat = 3; humilis are wider than tall), a dome on a deeper one (flat =
+  // 2), and a column with a domed cap about as tall as it is wide on a tower.
   const inside = new Float32Array(N * N).fill(-300),
     tall = new Float32Array(N * N);
-  const lobe = (cx, cy, R, top, stretch, ca, sa) => {
+  const lobe = (cx, cy, R, top, stretch, ca, sa, flat = 2) => {
     const reach = Math.ceil(R * stretch * 1.6),
       cap = Math.min(top, 50 * R);
     for (let y = Math.floor(cy - reach); y <= Math.ceil(cy + reach); y++)
@@ -4956,7 +5280,7 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
         if (d >= 1.6) continue;
         const i = (y & (N - 1)) * N + (x & (N - 1));
         inside[i] = Math.max(inside[i], (1 - d) * R * 40);
-        if (d < 1) tall[i] = Math.max(tall[i], top - cap + cap * Math.sqrt(1 - d * d));
+        if (d < 1) tall[i] = Math.max(tall[i], top - cap + cap * Math.sqrt(1 - d ** flat));
       }
   };
   // The tops level off under a ceiling that rises with the season: in winter
@@ -4966,11 +5290,17 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
   // tallest still dome over instead of spreading under a lid.
   const ceiling = 950 + 1950 * day.warm,
     level = (h) => ceiling * (1 - Math.exp(-h / ceiling));
-  for (const { x: cx, y: cy, R, big } of clouds) {
-    // Height: flat heaps when small (a quarter to a third as tall as wide,
+  for (const { x: cx, y: cy, R, big, shred } of clouds) {
+    if (shred) {
+      // A fragment: a shallow shred drawn out along the wind.
+      const turn = (rand() - 0.5) * 0.8;
+      lobe(cx, cy, R, 45 + 85 * rand(), 1.3 + 0.9 * rand(), Math.cos(turn), Math.sin(turn), 2);
+      continue;
+    }
+    // Height: flat heaps when small (a fifth to a third as tall as wide,
     // not round puffs), deeper when large, and in summer a few large ones
     // grown into towers.
-    let top = R * 40 * (0.55 + 0.45 * rand()) * (0.7 + 1.35 * Math.sqrt(big));
+    let top = R * 40 * (0.45 + 0.4 * rand()) * (0.65 + 1.25 * Math.sqrt(big));
     if (R > 18 && rand() < 0.25) {
       // A tower, as often as the season allows (the draw is kept either way,
       // so the clouds after it keep their shapes).
@@ -4978,18 +5308,19 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
       if ((((cx * 12.9898 + cy * 78.233) % 1) + 1) % 1 < day.warm) top = tower;
     }
     top = clamp(level(top), 90, 2900);
-    const stretch = 1 + 0.4 * rand(),
+    const stretch = 1.15 + 0.6 * rand(),
       turn = (rand() - 0.5) * 0.8,
       ca = Math.cos(turn),
       sa = Math.sin(turn),
-      lobes = R < 9 ? (rand() < 0.6 ? 1 : 0) : 2 + Math.floor(rand() * (2 + 5 * big));
-    lobe(cx, cy, R * (lobes ? 0.85 : 1), top * (lobes ? 0.8 : 1), stretch, ca, sa);
+      lobes = R < 9 ? (rand() < 0.5 ? 1 : 0) : 1 + Math.floor(rand() * (2 + 4 * big)),
+      flat = top > 1200 ? 2 : 3 - big;
+    lobe(cx, cy, R * (lobes ? 0.85 : 1), top * (lobes ? 0.8 : 1), stretch, ca, sa, flat);
     for (let k = 0; k < lobes; k++) {
       const a = rand() * 2 * Math.PI,
         f = 0.2 + 0.5 * rand(),
         r = R * (0.3 + 0.35 * rand()),
         h = top * (0.55 + 0.45 * (1 - f) * rand() + 0.25 * (1 - f));
-      lobe(cx + Math.cos(a) * f * R * stretch, cy + Math.sin(a) * f * R, r, Math.min(level(h), 2900), stretch, ca, sa);
+      lobe(cx + Math.cos(a) * f * R * stretch, cy + Math.sin(a) * f * R, r, Math.min(level(h), 2900), stretch, ca, sa, flat);
     }
   }
   // Bend the whole field by a slow warp and a quicker one, so no outline
@@ -5056,86 +5387,283 @@ function cloudWeatherMap(N = 512, day = cloudDay) {
   map.userData.top = highest;
   return map;
 }
-// The cirrus, drawn on the GPU once a day into a tile of 1024 texels with
-// mipmaps, which the sky shader lays over the sky 9 km up (SKY_HIGH). They
-// are fall streaks of ice: strands drawn out along the wind high above, in
-// patches over part of the sky, each strand a sheaf of fine fibres (value
-// noise on a lattice forty times longer along the wind than across it, in
-// two sizes) that start and fade along their length, bent gently by a slow
-// warp and kinked by a quicker one into hooks, with a denser head where
-// each fibre begins. Between the fibres the sky shows through: evenly
-// filled strands read as brush strokes or airbrushed swirls, worst at
-// golden hour, when the sky lights them brightest.
+// The cirrus, drawn on the GPU once a day into a tile of 2048 texels, 24.6 km
+// on a side, with mipmaps, which the sky shader lays over the sky 9 km up
+// (SKY_HIGH). Most of a fair sky is clear: the cirrus come in groups, most
+// of them strung along a band or two drawn out with the wind aloft, with
+// open blue between. Each group is of one kind: fibratus, long soft
+// filaments side by side that swell, wander and fade along their length;
+// uncinus, hooks whose dense comma heads trail fall streaks that curl away,
+// widen and fade; spissatus, dense patches with fibrous edges;
+// cirrocumulus, a patch of fine grains in ripples across the wind; or a
+// faint veil of cirrostratus. Every element is a stroke drawn as a strip
+// along a curved line, and its fibres follow the curve (noise drawn out
+// twenty times longer along it than across), so no two lie quite parallel
+// and none runs across the whole sky. The strokes add their optical depth,
+// so a group thickens where its elements cross. The day's kind of sky sets
+// how many groups a tile holds and what kinds they are (CLOUD_DAYS).
+const CIRRUS_TILE = 24576,
+  CIRRUS_RES = 2048;
+const cloudCirrusVertex = `
+attribute vec2 along, shift;
+attribute vec4 stroke, shape;
+varying vec2 vAlong;
+varying vec4 vStroke, vShape;
+void main() {
+  vAlong = along;
+  vStroke = stroke;
+  vShape = shape;
+  gl_Position = vec4((position.xy + shift) * 2. - 1., 0., 1.);
+}`;
 const cloudCirrusShader = `
-uniform vec4 cirrusDay;
+varying vec2 vAlong;
+varying vec4 vStroke, vShape;
 float cirrusHash(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * vec3(.1031, .103, .0973));
   q += dot(q, q.yzx + 33.33);
   return fract((q.x + q.y) * q.z);
 }
-// Value noise on a lattice of n cells across the tile, wrapping; o picks
-// another part of the lattice.
-float cirrusNoise(vec2 x, vec2 n, float o) {
-  vec2 i = floor(x * n), f = fract(x * n), u = f * f * (3. - 2. * f);
-  vec2 s = vec2(o * 17.13 + cirrusDay.x, o * 5.71);
-  float a = cirrusHash(mod(i, n) + s), b = cirrusHash(mod(i + vec2(1., 0.), n) + s);
-  float c = cirrusHash(mod(i + vec2(0., 1.), n) + s), d = cirrusHash(mod(i + 1., n) + s);
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+float cirrusNoise(vec2 x) {
+  vec2 i = floor(x), f = fract(x), u = f * f * (3. - 2. * f);
+  return mix(mix(cirrusHash(i), cirrusHash(i + vec2(1., 0.)), u.x), mix(cirrusHash(i + vec2(0., 1.)), cirrusHash(i + 1.), u.x), u.y);
 }
-float cirrusFbm(vec2 x, vec2 n, int octaves, float o) {
-  float sum = 0., amp = .5, total = 0.;
-  for (int k = 0; k < 5; k++) {
-    if (k >= octaves) break;
-    sum += amp * cirrusNoise(x, n, o + float(k) * 3.1);
-    total += amp;
-    amp *= .5;
-    n *= 2.;
-  }
-  return sum / total;
+// Fibres at m (metres along and across the stroke): noise drawn out along
+// it, in two sizes.
+float cirrusFibres(vec2 m, float s, float along, float across) {
+  return .65 * cirrusNoise(vec2(m.x / along, m.y / across) + s) + .35 * cirrusNoise(vec2(m.x / along, m.y / across) * 2.2 + s * 1.37 + 5.);
 }
 void main() {
-  vec2 uv = gl_FragCoord.xy / 1024.;
-  // A slow warp bends the strands; a quicker one kinks them into hooks.
-  float w = cirrusFbm(uv, vec2(3.), 2, 1.) - .5, hook = cirrusFbm(uv, vec2(12.), 2, 2.) - .5;
-  vec2 st = vec2(uv.x + .04 * w, uv.y + .12 * w + .012 * hook);
-  // Strands a few kilometres long, narrow across the wind, in patches.
-  float strand = cirrusFbm(st, vec2(3., 14.), 4, 3.);
-  float spread = cirrusFbm(uv, vec2(2.), 2, 4.);
-  float body = smoothstep(.53, .72, strand) * smoothstep(cirrusDay.y, cirrusDay.y + .18, spread);
-  // Fibres in two sizes, each fading in and out along its length.
-  float f1 = cirrusNoise(st, vec2(5., 220.), 5.), f2 = cirrusNoise(st + vec2(.37, 0.), vec2(9., 520.), 6.);
-  float fibres = smoothstep(.42, .95, .55 * f1 + .45 * f2);
-  // Heads: each sheaf grows denser toward the end where its fibres begin,
-  // then thins quickly, but never along a cut.
-  float head = fract(st.x * 7. + 1.7 * cirrusNoise(vec2(.0, st.y), vec2(1., 24.), 7.));
-  head = .4 + .6 * smoothstep(.05, .85, head) * (1. - smoothstep(.85, 1., head));
-  gl_FragColor = vec4(body * fibres * head, 0., 0., 1.);
+  // u along the stroke (0 to 1), v across its strip (-1 to 1); the stroke's
+  // length and half-width in metres, kind and seed; its optical depth, how
+  // far along it fades in and out, and the length of a hook's head.
+  // (Clamped: interpolation can step a hair outside, and the square root
+  // of a hook's u would then poison the map and its mipmaps.)
+  float u = clamp(vAlong.x, 0., 1.), v = clamp(vAlong.y, -1., 1.), L = vStroke.x, W = vStroke.y, kind = vStroke.z, s = vStroke.w;
+  vec2 m = vec2(u * L, v * W);
+  // Every element swells and narrows and wanders a little within its strip.
+  float wide = .45 + .55 * cirrusNoise(vec2(m.x / 1600., s)), mid = (cirrusNoise(vec2(m.x / 3000., s + 3.)) - .5) * .5, t;
+  if (kind < .5) {
+    // Fibratus: a filament that comes and goes along its length, combed
+    // into fibres.
+    float x = (v - mid) / wide, f = cirrusFibres(m, s, 750., 34.);
+    t = (.65 * exp(-5. * x * x) + .35 * exp(-1.2 * x * x)) * smoothstep(0., vShape.y, u) * smoothstep(1., 1. - vShape.z, u) *
+      mix(.35, 1.2, smoothstep(.2, .85, f)) * (.35 + .65 * cirrusNoise(vec2(m.x / 1300., s + 9.)));
+  } else if (kind < 1.5) {
+    // Uncinus: a fall streak hanging from a denser head (u = 0), where it
+    // curls; it widens and fades behind the head, in fibres.
+    float x = (v - mid * u) / (mix(.5, 1., sqrt(u)) * wide), f = cirrusFibres(m, s, 560., 32.);
+    t = exp(-3.5 * x * x) * smoothstep(0., .07, u) * (.5 + .5 * exp(-4. * u)) * smoothstep(1., .45, u) *
+      mix(.3, 1.2, smoothstep(.2, .85, f)) * (.7 + .6 * cirrusNoise(m / 170. + s));
+  } else if (kind < 2.5) {
+    // Spissatus: a dense patch, fibrous toward its ragged edge.
+    vec2 r = vec2(u * 2. - 1., v - mid);
+    float edge = .5 + .5 * cirrusNoise(m / vec2(650., 380.) + s), f = cirrusFibres(m, s, 480., 50.);
+    t = smoothstep(edge, 0., length(r)) * mix(.3, 1.1, f);
+  } else if (kind < 3.5) {
+    // Cirrocumulus: small flecks, mottled and merging, in loose ripples
+    // across the wind.
+    vec2 r = vec2(u * 2. - 1., v - mid);
+    float area = smoothstep(.95, .2, length(r) + .45 * (cirrusNoise(m / 800. + s) - .5));
+    float rip = .5 + .5 * sin(m.x * .028 + 5. * cirrusNoise(m / 700. + s + 2.));
+    float g = .6 * cirrusNoise(m / vec2(95., 130.) + s + 7.) + .4 * cirrusNoise(m / vec2(48., 62.) + s + 11.);
+    t = area * smoothstep(.45, .8, g + .25 * rip - .1) * (.5 + .7 * cirrusNoise(m / 450. + s + 4.));
+  } else {
+    // Cirrostratus: a faint, broad veil with long, faint fibres.
+    float x = (v - mid) / wide, f = cirrusFibres(m, s, 2600., 110.);
+    t = exp(-2.5 * x * x) * smoothstep(0., .35, u) * smoothstep(1., .65, u) * (.45 + .55 * f);
+  }
+  // A quarter of the optical depth: a map of bytes keeps up to 4.
+  gl_FragColor = vec4(.25 * t * vShape.x, 0., 0., 1.);
 }`;
-// Draws the day's cirrus map on the GPU.
+// The day's strokes, in tile units: groups of each kind along the bands.
+function cloudCirrusStrokes(day = cloudDay) {
+  const rand = random((day.seed ^ 0x2c1b3c6d) >>> 0),
+    { groups, kinds } = day.kind.cirrus,
+    // The wind aloft blows from the west-southwest, a little different each day.
+    wind = -0.3 + (rand() - 0.5) * 0.7,
+    p = [],
+    along = [],
+    stroke = [],
+    shape = [],
+    index = [];
+  const pick = () => {
+    let r = rand();
+    for (let k = 0; k < kinds.length; k++) if ((r -= kinds[k]) < 0) return k;
+    return 0;
+  };
+  // One stroke from (x, z) in metres heading a, bending by bend (where the
+  // kind says), n segments.
+  const add = (x, z, L, W, kind, a, bend, n, dens, fin, fout, head) => {
+    const base = p.length / 3,
+      s = Math.floor(rand() * 400) + 0.5,
+      wig = 0.25 * rand(),
+      ph = rand() * 6.283;
+    let px = x,
+      pz = z;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n,
+        h =
+          kind === 1
+            ? a + bend * (1 - (1 - t) * (1 - t))
+            : a + bend * (t - 0.5) + (kind === 0 ? wig * Math.sin(6.283 * t * 1.5 + ph) : 0),
+        nx = -Math.sin(h),
+        nz = Math.cos(h);
+      for (const side of [-1, 1]) {
+        p.push((px + nx * W * side) / CIRRUS_TILE, (pz + nz * W * side) / CIRRUS_TILE, 0);
+        along.push(t, side);
+        stroke.push(L, W, kind, s);
+        shape.push(dens, fin, fout, head);
+      }
+      if (i < n) {
+        const q = base + 2 * i;
+        index.push(q, q + 1, q + 2, q + 1, q + 3, q + 2);
+        const hm = kind === 1 ? a + bend * (1 - (1 - t - 0.5 / n) ** 2) : a + bend * (t + 0.5 / n - 0.5);
+        px += (Math.cos(hm) * L) / n;
+        pz += (Math.sin(hm) * L) / n;
+      }
+    }
+  };
+  // A band or two across the tile, each a stretch of 14 to 24 km along the
+  // wind; most groups gather along them, the rest fall anywhere.
+  const bands = [];
+  for (let b = 0, nb = 1 + (rand() < 0.5 ? 1 : 0); b < nb; b++)
+    bands.push({ x: rand() * CIRRUS_TILE, z: rand() * CIRRUS_TILE, a: wind + (rand() - 0.5) * 0.5, len: 14000 + 10000 * rand() });
+  for (let g = 0; g < groups; g++) {
+    let cx = rand() * CIRRUS_TILE,
+      cz = rand() * CIRRUS_TILE;
+    if (rand() < 0.7) {
+      const b = bands[Math.floor(rand() * bands.length)],
+        f = (rand() - 0.5) * b.len,
+        o = (rand() + rand() + rand() - 1.5) * 2500;
+      cx = b.x + Math.cos(b.a) * f - Math.sin(b.a) * o;
+      cz = b.z + Math.sin(b.a) * f + Math.cos(b.a) * o;
+    }
+    const kind = pick(),
+      dir = wind + (rand() - 0.5) * 0.7,
+      R = 1500 + 3500 * rand(),
+      ca = Math.cos(dir),
+      sa = Math.sin(dir),
+      // A point of the group: o across and f along its direction.
+      at = (f, o) => [cx + ca * f - sa * o, cz + sa * f + ca * o];
+    if (kind === 0) {
+      // Fibratus: filaments side by side, unevenly spaced, a few long.
+      const bend = (rand() - 0.5) * 0.9;
+      for (let k = 0, n = 2 + Math.floor(rand() * 9); k < n; k++) {
+        const L = 2000 + 6500 * rand() ** 2,
+          [x, z] = at((rand() - 0.5) * R, (rand() - 0.5) * 1.4 * R),
+          a = dir + (rand() - 0.5) * 0.1;
+        add(x - (Math.cos(a) * L) / 2, z - (Math.sin(a) * L) / 2, L, 130 + 300 * rand() ** 2, 0, a, bend + (rand() - 0.5) * 0.25, 14,
+          0.15 + 0.35 * rand(), 0.1 + 0.4 * rand(), 0.1 + 0.4 * rand(), 0);
+      }
+    } else if (kind === 1) {
+      // Uncinus: hooks scattered over the group, all curling the same way.
+      const curl = rand() < 0.5 ? -1 : 1;
+      for (let k = 0, n = 3 + Math.floor(rand() * 6); k < n; k++) {
+        const r = R * Math.sqrt(rand()),
+          q = rand() * 6.283,
+          [x, z] = at(Math.cos(q) * r, Math.sin(q) * r * 0.7);
+        add(x, z, 2000 + 5000 * rand(), 200 + 350 * rand(), 1, dir + (rand() - 0.5) * 0.4, curl * (0.2 + 0.45 * rand()), 12,
+          0.25 + 0.35 * rand(), 0, 0, 0);
+      }
+    } else if (kind === 2) {
+      // Spissatus: a few dense patches.
+      for (let k = 0, n = 1 + Math.floor(rand() * 4); k < n; k++) {
+        const L = 900 + 2600 * rand(),
+          [x, z] = at((rand() - 0.5) * R, (rand() - 0.5) * R * 0.6),
+          a = dir + (rand() - 0.5) * 0.6;
+        add(x - (Math.cos(a) * L) / 2, z - (Math.sin(a) * L) / 2, L, 300 + 700 * rand(), 2, a, (rand() - 0.5) * 0.5, 6,
+          0.35 + 0.45 * rand(), 0, 0, 0);
+      }
+    } else if (kind === 3) {
+      // Cirrocumulus: a patch or two of ripples.
+      for (let k = 0, n = 1 + Math.floor(rand() * 2); k < n; k++) {
+        const L = 1800 + 3200 * rand(),
+          [x, z] = at((rand() - 0.5) * R, (rand() - 0.5) * R * 0.5),
+          a = dir + (rand() - 0.5) * 0.4;
+        add(x - (Math.cos(a) * L) / 2, z - (Math.sin(a) * L) / 2, L, 600 + 1300 * rand(), 3, a, 0, 4,
+          0.3 + 0.35 * rand(), 0, 0, 0);
+      }
+    } else {
+      // Cirrostratus: a faint veil.
+      const L = 7000 + 9000 * rand(),
+        a = dir + (rand() - 0.5) * 0.3;
+      add(cx - (Math.cos(a) * L) / 2, cz - (Math.sin(a) * L) / 2, L, 1800 + 3000 * rand(), 4, a, (rand() - 0.5) * 0.4, 6,
+        0.05 + 0.1 * rand(), 0, 0, 0);
+    }
+  }
+  // Each stroke is drawn in nine places, a tile apart, so the map wraps.
+  const g = new T.InstancedBufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(p, 3));
+  g.setAttribute('along', new T.Float32BufferAttribute(along, 2));
+  g.setAttribute('stroke', new T.Float32BufferAttribute(stroke, 4));
+  g.setAttribute('shape', new T.Float32BufferAttribute(shape, 4));
+  g.setAttribute('shift', new T.InstancedBufferAttribute(new Float32Array([-1, -1, 0, -1, 1, -1, -1, 0, 0, 0, 1, 0, -1, 1, 0, 1, 1, 1]), 2));
+  g.setIndex(index);
+  g.instanceCount = 9;
+  return g;
+}
+// Draws the day's cirrus map on the GPU: the strokes add up their depth in
+// a target of half floats (bytes where those cannot be drawn to), and one
+// pass stores its square root in bytes, finest where the cirrus are faint,
+// so a thin veil shows no steps; the sky squares it back.
 function cloudCirrusMap(day = cloudDay) {
-  const target = new T.WebGLRenderTarget(1024, 1024, {
-    format: T.RedFormat,
-    depthBuffer: false,
-    wrapS: T.RepeatWrapping,
-    wrapT: T.RepeatWrapping,
-    minFilter: T.LinearMipmapLinearFilter,
-    magFilter: T.LinearFilter,
-    generateMipmaps: true,
-  });
-  const pass = new T.ShaderMaterial({
-    vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
-    fragmentShader: cloudCirrusShader,
-    uniforms: { cirrusDay: { value: new T.Vector4((day.seed % 997) + 0.5, day.kind.cirrus, 0, 0) } },
-    depthTest: false,
-    depthWrite: false,
-  });
-  const s = cloudState,
-    before = renderer.getRenderTarget();
-  s.screen.material = pass;
+  const options = { format: T.RedFormat, depthBuffer: false, wrapS: T.RepeatWrapping, wrapT: T.RepeatWrapping, generateMipmaps: false },
+    sum = new T.WebGLRenderTarget(CIRRUS_RES, CIRRUS_RES, {
+      ...options,
+      type: renderer.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType,
+      minFilter: T.NearestFilter,
+      magFilter: T.NearestFilter,
+    }),
+    target = new T.WebGLRenderTarget(CIRRUS_RES, CIRRUS_RES, {
+      ...options,
+      type: T.UnsignedByteType,
+      minFilter: T.LinearMipmapLinearFilter,
+      magFilter: T.LinearFilter,
+      generateMipmaps: true,
+    });
+  const geometry = cloudCirrusStrokes(day),
+    pass = new T.ShaderMaterial({
+      vertexShader: cloudCirrusVertex,
+      fragmentShader: cloudCirrusShader,
+      blending: T.CustomBlending,
+      blendEquation: T.AddEquation,
+      blendSrc: T.OneFactor,
+      blendDst: T.OneFactor,
+      depthTest: false,
+      depthWrite: false,
+      side: T.DoubleSide,
+    }),
+    root = new T.ShaderMaterial({
+      vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+      fragmentShader: 'uniform sampler2D sum;\nvoid main(){gl_FragColor=vec4(sqrt(max(texelFetch(sum,ivec2(gl_FragCoord.xy),0).r,0.)),0.,0.,1.);}',
+      uniforms: { sum: { value: sum.texture } },
+      depthTest: false,
+      depthWrite: false,
+    }),
+    mesh = new T.Mesh(geometry, pass),
+    scene = new T.Scene(),
+    s = cloudState,
+    before = renderer.getRenderTarget(),
+    clear = renderer.getClearColor(new T.Color()),
+    alpha = renderer.getClearAlpha(),
+    auto = renderer.autoClear;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  renderer.setRenderTarget(sum);
+  renderer.setClearColor(0x000000, 0);
+  renderer.clear(true, false, false);
+  renderer.autoClear = false;
+  renderer.render(scene, s.camera);
+  renderer.autoClear = auto;
+  renderer.setClearColor(clear, alpha);
+  s.screen.material = root;
   renderer.setRenderTarget(target);
   renderer.render(s.scene, s.camera);
   renderer.setRenderTarget(before);
+  geometry.dispose();
   pass.dispose();
+  root.dispose();
+  sum.dispose();
   return target;
 }
 // Makes the weather map of a day and sets the field from it: the domes, the
@@ -5610,10 +6138,11 @@ function cloudPass(view) {
   const s = cloudState;
   cloudResize();
   const now = performance.now();
-  // Drift with the wind, only over frames drawn close together.
+  // Drift east with the winter westerlies, only over frames drawn close
+  // together (the cirrus drift with the same offset, faster: SKY_HIGH_DRIFT).
   const gap = (now - s.drawn) / 1000;
   s.drawn = now;
-  if (gap > 0 && gap < 0.1) cloudUniforms.cloudOffset.value.x += 4 * gap;
+  if (gap > 0 && gap < 0.1) cloudUniforms.cloudOffset.value.x -= 4 * gap;
   // The cloud shadows: a new map after a change of light, or once the walker
   // or the drift has carried the view a quarter of the way to its edge.
   const c = cloudShade,
@@ -5939,14 +6468,23 @@ function roof(y, w, d, h, style = '') {
     });
   box(0, y + h, 0, w - d * 0.65, 0.42, 0.57, ridge);
   box(0, y + h + 0.38, 0, w - d * 0.61, 0.11, 0.66, tile);
-  for (let s of [-1, 1]) box(s * (w - d * 0.65) * 0.48, y + h, 0, 0.27, 0.63, 0.68, gold);
+  // Ridge-end tiles on the gates; the halls keep their gilt end caps.
+  for (let s of [-1, 1])
+    if (style === 'kaminarimon' || style === 'upper')
+      onigawara(s * (w - d * 0.65) * 0.5, y + h + 0.3, 0, -s * PI / 2, style === 'upper' ? 1.7 : 1.35, style === 'upper' ? 1.15 : 0.95);
+    else box(s * (w - d * 0.65) * 0.48, y + h, 0, 0.27, 0.63, 0.68, gold);
 }
 function lantern(y, r, h, label, carved = false) {
   const profile = [0.62, 0.76, 0.88, 0.95, 0.98, 1, 1, 1, 0.98, 0.95, 0.88, 0.76, 0.62],
     n = 48;
+  // The paper sags a little under its own weight: the rings crowd toward
+  // the foot and the body is fullest below its middle.
   function vertex(i, j) {
-    const a = (i / n - 0.25) * 2 * PI;
-    return pos(Math.sin(a) * r * profile[j], y + (h * j) / 12, Math.cos(a) * r * profile[j]);
+    const a = (i / n - 0.25) * 2 * PI,
+      t = j / 12,
+      bulge = Math.sin(PI * t),
+      R = r * profile[j] * (1 + 0.03 * bulge * (1 - t)) / 1.012;
+    return pos(Math.sin(a) * R, y + h * (t - 0.04 * bulge * (1 - t)), Math.cos(a) * R);
   }
   for (let i = 0; i < n; i++)
     for (let j = 0; j < 12; j++)
@@ -6094,11 +6632,11 @@ function gate(large) {
       for (let v of [-2, 2]) {
         const cx = side * u;
         pole(cx, 0, v, 0.49, 0.24, 0xc2bbb1, 12);
-        pole(cx, 0.22, v, 0.37, h - 0.17, scarlet, 20);
-        pole(cx, 0.23, v, 0.39, 0.69, dark, 20);
-        pole(cx, 0.91, v, 0.396, 0.039, gold, 20);
+        templePole(cx, 0.22, v, 0.37, h - 0.17, scarlet, 24);
+        templePole(cx, 0.23, v, 0.39, 0.69, dark, 24);
+        pole(cx, 0.91, v, 0.396, 0.039, gold, 24);
         for (const level of [0.29, 0.84, h - 1.36]) {
-          pole(cx, level, v, 0.397, 0.062, dark, 24);
+          templePole(cx, level, v, 0.397, 0.062, dark, 24);
           for (let j = 0; j < 12; j++)
             at(cx, v, (j * PI) / 6, () => box(0, level + 0.012, 0.395, 0.037, 0.037, 0.016, gold));
         }
@@ -6276,7 +6814,7 @@ function hall(x, z, a, w, d, h, label) {
       const inset = Math.abs(i) <= 2 ? recess : 0;
       box((i * w) / 11, 1, -inset / 2, 0.082 * w, h - 1.5, d - 2.65 - inset, i % 2 ? cream : 0x3d2927);
       if (temple && i === 0) continue;
-      pole((i * w) / 11, 0.94, d * 0.5 - 0.4, w * 0.012, h, red, 12);
+      templePole((i * w) / 11, 0.94, d * 0.5 - 0.4, w * 0.012, h, red, 20);
     }
     for (let i = -5; i < 5; i++) {
       const dx = ((i + 0.5) * w) / 11;
@@ -6355,11 +6893,13 @@ function arch(x, z, a, w, label) {
 // card repaint.
 async function landmarks() {
   inspectGateSigns();
+  templeMaterials();
+  templeLanterns();
   combine(waterfront);
   await loadPause();
   combine(plazaGardens);
   if (typeof waterEdges === 'function') waterEdges();
-  combine(() =>
+  templeFinish(combine(() =>
     at(-24.3, -52, 0.076, () => {
       gate(false);
       floor(0, 0.024, -180, 16, 392, 0xfff7ed, 'paving', 5.2);
@@ -6381,11 +6921,11 @@ async function landmarks() {
         }
       }
     }),
-  );
+  ));
   const gap = (i) => i < 0 || i >= 50 || [12, 13, 25, 26, 34, 35, 39, 40].includes(i);
   // The whole street is one batch per material: the street is seen whole from
   // either end, and five 50 m batches cost some 180 more draws a frame there.
-  combine(() =>
+  templeFinish(combine(() =>
     at(-24.3, -52, 0.076, () => {
       for (let i = 0; i < 50; i++) {
         const z = -16 - 5 * i;
@@ -6400,20 +6940,21 @@ async function landmarks() {
         }
       }
     }),
-  );
+  ));
   await loadPause();
   hozomon(axis(-341), -341, 0.076);
   mainHall(8, -453, 0.08);
-  combine(() => at(24, -401, 0.076, omizuya));
-  combine(() => {
+  templeLanterns();
+  templeFinish(combine(() => at(24, -401, 0.076, omizuya)));
+  templeFinish(combine(() => {
     pagoda(-56, -373);
     floor(3, 0.012, -386, 76, 94, white, 'paving', 7);
     for (let i = 0; i < 9; i++) {
       const z = -354 - i * 8;
       for (const s of [-1, 1]) at(axis(z) + s * 11, z, 0.076, courtLantern);
     }
-  });
-  combine(() => {
+  }));
+  templeFinish(combine(() => {
     hall(-2310, -170, -2.06, 16, 15, 7, 'benten');
     for (const args of [
       [-1982, 145, -0.13, 5.8, 'ame'],
@@ -6425,7 +6966,7 @@ async function landmarks() {
       [-261, 723, 0.49, 6, 'kuramae'],
     ])
       arch(...args);
-  });
+  }));
   combine(() => {
     // Bell-shaped paper lanterns over the market street.
     for (let j = 0; j < 7; j++)
@@ -13201,8 +13742,8 @@ function hallEntrance() {
     for (let j = 0; j < 3; j++) box(side * 13, 1 + j * 0.44, 20.5, 18, 0.125, 0.15, scarlet);
     for (const x of [side * 4, side * 8]) {
       pole(x, 1, 20.1, 0.65, 0.31, 0x898782, 16);
-      pole(x, 1.31, 20.1, 0.56, 0.35, dark, 16);
-      for (const y of [1.62, 7.01]) pole(x, y, 20.1, 0.56, 0.09, gold, 16);
+      templePole(x, 1.31, 20.1, 0.56, 0.35, dark, 20);
+      for (const y of [1.62, 7.01]) pole(x, y, 20.1, 0.575, 0.09, gold, 20);
       box(x, 7.1, 20.1, 1.34, 0.35, 1.29, wood);
       box(x, 7.45, 20.1, 2.14, 0.26, 1.22, scarlet);
       wall(x, 7.14, 20.76, 0.27, 0.27, white, 'medallion');
@@ -14704,11 +15245,10 @@ const homePainters = {
 function hozomon(x, z, yaw) {
   surface('straw', strawSheet(), 0.94);
   lightShader(materials.straw, 'straw');
-  const group = combine(() => at(x, z, yaw, () => gate(true)));
+  const group = templeFinish(combine(() => at(x, z, yaw, () => gate(true))));
   const frameXZ = { value: new T.Vector4(x, z, Math.cos(yaw), Math.sin(yaw)) };
-  floodlit(group, new Set([
-    materials.lacquer, materials.joinery, materials.plaster, materials.door, materials.straw,
-    materials.kawara, materials.iron, materials.medallion, materials.brass, materials.oxide,
+  floodlit(group, templeSet([
+    'lacquer', 'joinery', 'plaster', 'door', 'straw', 'kawara', 'iron', 'medallion', 'brass', 'oxide',
   ]), frameXZ, 0);
 }
 // The floodlit landmarks, Hōzōmon (kind 0) and the main hall (kind 1), each
@@ -15304,7 +15844,9 @@ if (canyonLook.x > 0.) {
     float cY = cN.y * cN.y, cUp = cN.y > 0. ? cY : 0., cDown = cY - cUp, cSide = 1. - cY;
     vec3 cLight = canyonNight.rgb, cTint = vec3(1.);
     if (cDay) {
-      vec4 cSky = texture(canyonSky, cAt);
+      // Level 0 by name: the canyon's targets have no mipmaps, and a named
+      // level spares the derivatives a filtered read works out per pixel.
+      vec4 cSky = textureLod(canyonSky, cAt, 0.);
       // The sky's share of the ambient (the hemisphere's sky half and the
       // image light) dims by the sky the canyon hides. The ground's share
       // stands for light off the floor, which the bounce below now carries:
@@ -15329,7 +15871,7 @@ if (canyonLook.x > 0.) {
       cTint = mix(vec3(1.), canyonWallTint, cSky.a);
     }
     if (cNear > 0.) {
-      vec4 cSun = texture(canyonSun, cAt);
+      vec4 cSun = textureLod(canyonSun, cAt, 0.);
       cTint = mix(canyonFloorTint, cTint, cSun.a);
       reflectedLight.indirectDiffuse += cLight * cTint * (cSide * cSun.r * 2. + cUp * cSun.g + cDown * cSun.b)
         * (canyonLook.z * cNear) * BRDF_Lambert(material.diffuseColor);
@@ -17470,12 +18012,11 @@ function lotsBlock(it) {
 // The south porch is visible all the way from Hōzōmon, well beyond the
 // player-centred lamp field. Keep its evening light in the hall's own frame.
 function mainHall(x, z, yaw) {
-  const group = combine(() => hall(x, z, yaw, 44, 41, 14, 'temple'));
+  const group = templeFinish(combine(() => hall(x, z, yaw, 44, 41, 14, 'temple')));
   const hallFrame = { value: new T.Vector4(x, z, Math.cos(yaw), Math.sin(yaw)) };
   // Lit with Hōzōmon's programs (floodlit() in hozomon.js).
-  floodlit(group, new Set([
-    materials.lacquer, materials.joinery, materials.plaster, materials.door, materials.stone,
-    materials.kawara, materials.iron, materials.medallion, materials.brass,
+  floodlit(group, templeSet([
+    'lacquer', 'joinery', 'plaster', 'door', 'stone', 'kawara', 'iron', 'medallion', 'brass',
   ]), hallFrame, 1);
 }
 
@@ -17563,7 +18104,7 @@ function mainHallRoof() {
       quad(top(i, -0.6, z), top(i + 1, -0.6, z), top(i + 1, 0.68, z), top(i, 0.68, z), tile);
     quad(top(i, 0.68, -0.42), top(i + 1, 0.68, -0.42), top(i + 1, 0.68, 0.42), top(i, 0.68, 0.42), ridge);
   }
-  for (const side of [-1, 1]) box(side * 18, rise(26, 1) - 0.7, 0, 0.53, 1.74, 1.15, ridge);
+  for (const side of [-1, 1]) onigawara(side * 18.1, rise(26, 1) - 0.45, 0, -side * PI / 2, 2.3, 1.7, 0.5, ridge);
 }
 
 // Market streets: Ameyoko's open stalls along the elevated line and the
@@ -20199,8 +20740,10 @@ const PEOPLE_ZONES = {
 // trousers (0 cotton twill, 1 denim, 2 suit wool, 3 sportswear), where the
 // hair parts, a double eyelid, a shadow of stubble, leather shoes, bare legs,
 // a down jacket's puffs, the umbrella's colour (3 bits), a pleated skirt,
-// what the right hand carries (2 bits: 1 a paper shopping bag, 2 a cup).
-const PEOPLE_F2 = { top: 0, bottom: 2, partRight: 4, partMiddle: 5, lid: 6, stubble: 7, leather: 8, bare: 9, puffer: 10, umbrella: 11, pleats: 14, item: 15 };
+// what the right hand carries (2 bits: 1 a paper shopping bag, 2 a cup),
+// the age of the face (2 bits: 0 young, 1 middle-aged, 2 old), make-up,
+// permed hair, a balding crown and a heavy build.
+const PEOPLE_F2 = { top: 0, bottom: 2, partRight: 4, partMiddle: 5, lid: 6, stubble: 7, leather: 8, bare: 9, puffer: 10, umbrella: 11, pleats: 14, item: 15, age: 17, makeup: 19, curl: 20, bald: 21, heavy: 22 };
 // Umbrellas at night (1 + their index in PEOPLE_F2's three umbrella bits;
 // 0 takes the accent colour): clear vinyl from a convenience store most
 // often, black, navy, grey, burgundy, beige, green. [hex, weight]
@@ -20279,11 +20822,11 @@ function peopleFace(x, y) {
   // Every form here is broader than the mesh's spacing (3.5 to 4 mm): a
   // narrower one samples into blotches; the fragment shader paints the fine
   // lines (lids, the lips' edges, creases).
-  const brow = 0.0036 * g(y, 1.6125, 0.0068) * g(ax, 0.024, 0.026) + 0.0016 * g(y, 1.606, 0.007) * g(x, 0, 0.011),
+  const brow = 0.0042 * g(y, 1.6125, 0.0068) * g(ax, 0.025, 0.026) + 0.0016 * g(y, 1.606, 0.007) * g(x, 0, 0.011),
     socket =
-      -0.0074 * g(y, 1.5945, 0.0088) * g(ax, 0.0305, 0.0145) -
-      0.002 * g(y, 1.5985, 0.0055) * g(ax, 0.02, 0.009) +
-      0.0032 * g(y, 1.5905, 0.0045) * g(ax, 0.0315, 0.009),
+      -0.0094 * g(y, 1.595, 0.0092) * g(ax, 0.031, 0.015) -
+      0.0026 * g(y, 1.5995, 0.0055) * g(ax, 0.02, 0.009) +
+      0.0044 * g(y, 1.5905, 0.0048) * g(ax, 0.0315, 0.0095),
     t = clamp((1.6005 - y) / 0.0525, 0, 1),
     xf = 0.021 + 0.29 * (1.545 - y),
     nose =
@@ -20291,7 +20834,7 @@ function peopleFace(x, y) {
       0.0026 * g(y, 1.5505, 0.0055) * g(x, 0, 0.009) +
       0.0062 * g(y, 1.5425, 0.0048) * g(ax, 0.0138, 0.0058),
     cheek =
-      0.0052 * g(y, 1.5735, 0.0115) * g(ax, 0.049, 0.015) +
+      0.0054 * g(y, 1.5725, 0.013) * g(ax, 0.046, 0.019) +
       0.0022 * g(y, 1.547, 0.014) * g(ax, 0.042, 0.014) +
       (0.0006 * g(ax, xf + 0.007, 0.005) - 0.0006 * g(ax, xf, 0.0045)) * sm(1.51, 1.52, y) * sm(1.554, 1.542, y) -
       0.0015 * g(y, 1.612, 0.014) * g(ax, 0.066, 0.008),
@@ -20301,7 +20844,7 @@ function peopleFace(x, y) {
       0.0014 * g(y, 1.5185, 0.0022) * g(x, 0, 0.024) +
       0.005 * g(y, 1.5115, 0.0046) * g(x, 0, 0.0175) -
       0.0022 * g(y, 1.519, 0.004) * g(ax, 0.0245, 0.0045),
-    chin = -0.0024 * g(y, 1.4995, 0.0042) * g(x, 0, 0.022) + 0.0064 * g(y, 1.4845, 0.0085) * g(x, 0, 0.0185);
+    chin = -0.0026 * g(y, 1.4995, 0.0042) * g(x, 0, 0.022) + 0.0069 * g(y, 1.484, 0.009) * g(x, 0, 0.0175);
   return [brow + socket + nose + cheek + lips + chin, nose + chin * 0.8 + brow * 0.5 + cheek * 0.3, brow * 0.7];
 }
 // The figure at one level of detail (PEOPLE_LEVELS): 0 close, 1 near, 2 mid,
@@ -20329,6 +20872,7 @@ function peopleBody(level) {
     AU.push(zone === Z.skin ? fc : hu, zone === Z.skin ? 0 : hv, fa, fb);
     return P.length / 3 - 1;
   };
+  let headSpan = null;
   // Rings round the vertical, low to high: [y, rx, front, back, cx, cz, d]
   // where d is the coarsest detail that keeps the ring. at(y, x, z, a) gives
   // [bone, parent share, zone, occlusion, ...strand and face values]. arc:
@@ -20691,8 +21235,12 @@ function peopleBody(level) {
           s = Math.sin(a),
           // The lower face narrows to the chin in front of the jaw's angle.
           taper = 1 - 0.22 * Math.exp(-(((y - 1.488) / 0.034) ** 2)) * Math.max(s, 0) ** 1.4,
-          x = Math.abs(c) < 1e-9 ? 0 : Math.sign(c) * Math.abs(c) ** e * hw * taper;
-        let z = cz + Math.sign(s) * Math.abs(s) ** e * (s > 0 ? rf : rb);
+          // The jaw: below the ears the head's sides come in behind the
+          // jaw's angle toward the neck, so the jaw's back edge and lower
+          // border stand clear of the throat.
+          jw = smooth(1.522, 1.49, y) * smooth(0.25, -0.2, s);
+        const x = Math.abs(c) < 1e-9 ? 0 : Math.sign(c) * Math.abs(c) ** e * hw * taper * (1 - 0.15 * jw);
+        let z = cz + Math.sign(s) * Math.abs(s) ** e * (s > 0 ? rf : rb) * (s < 0 ? 1 - 0.28 * jw : 1);
         const front = smooth(0.05, 0.5, s),
           [dz, mA, mC] = peopleFace(x, y),
           jaw = Math.sign(x) * 0.0045 * Math.exp(-(((y - 1.5) / 0.024) ** 2)) * Math.abs(c) ** 0.7;
@@ -20713,6 +21261,7 @@ function peopleBody(level) {
       }
     const last = first + (ys.length - 1) * n,
       pole = vert(0, 1.706, -0.004, B.head, 0, Z.skin, 1);
+    headSpan = [first, pole];
     for (let j = 0; j < n; j++) I.push(pole, last + ((j + 1) % n), last + j);
     // Ears: flattened shells, tilted back, their back edges standing off
     // the head, darker in the bowl and on the side toward the head.
@@ -20780,9 +21329,13 @@ function peopleBody(level) {
         const a = f * 2 * PI,
           u = us[i],
           y = 1.704 - u * (1.704 - hairline(a)),
-          [x, , z] = peopleHeadAt(y, a, 0.0016 + 0.0174 * (1 - u) ** 0.8 + layer * (0.0035 + 0.004 * (1 - u))),
+          out = 0.0016 + 0.0174 * (1 - u) ** 0.8 + layer * (0.0035 + 0.004 * (1 - u)),
+          // Over the crown the hair stands up off the skull rather than
+          // out, so the top is a dome and not a peak.
+          up = smooth(1.655, 1.704, y),
+          [x, , z] = peopleHeadAt(y, a, out * (1 - 0.55 * up)),
           fringe = smooth(0.5, 1, u) * smooth(0.3, 0.85, Math.sin(a));
-        return [x, y, z, B.head, 0, Z.hair, u > 0.9 ? 0.85 : 1, f * reps, u, layer, fringe, 0];
+        return [x, y + out * 0.8 * up, z, B.head, 0, Z.hair, u > 0.9 ? 0.85 : 1, f * reps, u, layer, fringe, 0];
       }),
       last = first + (us.length - 1) * (n + 1),
       pole = vert(0, 1.716 + layer * 0.007, -0.004, B.head, 0, Z.hair, 1, reps / 2, 0, layer, 0, 0);
@@ -21206,6 +21759,31 @@ function peopleBody(level) {
   g.setAttribute('pAux', new T.Float32BufferAttribute(AU, 4));
   g.setIndex(I);
   g.computeVertexNormals();
+  // Light turns over the face as over one rounded form: its normals lean
+  // toward those of an egg round the whole head, so a low sun shades the
+  // cheeks smoothly rather than breaking along the mesh's planes; the nose,
+  // lips and chin keep most of their own.
+  if (headSpan) {
+    const N = g.attributes.normal.array,
+      gs = (v, c, w) => Math.exp(-(((v - c) / w) ** 2));
+    for (let i = headSpan[0]; i < headSpan[1]; i++) {
+      const x = P[i * 3],
+        y = P[i * 3 + 1],
+        z = P[i * 3 + 2],
+        k = 0.45 * peopleSmooth(0.0, 0.05, z) * (1 - 0.8 * gs(x, 0, 0.013) * peopleSmooth(1.53, 1.545, y) * peopleSmooth(1.615, 1.6, y)) * (1 - 0.6 * gs(x, 0, 0.02) * gs(y, 1.505, 0.02)),
+        ex = x / 0.074 ** 2,
+        ey = (y - 1.585) / 0.118 ** 2,
+        ez = (z - 0.004) / 0.094 ** 2,
+        el = Math.hypot(ex, ey, ez) || 1,
+        nx = N[i * 3] * (1 - k) + (ex / el) * k,
+        ny = N[i * 3 + 1] * (1 - k) + (ey / el) * k,
+        nz = N[i * 3 + 2] * (1 - k) + (ez / el) * k,
+        nl = Math.hypot(nx, ny, nz) || 1;
+      N[i * 3] = nx / nl;
+      N[i * 3 + 1] = ny / nl;
+      N[i * 3 + 2] = nz / nl;
+    }
+  }
   return g;
 }
 
@@ -21501,7 +22079,7 @@ float pStrideK = .93 + .14 * fract(pL * 13.7);
 float pSwingK = .7 + .6 * fract(pL * 7.13);
 float pElbowK = fract(pL * 3.31);
 float pToe = .04 + .18 * fract(pL * 5.77);
-float pWidthK = .85 + .3 * fract(pL * 9.41);
+float pWidthK = (.85 + .3 * fract(pL * 9.41)) * (.94 + .55 * max(pBody.y - 1., 0.));
 float pLeanK = -.012 + .05 * fract(pL * 2.39);
 float pWalk = pCycle || pSit ? 0. : smoothstep(.05, .42, pSpeed);
 float pRun = smoothstep(1.9, 2.7, pSpeed);
@@ -21514,7 +22092,7 @@ float pFem = pBody.z, pBuild = pBody.y;
 // heavier build.
 uint pOuter = pF3 & 3u;
 float pBulk = pOuter == 2u ? .025 + .012 * fract(pL * 4.1) : pOuter == 1u ? .013 : pOuter == 3u ? .006 : (uint(pExtra.x + .5) & 3u) == 1u ? .004 : 0.;
-float pBelly = smoothstep(1.03, 1.16, pBuild) * (1. - pFem);
+float pBelly = smoothstep(1.03, 1.16, pBuild) * (1. - .55 * pFem);
 // Shape: narrower shoulders and waist, fuller hips and bust for a woman's
 // figure, and the build widens the body; the arms move with the shoulders.
 vec3 v = position;
@@ -21535,11 +22113,38 @@ if (pBone <= 1 && pZone != 13 && pZone != 14) {
 }
 // The face: each person's own prominence of brow, nose and chin, width of
 // jaw, and a softer brow for a woman's face.
+uint pF2v = uint(pExtra.x + .5);
+float pAge = float((pF2v >> ${PEOPLE_F2.age}u) & 3u);
 if (pBone == 2 && pZone == 0) {
   v.z += pExtra.y * pAux.z - pFem * pAux.x;
   v.x += pExtra.z * pAux.w;
-  // A slimmer neck on a woman's figure.
-  if (pSkin.y > 0.) v.xz = vec2(0., -.012) + (v.xz - vec2(0., -.012)) * (1. - .1 * pFem);
+  // A neck: thicker on a man, slimmer on a woman's figure, fuller with
+  // the build; the throat and the muscles from behind the ears to the
+  // breastbone stand out a little at the front.
+  if (pSkin.y > 0.) {
+    v.xz = vec2(0., -.012) + (v.xz - vec2(0., -.012)) * (1.07 - .17 * pFem) * (.9 + .1 * pBuild);
+    if (v.z > .02 && v.y > 1.435) {
+      float scm = exp(-pow((abs(v.x) - mix(.016, .036, smoothstep(1.44, 1.5, v.y))) / .011, 2.));
+      v.z += .0035 * scm * (1. - .4 * pFem) + .004 * (1. - pFem) * exp(-pow(v.x / .009, 2.) - pow((v.y - 1.462) / .008, 2.));
+    }
+  }
+  // Age: the jowls and the cheeks under the eyes sag a little, the face
+  // below the cheekbones hollows.
+  if (pAge > 1.5 && v.z > .02) {
+    float ax = abs(v.x);
+    float jowl = exp(-pow((ax - .046) / .014, 2.) - pow((v.y - 1.49) / .014, 2.));
+    v.y -= .0025 * jowl;
+    v.x += sign(v.x) * .0015 * jowl;
+    v.z -= .0012 * exp(-pow((ax - .05) / .012, 2.) - pow((v.y - 1.535) / .012, 2.));
+  }
+}
+// Every head its own: a broader or narrower skull, a longer or shorter face
+// below the eyes (hair, hats and all move with it).
+if (pBone == 2) {
+  float hw = 1. + .1 * (fract(pL * 41.3) - .5) - .025 * pFem + .22 * max(pBuild - 1., 0.);
+  float hl = 1. + .09 * (fract(pL * 29.7) - .5) + .02 * (1. - pFem);
+  v.x *= hw;
+  if (v.y < 1.585) v.y -= (1.585 - v.y) * (hl - 1.) * smoothstep(1.43, 1.47, v.y);
 }
 // A fringe: the front of the hairline comes down over the forehead.
 if (pZone == 6 && ((pFlags >> 2u) & 1u) == 1u && pAux.w > 0.) {
@@ -21564,6 +22169,8 @@ if (pZone == 6 || pZone == 7 || pZone == 8) {
     float spike = sin(ha * 31. + sd * 3.1 + hv * 4.) * sin(ha * 17. - sd + hv * 7.);
     v += hn * ((.0024 + .0032 * pAux.z) * lump + .0016 * pAux.z * spike) * (1. - .75 * shortS) * smoothstep(.05, .3, hv);
     v.y -= .006 * max(lump, 0.) * smoothstep(.8, 1., hv) * (1. - shortS);
+    // A perm: fuller, in tight curls.
+    if (((pF2v >> ${PEOPLE_F2.curl}u) & 1u) == 1u) v += hn * (.005 + .0035 * sin(ha * 23. + hv * 19.) * sin(ha * 15. - hv * 13.)) * smoothstep(.0, .25, hv);
   } else {
     v += hn * .0035 * lump * smoothstep(.1, .6, hv);
     v.y -= (pZone == 7 ? .007 : .022) * (.5 + .5 * lump) * smoothstep(.7, 1., hv);
@@ -21659,9 +22266,12 @@ if (pCycle) {
   float rest = pIdle * smoothstep(-.3, .6, sin(pT * .13 + pL * 17.)) * (fract(pL * 6.1) < .5 ? 1. : -1.);
   fL.z += .05 * max(-rest, 0.);
   fR.z += .05 * max(rest, 0.);
-  pSway = .022 * ps * pWalk * (1. - pRun) * (1. + .5 * pFem) + pIdle * (.02 * sin(pT * .42) + .028 * rest);
-  pYaw = -.075 * pc * pWalk * (.7 + .3 * min(pSpeed, 1.6));
-  pRoll = .05 * sin(6.2831853 * (pPhase + .06)) * pWalk * (1. - .5 * pRun) + pIdle * (.035 * sin(pT * .42) + .04 * rest);
+  pSway = .022 * ps * pWalk * (1. - pRun) * (1. + .5 * pFem + .8 * max(pBuild - 1., 0.)) + pIdle * (.02 * sin(pT * .42) + .028 * rest);
+  // The pelvis turns with the swing leg and drops on its side; a heavier
+  // build rolls more over each step.
+  float pHeavy = smoothstep(1.02, 1.2, pBuild);
+  pYaw = -.085 * pc * pWalk * (.7 + .3 * min(pSpeed, 1.6));
+  pRoll = .055 * (1. + .25 * pFem + .5 * pHeavy) * sin(6.2831853 * (pPhase + .06)) * pWalk * (1. - .5 * pRun) + pIdle * (.035 * sin(pT * .42) + .04 * rest);
   pTilt = .05 + .04 * pWalk + .08 * pRun;
   pLean = .03 + .045 * pWalk * min(pSpeed, 1.6) + .1 * pRun + .01 * sin(pT * 1.55) + pLook.z + pLeanK + (pCart ? .12 : 0.);
   // The stance legs hold the hips up as far as they reach: the body rises
@@ -21838,6 +22448,10 @@ if (pZone == 10 && !pSit) {
   pLocal.xz = cY.xz + dir * (r0 + max(req - r0, 0.) * smoothstep(1., .84, v.y));
 }
 float pCh = cos(pMove.w), pSh = sin(pMove.w);
+// The sun in the head's own frame, for the shadows its forms cast on the
+// face and the neck (no person draws into the shadow map).
+// (Only the skin shades itself.)
+vPSun = pZone != 0 ? vec3(0.) : transpose(Rb) * vec3(-pCh * peopleSun.x - pSh * peopleSun.z, peopleSun.y, pSh * peopleSun.x - pCh * peopleSun.z);
 vec3 pWorld = pMove.xyz + vec3(-pCh * pLocal.x + pSh * pLocal.z, pLocal.y, -pSh * pLocal.x - pCh * pLocal.z) * pHs;
 vec3 objectNormal = vec3(-pCh * pNl.x + pSh * pNl.z, pNl.y, -pSh * pNl.x - pCh * pNl.z);
 // Colours either side of a hem: A below, B above (vPInfo.x is how far
@@ -21845,7 +22459,8 @@ vec3 objectNormal = vec3(-pCh * pNl.x + pSh * pNl.z, pNl.y, -pSh * pNl.x - pCh *
 vec3 cSkin = pLin(pColA.x), cHair = pLin(pColA.y), cTop = pLin(pColA.z), cBot = pLin(pColA.w);
 vec3 cShoe = pLin(pColB.x), cBag = pLin(pColB.y), cAcc = pLin(pColB.z), cLeg = pLin(pColB.w);
 // The person's own skin: a little pinker or more olive, lighter or darker.
-cSkin *= mix(vec3(1.035, .985, .96), vec3(.975, 1., 1.03), fract(pL * 5.3)) * (.95 + .1 * fract(pL * 3.7));
+cSkin *= mix(vec3(1.035, .985, .96), vec3(.975, 1., 1.03), fract(pL * 5.3)) * (.95 + .1 * fract(pL * 3.7)) * vec3(.92, .91, .93);
+cSkin = mix(vec3(dot(cSkin, vec3(.2126, .7152, .0722))), cSkin, .88);
 vec3 cInner = pLin(pWear.x), cScarf = pLin(pWear.y), cHat = pLin(pWear.z);
 vec3 A = cSkin, Bc = cSkin, C = cBag;
 float split = 1., rough = .82;
@@ -21932,6 +22547,8 @@ varying float vPRough;
 flat varying float vPFlags;
 varying vec2 vPHair;
 flat varying vec4 vPX;
+varying vec3 vPSun;
+uniform vec3 peopleSun;
 float pSmin(float a, float b, float k) {
   float h = clamp(.5 + .5 * (b - a) / k, 0., 1.);
   return mix(b, a, h) - k * h * (1. - h);
@@ -22016,9 +22633,34 @@ varying vec2 vPHair;
 flat varying vec4 vPX;
 uniform vec4 peopleLod;
 uniform sampler2D peopleStrands;
+varying vec3 vPSun;
+uniform vec3 peopleSun;
 const float pFloor = 0.;
 float pSkinW = 0., pHairW = 0., pHairS = 1., pHairThin = 0., pSheen = 0., pSpec = 1., pF90 = 1.;
 vec3 pHairT = vec3(0., 1., 0.);
+// The sun as the head's own forms let it through (pSelf, from the shadows
+// the nose, the brows and the jaw cast in the head's frame), the sky as the
+// face's hollows let it in (pCav), light through the ears (pTrans), and the
+// sun's direction in the view, to know it among the lights.
+float pSelf = 1., pCav = 1., pTrans = 0.;
+vec3 pSunV = vec3(0., 1., 0.);
+// How much light passes a capsule from a to b of radius rad on its way
+// from ro along rd (1 when ro lies on it).
+float pCap(vec3 ro, vec3 rd, vec3 a, vec3 b, float rad) {
+  vec3 ab = b - a, w = ro - a;
+  float cc = dot(ab, ab), ee = dot(ab, w);
+  if (length(w - ab * clamp(ee / cc, 0., 1.)) < rad * 1.35) return 1.;
+  float bb = dot(rd, ab), dd = dot(rd, w);
+  float s = clamp((ee - bb * dd) / max(cc - bb * bb, 1e-9), 0., 1.);
+  float t = max(s * bb - dd, 0.);
+  return smoothstep(rad * .4, rad * 1.6, length(w + rd * t - ab * s));
+}
+// The same past an ellipsoid round c with radii rad.
+float pEll(vec3 ro, vec3 rd, vec3 c, vec3 rad) {
+  vec3 o = (ro - c) / rad, d = rd / rad;
+  float t = max(-dot(o, d) / dot(d, d), 0.);
+  return smoothstep(.86, 1.1, length(o + d * t));
+}
 // A soft value noise, for cloth's mottle and wear.
 float pNoise(vec3 p) {
   vec3 i = floor(p), f = fract(p);
@@ -22105,21 +22747,28 @@ float pFem = vPX.y;
 float pBump = 0., pAlpha = 1., pOpen = 0.;
 float pNear = 1. - smoothstep(4., 11., vPInfo.w);
 vec2 pHst0 = dFdx(vPHair), pHst1 = dFdy(vPHair);
+pSunV = normalize(mat3(viewMatrix) * peopleSun);
 // Cloth unless said otherwise: it hardly reflects, least of all at a
 // grazing angle, and its fibres catch the light toward its edges.
 pSpec = .45; pF90 = .4; pSheen = .3;
 if (pZ == 10) pAo = 1. - .25 * smoothstep(.85, 1., vPInfo.z);
 if (pZ == 0) {
   pSkinW = 1.;
-  pRough = .6;
+  pRough = .58;
   pSpec = .6; pF90 = .7; pSheen = 0.;
+  float age = float((pF2 >> ${PEOPLE_F2.age}u) & 3u), old = step(1.5, age), mid = step(.5, age);
+  bool makeup = ((pF2 >> ${PEOPLE_F2.makeup}u) & 1u) == 1u;
+  float ax = abs(r.x);
+  // The person's own hash, from their skin and hair tones.
+  float ph = fract(vPColA.r * 97.31 + vPColB.g * 53.7);
   if (r.y > 1.5) {
     // The scalp under the hair takes the hair's colour up from a soft
-    // hairline, with a sideburn before each ear.
+    // hairline, with a sideburn before each ear; a receding hairline and a
+    // bare crown on some older men.
     vec2 hp = vec2(r.x / .074, r.z / (r.z > 0. ? .09 : .097));
     float hs = hp.y / max(length(hp), 1e-4);
     float hl = hs > 0. ? 1.603 + .045 * pow(hs, 1.3) : 1.603 - .078 * pow(-hs, .75);
-    hl -= .034 * smoothstep(.05, .12, hs) * smoothstep(.34, .24, hs) * step(.05, abs(r.x));
+    hl -= .034 * smoothstep(.05, .12, hs) * smoothstep(.34, .24, hs) * step(.05, ax);
     // Short hairs thicken over the first few centimetres above the line,
     // so the ends of the locks show skin between them rather than a hard
     // painted edge; finer than a pixel they soften into their average.
@@ -22127,91 +22776,175 @@ if (pZ == 0) {
     hn *= 1. - smoothstep(.4, 1.2, fwidth(r.x * 900.) + fwidth(r.z * 900.));
     float scalp = clamp(smoothstep(hl - .004, hl + .03, r.y) + 1.2 * hn * smoothstep(hl - .006, hl + .004, r.y) * smoothstep(hl + .045, hl + .012, r.y), 0., 1.);
     float thin = (1. - step(.5, pFem)) * smoothstep(.1, .2, vPColB.g) * step(fract(vPX.x * .618), .6) * smoothstep(1.655, 1.69, r.y);
-    pCol = mix(pCol, vPColB * .78, scalp * .9 * (1. - .7 * thin));
-    pSkinW *= 1. - scalp;
+    float bald = ((pF2 >> ${PEOPLE_F2.bald}u) & 1u) == 1u ? smoothstep(1.64, 1.675, r.y + .02 * smoothstep(.0, .08, r.z) - .03 * smoothstep(.03, .06, ax)) : 0.;
+    // Grey hair's fine roots barely show against the skin.
+    float greyRoot = smoothstep(.12, .25, vPColB.g) * (1. - smoothstep(.14, .3, (vPColB.r - vPColB.b) / max(vPColB.r, .001)));
+    pCol = mix(pCol, vPColB * .78, scalp * .9 * (1. - .7 * thin) * (1. - .92 * bald) * (1. - .6 * greyRoot));
+    pSkinW *= 1. - scalp * (1. - bald);
+    // A bare scalp shines.
+    pRough -= .2 * bald;
   }
-  if (r.y > 1.455 && r.z > .03 && abs(r.x) < .08) {
-    // A generic face: warmer cheeks and nose, a glossier forehead and nose,
-    // eyes in their lids (white, a dark brown iris under the upper lid, the
-    // pupil and a catch light, the lash line darkest, a crease above on
-    // some), brows of short hairs, nostrils, soft-edged lips (the upper one
-    // darker, facing down), and on some men a shadow of stubble. The finer
-    // marks soften into their average as they shrink to a pixel.
-    float ax = abs(r.x);
-    pCol *= 1. + .07 * exp(-pow((ax - .045) / .016, 2.) - pow((r.y - 1.566) / .016, 2.)) * vec3(1., .32, .26);
+  if (r.y > 1.455 && r.z > .03 && ax < .08) {
 #ifndef PEOPLE_FAR
-    // The face's hollows, as soft broad shade: the eye sockets, deepest at
-    // the inner corners under the brow, beside the nose's bridge, under the
-    // nose, the folds from the nose's wings to the mouth's corners, under the
-    // lower lip. Cheeks, brow and chin stay evenly lit.
-    float ox = ax - .021 - .29 * (1.545 - r.y);
-    pAo *= 1. - .1 * exp(-pow((ax - .019) / .008, 2.) - pow((r.y - 1.5935) / .007, 2.))
-      - .05 * exp(-pow((ax - .032) / .014, 2.) - pow((r.y - 1.5975) / .0065, 2.))
-      - .04 * exp(-pow((ax - .0155) / .0055, 2.) - pow((r.y - 1.567) / .012, 2.))
-      - .07 * exp(-pow(r.x / .011, 2.) - pow((r.y - 1.5395) / .0035, 2.))
-      - .035 * exp(-pow(ox / .0045, 2.)) * smoothstep(1.508, 1.52, r.y) * smoothstep(1.552, 1.54, r.y)
-      - .05 * exp(-pow(r.x / .016, 2.) - pow((r.y - 1.5015) / .0045, 2.));
-    pRough -= .15 * clamp(smoothstep(1.62, 1.655, r.y) + exp(-pow(r.x / .011, 2.)) * smoothstep(1.536, 1.552, r.y) * (1. - smoothstep(1.596, 1.61, r.y)), 0., 1.);
     float fwf = max(fwidth(r.y), 1e-5), aa = max(.00035, fwf * .7), detail = smoothstep(.0032, .0012, fwf);
-    // The nose's tip and the skin under the eyes.
-    pCol *= 1. + .05 * exp(-pow(r.x / .009, 2.) - pow((r.y - 1.549) / .006, 2.)) * vec3(.9, -.25, -.3);
-    pCol *= 1. - .06 * exp(-pow((ax - .031) / .011, 2.) - pow((r.y - 1.5835) / .0035, 2.)) * vec3(.6, 1., .8);
-    float ex = ax - .0312, ey = r.y - 1.5918 - .0013 * ex / .0128, exn = clamp(ex / .0128, -1., 1.);
-    float eu = .004 * (1. - exn * exn) * (1. - .18 * exn), el = .0026 * (1. - exn * exn) * (1. + .1 * exn);
-    float eye = smoothstep(-aa, aa, eu - ey) * smoothstep(-aa, aa, ey + el) * smoothstep(.0128 + aa, .0128 - aa, abs(ex)) * smoothstep(.07, .082, r.z);
-    vec2 ic = vec2(ex + .0004, ey + .0004);
-    float ir = length(ic);
-    vec3 sclera = mix(pCol, vec3(.7, .66, .62), .6) * (.74 + .26 * smoothstep(.0128, .005, abs(ex)));
-    sclera *= 1. - .4 * smoothstep(.0017, -.0004, eu - ey);
-    vec3 irisC = mix(vec3(.045, .028, .018), vec3(.1, .062, .036), smoothstep(.0014, .0046, ir));
-    irisC = mix(irisC, vec3(.022, .015, .011), smoothstep(.0045, .0054, ir));
-    irisC = mix(irisC, vec3(.006), smoothstep(.002, .0014, ir));
-    vec3 eyeC = mix(sclera, irisC, smoothstep(.0056 + aa, .0056 - aa, ir));
+    // Tones of a face: the cheeks, the nose and the ears warmer, the forehead
+    // paler, the skin round the eyes darker and browner, the upper lids a
+    // little duskier; the December cold flushes the nose and cheeks, more on
+    // some than others. Make-up evens the tone and puts the warmth back as
+    // blush.
+    float cold = .5 + fract(vPColA.r * 53.7);
+    float cheek = exp(-pow((ax - .046) / .017, 2.) - pow((r.y - 1.56) / .016, 2.));
+    float noseT = exp(-pow(r.x / .012, 2.) - pow((r.y - 1.55) / .011, 2.));
+    float red = (.35 + .4 * cold) * cheek + (.3 + .5 * cold) * noseT;
+    red = makeup ? .35 * red + .55 * cheek : red;
+    pCol *= mix(vec3(1.), makeup ? vec3(1.1, .9, .94) : vec3(1.1, .91, .89), min(red, 1.));
+    pCol *= mix(vec3(1.), vec3(1.02, 1., .97), smoothstep(1.615, 1.64, r.y));
+    float under = exp(-pow((ax - .032) / .015, 2.) - pow((r.y - 1.5835) / .0055, 2.));
+    float lidA = exp(-pow((ax - .031) / .015, 2.) - pow((r.y - 1.5985) / .0045, 2.));
+    pCol *= 1. - (under * (.1 + .08 * old) * (makeup ? .4 : 1.)) * vec3(.85, 1., .9) - lidA * vec3(.06, .1, .09);
+    // The beard under a man's skin, grey-blue on the upper lip, the chin and
+    // the jaw; a shadow of stubble on some.
+    float beardA = smoothstep(1.539, 1.53, r.y) * smoothstep(1.458, 1.474, r.y) * smoothstep(.066, .046, ax);
+    // Eyes. The opening: an almond tilted up at its outer corner, the upper
+    // lid's fold over the inner corner; a crease above on some.
+    float ew = .0134, ex = ax - .0313, ey = r.y - 1.5918 - .0016 * ex / ew, exn = clamp(ex / ew, -1., 1.);
+    float eu = .0049 * (1. - exn * exn) * (1. - .22 * exn) * (1. - .08 * old), el = .003 * (1. - exn * exn) * (1. + .15 * exn);
+    float eye = smoothstep(-aa, aa, eu - ey) * smoothstep(-aa, aa, ey + el) * smoothstep(ew + aa, ew - aa, abs(ex)) * smoothstep(.07, .082, r.z);
+    vec2 ic = vec2(ex + .0005, ey + .0004);
+    float ir = length(ic), irR = .0057;
+    // The white is never white: greyish, pinker toward the corners, in the
+    // shadow of the upper lid and its lashes along the top.
+    vec3 sclera = mix(pCol, vec3(.62, .58, .55), .62) * (.7 + .3 * smoothstep(ew, .004, abs(ex)));
+    sclera *= 1. - .55 * smoothstep(.0022, -.0002, eu - ey);
+    // The iris: dark brown with lighter streaks round the pupil, a darker
+    // ring at its rim; blue, grey, green or hazel in some fair faces.
+    float light = step(.7, vPColA.r) * step(fract(ph * 7.13), .55);
+    vec3 irisIn = light > .5 ? mix(vec3(.13, .2, .26), vec3(.16, .17, .07), step(.5, fract(ph * 3.1))) : vec3(.085, .045, .022);
+    float streak = detail > 0. ? .75 + .25 * sin(atan(ic.y, ic.x) * 23. + ph * 40.) * detail : .75;
+    vec3 irisC = mix(irisIn * 1.6 * streak, irisIn * streak, smoothstep(.0016, .0045, ir));
+    irisC = mix(irisC, irisIn * .25, smoothstep(irR - .0014, irR - .0002, ir));
+    irisC = mix(irisC, vec3(.004), smoothstep(.0021, .0015, ir));
+    vec3 eyeC = mix(sclera, irisC * (1. - .5 * smoothstep(.0022, -.0002, eu - ey)), smoothstep(irR + aa, irR - aa, ir));
     // The sky in the wet eye, toward the light.
-    eyeC = mix(eyeC, vec3(.95), .85 * smoothstep(.0012, .0006, length(ic - vec2(.0017 * sign(r.x), .0018))) * smoothstep(-.0004, .0008, eu - ey));
-    eyeC = mix(eyeC, vec3(.012, .01, .009), smoothstep(.0011, .0, eu - ey) * .92);
-    pCol = mix(pCol, mix(pCol * .42, eyeC, detail), eye);
-    // Wet eyes, glossy against the matte skin.
-    pRough = mix(pRough, .16, eye);
-    pSpec = mix(pSpec, 1., eye);
-    // Lashes along the upper lid, fuller toward the outer corner; the lid's
-    // shadow and crease above; the lower lid's rim and its shade.
-    pCol *= 1. - .5 * smoothstep(.0011 + aa * .5, 0., abs(ey - eu - .0002)) * smoothstep(.0138, .0075, abs(ex)) * (.55 + .45 * smoothstep(-.6, .9, exn));
-    pCol *= 1. - .08 * exp(-pow((ey - eu - .0022) / .0022, 2.)) * step(abs(ex), .0135);
-    if (((pF2 >> ${PEOPLE_F2.lid}u) & 1u) == 1u) pCol *= 1. - .2 * smoothstep(.0009 + aa * .5, 0., abs(ey - eu - .0029)) * smoothstep(.0125, .009, abs(ex));
-    pCol *= 1. - .1 * smoothstep(.002, 0., abs(ey + el + .0014)) * step(abs(ex), .011);
-    // Brows: short hairs slanting outward, thicker toward the inner end, a
-    // little heavier on men.
-    float bt = clamp((ax - .011) / .044, 0., 1.), bc = 1.6118 + .0034 * sin(bt * 2.6) - .0012 * bt;
-    float bw = mix(.0021, .0008, bt * bt) * (1. + .35 * (1. - pFem));
-    float strokes = .75 + .25 * pNoise(vec3(ax * 1400., (r.y - bc) * 500. + ax * 300., vPColA.g * 9.));
-    float brow = smoothstep(bw + aa * 1.5, bw - aa * .5, abs(r.y - bc)) * step(.011, ax) * smoothstep(.058, .052, ax) * mix(.85, .5, bt) * mix(1., strokes, detail);
-    pCol = mix(pCol, vPColB * .72, brow);
-    pCol *= 1. - .55 * smoothstep(.0029, .0012, length(vec2((ax - .0072) * .9, (r.y - 1.5402) * 1.7)));
-    // Lips: the upper with a cupid's bow, both edges soft; the line
-    // between them darkest at the corners.
-    float ux = ax / .0225;
-    float upEdge = 1.5272 + .0009 * exp(-pow((ax - .0055) / .0035, 2.)) - .0006 * exp(-pow(ax / .002, 2.)) - .0034 * ux * ux;
-    float stom = 1.5186 - .0006 * ux * ux, lowEdge = 1.5082 + .0042 * ux * ux, soft = max(.0006, fwf);
-    float wide = smoothstep(.0245, .019, ax);
+    eyeC = mix(eyeC, vec3(.9), .8 * smoothstep(.0011, .0005, length(ic - vec2(.0016 * sign(r.x), .0017))) * smoothstep(-.0004, .0008, eu - ey) * detail);
+    pCol = mix(pCol, mix(pCol * .38, eyeC, detail), eye);
+    // A wet eye, glossy against the skin, and domed (the cornea); further
+    // off, where the eye is a pixel or less, its glint would be a white dot.
+    pRough = mix(pRough, .1, eye * detail);
+    pSpec = mix(pSpec, 1.2, eye * detail);
+    pBump += eye * .0011 * (1. - min(dot(ic, ic) / (irR * irR * 2.2), 1.)) * pNear;
+    // The lash line along the upper lid, thick and darkest toward the outer
+    // corner (lined on some women); the lid's skin above it and its fold;
+    // the lower lid's wet rim and the shade beneath it.
+    float liner = makeup ? 1.5 : 1.;
+    float lash = smoothstep(.0012 * liner + aa * .5, 0., abs(ey - eu - .0003)) * smoothstep(ew + .0012 + .0018 * liner * step(0., ex), ew * .5, abs(ex)) * (.6 + .4 * smoothstep(-.6, .9, exn));
+    pCol *= 1. - .78 * lash;
+    pCol *= 1. - .14 * exp(-pow((ey - eu - .0024) / .0022, 2.)) * step(abs(ex), ew + .001);
+    if (((pF2 >> ${PEOPLE_F2.lid}u) & 1u) == 1u) pCol *= 1. - .28 * smoothstep(.0008 + aa * .5, 0., abs(ey - eu - .0031 - .0004 * exn)) * smoothstep(ew, ew * .55, abs(ex));
+    pCol = mix(pCol, pCol * vec3(1.05, .9, .9), .5 * smoothstep(.0007 + aa * .4, 0., abs(ey + el + .0003)) * step(abs(ex), ew * .9));
+    pCol *= 1. - .12 * smoothstep(.0024, 0., abs(ey + el + .0018)) * step(abs(ex), ew);
+    // Eye shadow on some women.
+    if (makeup) pCol *= mix(vec3(1.), vec3(.86, .78, .76), exp(-pow((ey - eu - .0035) / .003, 2.)) * smoothstep(ew + .002, ew * .4, abs(ex)) * step(0., ey - eu));
+    // Brows: hairs that rise from the inner end and lie along the arch to
+    // the tail, thinning outward, a feathered edge where single hairs stray;
+    // heavier and lower on men, thinner on the old.
+    float bt = clamp((ax - .011) / .045, 0., 1.), bc = 1.6118 + .0038 * sin(bt * 2.6) - .0014 * bt - .0012 * (1. - pFem);
+    float bw = mix(.0026, .0009, bt * bt) * (1. + .4 * (1. - pFem)) * (1. - .25 * old) * (.85 + .3 * fract(ph * 5.3));
+    float bdy = r.y - bc, ang = mix(1.25, .3, smoothstep(.0, .35, bt));
+    vec2 bh = vec2(ax * cos(ang) - bdy * sin(ang), ax * sin(ang) + bdy * cos(ang));
+    // (Single hairs only within a metre or so; further off they cost
+    // nothing.)
+    float jag = 0., hairs = 0.;
+    if (pPx < .0012) {
+      jag = pNoise(vec3(bh.x * 1100., bh.y * 260., ph * 9.)) - .5;
+      hairs = pNoise(vec3(bh.x * 2600., bh.y * 380., ph * 5.)) - .5;
+    }
+    float edge = bw * (1. + .7 * jag * pRes(.0018));
+    float brow = smoothstep(edge + aa * 1.2, edge - aa * .6, abs(bdy)) * step(.0105, ax) * smoothstep(.06, .053, ax);
+    brow *= mix(.66, .42, bt) * (1. + .5 * jag * pRes(.0018) + .8 * hairs * pRes(.0008)) * (1. - .5 * old * step(.5, pFem));
+    pCol = mix(pCol, vPColB * .62, brow);
+    // The nose: its nostrils, the crease round each wing, a shinier tip.
+    pCol *= 1. - .6 * smoothstep(.003, .0012, length(vec2((ax - .0074) * .9, (r.y - 1.5404) * 1.7)));
+    float alar = abs(length(vec2(ax - .0128, (r.y - 1.5435) * 1.15)) - .0068);
+    pCol *= 1. - .1 * smoothstep(.0016 + aa * .5, 0., alar) * step(1.539, r.y) * step(.008, ax);
+    pRough -= .16 * noseT + .1 * smoothstep(1.62, 1.66, r.y) + .06 * exp(-pow(r.x / .014, 2.) - pow((r.y - 1.48) / .01, 2.));
+    // The philtrum: a groove between two ridges from the nose to the lip.
+    float phx = ax / .0045;
+    pCol *= 1. - .045 * exp(-phx * phx) * smoothstep(1.528, 1.532, r.y) * smoothstep(1.54, 1.535, r.y);
+    pBump += (.00025 * exp(-pow((ax - .0045) / .0018, 2.)) - .0002 * exp(-phx * phx)) * smoothstep(1.527, 1.531, r.y) * smoothstep(1.54, 1.534, r.y) * pNear;
+    // Lips: the upper with a cupid's bow, both with a sharp vermilion
+    // border and a fine pale roll above it, the upper darker (it faces
+    // down), the lower fuller and wet; the line between them darkest at the
+    // corners. Their colour comes from the skin's own, rose to brown;
+    // painted on many women. Thinner with age.
+    float ux = ax / .0228;
+    float thinL = 1. - .25 * old;
+    float upEdge = 1.5186 + (.0087 + .001 * exp(-pow((ax - .0057) / .0034, 2.)) - .0006 * exp(-pow(ax / .002, 2.)) - .0034 * ux * ux) * thinL;
+    float stom = 1.5186 - .0006 * ux * ux, lowEdge = 1.5186 - (.0104 - .0046 * ux * ux) * thinL, soft = max(.00045, fwf * .8);
+    float wide = smoothstep(.0248, .0195, ax);
     float upper = smoothstep(upEdge + soft, upEdge - soft, r.y) * smoothstep(stom - soft * .5, stom + soft * .5, r.y) * wide;
     float lower = smoothstep(lowEdge - soft, lowEdge + soft, r.y) * smoothstep(stom + soft * .5, stom - soft * .5, r.y) * wide;
     float lip = max(upper, lower);
-    // Lips, coloured on many women.
-    float rouge = pFem > .5 && fract(vPColA.r * 97.) < .6 ? 1. : 0.;
-    vec3 lipC = mix(vec3(.84, .6, .57), vec3(.8, .45, .46), rouge);
-    pCol *= mix(vec3(1.), lipC * .88, upper * .85) * mix(vec3(1.), lipC * 1.03, lower * .8);
-    pRough -= (.15 + .1 * rouge) * lower + .07 * upper;
-    pCol *= 1. - .5 * smoothstep(soft * 1.4, 0., abs(r.y - stom)) * smoothstep(.0245, .016, ax);
-    pCol *= 1. - .12 * exp(-pow((ax - .0235) / .0026, 2.) - pow((r.y - 1.5185) / .0022, 2.));
-    // Some blush on the cheeks, more on women.
-    pCol *= 1. + (.03 + .04 * step(.5, pFem)) * exp(-pow((ax - .046) / .014, 2.) - pow((r.y - 1.562) / .013, 2.)) * vec3(.6, -.4, -.4);
-    // The December cold: the nose's tip and wings and the cheeks flushed,
-    // more on some than others.
-    float cold = .5 + fract(vPColA.r * 53.7);
-    pCol *= 1. + cold * (.09 * exp(-pow(r.x / .014, 2.) - pow((r.y - 1.549) / .012, 2.)) + .06 * exp(-pow((ax - .047) / .017, 2.) - pow((r.y - 1.558) / .016, 2.))) * vec3(.55, -.32, -.3);
-    if (((pF2 >> ${PEOPLE_F2.stubble}u) & 1u) == 1u)
-      pCol *= mix(vec3(1.), vec3(.82, .84, .9), .5 * (1. - lip) * smoothstep(1.537, 1.527, r.y) * smoothstep(1.458, 1.475, r.y) * smoothstep(.065, .045, ax));
+    float rouge = pFem > .5 && (makeup || fract(vPColA.r * 97.) < .35) ? 1. : 0.;
+    vec3 lipC = mix(vec3(.93, .62, .62) * mix(vec3(1.), vec3(.82, .8, .85), smoothstep(.45, .2, vPColA.r)), vec3(.78, .36, .4), rouge * (.7 + .3 * fract(ph * 9.7)));
+    pCol *= mix(vec3(1.), lipC * .8, upper * .9) * mix(vec3(1.), lipC * 1.02, lower * .85);
+    pCol = mix(pCol, pCol * 1.12 + .01, .5 * smoothstep(soft * 1.6, 0., abs(r.y - upEdge - soft * 1.2)) * smoothstep(.022, .012, ax));
+    pRough -= (.24 + .12 * rouge) * lower + .1 * upper;
+    pSpec += .5 * lower;
+    pCol *= 1. - .55 * smoothstep(soft * 1.5, 0., abs(r.y - stom)) * smoothstep(.0248, .016, ax);
+    pCol *= 1. - .16 * exp(-pow((ax - .0238) / .0026, 2.) - pow((r.y - 1.5183) / .0022, 2.));
+    // Fine vertical lines across the lips, near by.
+    pBump -= lip * .00004 * (.5 + .5 * sin(ax * 2400. + ph * 9.)) * pRes(.0026) * pNear;
+    pCol *= mix(vec3(1.), vec3(.84, .86, .92), beardA * (1. - lip) * (((pF2 >> ${PEOPLE_F2.stubble}u) & 1u) == 1u ? .5 : .2 * mid * (1. - pFem)));
+    // The folds and lines of a face, deepening with age: from each nose
+    // wing round the mouth, at the outer corners of the eyes, under the
+    // eyes, across the forehead, from the mouth's corners down.
+    float ageL = .25 * mid + .75 * old;
+    float ox = ax - .0205 - .3 * (1.545 - r.y);
+    float fold = exp(-pow(ox / (.0022 + .0016 * old), 2.)) * smoothstep(1.505, 1.52, r.y) * smoothstep(1.552, 1.54, r.y);
+    pCol *= 1. - (.03 + .12 * ageL) * fold;
+    pCol = mix(pCol, pCol * 1.05, ageL * exp(-pow((ox + .004) / .003, 2.)) * smoothstep(1.505, 1.52, r.y) * smoothstep(1.552, 1.54, r.y));
+    pBump -= .0004 * ageL * fold * pNear;
+    vec2 cf = vec2(ax - .046, r.y - 1.594);
+    float crow = ageL <= 0. ? 0. : pow(.5 + .5 * sin(atan(cf.y, cf.x) * 11. + 1.), 6.) * smoothstep(.0022, .006, length(cf)) * smoothstep(.013, .006, length(cf)) * step(0., cf.x);
+    pCol *= 1. - .1 * ageL * crow * mix(.4, 1., detail);
+    float bag = exp(-pow((r.y - 1.5835 + .0035 * (1. - exn * exn)) / .0012, 2.)) * smoothstep(ew + .002, ew * .3, abs(ex));
+    pCol *= 1. - .14 * ageL * bag;
+    float fh = .5 + .5 * sin(r.y * 1650. + sin(r.x * 70. + ph * 6.) * 2.2 + 9. * r.x * r.x / .002);
+    pCol *= 1. - .05 * old * smoothstep(.55, 1., fh) * smoothstep(1.625, 1.635, r.y) * smoothstep(1.66, 1.645, r.y) * smoothstep(.05, .03, ax) * mix(.5, 1., detail);
+    float mar = exp(-pow((ax - .026 - .1 * (1.518 - r.y)) / .0018, 2.)) * smoothstep(1.518, 1.512, r.y) * smoothstep(1.484, 1.498, r.y);
+    pCol *= 1. - .1 * old * mar;
+    // Freckles and age spots on some.
+    float spots = pPx < .00075 ? smoothstep(.72, .86, pNoise(r * 900. + ph * 17.)) * pRes(.0015) : 0.;
+    pCol *= 1. - spots * (.14 * old + .08 * step(.8, fract(ph * 13.3)) * step(.74, vPColA.r)) * vec3(.7, 1., 1.2);
+    // The face's hollows, as soft shade in the light of the sky (pCav),
+    // deeper in age: the eye sockets, deepest at the inner corners under the
+    // brow, beside the nose's bridge, under the nose, the folds from the
+    // nose's wings to the mouth's corners, under the lower lip.
+    pCav *= 1. - .34 * exp(-pow((ax - .021) / .011, 2.) - pow((r.y - 1.595) / .009, 2.))
+      - .22 * exp(-pow((ax - .036) / .016, 2.) - pow((r.y - 1.5965) / .0075, 2.)) * (1. + .3 * old)
+      - .09 * exp(-pow((ax - .0145) / .0075, 2.) - pow((r.y - 1.572) / .011, 2.))
+      - .28 * exp(-pow(r.x / .012, 2.) - pow((r.y - 1.5395) / .004, 2.))
+      - (.05 + .1 * ageL) * fold
+      - .18 * exp(-pow(r.x / .017, 2.) - pow((r.y - 1.5015) / .005, 2.));
+    pAo *= 1. - .06 * exp(-pow((ax - .021) / .011, 2.) - pow((r.y - 1.595) / .009, 2.));
+    // Blush on some.
+    if (makeup) pCol *= mix(vec3(1.), vec3(1.06, .95, .97), exp(-pow((ax - .05) / .016, 2.) - pow((r.y - 1.556) / .014, 2.)));
+    // The shadows the face casts on itself in the sun: the nose across the
+    // cheek and the lip, the brows on the lids; faded out where a face is
+    // too small for them to show.
+    float selfK = smoothstep(.006, .004, fwf);
+    if (selfK > 0.) {
+      vec3 L = normalize(vPSun);
+      if (L.y > -.2) {
+        vec3 ro = r + vec3(0., 0., .0006);
+        vec3 nA = vec3(0., 1.598, .092), nB = vec3(0., 1.551, .105);
+        float d0 = length(ro - mix(nA, nB, clamp(dot(ro - nA, nB - nA) / dot(nB - nA, nB - nA), 0., 1.)));
+        if (d0 > .0125) pSelf = min(pSelf, .3 + .7 * pCap(ro, L, nA, nB, .0085));
+        pSelf = min(pSelf, .68 + .32 * pCap(ro, L, vec3(sign(r.x) * .013, 1.6122, .0935), vec3(sign(r.x) * .048, 1.6085, .0805), .0034 + .0008 * (1. - pFem)));
+        pSelf = mix(1., pSelf, selfK);
+      }
+    }
 #endif
     // A face mask, where the person wears one, with its pleats.
     float mk = mod(floor(vPFlags + .5), 4.);
@@ -22222,25 +22955,58 @@ if (pZ == 0) {
       float pleat = .5 + .5 * sin((r.y - 1.536) * 420.);
       pCol = mix(pCol, mc * (.93 + .07 * pleat), mask);
       pAo = mix(pAo, 1., mask);
+      pCav = mix(pCav, 1., mask);
+      pSelf = mix(pSelf, 1., mask);
       pSkinW *= 1. - mask;
       pRough = mix(pRough, .9, mask);
-      pBump += mask * .0005 * pleat * pNear;
+      pSpec = mix(pSpec, .6, mask);
+      pBump = mix(pBump, .0005 * pleat * pNear, mask);
     }
   }
-  // Ears warmer, as the light comes through them; near by, skin is never
-  // one flat tone.
-  if (abs(r.x) > .066 && r.y > 1.54 && r.y < 1.615 && abs(r.z + .012) < .032) pCol *= vec3(1.1, .93, .9);
+  // Ears: warmer, as the light comes through them; the bowl darker, the
+  // rim and the lobe catching the light, the lobe pinker.
+  if (ax > .062 && r.y > 1.535 && r.y < 1.62 && abs(r.z + .012) < .036) {
+    vec2 eq = vec2((r.y - 1.5755) / .031, (r.z + .0118) / .0165);
+    float er = length(eq);
+    pCol *= vec3(1.1, .93, .9);
+    pCav *= 1. - .35 * smoothstep(.75, .25, er) * step(ax, .085);
+    pCol *= 1. + .08 * smoothstep(.65, .9, er) - .1 * smoothstep(.45, .1, er);
+    pCol *= mix(vec3(1.), vec3(1.08, .92, .92), smoothstep(-.4, -.85, eq.x));
+    pTrans = 1.;
+  }
+  // The neck: the shadow of the jaw and the head on the throat in the sun,
+  // the throat's shade under the chin, the muscles either side.
+  if (r.y < 1.49) {
+    vec3 L = normalize(vPSun);
+    if (L.y > -.2) {
+      float sh = pEll(r, L, vec3(0., 1.585, .004), vec3(.074, .118, .094));
+      sh = min(sh, pCap(r, L, vec3(-.022, 1.476, .066), vec3(.022, 1.476, .066), .016));
+      sh = min(sh, pCap(r, L, vec3(sign(r.x) * .024, 1.474, .064), vec3(sign(r.x) * .058, 1.5, -.002), .013));
+      if (r.y < 1.47) pSelf = min(pSelf, sh);
+    }
+    pCav *= 1. - .3 * smoothstep(1.45, 1.475, r.y) * smoothstep(.0, .04, r.z) * step(r.y, 1.48);
+    float scm = exp(-pow((ax - mix(.016, .036, smoothstep(1.44, 1.5, r.y))) / .009, 2.)) * smoothstep(.01, .03, r.z) * step(r.y, 1.475);
+    pBump += .0006 * scm * pNear;
+    pCol *= mix(vec3(1.), vec3(1.02, 1., .97), smoothstep(1.47, 1.44, r.y));
+  }
 #ifdef PEOPLE_NEAR
   // Close by, skin is never one flat tone or one gloss: a faint mottle of
-  // warmer and paler patches, its sheen varying with it.
+  // warmer and paler patches, its sheen varying with it; fine bumps and
+  // pores, gone into the gloss's variation before a pixel can hold them.
   {
     float sn = pNoise(r * 160. + vPColA * 7.), sf = pNoise(r * 520. + vPColA * 3.);
     pCol *= (.982 + .036 * sn) * mix(vec3(1.), vec3(1.035, .975, .965), (sf - .3) * pRes(.006));
     pRough += .1 * (sf - .5) * pRes(.006) + .04 * (sn - .5);
+    if (pPx < .003) {
+      float pore = pNoise(r * 2300. + ph * 31.);
+      pBump -= .000025 * smoothstep(.55, .85, pore) * pRes(.0012) * (1. - .5 * pFem);
+      pBump += .00004 * (pNoise(r * 900. + 5.) - .5) * pRes(.0028);
+      pRough += .06 * (pore - .5) * (1. - pRes(.0012)) * smoothstep(1.53, 1.56, r.y) * smoothstep(.003, .0015, pPx);
+    }
   }
 #endif
   // Blood under the skin: the shaded hollows redder and deeper.
-  pCol *= mix(vec3(1.), vec3(1.07, .9, .85), clamp((1. - pAo) * 1.4, 0., .5));
+  pCol *= mix(vec3(1.), vec3(1.07, .9, .85), clamp((1. - pAo * pCav) * 1.2, 0., .5));
 } else if (pZ == 3) {
   if (((pF3 >> ${PEOPLE_F3.gloves}u) & 1u) == 1u) {
     // Gloves: leather, or knit mittens on a child.
@@ -22254,6 +23020,29 @@ if (pZ == 0) {
     pRough = .58;
     pSpec = .7; pF90 = .75; pSheen = 0.;
     pCol *= mix(vec3(1.), vec3(1.05, .93, .9), .5 * smoothstep(.79, .74, r.y));
+#ifdef PEOPLE_NEAR
+    // Close by, the fingers have nails on their backs at the tips, creases
+    // across their joints and shade between them; the knuckles stand pale.
+    float hs = sign(r.x), fi = clamp(floor((.0384 - r.z) / .0173), 0., 3.);
+    float fz = fi < .5 ? .0265 : fi < 1.5 ? .0088 : fi < 2.5 ? -.009 : -.0255;
+    float fl = fi < .5 ? .07 : fi < 1.5 ? .078 : fi < 2.5 ? .073 : .058;
+    float ft = ((fi < .5 ? .751 : fi < 1.5 ? .748 : fi < 2.5 ? .749 : .753) + .004 - r.y) / fl;
+    if (ft > -.08 && ft < 1.05 && abs(r.x) > .145) {
+      float dors = hs * (r.x - hs * (.172 - .021 * pow(max(ft, 0.), 1.7)));
+      float dz = r.z - (.003 + fz + .003 * ft);
+      float nail = smoothstep(.75, .8, ft) * smoothstep(.0004, .0018, dors) * smoothstep(.0064, .0048, abs(dz)) * pRes(.009);
+      pCol = mix(pCol, pCol * vec3(1.06, .93, .93) + vec3(.05, .042, .042), nail * .85);
+      // The fold of skin round the nail's root, its pale free edge.
+      pCol *= 1. - .18 * nail * smoothstep(.025, .0, abs(ft - .765));
+      pCol = mix(pCol, vec3(.7, .66, .6), .5 * nail * smoothstep(.95, 1.01, ft));
+      pRough = mix(pRough, .28, nail);
+      pSpec = mix(pSpec, 1.3, nail);
+      float jt = min(abs(ft - .42), abs(ft - .72)) * fl;
+      pCol *= 1. - (dors < 0. ? .22 : .12) * smoothstep(.0011, .0, jt) * pRes(.0045);
+      pCol *= 1. + .06 * smoothstep(.006, .0, abs(ft) * fl) * step(0., dors);
+      pCav *= 1. - .3 * smoothstep(.0045, .0085, abs(dz)) * step(0., ft);
+    }
+#endif
   }
 } else if (pZ == 6 || (pZ >= 7 && pZ <= 9) || pZ == 19) {
   pSpec = 1.; pF90 = 1.; pSheen = 0.;
@@ -22263,24 +23052,36 @@ if (pZ == 0) {
 #ifdef PEOPLE_NEAR
   pHairW = 1.;
   float outer = step(.5, vPX.z);
-  vec2 sk = vec2(1. + .7 * outer, 1.);
-  vec4 st = textureGrad(peopleStrands, vPHair * sk + vec2(.37 * outer, 0.), pHst0 * sk, pHst1 * sk);
+  // Permed hair (older women): short curls in place of long locks.
+  bool curl = pZ == 6 && ((pF2 >> ${PEOPLE_F2.curl}u) & 1u) == 1u;
+  vec2 sk = curl ? vec2(2.6, 1.8) : vec2(1. + .7 * outer, 1.);
+  vec2 hst = vPHair + (curl ? vec2(.05 * sin(hv * 46. + vPHair.x * 9.), 0.) : vec2(0.));
+  vec4 st = textureGrad(peopleStrands, hst * sk + vec2(.37 * outer, 0.), pHst0 * sk, pHst1 * sk);
   float cover = outer > .5 ? st.r * smoothstep(.5, .6, st.g) : st.r;
-  float need = outer > .5 ? .45 + .5 * smoothstep(.1, 1., hv) : pZ == 9 ? -1. : pZ == 6 ? smoothstep(.62, 1., hv) * .95 : smoothstep(.8, 1., hv) * .9;
+  // The fringe and the hair's edges over the ears and the nape break up
+  // into strands, the skin showing between them.
+  float need = outer > .5 ? .45 + .5 * smoothstep(.1, 1., hv) : pZ == 9 ? -1. : pZ == 6 ? smoothstep(r.z > .03 ? .5 : .56, 1., hv) * .97 : smoothstep(.78, 1., hv) * .92;
   // Bob and long hair thin out toward their open edges.
   float eu = pZ == 7 ? min(vPHair.x, 6. - vPHair.x) : pZ == 8 ? min(vPHair.x, 4. - vPHair.x) : 9.;
   need = max(need, .85 - .85 * smoothstep(0., .5, eu));
   // Grey hair thins on the crown of some men, the scalp showing through.
   float thin = pZ == 6 ? (1. - step(.5, pFem)) * smoothstep(.1, .2, vPColA.g) * step(fract(vPX.x * .618), .6) : 0.;
   need = max(need, thin * smoothstep(.55, .05, hv) * (outer > .5 ? .62 : .5));
+  // A bare crown and a receding hairline on some older men.
+  if (pZ == 6 && ((pF2 >> ${PEOPLE_F2.bald}u) & 1u) == 1u)
+    need = max(need, 1.2 * smoothstep(1.638, 1.668, r.y + .02 * smoothstep(.0, .08, r.z) - .03 * smoothstep(.03, .06, abs(r.x))));
   // Hair shows where its strands' coverage beats what this place needs,
   // with an edge a pixel wide: locks end in points and part in gaps
   // instead of fading into a dithered band.
   float cn = cover - need;
   pAlpha = clamp(cn / max(fwidth(cn) * 1.2, .02) + .5, 0., 1.);
-  // Grey hair is salt and pepper: its strands differ more.
-  float grey = smoothstep(.12, .25, pCol.g) * (1. - smoothstep(.02, .06, pCol.r - pCol.b));
-  pCol *= mix(.6 + .75 * st.g, .3 + 1.15 * st.g, grey);
+  // Grey hair is salt and pepper, a little yellowed: its strands differ
+  // more, some still dark.
+  float grey = smoothstep(.12, .25, pCol.g) * (1. - smoothstep(.14, .3, (pCol.r - pCol.b) / max(pCol.r, .001)));
+  pCol *= mix(vec3(.6 + .75 * st.g), (.12 + .5 * st.g) * vec3(1., .96, .9), grey);
+  pCol = mix(pCol, vec3(.035, .03, .027), grey * .75 * step(.7, fract(st.g * 37.)) * pRes(.003));
+  // Curls: each a little ball of light and shade.
+  if (curl) pCol *= .7 + .45 * pNoise(vec3(vPHair.x * 14., hv * 30., 3.)) * pRes(.006);
   // Dark hair shows its strands mostly by their sheen: lighter ones catch
   // a little more of the light, the gaps between locks stay dark.
   pCol += vec3(.012, .011, .011) * smoothstep(.55, 1., st.g) * (1. - grey) * smoothstep(.2, .02, dot(pCol, vec3(.333)));
@@ -23012,19 +23813,29 @@ const peopleLights = () =>
     .replace(
       'vec3 irradiance = dotNL * directLight.color;',
       `vec3 irradiance = dotNL * directLight.color;
+	// The sun as the head's own forms let it through.
+	float pSunK = pSelf < 1. && dot( directLight.direction, pSunV ) > .999 ? pSelf : 1.;
+	irradiance *= pSunK;
 	vec3 pIrr = irradiance;
 	float pNL = dot( geometryNormal, directLight.direction );
 	if ( pSkinW > 0. ) {
-		vec3 pWrap = clamp( ( vec3( pNL ) + vec3( .36, .17, .1 ) ) / vec3( 1.36, 1.17, 1.1 ), 0., 1. );
-		pIrr = mix( pIrr, pWrap * directLight.color, pSkinW );
+		// Light scattered under the skin: red light reaches round past the
+		// terminator, which glows warm, while the lit side keeps its shape.
+		vec3 pWrap = clamp( ( vec3( pNL ) + vec3( .33, .14, .08 ) ) / vec3( 1.33, 1.14, 1.08 ), 0., 1. );
+		pWrap += vec3( .07, .012, .004 ) * smoothstep( -.3, .05, pNL ) * smoothstep( .5, .05, pNL );
+		// Where the face shades itself, light scattered in from the sunlit
+		// skin nearby keeps the shadow warm rather than grey.
+		pIrr = mix( pIrr, pWrap * directLight.color * ( pSunK + ( 1. - pSunK ) * vec3( .16, .05, .025 ) ), pSkinW );
+		// Light through the ears with the light behind them.
+		if ( pTrans > 0. ) reflectedLight.directDiffuse += directLight.color * pSunK * pTrans * pow( saturate( dot( - geometryViewDir, directLight.direction ) ), 2. ) * material.diffuseColor * vec3( .55, .12, .06 );
 	}
 #ifdef PEOPLE_NEAR
 	if ( pHairW > 0. ) {
 		vec3 pH = normalize( directLight.direction + geometryViewDir );
 		vec3 pT1 = normalize( pHairT + geometryNormal * .14 ), pT2 = normalize( pHairT - geometryNormal * .12 );
 		float pa = dot( pT1, pH ), pb = dot( pT2, pH );
-		float pS1 = pow( max( 1. - pa * pa, 0. ), 90. ), pS2 = pow( max( 1. - pb * pb, 0. ), 26. );
-		reflectedLight.directSpecular += directLight.color * pHairW * pHairS * smoothstep( -.2, .4, pNL ) * ( .055 * pS1 + .2 * pS2 * ( material.diffuseColor * 1.6 + .012 ) );
+		float pS1 = pow( max( 1. - pa * pa, 0. ), 80. ), pS2 = pow( max( 1. - pb * pb, 0. ), 24. );
+		reflectedLight.directSpecular += directLight.color * pSunK * pHairW * pHairS * smoothstep( -.2, .4, pNL ) * ( .085 * pS1 * ( 1. - .6 * pHairThin ) + .22 * pS2 * ( material.diffuseColor * 1.6 + .012 ) );
 		pIrr = mix( pIrr, directLight.color * clamp( pNL * .62 + .38, 0., 1. ) * smoothstep( -.4, .1, pNL ), pHairW * .55 );
 		// Light through thin hair with the light behind it: a warm glow
 		// tinted by the hair, strongest straight into the light.
@@ -23077,6 +23888,9 @@ const peopleSkyGlint = `
   radiance += getHemisphereLightIrradiance(hemisphereLights[0], pRd) * RECIPROCAL_PI;
 }
 #endif
+// The face's hollows see less of the sky.
+irradiance *= pCav;
+radiance *= pCav;
 `;
 // The figure's levels of detail, near to far: [name, the program's level].
 // One program draws them all and takes its level from a uniform (so load
@@ -23121,6 +23935,7 @@ function peopleMaterial(level = 2) {
     shader.uniforms.peopleLod = m.userData.lod;
     shader.uniforms.peopleLevel = m.userData.level;
     shader.uniforms.peopleStrands = { value: peopleStrandTexture() };
+    shader.uniforms.peopleSun = peopleSunUniform();
     if (lit) {
       shader.uniforms.streetCenter = localLighting.center;
       shader.uniforms.lampPower = localLighting.amount;
@@ -23250,6 +24065,12 @@ void main() {
   });
 }
 
+// The direction toward the sun, shared by the figures (the shadows their
+// heads cast on their own faces and necks) and the shadows they lay on the
+// ground; people-crowd.js sets it before each view.
+function peopleSunUniform() {
+  return peopleSunUniform.u || (peopleSunUniform.u = { value: new T.Vector3(-60, 62, 85).normalize() });
+}
 // Sun shadows on the ground, as a second decal from the same list: each
 // person's shadow is laid out away from the sun, as long as their height
 // over the tangent of its elevation, as wide as they face across it, and
@@ -23269,7 +24090,7 @@ function peopleSunMaterial() {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -4,
   });
-  const sun = { value: new T.Vector3(0, 1, 0) },
+  const sun = peopleSunUniform(),
     tint = { value: new T.Vector4(0.45, 0.49, 0.58, 1) };
   m.userData = { sun, tint };
   m.onBeforeCompile = (shader) => {
@@ -23333,6 +24154,13 @@ function peopleSunMaterial() {
 // takes over at 30 m, where a figure stands some 55 pixels tall on a 1080p
 // screen and it looks the same as the mid one: most of a busy view's people
 // are beyond it, at a sixth of the mid one's triangles.
+
+// Each step of the crowd runs these for everyone, so they make no garbage:
+// a plain length (Math.hypot allocates in V8) and, for crowdPoint, an
+// optional array to write into.
+const crowdLen = (x, z) => Math.sqrt(x * x + z * z),
+  crowdEmpty = (list) => (list.length = 0),
+  crowdAt = [0, 0];
 const PEOPLE_RANGE = 165,
   PEOPLE_CLOSE = 4.5,
   PEOPLE_NEAR = 15,
@@ -23419,7 +24247,7 @@ function crowdDensity(e) {
     z = e.mz;
   let d = [e.k >= 3 ? 0.12 : 0.07, 0.02, z > -300 ? 2 : 0.7, 0.3, 2.8][e.kind];
   if ((e.kind === CROWD_STREET || e.kind === CROWD_LANE) && shoppingArea(x, z)) d *= 2;
-  for (const [bx, bz, r, f] of crowdBusy) if (Math.hypot(x - bx, z - bz) < r) d *= f;
+  for (const [bx, bz, r, f] of crowdBusy) if (crowdLen(x - bx, z - bz) < r) d *= f;
   return d;
 }
 // The light: fewer people at golden hour, far fewer at night but for the
@@ -23451,7 +24279,7 @@ function crowdGraph() {
         b = node(p[i + 2], p[i + 3]),
         A = nodes[a],
         B = nodes[b],
-        len = Math.hypot(B.x - A.x, B.z - A.z);
+        len = crowdLen(B.x - A.x, B.z - A.z);
       if (a === b || len < 0.6) continue;
       const e = { a, b, k, len, ux: (B.x - A.x) / len, uz: (B.z - A.z) / len, mx: (A.x + B.x) / 2, mz: (A.z + B.z) / 2, kind: 0, lo: 0, hi: 0, day: 0, p: p.slice(i, i + 4), seats: undefined };
       if (crowdKind(e) < 0) continue;
@@ -23472,13 +24300,16 @@ function crowdGraph() {
     }
   Object.assign(crowd, { nodes, edges, grid });
 }
-// Where the walk band is free at s along edge e (in the direction of
-// travel dir) at offset o: the point and whether a person fits there.
-function crowdPoint(e, dir, s, o) {
+// The point at s along edge e (in the direction of travel dir) at offset
+// o, written into out when given.
+function crowdPoint(e, dir, s, o, out) {
   const S = crowd.nodes[dir > 0 ? e.a : e.b],
     ux = e.ux * dir,
-    uz = e.uz * dir;
-  return [S.x + ux * s + uz * o, S.z + uz * s - ux * o];
+    uz = e.uz * dir,
+    p = out || [0, 0];
+  p[0] = S.x + ux * s + uz * o;
+  p[1] = S.z + uz * s - ux * o;
+  return p;
 }
 function crowdFloor(x, z) {
   return templeWay(x, z) ? 0.024 : -0.016;
@@ -23487,7 +24318,12 @@ function crowdFloor(x, z) {
 // Looks. Colours seen in a Tokyo crowd: mostly black, navy, grey, white and
 // beige, muted colours and the odd bright one. [hex, weight]
 const crowdColours = {
-  skin: [['#dcb497', 6], ['#d4aa8a', 7], ['#c99f7f', 6], ['#be9373', 4], ['#b08462', 2], ['#e6c3aa', 1], ['#96644a', 0.5], ['#6e4630', 0.4]],
+  // Skin: East Asian tones, from fair to olive and tanned, and the tones of
+  // visitors from everywhere (skinTourist).
+  skin: [['#dbb59c', 6], ['#d3ad92', 7], ['#caa286', 6], ['#be9678', 4], ['#ae8769', 2], ['#e6c8b3', 1.2], ['#96674e', 0.5], ['#6b4733', 0.4], ['#4f3428', 0.2]],
+  skinTourist: [['#dbb59c', 4], ['#d3ad92', 4], ['#caa286', 3], ['#e9cbb7', 3], ['#f0d6c6', 1.5], ['#be9678', 2], ['#9a6a4f', 1.2], ['#6b4733', 0.8], ['#4f3428', 0.6]],
+  // Dyed browns, popular with the young.
+  dyed: [['#4a3020', 4], ['#5b3a24', 4], ['#6b4529', 3], ['#7d5434', 2], ['#8a6040', 1], ['#3b2a22', 2]],
   hair: [['#1a1411', 40], ['#221913', 24], ['#2f2119', 14], ['#45301f', 9], ['#64462e', 4], ['#7d5a3a', 1.5], ['#5b3b26', 4], ['#6a4a33', 3], ['#8b6b4f', 1], ['#a88560', 0.5], ['#4b2a26', 0.8]],
   grey: [['#85827d', 3], ['#9c9993', 3], ['#b3b0aa', 2], ['#5d5955', 2], ['#4a4744', 1]],
   top: [['#f1f0eb', 14], ['#e3dfd5', 6], ['#1c1c1e', 15], ['#38393c', 8], ['#88898b', 6], ['#bcbcb8', 5], ['#1f2a42', 9], ['#2c3b56', 3], ['#ccb999', 5], ['#ad8859', 3], ['#5d5f40', 3], ['#8e8365', 3], ['#4a6380', 4], ['#a8bdd4', 3], ['#5a4130', 3], ['#682a31', 2], ['#2e4939', 2], ['#d6a8a2', 2], ['#c3993b', 1], ['#b02b2a', 1], ['#2e5cae', 1], ['#d4732e', 1], ['#e6d8b6', 3]],
@@ -23571,7 +24407,7 @@ function crowdLook(rnd, kind, place, n, out, at) {
     topHem = rnd() < 0.5 ? 0.9 : 0.98,
     flare = 0.3;
   const C = crowdColours;
-  let skin = crowdPick(rnd, C.skin),
+  let skin = crowdPick(rnd, kind === 'tourist' ? C.skinTourist : C.skin),
     hair = kind === 'elder' ? crowdPick(rnd, rnd() < 0.75 ? C.grey : C.hair) : crowdPick(rnd, C.hair),
     top = crowdPick(rnd, C.top),
     bottom = crowdPick(rnd, C.bottom),
@@ -23915,6 +24751,24 @@ function crowdLook(rnd, kind, place, n, out, at) {
     if (ri < shop) f2 |= 1 << F.item;
     else if (ri < shop + cup) f2 |= 2 << F.item;
   }
+  // The face's age, make-up, permed or balding hair, dyed browns and grey
+  // coming in, and the build (slim, average or heavy), from the look so the
+  // seed keeps the rest (PEOPLE_F2).
+  const h1 = (look * 4723.17) % 1,
+    h2 = (look * 9127.71) % 1,
+    h3 = (look * 1361.37) % 1,
+    h4 = (look * 7753.13) % 1,
+    age = kind === 'elder' ? 2 : kind === 'child' || kind === 'student' ? 0 : kind === 'jogger' ? (h1 < 0.7 ? 0 : 1) : h1 < 0.42 ? 0 : h1 < 0.88 ? 1 : 2;
+  f2 |= age << F.age;
+  if (fem && kind !== 'child' && age < 2 && h2 < (kind === 'student' ? 0.12 : 0.62)) f2 |= 1 << F.makeup;
+  if (fem && age === 2 && h3 < 0.6) f2 |= 1 << F.curl;
+  if (!fem && kind !== 'child' && age >= 1 && h3 < (age === 2 ? 0.45 : 0.14)) f2 |= 1 << F.bald;
+  if (age === 0 && kind !== 'child' && kind !== 'student' && h3 > (fem ? 0.6 : 0.85)) hair = crowdHex(C.dyed[Math.floor(h2 * C.dyed.length)][0]);
+  else if (age === 1 && h3 > 0.86 && kind !== 'elder') hair = crowdHex(h2 < 0.5 ? '#4f4b47' : '#3e3a36');
+  if (kind !== 'child') {
+    if (h4 < (kind === 'elder' ? 0.3 : kind === 'commuter' || kind === 'worker' ? 0.22 : 0.16)) (build += 0.13 + 0.06 * h2), (f2 |= 1 << F.heavy);
+    else if (h4 > (fem ? 0.72 : 0.82)) build -= 0.05 + 0.03 * h2;
+  }
   const morph = (k) => clamp(crowdGauss(rnd) * 0.55 * k, -1, 1);
   out.set([H, build, fem ? 1 : kind === 'child' ? 0.15 : 0, head, flags, skirtHem, legHem, sleeve, topHem, flare, stoop, look, skin, hair, top, bottom, shoes, bag, accent, legwear, f2, kind === 'child' ? -0.6 : morph(1), morph(1), 0, inner, scarf, hat, f3], at);
   return speed;
@@ -23926,7 +24780,7 @@ function crowdKindOf(rnd, place, n, x, z) {
   if (place === CROWD_PARK) return n === 0 && r < 0.08 ? 'jogger' : r < 0.55 ? 'adult' : r < 0.72 ? 'tourist' : r < 0.9 ? 'elder' : 'student';
   if (place === CROWD_MARKET) return r < 0.55 ? 'adult' : r < 0.75 ? 'tourist' : r < 0.88 ? 'elder' : r < 0.95 ? 'commuter' : 'worker';
   if (place === CROWD_LANE) return r < 0.4 ? 'adult' : r < 0.66 ? 'elder' : r < 0.8 && n === 0 ? 'student' : r < 0.88 ? 'worker' : 'adult';
-  const station = crowdBusy.slice(1, 4).some(([bx, bz, rr]) => Math.hypot(x - bx, z - bz) < rr);
+  const station = crowdBusy.slice(1, 4).some(([bx, bz, rr]) => crowdLen(x - bx, z - bz) < rr);
   if (n === 2) return r < 0.5 ? 'adult' : r < 0.82 ? 'commuter' : r < 0.92 ? 'worker' : 'elder';
   return r < 0.42 ? 'adult' : r < (station ? 0.72 : 0.6) ? 'commuter' : r < 0.74 ? 'elder' : r < 0.86 ? 'student' : r < 0.92 ? 'worker' : 'tourist';
 }
@@ -23982,7 +24836,7 @@ function crowdReady() {
     if (view !== camera || !crowd.local) return;
     if (typeof shadowAim === 'function') crowd.sun.material.userData.sun.value.set(...shadowAim()).normalize();
     if (crowd.mode !== mode) peopleStream(true);
-    else if (Math.hypot(view.position.x - crowd.listAt[0], view.position.z - crowd.listAt[1]) > 0.5) crowdLists();
+    else if (crowdLen(view.position.x - crowd.listAt[0], view.position.z - crowd.listAt[1]) > 0.5) crowdLists();
   };
   for (let i = 0; i < PEOPLE_AGENTS; i++) crowd.agents.push({ on: false, members: [] });
   for (let i = 0; i < PEOPLE_CAP; i++) crowd.members.push({ on: false, data: new Float32Array(28), agent: null, hold: null, talk: false, hy: 0 });
@@ -24030,7 +24884,7 @@ function crowdLocal(x, z) {
         if (seen.has(id)) continue;
         seen.add(id);
         const e = crowd.edges[id];
-        const d = Math.hypot(e.mx - x, e.mz - z);
+        const d = crowdLen(e.mx - x, e.mz - z);
         if (d > PEOPLE_RANGE - 5) continue;
         // Fewer far away, where people are small and mostly hidden: the
         // budget goes to the streets about the walker.
@@ -24078,7 +24932,7 @@ function crowdSpawn(rnd, far) {
       side = rnd() < (place === CROWD_STREET ? 0.5 : 0.62) ? 1 : -1,
       o = crowdOffset(e, rnd, side, spread),
       [x, z] = crowdPoint(e, dir, s, o),
-      d = Math.hypot(x - player.x, z - player.z);
+      d = crowdLen(x - player.x, z - player.z);
     if (d > PEOPLE_RANGE - 3 || d < (far ? 40 : 3)) continue;
     if (far && d < 95 && crowdSeen(x, z)) continue;
     if (!crowdOpen(x, z, 0.36 + spread)) continue;
@@ -24150,7 +25004,7 @@ function crowdSeen(x, z) {
     dz = z - c.z,
     fx = Math.sin(player.yaw),
     fz = -Math.cos(player.yaw),
-    d = Math.hypot(dx, dz) || 1;
+    d = crowdLen(dx, dz) || 1;
   return (dx * fx + dz * fz) / d > Math.cos(((camera.fov * camera.aspect) / 2 + 12) * (PI / 180));
 }
 // A group stops: to browse a shop front or stall, read a phone, wait or
@@ -24222,7 +25076,7 @@ function crowdPlace(a, dt) {
     if (n > 1) {
       const px = x - player.x,
         pz = z - player.z,
-        pd = Math.hypot(px, pz);
+        pd = crowdLen(px, pz);
       if (pd < 0.6 && pd > 1e-3) (x += (px * (0.6 - pd)) / pd), (z += (pz * (0.6 - pd)) / pd);
     }
     // Never into anything: a member whose place is blocked waits a moment
@@ -24395,7 +25249,11 @@ function crowdUpdate(dt) {
     wx = player.x,
     wz = player.z,
     cells = crowd.cells;
-  cells.clear();
+  // The 3 m cells' lists are emptied and kept for the next step; the map
+  // is cleared only when it has gathered many more cells than the crowd
+  // stands in.
+  if (cells.size > 4096) cells.clear();
+  else cells.forEach(crowdEmpty);
   for (const a of crowd.agents) {
     if (!a.on) continue;
     const key = Math.floor(a.x / 3) * 100003 + Math.floor(a.z / 3);
@@ -24407,7 +25265,7 @@ function crowdUpdate(dt) {
   crowd.t = (crowd.t || 0) + dt;
   for (const a of crowd.agents) {
     if (!a.on) continue;
-    const d = Math.hypot(a.x - wx, a.z - wz);
+    const d = crowdLen(a.x - wx, a.z - wz);
     if (d > PEOPLE_RANGE + 8) {
       crowdDrop(a);
       continue;
@@ -24452,7 +25310,7 @@ function crowdHead(a, m, dt) {
     want = -clamp((a.lead || 0) * 0.9, -0.7, 0.7);
     const dx = player.x - m.x,
       dz = player.z - m.z,
-      d = Math.hypot(dx, dz),
+      d = crowdLen(dx, dz),
       rel = crowdAngle(Math.atan2(dx, -dz) - m.h),
       k = (a.seed >>> (m.i * 4)) & 15,
       t = crowd.t + k * 1.7,
@@ -24492,7 +25350,7 @@ function crowdStill(a, dt) {
   a.hs = a.h;
   const wx = a.x - player.x,
     wz = a.z - player.z,
-    wd = Math.hypot(wx, wz);
+    wd = crowdLen(wx, wz);
   if (wd < 0.95 && wd > 0.01) {
     const nx = a.x + (wx / wd) * 0.5 * dt,
       nz = a.z + (wz / wd) * 0.5 * dt;
@@ -24520,6 +25378,8 @@ function crowdStill(a, dt) {
     if (!(e.lo > 0)) a.ot = clamp(a.o, -e.hi, e.hi);
   }
 }
+// Sideways steps tried round an obstacle ahead.
+const crowdSteps = [0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8];
 function crowdWalk(a, dt, E, cells) {
   let e = E[a.edge];
   const S = crowd.nodes[a.dir > 0 ? e.a : e.b],
@@ -24562,9 +25422,9 @@ function crowdWalk(a, dt, E, cells) {
   const quick = a.squeeze > 0 ? 1.5 : 0.7;
   a.o += clamp(a.ot - a.o, -quick * dt, quick * dt);
   if (a.squeeze > 0) a.squeeze -= dt;
-  let cx, cz;
-  if (a.s + look <= e.len || a.next < 0) [cx, cz] = crowdPoint(e, a.dir, Math.min(a.s + look, e.len), a.o);
-  else [cx, cz] = crowdPoint(E[a.next], a.ndir, a.s + look - e.len, a.no);
+  const carrot = a.s + look <= e.len || a.next < 0 ? crowdPoint(e, a.dir, Math.min(a.s + look, e.len), a.o, crowdAt) : crowdPoint(E[a.next], a.ndir, a.s + look - e.len, a.no, crowdAt),
+    cx = carrot[0],
+    cz = carrot[1];
   // Speed: the group's own, slowed by people ahead and by the walker.
   let vt = a.v0;
   const hx = Math.sin(a.h),
@@ -24574,8 +25434,10 @@ function crowdWalk(a, dt, E, cells) {
   const kx = Math.floor((a.x + hx * 1.5) / 3),
     kz = Math.floor((a.z + hz * 1.5) / 3);
   for (let i = -1; i <= 1; i++)
-    for (let j = -1; j <= 1; j++)
-      for (const b of cells.get((kx + i) * 100003 + kz + j) || []) {
+    for (let j = -1; j <= 1; j++) {
+      const cell = cells.get((kx + i) * 100003 + kz + j) || crowdNone;
+      for (let q = 0; q < cell.length; q++) {
+        const b = cell[q];
         if (b === a) continue;
         const rx = b.x - a.x,
           rz = b.z - a.z,
@@ -24589,6 +25451,7 @@ function crowdWalk(a, dt, E, cells) {
           if (a.v0 > b.v + 0.15) shift += (lat > 0 ? 1 : -1) * 0.5;
         } else shift += (b.state === 0 && same < -0.3 ? 1 : lat > 0 ? 1 : -1) * 0.6 * (1 - along / 3);
       }
+    }
   // The walker: give way, step aside and slow down; the walker comes first
   // (others nearby only nudge the way out).
   {
@@ -24648,12 +25511,12 @@ function crowdWalk(a, dt, E, cells) {
       const sgn = Math.sign(a.ot) || 1,
         lo = e.lo > 0 ? Math.max(0.35, widths[e.k] / 2 - 0.9) : 0,
         hi = e.hi + (e.lo > 0 ? 0 : 0.4);
-      for (const d of [0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8]) {
+      for (const d of crowdSteps) {
         let o = a.ot + d;
         if (e.lo > 0 && (o * sgn < lo || o * sgn > hi)) continue;
         if (!(e.lo > 0) && Math.abs(o) > hi) continue;
-        const [qx, qz] = crowdPoint(e, a.dir, a.s + reach, o);
-        if (crowdClear(qx, qz, r)) {
+        const q = crowdPoint(e, a.dir, a.s + reach, o, crowdAt);
+        if (crowdClear(q[0], q[1], r)) {
           found = o;
           break;
         }
@@ -24754,7 +25617,7 @@ function crowdPopulate(full) {
         const dx = m.x - x,
           dz = m.z - z,
           f = dx * fx + dz * fz;
-        return Math.hypot(dx, dz) < 1.5 || (f > 0 && f < 3.5 && Math.abs(dx * fz - dz * fx) < 1.4);
+        return crowdLen(dx, dz) < 1.5 || (f > 0 && f < 3.5 && Math.abs(dx * fz - dz * fx) < 1.4);
       })) {
         crowdDrop(a);
         gone++;
@@ -24796,7 +25659,7 @@ function crowdLists() {
   for (const m of crowd.members) {
     if (!m.on) continue;
     const a = m.agent,
-      d = Math.hypot(m.x - c.x, m.z - c.z);
+      d = crowdLen(m.x - c.x, m.z - c.z);
     if (d > PEOPLE_RANGE + 2) continue;
     const y = crowdFloor(m.x, m.z),
       kind = a.bike ? 2 : m.pose === 1 && ((m.data[20] >> PEOPLE_F2.item) & 3) !== 0 ? 0 : m.pose;
@@ -24861,7 +25724,7 @@ function crowdHold(m, a, row) {
   const p = m.hold;
   row[37] = row[38] = row[39] = 0;
   if (!p || !p.on || p.agent !== a || a.state === 3 || a.blend > 0.2 || (m.sq ?? 1) < 0.85 || (p.sq ?? 1) < 0.85) return;
-  const gap = Math.hypot(p.x - m.x, p.z - m.z);
+  const gap = crowdLen(p.x - m.x, p.z - m.z);
   if (gap > 1.1 || gap < 0.3) return;
   const parent = m.kind === 'child' ? p : m,
     child = parent === m ? p : m,
@@ -24885,7 +25748,7 @@ function crowdInView() {
   const sphere = crowdInView.sphere || (crowdInView.sphere = new T.Sphere(new T.Vector3(), 1.4));
   for (const m of crowd.members) {
     if (!m.on) continue;
-    if (Math.hypot(m.x - player.x, m.z - player.z) > PEOPLE_RANGE) continue;
+    if (crowdLen(m.x - player.x, m.z - player.z) > PEOPLE_RANGE) continue;
     sphere.center.set(m.x, 0.9, m.z);
     if (crowd.frustum.intersectsSphere(sphere)) return true;
   }
@@ -24895,7 +25758,7 @@ function crowdInView() {
 // crowd for the place, on a walk a top-up and the lists.
 function peopleStream(force) {
   if (!crowdReady()) return;
-  const moved = Math.hypot(player.x - crowd.at[0], player.z - crowd.at[1]);
+  const moved = crowdLen(player.x - crowd.at[0], player.z - crowd.at[1]);
   if (force || crowd.mode !== mode || !(moved < 60)) crowdPopulate(true);
   else crowdPopulate(false);
   crowd.at = [player.x, player.z];
@@ -25854,12 +26717,18 @@ const waterMirrorGlsl = `
     float wl = log2(1. + wb.x * 512. + wb.y * 16.) + .8;
     vec4 proj = mirrorTransform * vec4(site.x, 0., site.z, 1.);
     vec2 u0 = proj.xy / max(.01, proj.w) * .5 + .5 + wo;
-    vec3 imageR = textureLod(mirrorImage, u0 + vec2(0., wb.y), wl).rgb * .3 + textureLod(mirrorImage, u0, wl).rgb * .4 + textureLod(mirrorImage, u0 - vec2(0., wb.y), wl).rgb * .3;
+    // The blur's outer reads, up and down, only where they fall a tenth of a
+    // texel of the level read or more from the middle one: closer, all three
+    // read the same, and the middle one alone gives it.
+    bool wide = wb.y * float(textureSize(mirrorImage, 0).y) > .1 * exp2(wl);
+    vec3 imageR = textureLod(mirrorImage, u0, wl).rgb;
+    if (wide) imageR = imageR * .4 + (textureLod(mirrorImage, u0 + vec2(0., wb.y), wl).rgb + textureLod(mirrorImage, u0 - vec2(0., wb.y), wl).rgb) * .3;
     float valid = smoothstep(0., .06, min(min(u0.x, 1. - u0.x), min(u0.y, 1. - u0.y)));
     if (mirrorBlend < 1.) {
       vec4 projO = mirrorTransformOld * vec4(site.x, 0., site.z, 1.);
       vec2 u1 = projO.xy / max(.01, projO.w) * .5 + .5 + wo;
-      vec3 imageO = textureLod(mirrorImageOld, u1 + vec2(0., wb.y), wl).rgb * .3 + textureLod(mirrorImageOld, u1, wl).rgb * .4 + textureLod(mirrorImageOld, u1 - vec2(0., wb.y), wl).rgb * .3;
+      vec3 imageO = textureLod(mirrorImageOld, u1, wl).rgb;
+      if (wide) imageO = imageO * .4 + (textureLod(mirrorImageOld, u1 + vec2(0., wb.y), wl).rgb + textureLod(mirrorImageOld, u1 - vec2(0., wb.y), wl).rgb) * .3;
       float validO = smoothstep(0., .06, min(min(u1.x, 1. - u1.x), min(u1.y, 1. - u1.y)));
       float v = mix(validO, valid, mirrorBlend);
       imageR = mix(imageO * validO, imageR * valid, mirrorBlend) / max(.001, v);
@@ -37158,6 +38027,564 @@ function teaStall() {
   }
 }
 
+// The temple's own finishes: Kaminarimon, Nakamise's stalls and ends,
+// Hōzōmon, the main hall, the pagoda, the water pavilion and the stone
+// lanterns. Their batches are built with the street's finishes (finishes in
+// materials.js picks one by tint) and then take these in their place
+// (templeFinish()), one for one, so no draw is added. All of them share one
+// program, which reads which finish it draws from a uniform (templeKind), as
+// the floodlit finishes do (hozomon.js): the vermilion lacquer as a worn
+// coat with a sheen, chalky where the sun reaches and dusty on the tops,
+// grimy where hands, feet and splashes reach; timber with its grain; trowelled
+// plaster with hairline cracks; glazed tiles that vary tile by tile with
+// lichen on the north slopes; gilt and dark bronze with tarnish and
+// verdigris; stone with lichen and a damp foot. Every pattern is read from a
+// mipmapped noise sheet in world metres, so each fades to its mean tone as
+// its pixel grows and nothing shimmers far off. The big paper lanterns show
+// their bamboo ribs in the light by day and darker through the glow at night
+// (templeLanterns()).
+const templeKinds = ['lacquer', 'joinery', 'plaster', 'kawara', 'brass', 'iron', 'oxide', 'stone', 'door', 'patina'],
+  templeSwap = new Map(),
+  templeState = { noise: null };
+
+// Tileable value noise in four channels (fBm of 4, 8, 4 and 16 cells), with
+// mipmaps: R and B broad blotches, G medium, A fine.
+function templeNoiseTexture() {
+  const S = 256,
+    out = new Uint8Array(S * S * 4);
+  const layer = (seed, base, octaves, k) => {
+    const rnd = random(seed),
+      acc = new Float32Array(S * S);
+    let amp = 1,
+      total = 0;
+    for (let o = 0, cells = base; o < octaves; o++, cells *= 2, amp *= 0.52) {
+      const lat = new Float32Array(cells * cells);
+      for (let i = 0; i < lat.length; i++) lat[i] = rnd();
+      for (let y = 0; y < S; y++) {
+        const fy = (y * cells) / S,
+          y0 = Math.floor(fy),
+          ty = fy - y0,
+          sy = ty * ty * (3 - 2 * ty),
+          r0 = (y0 % cells) * cells,
+          r1 = ((y0 + 1) % cells) * cells;
+        for (let x = 0; x < S; x++) {
+          const fx = (x * cells) / S,
+            x0 = Math.floor(fx),
+            tx = fx - x0,
+            sx = tx * tx * (3 - 2 * tx),
+            c0 = x0 % cells,
+            c1 = (x0 + 1) % cells,
+            a = lat[r0 + c0] + (lat[r0 + c1] - lat[r0 + c0]) * sx,
+            b = lat[r1 + c0] + (lat[r1 + c1] - lat[r1 + c0]) * sx;
+          acc[y * S + x] += amp * (a + (b - a) * sy);
+        }
+      }
+      total += amp;
+    }
+    for (let i = 0; i < S * S; i++) out[i * 4 + k] = 255 * clamp(0.5 + (acc[i] / total - 0.5) * 2.2, 0, 1);
+  };
+  layer(3101, 4, 5, 0);
+  layer(3203, 8, 5, 1);
+  layer(3307, 4, 6, 2);
+  layer(3409, 16, 4, 3);
+  const tex = new T.DataTexture(out, S, S, T.RGBAFormat);
+  tex.wrapS = tex.wrapT = T.RepeatWrapping;
+  tex.magFilter = T.LinearFilter;
+  tex.minFilter = T.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  // Plain trilinear: the patterns are soft, and the streaks' stretched
+  // reads would multiply the samples of anisotropic filtering.
+  tex.anisotropy = 1;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// Strokes on a tiling canvas: each is drawn again across the edges it crosses.
+function templeWrap(c, w, h, x, y, reach, draw) {
+  for (const dx of [-w, 0, w])
+    for (const dy of [-h, 0, h])
+      if (x + dx > -reach && x + dx < w + reach && y + dy > -reach && y + dy < h + reach) draw(x + dx, y + dy);
+}
+
+// Lime plaster, 3.3 m a repeat: broad trowel sweeps a shade lighter or
+// darker, a few fine hairline cracks that branch, and specks of grit.
+function templePlasterMap() {
+  const rnd = random(4421);
+  return paint(512, 512, (c, w, h) => {
+    c.fillStyle = '#ebe5d9';
+    c.fillRect(0, 0, w, h);
+    c.lineCap = 'round';
+    for (let i = 0; i < 300; i++) {
+      const x = rnd() * w,
+        y = rnd() * h,
+        r = 24 + rnd() * 70,
+        a = rnd() * PI * 2,
+        span = 0.5 + rnd() * 1.1;
+      c.strokeStyle = rnd() < 0.55 ? 'rgba(255,253,246,0.12)' : 'rgba(150,136,116,0.045)';
+      c.lineWidth = 5 + rnd() * 20;
+      templeWrap(c, w, h, x, y, r + 20, (u, v) => {
+        c.beginPath();
+        c.arc(u, v, r, a, a + span);
+        c.stroke();
+      });
+    }
+    // Hairline cracks: short wandering runs.
+    for (let i = 0; i < 9; i++) {
+      let x = rnd() * w,
+        y = rnd() * h,
+        a = rnd() * PI * 2;
+      const path = [[x, y]];
+      for (let s = 0; s < 8 + rnd() * 12; s++) {
+        a += (rnd() - 0.5) * 1.1;
+        x += Math.cos(a) * 4;
+        y += Math.sin(a) * 4;
+        path.push([x, y]);
+      }
+      const [x0, y0] = path[0];
+      templeWrap(c, w, h, x0, y0, 180, (u, v) => {
+        c.beginPath();
+        for (const [k, [px, py]] of path.entries()) (k ? c.lineTo : c.moveTo).call(c, px - x0 + u, py - y0 + v);
+        c.strokeStyle = 'rgba(90,78,64,0.28)';
+        c.lineWidth = 0.8;
+        c.stroke();
+      });
+    }
+    for (let i = 0; i < 2500; i++) {
+      c.fillStyle = rnd() < 0.5 ? 'rgba(80,70,60,0.18)' : 'rgba(255,255,255,0.25)';
+      c.fillRect(rnd() * w, rnd() * h, 1, 1);
+    }
+  });
+}
+
+// Tarnish for the gilt and the dark bronze, 1.2 to 1.6 m a repeat: soft
+// darker clouds, fine scratches along the work and dark pits.
+function templeMetalMap() {
+  const rnd = random(5813);
+  return paint(256, 256, (c, w, h) => {
+    c.fillStyle = '#f4f1ea';
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 70; i++) {
+      const x = rnd() * w,
+        y = rnd() * h,
+        r = 8 + rnd() * 38;
+      templeWrap(c, w, h, x, y, r, (u, v) => {
+        const g = c.createRadialGradient(u, v, 0, u, v, r);
+        g.addColorStop(0, 'rgba(92,70,44,' + (0.08 + rnd() * 0.16) + ')');
+        g.addColorStop(1, 'rgba(92,70,44,0)');
+        c.fillStyle = g;
+        c.fillRect(u - r, v - r, 2 * r, 2 * r);
+      });
+    }
+    for (let i = 0; i < 260; i++) {
+      c.fillStyle = 'rgba(255,255,255,' + 0.12 * rnd() + ')';
+      c.fillRect(rnd() * w, rnd() * h, 6 + rnd() * 26, 1);
+    }
+    for (let i = 0; i < 900; i++) {
+      c.fillStyle = 'rgba(40,30,20,' + 0.35 * rnd() + ')';
+      c.fillRect(rnd() * w, rnd() * h, 1, 1);
+    }
+  });
+}
+
+// The finish shader: templeKind is the index of the finish in templeKinds.
+// After the maps and before the light: the colour, roughness, metalness
+// and normal of the point.
+const templeGlsl = `
+  {
+    int tKind = int(templeKind + .5);
+    vec3 tN = inverseTransformDirection(nonPerturbedNormal, viewMatrix);
+    float tUp = tN.y;
+    // Along the face round the corners of a wall, so the pattern runs on
+    // without a seam; across the ground plane on the tops.
+    float tH = dot(site.xz, vec2(.83, .56));
+    vec2 tQ = abs(tUp) > .72 ? site.xz : vec2(tH, site.y);
+    // Two reads serve the finishes: blotches of 2.3 m (r, b), 1.1 m (g)
+    // and 0.6 m (a), and, but on timber, streaks that run down the walls
+    // from the ledges.
+    vec4 tNz = texture(templeNoise, tQ * .11);
+    float tStreak = .5;
+    if (tKind != 1) tStreak = texture(templeNoise, vec2(tQ.x * 1.6, tQ.y * .11) + .57).b;
+    float tFoot = 1. - smoothstep(.1, 1.9, site.y);
+    float tSun = clamp(dot(tN, vec3(0., .5, .87)), 0., 1.);
+    float tDown = smoothstep(.2, .8, -tUp);
+    float tTop = smoothstep(.55, .92, tUp);
+    vec3 tCol = diffuseColor.rgb;
+    float tLum = dot(tCol, vec3(.3, .59, .11));
+    if (tKind == 0 || tKind == 8 || tKind == 6) {
+      // Lacquered or painted: batches differ a little in hue and depth.
+      tCol *= mix(vec3(1.07, .95, .93), vec3(.92, 1.02, 1.05), tNz.r) * (.9 + .2 * tNz.g);
+      // Chalky where the sun reaches, most on the open faces: paler and a
+      // little more orange, never in hard patches.
+      float chalk = tSun * (.3 + .7 * smoothstep(.15, .95, tNz.b * .6 + tNz.g * .4 + .2 * tStreak)) * .2;
+      tCol = mix(tCol, tCol * vec3(1.25, 1.18, 1.1) + vec3(.035, .02, .012), chalk);
+      // Grime from hands, feet and splashes, and dirt washed down in streaks.
+      float grime = tFoot * (.4 + .6 * tNz.a) + .4 * smoothstep(.56, .86, tStreak) * (1. - tTop);
+      tCol *= 1. - .42 * clamp(grime, 0., 1.);
+      // Undersides keep the deep, fresh colour; tops collect dust.
+      float dust = tTop * (.45 + .55 * tNz.a);
+      tCol = mix(tCol, vec3(.34, .31, .27), dust * .5);
+      tCol *= 1. - .12 * tDown;
+      // The coat's sheen breaks along the brush strokes.
+      roughnessFactor = clamp(roughnessFactor * (.62 + .5 * tNz.g + .3 * tStreak) + .4 * chalk + .45 * dust + .2 * grime, .16, .95);
+    } else if (tKind == 1) {
+      // Timber: each member a little darker or redder, dust on the tops,
+      // greyed where the weather reaches the faces in the sun.
+      tCol *= mix(vec3(1.1, .98, .9), vec3(.86, .88, .9), tNz.b) * (.85 + .3 * tNz.g);
+      tCol = mix(tCol, vec3(tLum * 1.2), .3 * tSun * tNz.r);
+      tCol *= 1. - .35 * tFoot * tNz.a;
+      tCol = mix(tCol, vec3(.3, .27, .23), tTop * .4 * tNz.a);
+      roughnessFactor = clamp(roughnessFactor + .25 * tTop + .15 * (tNz.g - .5), .3, .95);
+    } else if (tKind == 2) {
+      // Plaster: dirt washed down from the ledges, grey at the foot.
+      float washed = smoothstep(.5, .85, tStreak) * (.5 + .5 * tNz.g);
+      tCol *= (.93 + .1 * tNz.r) * (1. - .2 * washed) * (1. - .25 * tFoot);
+      tCol = mix(tCol, tCol * vec3(.94, .93, .96), .5 * tDown);
+      roughnessFactor = clamp(roughnessFactor + .1 * (tNz.a - .5), .6, 1.);
+    } else if (tKind == 3 || (tKind == 5 && vColor.g > .06)) {
+      // Glazed roof tiles: the glaze varies tile by tile, lichen and moss
+      // grow on the north slopes, the troughs hold dust and rain streaks
+      // run down the slope. Tile-sized patterns fade as a tile shrinks
+      // below a pixel.
+      float tile = texture(templeNoise, site.xz * 1.7 + site.y * .4).a;
+      float fade = 1. - smoothstep(.12, .35, length(fwidth(site.xz)) * 1.7);
+      float glaze = mix(.5, tile, fade);
+      tCol *= mix(vec3(.82, .84, .9), vec3(1.12, 1.08, 1.04), glaze) * (.9 + .2 * tNz.g);
+      // Most on the north slopes; a sunny slope keeps only the odd patch.
+      float north = smoothstep(-.1, -.7, tN.z);
+      float lichen = smoothstep(.5, .78, tNz.b * .7 + tNz.a * .5 + .12 * north) * (.08 + .92 * north);
+      tCol = mix(tCol, mix(vec3(.08, .09, .05), vec3(.3, .3, .22), tNz.g), lichen * .45);
+      float trough = 1. - smoothstep(.04, .14, tLum);
+      tCol = mix(tCol, vec3(.2, .19, .17), trough * .35 * tTop);
+      float streak = smoothstep(.45, .8, tStreak);
+      tCol *= 1. - .25 * streak;
+      roughnessFactor = clamp(mix(.32, .62, 1. - glaze) + .35 * lichen + .1 * streak, .2, .95);
+      metalnessFactor = tKind == 5 ? .22 * (1. - lichen) : 0.;
+    } else if (tKind == 4) {
+      // Gilt: tarnish in broad clouds, verdigris where the gold is worn
+      // through to the copper, dust in the recesses of the undersides.
+      float tarnish = smoothstep(.35, .8, tNz.b * .6 + tNz.g * .6);
+      tCol *= 1. - .45 * tarnish;
+      float verd = smoothstep(.66, .8, tNz.a + .25 * tStreak) * (.4 + .6 * tFoot + .5 * tTop);
+      tCol = mix(tCol, vec3(.2, .36, .3), clamp(verd, 0., 1.) * .8);
+      metalnessFactor *= 1. - .85 * clamp(verd, 0., 1.);
+      roughnessFactor = clamp(roughnessFactor + .25 * tarnish + .4 * verd, .2, .9);
+    } else if (tKind == 5) {
+      // Dark bronze and iron: a brown patina, rust where water runs.
+      float rust = smoothstep(.55, .85, tNz.g * .6 + tStreak * .6);
+      tCol = mix(tCol * (.85 + .3 * tNz.r), vec3(.12, .065, .035), rust * .5);
+      roughnessFactor = clamp(roughnessFactor + .25 * rust + .1 * (tNz.a - .5), .3, .95);
+      metalnessFactor *= 1. - .6 * rust;
+    } else if (tKind == 7) {
+      // Stone: tone from block to block, lichen on the tops and north faces,
+      // a damp dark foot and soot washed down the faces.
+      tCol *= .88 + .2 * tNz.r;
+      float north = smoothstep(.2, -.7, tN.z);
+      // Lichen grows in small round colonies, clustered where it is damp
+      // and shaded; patches of a few centimetres, faded out with distance.
+      vec4 tSmall = texture(templeNoise, tQ * 3.1 + .7);
+      float colonies = smoothstep(.6, .78, tSmall.a * .75 + tNz.g * .35 + .12 * north + .08 * tTop);
+      tCol = mix(tCol, tCol * vec3(.98, 1.02, .86) + vec3(.035, .04, .02), colonies * .55);
+      float dark = smoothstep(.66, .8, tSmall.g * .8 + tNz.b * .3);
+      tCol *= 1. - .3 * dark * (.4 + .6 * north);
+      float moss = smoothstep(.62, .82, tNz.a + .25 * north) * tFoot;
+      tCol = mix(tCol, vec3(.15, .17, .09), moss * .35);
+      float damp = 1. - smoothstep(.05, .32 + .25 * tNz.r, site.y);
+      tCol *= 1. - .4 * damp;
+      tCol *= 1. - .3 * smoothstep(.55, .85, tStreak) * (1. - tTop);
+      roughnessFactor = clamp(roughnessFactor - .2 * damp + .05 * colonies, .45, 1.);
+    } else if (tKind == 9) {
+      // Copper: verdigris thick in streaks, the brown metal where it is thin.
+      float bare = smoothstep(.6, .85, tNz.a * .7 + tStreak * .5);
+      tCol = mix(tCol * (.85 + .3 * tNz.b), vec3(.2, .12, .06), bare * .7);
+      metalnessFactor = mix(metalnessFactor * .5, .7, bare);
+      roughnessFactor = clamp(roughnessFactor + .2 * (1. - bare), .3, .9);
+    }
+    diffuseColor.rgb = tCol;
+  }
+`;
+
+// Patches the shader of a temple finish: after lightShader's patches.
+function templeShader(shader, kind) {
+  shader.uniforms.templeNoise = { value: templeState.noise };
+  shader.uniforms.templeKind = kind;
+  if (shader.fragmentShader.includes('uniform float templeKind;')) return;
+  shader.fragmentShader =
+    'uniform sampler2D templeNoise;\nuniform float templeKind;\n' +
+    shader.fragmentShader
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+  // The green paint borrows the lacquer's brushwork, not its red.
+  if ( abs( templeKind - 6. ) < .5 ) sampledDiffuseColor.rgb = vec3( dot( sampledDiffuseColor.rgb, vec3( .62, .3, .08 ) ) * 2.1 );
+  diffuseColor *= sampledDiffuseColor;
+#endif`,
+      )
+      // The normal map only where the finish has relief of its own.
+      .replace('#include <normal_fragment_maps>', 'if ( normalScale.x != 0. ) {\n#include <normal_fragment_maps>\n}')
+      .replace('#include <emissivemap_fragment>', templeGlsl + '#include <emissivemap_fragment>');
+}
+
+// Makes the temple's finishes, once, from the street's: the same pictures
+// and settings with the temple's shader. All share one program.
+function templeMaterials() {
+  if (templeSwap.size) return;
+  templeState.noise = templeNoiseTexture();
+  const rough = materials.lacquer.normalMap,
+    plaster = templePlasterMap(),
+    metal = templeMetalMap();
+  for (const map of [plaster, metal]) {
+    map.wrapS = map.wrapT = T.RepeatWrapping;
+    map.colorSpace = T.SRGBColorSpace;
+    map.anisotropy = 4;
+  }
+  const settings = {
+    lacquer: [materials.lacquer.map, 0.13],
+    joinery: [materials.joinery.map, 0.48],
+    plaster: [plaster, 0.42],
+    kawara: [materials.kawara.map, 0],
+    brass: [metal, 0],
+    iron: [metal, 0.48],
+    oxide: [materials.lacquer.map, 0],
+    stone: [materials.stone.map, 0.48],
+    door: [materials.door.map, 0],
+  };
+  for (const [key, [map, normal]] of Object.entries(settings)) templeMaterial(key, map, normal);
+  // The carved guardians catch the light in their folds and locks: their
+  // painting doubles as a height map.
+  for (const key of ['guardian0', 'guardian1']) {
+    const m = materials[key];
+    if (!m || m.bumpMap) continue;
+    m.bumpMap = m.map;
+    m.bumpScale = 1.6;
+  }
+}
+function templeMaterial(key, map, normal) {
+  const base = materials[key],
+    kind = { value: templeKinds.indexOf(key) },
+    name = 'temple' + key[0].toUpperCase() + key.slice(1);
+  const m = new T.MeshStandardMaterial({
+    side: T.DoubleSide,
+    vertexColors: true,
+    map,
+    normalMap: materials.lacquer.normalMap,
+    normalScale: new T.Vector2(normal, normal),
+    roughness: base.roughness,
+    metalness: base.metalness,
+  });
+  materials[name] = m;
+  lightShader(m, name);
+  const lit = m.onBeforeCompile;
+  m.onBeforeCompile = (shader) => {
+    lit(shader);
+    templeShader(shader, kind);
+  };
+  m.customProgramCacheKey = () => 'temple';
+  templeSwap.set(base, m);
+  return m;
+}
+// The temple's finishes in place of the street's in a built group.
+function templeFinish(group) {
+  if (!templeSwap.size) templeMaterials();
+  // The water pavilion's copper is made with it (omizuya.js).
+  if (materials.patina && !materials.templePatina) templeMaterial('patina', materials.patina.map, 0.24);
+  for (const mesh of group.children) {
+    const swap = templeSwap.get(mesh.material);
+    if (swap) mesh.material = swap;
+  }
+  return group;
+}
+// The finishes of a floodlit landmark (floodlit() in hozomon.js): the
+// street's and the temple's.
+function templeSet(keys) {
+  const set = new Set();
+  for (const k of keys) {
+    const m = materials[k];
+    if (!m) continue;
+    set.add(m);
+    if (templeSwap.has(m)) set.add(templeSwap.get(m));
+  }
+  return set;
+}
+
+// The paper lanterns: the paper bulges between bamboo rings, which catch
+// the light as fine bands by day and darken the glow at night. ribs: rings
+// over the picture's height (its painted rib lines).
+function templeLanterns() {
+  for (const [key, ribs] of [
+    ['lantern雷門', 1024 / 15],
+    ['lantern小舟町', 1024 / 15],
+    ['lanternBlessing', 512 / 8],
+    // The stalls' lanterns along Nakamise share the plain paper.
+    ['lanternPaper', 256 / 11],
+    ['lanternCrimson', 256 / 11],
+  ]) {
+    const m = materials[key];
+    if (!m || m.userData.templeRibs) continue;
+    m.userData.templeRibs = ribs;
+    const before = m.onBeforeCompile,
+      count = { value: ribs };
+    m.onBeforeCompile = function (shader, renderer) {
+      before.call(this, shader, renderer);
+      shader.uniforms.lanternRibs = count;
+      shader.fragmentShader =
+        'uniform float lanternRibs;\n' +
+        shader.fragmentShader
+          .replace(
+            '#include <normal_fragment_maps>',
+            `#include <normal_fragment_maps>
+  // The phase across a strip of paper between two rings, and how much of
+  // the bulge a pixel resolves.
+  float ribS = vMapUv.y * lanternRibs;
+  float ribQ = fract(ribS - lanternRibs + .1);
+  float ribFade = 1. - smoothstep(.2, .55, fwidth(ribS));
+  vec3 ribUp = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);
+  vec3 ribT = normalize(ribUp - normal * dot(ribUp, normal) + 1e-4);
+  normal = normalize(normal - ribT * .42 * cos(3.14159 * ribQ) * ribFade);`,
+          )
+          .replace(
+            '#include <emissivemap_fragment>',
+            `#include <emissivemap_fragment>
+  // At night the rings show dark against the glow, the paper between them
+  // brighter; the mean stays as it was.
+  totalEmissiveRadiance *= mix(1., (.5 + .65 * sin(3.14159 * ribQ)) / .914, ribFade);`,
+          );
+    };
+    const key0 = m.customProgramCacheKey.bind(m);
+    m.customProgramCacheKey = () => key0() + '|ribs';
+  }
+}
+
+// A round post with smooth normals and its grain running along its length
+// (pole() in src/engine.js draws flat facets with the grain across). Its
+// quads join a batch of their own that carries normals ('round_' and the
+// finish's key, drawn with the finish's material): one draw for each finish
+// a building has round posts in. The texture wraps a whole number of times.
+function templePole(x, y, z, r, h, tint, n = 24, top = r) {
+  const finish = finishSurface(tint),
+    [key, shade, scale] = finish || ['plain', tint, 1],
+    name = 'round_' + key;
+  if (!materials[name]) materials[name] = materials[key];
+  const g = buf(name),
+    col = color(shade),
+    [ox, oz] = world(0, 0),
+    turn = (dx, dz) => {
+      const [u, v] = world(dx, dz);
+      return [u - ox, v - oz];
+    },
+    slope = (r - top) / h,
+    norm = 1 / Math.hypot(1, slope),
+    wraps = Math.max(1, Math.round((2 * PI * Math.max(r, top)) / scale)),
+    [wx, wz] = world(x, z),
+    shift = (wx + wz) * 0.17;
+  g.n ||= [];
+  const first = g.p.length / 3;
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * 2 * PI,
+      sa = Math.sin(a),
+      ca = Math.cos(a),
+      [nx, nz] = turn(sa * norm, ca * norm);
+    for (const [R, Y] of [[r, y], [top, y + h]]) {
+      g.p.push(...pos(x + sa * R, Y, z + ca * R));
+      g.n.push(nx, slope * norm, nz);
+      g.c.push(col.r, col.g, col.b);
+      g.u.push(Y / scale + shift, (i / n) * wraps);
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    const b = first + 2 * i;
+    g.i.push(b, b + 2, b + 3, b, b + 3, b + 1);
+  }
+  // The flat top.
+  const centre = g.p.length / 3,
+    [cx, cy, cz] = pos(x, y + h, z);
+  g.p.push(cx, cy, cz);
+  g.n.push(0, 1, 0);
+  g.c.push(col.r, col.g, col.b);
+  g.u.push(0, 0);
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * 2 * PI;
+    g.p.push(...pos(x + Math.sin(a) * top, y + h, z + Math.cos(a) * top));
+    g.n.push(0, 1, 0);
+    g.c.push(col.r, col.g, col.b);
+    g.u.push((Math.sin(a) * top) / scale, (Math.cos(a) * top) / scale);
+    if (i) g.i.push(centre, centre + i, centre + i + 1);
+  }
+}
+
+// A ridge-end tile (onigawara) standing on a ridge at (x, y, z), its face
+// turned outward by angle (local +z): an arched slab with a raised border
+// round a sunken field, flared shoulders, a pair of horns over the arch and
+// a round crest, in the ridge tiles' finish. height and width in metres.
+function onigawara(x, y, z, angle, height, width, thick = 0.3, tint = 0x666773) {
+  const W = width / 2,
+    H = height;
+  // The outline in the face, (across, up), round from the bottom left.
+  const outline = [[-W, 0], [W, 0], [W * 0.96, H * 0.42], [W * 1.14, H * 0.58], [W * 0.9, H * 0.66]];
+  for (let i = 0; i <= 8; i++) {
+    const a = (i / 8) * PI;
+    outline.push([W * 0.84 * Math.cos(a), H * 0.66 + (H * 0.27) * Math.sin(a)]);
+  }
+  outline.push([-W * 0.9, H * 0.66], [-W * 1.14, H * 0.58], [-W * 0.96, H * 0.42]);
+  const centre = [0, H * 0.46],
+    inset = outline.map(([u, v]) => [centre[0] + (u - centre[0]) * 0.8, centre[1] + (v - centre[1]) * 0.8]),
+    front = thick / 2,
+    sunk = front - 0.035;
+  at(x, z, angle, () => {
+    const p = ([u, v], d) => pos(u, y + v, d),
+      n = outline.length;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n,
+        a = outline[i],
+        b = outline[j],
+        c = inset[i],
+        e = inset[j];
+      // Border, the step down to the field, the field, the back and the rim.
+      quad(p(a, front), p(b, front), p(e, front), p(c, front), tint);
+      quad(p(c, front), p(e, front), p(e, sunk), p(c, sunk), tint);
+      quad(p(centre, sunk), p(c, sunk), p(e, sunk), p(e, sunk), tint);
+      quad(p(b, -front), p(a, -front), p(centre, -front), p(centre, -front), tint);
+      quad(p(b, front), p(a, front), p(a, -front), p(b, -front), tint);
+    }
+    // Two horns curl up over the arch.
+    for (const s of [-1, 1]) {
+      const base = [s * W * 0.5, H * 0.86],
+        tip = [s * W * 0.78, H * 1.08];
+      const q = (u, v) => [u, v];
+      quad(p(q(base[0] - 0.08, base[1]), front * 0.7), p(q(base[0] + 0.08, base[1]), front * 0.7),
+        p(tip, front * 0.4), p(tip, front * 0.4), tint);
+      quad(p(q(base[0] + 0.08, base[1]), -front * 0.7), p(q(base[0] - 0.08, base[1]), -front * 0.7),
+        p(tip, -front * 0.4), p(tip, -front * 0.4), tint);
+      quad(p(q(base[0] - 0.08, base[1]), -front * 0.7), p(q(base[0] - 0.08, base[1]), front * 0.7),
+        p(tip, front * 0.4), p(tip, -front * 0.4), tint);
+      quad(p(q(base[0] + 0.08, base[1]), front * 0.7), p(q(base[0] + 0.08, base[1]), -front * 0.7),
+        p(tip, -front * 0.4), p(tip, front * 0.4), tint);
+    }
+    // The crest: a raised disc with a rim, three commas cut in its face.
+    const r = W * 0.42,
+      ring = (k, R, d) => p([R * Math.cos((k * PI) / 8), centre[1] + R * Math.sin((k * PI) / 8)], d);
+    for (let k = 0; k < 16; k++) {
+      quad(ring(k, r, sunk), ring(k + 1, r, sunk), ring(k + 1, r, front + 0.02), ring(k, r, front + 0.02), tint);
+      quad(ring(k, r, front + 0.02), ring(k + 1, r, front + 0.02), ring(k + 1, r * 0.82, front + 0.02), ring(k, r * 0.82, front + 0.02), tint);
+      quad(p(centre, front), ring(k + 1, r * 0.82, front), ring(k, r * 0.82, front), ring(k, r * 0.82, front), tint);
+      quad(ring(k, r * 0.82, front), ring(k + 1, r * 0.82, front), ring(k + 1, r * 0.82, front + 0.02), ring(k, r * 0.82, front + 0.02), tint);
+    }
+    for (let m = 0; m < 3; m++) {
+      const a0 = (m * 2 * PI) / 3;
+      const comma = (t, w) => {
+        const a = a0 + t * 2.2,
+          R = r * (0.12 + 0.55 * t);
+        return p([R * Math.cos(a) + w * Math.cos(a), centre[1] + R * Math.sin(a) + w * Math.sin(a)], front + 0.03 * (1 - t));
+      };
+      for (let t = 0; t < 4; t++) {
+        const w0 = r * 0.16 * (1 - t / 4),
+          w1 = r * 0.16 * (1 - (t + 1) / 4);
+        quad(comma(t / 4, -w0), comma((t + 1) / 4, -w1), comma((t + 1) / 4, w1), comma(t / 4, w0), tint);
+      }
+    }
+  });
+}
+
 // The top row of the textile tile has eight separate prints. Keep the UVs
 // inside each roll, away from the dark edges and the shelf above it.
 function textileDisplay(k) {
@@ -41735,7 +43162,10 @@ function foliageMaterial() {
         `// Cards one sheet to the right read the season's twigs and fallen leaves.
     float leafLit = step(vMapUv.x, 1.);
     vec2 leafDx = dFdx(vMapUv), leafDy = dFdy(vMapUv);
-    vec4 sampledDiffuseColor = leafLit > .5 ? textureGrad(map, vMapUv, leafDx, leafDy) : textureGrad(twigMap, vMapUv - vec2(1., 0.), leafDx, leafDy);
+    // One read: a card lies on one sheet or the other.
+    vec4 sampledDiffuseColor;
+    if (leafLit > .5) sampledDiffuseColor = textureGrad(map, vMapUv, leafDx, leafDy);
+    else sampledDiffuseColor = textureGrad(twigMap, vMapUv - vec2(1., 0.), leafDx, leafDy);
     diffuseColor *= sampledDiffuseColor;`,
       )
       .replace(
@@ -46715,6 +48145,8 @@ uniform sampler2D vehicleStreetMap;
 uniform vec3 vehicleStreetFrame;
 uniform vec4 vehicleStreetOn,vehicleStreetNight;
 float vehicleHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}
+// The map has no mipmaps: every read names level 0, which spares the
+// derivatives (undefined anyway inside the march's loop).
 vec2 vehicleStreetUv(vec2 q){return (q-vehicleStreetFrame.xy)*${(1 / size).toFixed(8)}+.5;}
 // A pulse from a to b on the unit cell, averaged over the footprint w.
 float vehiclePulse(float x,float a,float b,float w){
@@ -46734,7 +48166,7 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
     if(s>sg)break;
     vec2 uv=vehicleStreetUv(p.xz+d*s);
     if(any(lessThan(uv,vec2(.003)))||any(greaterThan(uv,vec2(.997)))){sg=1e4;break;}
-    vec4 t=texture2D(vehicleStreetMap,uv);
+    vec4 t=textureLod(vehicleStreetMap,uv,0.);
     float y=p.y+k*s,f=y-t.r*64.;
     // Only what stands over 2.5 m counts as a wall: rails, kerbs and stalls
     // are too thin for the stride and would flicker in and out.
@@ -46744,7 +48176,7 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
       float lo=sp,hi=s;
       for(int j=0;j<5;j++){
         float m=(lo+hi)*.5;
-        if(p.y+k*m<texture2D(vehicleStreetMap,vehicleStreetUv(p.xz+d*m)).r*64.)hi=m;else lo=m;
+        if(p.y+k*m<textureLod(vehicleStreetMap,vehicleStreetUv(p.xz+d*m),0.).r*64.)hi=m;else lo=m;
       }
       hit=hi;
       break;
@@ -46760,8 +48192,8 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
     float y=p.y+k*hit;
     vec2 q=p.xz+d*(hit+.3);
     float e=1.6;
-    vec2 g=vec2(texture2D(vehicleStreetMap,vehicleStreetUv(q-vec2(e,0.))).r-texture2D(vehicleStreetMap,vehicleStreetUv(q+vec2(e,0.))).r,
-      texture2D(vehicleStreetMap,vehicleStreetUv(q-vec2(0.,e))).r-texture2D(vehicleStreetMap,vehicleStreetUv(q+vec2(0.,e))).r);
+    vec2 g=vec2(textureLod(vehicleStreetMap,vehicleStreetUv(q-vec2(e,0.)),0.).r-textureLod(vehicleStreetMap,vehicleStreetUv(q+vec2(e,0.)),0.).r,
+      textureLod(vehicleStreetMap,vehicleStreetUv(q-vec2(0.,e)),0.).r-textureLod(vehicleStreetMap,vehicleStreetUv(q+vec2(0.,e)),0.).r);
     vec2 n=dot(g,g)>1e-7?normalize(g):-d;
     if(dot(n,d)>0.)n=-d;
     vec4 t=texelFetch(vehicleStreetMap,ivec2(clamp(vehicleStreetUv(q),0.,.999)*${res.toFixed(1)}),0);
@@ -46802,7 +48234,7 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
       float lw=mix(.3,step(.62,on),clamp(1.-max(gw.x,gw.y)*1.5,0.,1.));
       c=vec3(.012)*amb+win*lamp*lw*.45;
       // The light of shop fronts and signs, smoothly between the map's metres.
-      vec4 tl=texture2D(vehicleStreetMap,vehicleStreetUv(q));
+      vec4 tl=textureLod(vehicleStreetMap,vehicleStreetUv(q),0.);
       c+=shop*vehicleStreetNight.rgb*tl.b*.22*vec3(1.,.86,.7);
       float sign=(1.-shop)*(1.-smoothstep(9.,12.,y))*tl.a;
       vec3 hue=mix(.5+.5*cos(6.283*(vehicleHash(vec2(floor(gp.x*.7),tag))+vec3(0.,.33,.67))),vec3(.8,.72,.62),smoothstep(.3,.8,gw.x));
@@ -46811,7 +48243,7 @@ vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
   }else if(sg<1e3){
     // The road, in the shadow the map holds, the lamps' pools by night.
     vec2 q=p.xz+d*sg;
-    vec4 t=texture2D(vehicleStreetMap,vehicleStreetUv(q));
+    vec4 t=textureLod(vehicleStreetMap,vehicleStreetUv(q),0.);
     float lit=night?0.:1.-smoothstep(.15,.8,t.g*64.);
     c=vec3(.085,.087,.09)*(amb+sunC*max(sunD.y,0.)*lit*.3183);
     #ifdef VEHICLE_LAMPS
@@ -47368,7 +48800,7 @@ function windAttribute(g, b, key) {
   }
   if (!windKeys.has(key)) return;
   windMaterial(key);
-  const n = b.p.length / 3,
+  const n = b.vertices ?? b.p.length / 3,
     out = new Uint8Array(n * 4),
     w = b.w || [];
   for (let i = 0, l = Math.min(w.length, n * 4); i < l; i++) if (w[i] > 0) out[i] = Math.round(Math.min(1, w[i]) * 255);
