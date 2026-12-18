@@ -237,12 +237,18 @@ const waterMirrorGlsl = `
     float wl = log2(1. + wb.x * 512. + wb.y * 16.) + .8;
     vec4 proj = mirrorTransform * vec4(site.x, 0., site.z, 1.);
     vec2 u0 = proj.xy / max(.01, proj.w) * .5 + .5 + wo;
-    vec3 imageR = textureLod(mirrorImage, u0 + vec2(0., wb.y), wl).rgb * .3 + textureLod(mirrorImage, u0, wl).rgb * .4 + textureLod(mirrorImage, u0 - vec2(0., wb.y), wl).rgb * .3;
+    // The blur's outer reads, up and down, only where they fall a tenth of a
+    // texel of the level read or more from the middle one: closer, all three
+    // read the same, and the middle one alone gives it.
+    bool wide = wb.y * float(textureSize(mirrorImage, 0).y) > .1 * exp2(wl);
+    vec3 imageR = textureLod(mirrorImage, u0, wl).rgb;
+    if (wide) imageR = imageR * .4 + (textureLod(mirrorImage, u0 + vec2(0., wb.y), wl).rgb + textureLod(mirrorImage, u0 - vec2(0., wb.y), wl).rgb) * .3;
     float valid = smoothstep(0., .06, min(min(u0.x, 1. - u0.x), min(u0.y, 1. - u0.y)));
     if (mirrorBlend < 1.) {
       vec4 projO = mirrorTransformOld * vec4(site.x, 0., site.z, 1.);
       vec2 u1 = projO.xy / max(.01, projO.w) * .5 + .5 + wo;
-      vec3 imageO = textureLod(mirrorImageOld, u1 + vec2(0., wb.y), wl).rgb * .3 + textureLod(mirrorImageOld, u1, wl).rgb * .4 + textureLod(mirrorImageOld, u1 - vec2(0., wb.y), wl).rgb * .3;
+      vec3 imageO = textureLod(mirrorImageOld, u1, wl).rgb;
+      if (wide) imageO = imageO * .4 + (textureLod(mirrorImageOld, u1 + vec2(0., wb.y), wl).rgb + textureLod(mirrorImageOld, u1 - vec2(0., wb.y), wl).rgb) * .3;
       float validO = smoothstep(0., .06, min(min(u1.x, 1. - u1.x), min(u1.y, 1. - u1.y)));
       float v = mix(validO, valid, mirrorBlend);
       imageR = mix(imageO * validO, imageR * valid, mirrorBlend) / max(.001, v);

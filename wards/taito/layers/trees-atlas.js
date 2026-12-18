@@ -903,7 +903,10 @@ function foliageMaterial() {
         `// Cards one sheet to the right read the season's twigs and fallen leaves.
     float leafLit = step(vMapUv.x, 1.);
     vec2 leafDx = dFdx(vMapUv), leafDy = dFdy(vMapUv);
-    vec4 sampledDiffuseColor = leafLit > .5 ? textureGrad(map, vMapUv, leafDx, leafDy) : textureGrad(twigMap, vMapUv - vec2(1., 0.), leafDx, leafDy);
+    // One read: a card lies on one sheet or the other.
+    vec4 sampledDiffuseColor;
+    if (leafLit > .5) sampledDiffuseColor = textureGrad(map, vMapUv, leafDx, leafDy);
+    else sampledDiffuseColor = textureGrad(twigMap, vMapUv - vec2(1., 0.), leafDx, leafDy);
     diffuseColor *= sampledDiffuseColor;`,
       )
       .replace(
