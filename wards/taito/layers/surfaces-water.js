@@ -239,6 +239,10 @@ function prepareWater() {
   water.normalMap = null;
   water.metalness = 0;
   water.roughness = 0.12;
+  // River walls and the pond's kerb: the stone's concrete, weathered by the
+  // water in the shader (embankmentShader).
+  const stone = materials.stone;
+  surface('embankment', stone.map, 0.86, { normalMap: stone.normalMap, normalScale: stone.normalScale.clone() });
   material('lotus', lotusSheet(), { alphaTest: 0.5 });
   materials.lotus.shadowSide = T.DoubleSide;
 }
@@ -693,9 +697,8 @@ function riverWall() {
           side = inside(mx + nx * 2, mz + nz * 2, outer) ? -1 : 1;
         if (!inside(mx + side * nx * 4, mz + side * nz * 4, data.border)) return;
         segment(a, b, c, d, (l) => {
-          box(0, -0.45, side * 0.32, l + 0.64, 1.17, 0.64, 0x8a8881);
+          box(0, -0.6, side * 0.32, l + 0.64, 1.32, 0.64, 0xbebcbb, 'embankment');
           box(0, 0.72, side * 0.35, l + 0.7, 0.1, 0.78, 0xbeb8ac);
-          wall(0, -0.05, -side * 0.012, l + 0.6, 0.38, 0x505655);
           floor(0, -0.03, side * 2.5, l, 3.6, 0xc7c1b9, 'paving', 4.9);
         });
       },
@@ -716,16 +719,81 @@ function riverFarWater() {
     g.i.push(n, n + 1, n + 2, n, n + 2, n + 3);
     // The far bank faces back across the river.
     segment(q[6], q[7], q[4], q[5], (l) => {
-      box(0, -0.6, -0.45, l + 0.9, 1.75, 0.9, 0x8a8881);
+      box(0, -0.6, -0.45, l + 0.9, 1.75, 0.9, 0xbebcbb, 'embankment');
       box(0, 1.15, -0.45, l + 0.95, 0.12, 1.0, 0xbeb8ac);
     });
   }
 }
+// A kerb of stone round Shinobazu's basins and islands: its face goes down
+// into the water and its top stands a hand above the path.
+function pondKerb() {
+  for (const rings of data.water) {
+    const xs = rings[0].filter((_, i) => !(i % 2));
+    if (Math.max(...xs) > -1500 || Math.max(...xs) - Math.min(...xs) < 60) continue;
+    for (const ring of rings)
+      edges(
+        ring,
+        (a, b, c, d) => {
+          const len = Math.hypot(c - a, d - b);
+          if (len < 0.3) return;
+          const nx = -(d - b) / len,
+            nz = (c - a) / len,
+            side = rings.some(([], k) => k === 0) && inside((a + c) / 2 + nx * 0.6, (b + d) / 2 + nz * 0.6, rings[0]) && !rings.slice(1).some((h) => inside((a + c) / 2 + nx * 0.6, (b + d) / 2 + nz * 0.6, h)) ? -1 : 1;
+          segment(a, b, c, d, (l) => box(0, -0.55, side * 0.22, l + 0.44, 0.88, 0.44, 0xb3aea4, 'embankment'));
+        },
+        true,
+      );
+  }
+}
+// The walls by the water: dark and glossy where the water has wet them, a
+// band of algae and silt at the waterline, rust-brown streaks run down from
+// the coping, and the wet edge rises and falls as the waves lap at it.
+function embankmentShader(shader) {
+  shader.uniforms.waterTime = lifeTime;
+  shader.uniforms.waterNoise = waterLane.noise;
+  shader.fragmentShader = 'uniform float waterTime;uniform sampler2D waterNoise;\n' + shader.fragmentShader
+    .replace(
+      '#include <map_fragment>',
+      `
+    // The concrete in true size, from where the point is.
+    float embAlong = dot(site.xz, vec2(.707, .707)) + dot(site.xz, vec2(-.707, .707)) * .37;
+    vec4 sampledDiffuseColor = texture2D(map, vec2(embAlong, site.y) / 3.2);
+    diffuseColor *= sampledDiffuseColor;`,
+    )
+    .replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>
+    vec4 embN = texture(waterNoise, vec2(embAlong / 9., site.y / 3.));
+    vec4 embS = texture(waterNoise, vec2(embAlong / 2.3, .5));
+    // The lap: the wet edge rides up and down with the waves.
+    float lap = .2 + .07 * sin(waterTime * 1.7 + embAlong * .9) + .05 * sin(waterTime * 2.9 - embAlong * 2.3) + .12 * embN.r;
+    float wet = 1. - smoothstep(lap, lap + .05 + .25 * embN.g, site.y);
+    float algae = (1. - smoothstep(.04, .2 + .1 * embN.b, site.y)) * smoothstep(-.35, -.05, site.y);
+    float streak = smoothstep(.55, .8, embS.r) * smoothstep(.1, .7, site.y) * (.4 + .6 * embN.a);
+    diffuseColor.rgb *= 1. - .35 * streak;
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.95, .82, .62), streak * .5);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.07, .085, .04) * (.7 + .6 * embN.r), algae * .85);
+    diffuseColor.rgb *= mix(1., .42, wet);
+    diffuseColor.rgb *= site.y < -.02 ? .55 : 1.;
+    roughnessFactor = mix(roughnessFactor, .22, wet);`,
+    );
+}
 function waterEdges() {
+  const m = materials.embankment;
+  if (m && !m.userData.embankment) {
+    m.userData.embankment = true;
+    const before = m.onBeforeCompile;
+    m.onBeforeCompile = function (shader, renderer) {
+      before.call(this, shader, renderer);
+      embankmentShader(shader);
+    };
+    m.customProgramCacheKey = () => 'embankment';
+  }
   combine(() => {
     lotusBeds();
     riverWall();
     riverFarWater();
+    pondKerb();
   });
 }
 // The waves run on life time: while open water is near and in view, life
