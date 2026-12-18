@@ -290,6 +290,8 @@ function frontMaterials() {
   });
   glow.colorSpace = T.SRGBColorSpace;
   material('frontAtlas', sheet, { alphaTest: 0.5, emissive: 0xfff1de, emissiveMap: glow, emissiveIntensity: 0 });
+  // The fascia boards draw as lightboxes or painted boards (signs-shader.js).
+  if (typeof signWrap === 'function') signWrap(materials.frontAtlas, 'frontAtlas');
 }
 // Box signs and lanterns: dark by day, lit at golden hour and night.
 function frontLights(n) {
@@ -531,10 +533,23 @@ function shopFrontBay(bw, first, picture, bay, open, vend, room = null) {
       shift = (x1 - x0 - sw) * (r() < 0.6 ? 0.5 : r() < 0.5 ? 0.12 : 0.88),
       key = 'frontAtlas',
       tint = shut ? 0xc9c4bb : white;
-    // Lettering in the middle, plain board on either side of it.
+    // Lettering in the middle, plain board on either side of it: one face
+    // of a lightbox or a painted board across the fascia (signCode), each
+    // piece with its place on it.
+    const code = typeof signCode === 'function',
+      seed = random(bay * 977 + 13)(),
+      kind = code ? (lit ? signKind.boxThin : signKind.painted) : 0,
+      face = (a, b) => code && signCode(key, x1 - x0, y1 - y0, kind, seed, 2, [[(a - x0) / (x1 - x0), 0], [(b - x0) / (x1 - x0), 0], [(b - x0) / (x1 - x0), 1], [(a - x0) / (x1 - x0), 1]]);
     frontPanel(x0 + shift, y0, x0 + shift + sw, y1, fd + 0.004, rect, key, tint);
-    if (shift > 0.01) frontPanel(x0, y0, x0 + shift, y1, fd + 0.004, rect, key, tint, [0.01, 0.04]);
-    if (x1 - x0 - sw - shift > 0.01) frontPanel(x0 + shift + sw, y0, x1, y1, fd + 0.004, rect, key, tint, [0.96, 0.99]);
+    face(x0 + shift, x0 + shift + sw);
+    if (shift > 0.01) {
+      frontPanel(x0, y0, x0 + shift, y1, fd + 0.004, rect, key, tint, [0.01, 0.04]);
+      face(x0, x0 + shift);
+    }
+    if (x1 - x0 - sw - shift > 0.01) {
+      frontPanel(x0 + shift + sw, y0, x1, y1, fd + 0.004, rect, key, tint, [0.96, 0.99]);
+      face(x0 + shift + sw, x1);
+    }
   }
   // Gooseneck lamps from the beam light a painted board.
   if (!lit && !shut)

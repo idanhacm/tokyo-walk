@@ -26,7 +26,7 @@ const tenantFloors = [
 // Bands along the spandrel under an upper floor's windows.
 const tenantBands = ['英会話スクール', '歯科クリニック', '整体・マッサージ', 'ネイルサロン', '司法書士事務所', '学習塾 個別指導', 'ダンス教室', '鍼灸 接骨院'];
 // Lettering on window glass.
-const tenantGlass = ['英会話', '歯科', '整体', '麻雀', '学習塾', 'ネイル', '美容室', '事務所'];
+const tenantGlass = ['英会話', '歯科', 'スナック', '麻雀', '学習塾', 'ネイル', '美容室', 'BAR'];
 const tenantInks = [
   ['#f6f2e6', '#c1271d'], ['#d42a1e', '#fff8e4'], ['#1d4c8a', '#ffffff'], ['#f4c20d', '#1c1c1c'],
   ['#1d7746', '#ffffff'], ['#151515', '#ffd347'], ['#ffffff', '#1d4c8a'], ['#e5691b', '#ffffff'],
@@ -43,15 +43,10 @@ function signboardSurface() {
   const sheet = paint(signboardW, signboardH, (c) => {
     c.textAlign = 'center';
     c.textBaseline = 'middle';
+    // The frame, the light of the tubes behind and the wear are the
+    // shader's (signShader): a panel is the print alone.
     const panel = (x, y, w, h, [bg, fg], draw, rim = 7) => {
       c.fillStyle = bg;
-      c.fillRect(x, y, w, h);
-      const g = c.createLinearGradient(x, y, x + w, y);
-      g.addColorStop(0, '#0000002a');
-      g.addColorStop(0.15, '#00000000');
-      g.addColorStop(0.85, '#00000000');
-      g.addColorStop(1, '#0000002a');
-      c.fillStyle = g;
       c.fillRect(x, y, w, h);
       if (rim) {
         c.strokeStyle = fg;
@@ -62,9 +57,6 @@ function signboardSurface() {
       }
       c.fillStyle = fg;
       draw();
-      c.fillStyle = '#3a3a3c';
-      c.fillRect(x, y, w, 4);
-      c.fillRect(x, y + h - 4, w, 4);
     };
     const vertical = (chars, x, y, step) =>
       chars.forEach((ch, j) => c.fillText(ch, x, y + (j - (chars.length - 1) / 2) * step));
@@ -159,6 +151,7 @@ function signboardSurface() {
   });
   // The lettering is cut out by alpha; every panel is opaque.
   material('signboard', sheet, { alphaTest: 0.5 });
+  signWrap(materials.signboard, 'signboard');
 }
 // UV rectangle [u, v, offset u, offset v] of a canvas rectangle of the sheet.
 function signboardRect(x, y, w, h) {
@@ -194,7 +187,7 @@ function tenantPlan(w, h, first, floors, look, seed) {
     const count = Math.min(top - 1, 7),
       depth = 0.82 + r() * 0.28,
       start = Math.floor(r() * 16);
-    plan.items.push({ type: 'stack', x, count, depth, start });
+    plan.items.push({ type: 'stack', x, count, depth, start, joined: r() < 0.5 });
     plan.keep.push([x - 0.35, w / 2, first, first + count * storey]);
   } else {
     // A long sign or a directory tower from just over the shop.
@@ -221,10 +214,13 @@ function tenantPlan(w, h, first, floors, look, seed) {
     }
   }
   if (w > 5 && r() < 0.75) {
-    // Fascia band above the shop front, clear of the corner signs.
-    const bw = Math.min(w * 0.6, 4.6);
-    plan.items.push({ type: 'fascia', bw, cell: Math.floor(r() * 8) });
-    plan.keep.push([-bw / 2 - 0.15, bw / 2 + 0.15, first, first + 1.05]);
+    // Fascia band above the shop front, clear of the corner signs: a
+    // lightbox, a painted board or channel letters on the wall.
+    const bw = Math.min(w * 0.6, 4.6),
+      pick = r();
+    const cell = Math.floor(r() * 8);
+    plan.items.push({ type: pick < 0.22 ? 'letters' : pick < 0.34 ? 'neon' : 'fascia', bw, cell: pick < 0.22 || pick >= 0.34 ? cell : cell < 4 ? 2 : 7, painted: pick > 0.78 });
+    plan.keep.push([-bw / 2 - 0.15, bw / 2 + 0.15, first, first + (pick < 0.34 ? 1.45 : 1.05)]);
   }
   // Bands under the windows of a few upper floors.
   if (top >= 3 && w > 4.5 && r() < 0.5) {
@@ -234,7 +230,7 @@ function tenantPlan(w, h, first, floors, look, seed) {
     for (let j = 2; j < Math.min(top, 5); j++)
       if (r() < 0.7) {
         const y = first + (j - 1) * storey + 0.08;
-        plan.items.push({ type: 'band', cx, y, bw, bh, cell: Math.floor(r() * 8) });
+        plan.items.push({ type: 'band', cx, y, bw, bh, cell: Math.floor(r() * 8), lit: r() < 0.3 });
         plan.keep.push([cx - bw / 2 - 0.1, cx + bw / 2 + 0.1, y - 0.12, y + bh + 0.06]);
       }
   }
@@ -244,42 +240,141 @@ function tenantPlan(w, h, first, floors, look, seed) {
       if (r() < 0.6) plan.glass.push({ storey: j, pick: r(), cell: Math.floor(r() * 8), two: r() < 0.35 });
   return plan;
 }
-// A projecting sign box of depth d out from the wall, faces at both sides,
-// from y0 to y1, with brackets to the wall.
-function tenantBlade(x, y0, y1, d, frame, uv, thick = 0.2) {
-  const [u, v, ou, ov] = uv,
-    z0 = 0.14,
-    z1 = z0 + d,
-    t = thick / 2 + 0.006;
-  box(x, y0 - 0.05, (z0 + z1) / 2, thick, y1 - y0 + 0.1, d + 0.06, frame);
-  quad(pos(x + t, y0, z1), pos(x + t, y0, z0), pos(x + t, y1, z0), pos(x + t, y1, z1), white, 'signboard', u, v, ou, ov);
-  quad(pos(x - t, y0, z0), pos(x - t, y0, z1), pos(x - t, y1, z1), pos(x - t, y1, z0), white, 'signboard', u, v, ou, ov);
-  for (const y of [y0 + 0.12, y1 - 0.12]) box(x, y - 0.03, 0.07, 0.06, 0.06, 0.16, 0x3b3d40);
+// A projecting lightbox (袖看板) standing off the wall (wall frame: x along
+// the wall, y up, z out) from z0 to z1 and y0 to y1, thick across x: the
+// returns of its housing, a face on each side (or a vented metal back on one)
+// in a frame of one of the signFrames, and the steel arms that hold it to plates on the wall, sometimes with the
+// conduit that feeds it run down the wall to a junction box. panels: [key,
+// uv, kind, seed, p0, p1], the faces up the box (one, or one per storey of a
+// tenant stack). The face draws the frame round its edge (signShader).
+function signBlade(x, y0, y1, z0, z1, thick, frame, panels, r) {
+  const t = thick / 2,
+    a = x - t,
+    b = x + t,
+    back = r() < 0.14,
+    tint = signFrames[frame];
+  quad(pos(a, y1, z0), pos(b, y1, z0), pos(b, y1, z1), pos(a, y1, z1), tint);
+  quad(pos(a, y0, z1), pos(b, y0, z1), pos(b, y0, z0), pos(a, y0, z0), tint);
+  quad(pos(a, y0, z1), pos(a, y1, z1), pos(b, y1, z1), pos(b, y0, z1), tint);
+  quad(pos(a, y0, z0), pos(b, y0, z0), pos(b, y1, z0), pos(a, y1, z0), tint);
+  for (const [key, [u, v, ou, ov], kind, seed, p0, p1] of panels) {
+    const f = b + 0.002,
+      g = a - 0.002;
+    quad(pos(f, p0, z1), pos(f, p0, z0), pos(f, p1, z0), pos(f, p1, z1), white, key, u, v, ou, ov);
+    signCode(key, z1 - z0, p1 - p0, kind, seed, frame);
+    quad(pos(g, p0, z0), pos(g, p0, z1), pos(g, p1, z1), pos(g, p1, z0), white, key, u, v, ou, ov);
+    signCode(key, z1 - z0, p1 - p0, back ? signKind.back : kind, seed + 0.37, frame);
+  }
+  // Arms of steel angle at the top and foot (and every 3 m between) to
+  // plates bolted to the wall.
+  const steel = r() < 0.5 ? 0x3b3d40 : tint,
+    n = Math.max(2, Math.round((y1 - y0) / 3) + 1);
+  for (let i = 0; i < n; i++) {
+    const y = y0 + 0.12 + ((y1 - y0 - 0.24) * i) / (n - 1);
+    box(x, y - 0.025, z0 / 2, 0.05, 0.05, z0 + 0.02, steel);
+    quad(pos(x - 0.08, y - 0.1, 0.006), pos(x + 0.08, y - 0.1, 0.006), pos(x + 0.08, y + 0.06, 0.006), pos(x - 0.08, y + 0.06, 0.006), 0x4a4c4f);
+  }
+  if (r() < 0.55) {
+    // Conduit from the foot of the box, along the arm and down the wall.
+    const cx = x + (r() < 0.5 ? 1 : -1) * (t * 0.5),
+      y = y0 + 0.2,
+      low = Math.max(y0 - 0.6 - r() * 1.4, 2.6),
+      grey = r() < 0.6 ? 0x8f9293 : 0xd9d6cf;
+    box(cx, y - 0.012, z0 / 2, 0.026, 0.026, z0 + 0.01, grey);
+    if (low < y - 0.3) {
+      box(cx, low, 0.02, 0.026, y - low, 0.026, grey);
+      box(cx, low - 0.16, 0.035, 0.12, 0.16, 0.07, 0xb9b8b2);
+    }
+  }
+}
+// A projecting sign of depth d out from the wall, faces on both sides, from
+// y0 to y1 (the base's tenantBlade, now a lightbox).
+function tenantBlade(x, y0, y1, d, frame, uv, thick = 0.2, r = random(7), kind = signKind.box) {
+  frame = signFrameOf(frame, r);
+  signBlade(x, y0 - 0.05, y1 + 0.05, 0.11, 0.17 + d, thick, frame, [['signboard', uv, kind, r(), y0 - 0.05, y1 + 0.05]], r);
+}
+// The vertical sign of a shop (house() in src/city.js), x along the wall: a
+// lightbox over the shop front from 3.45 m, its picture one of the vertical
+// sign layers.
+function shopBlade(x, k, seed) {
+  const r = random((seed * 131 + Math.round(x * 97) + 17) >>> 0);
+  signBlade(x, 3.42, 6.18, 0.1, 0.84, 0.17, Math.floor(r() * 4), [['signv' + k, [1, 1, 0, 0], r() < 0.2 ? signKind.painted : signKind.box, r(), 3.42, 6.18]], r);
+}
+// The frame of a lightbox on a building whose sign frames are light or dark
+// (tenantPlan): mostly white or black, now and then silver or bronze.
+function signFrameOf(tint, r) {
+  const f = r();
+  return f < 0.2 ? 0 : f < 0.3 ? 3 : tint === 0x303134 ? 2 : 1;
+}
+// Channel letters standing off the wall: the lit faces of the letters (cut
+// out of the window lettering), with returns behind them down to the wall.
+function signLetters(cx, cy, gw, cell, seed) {
+  const [u, v, ou, ov] = signboardGlass(cell),
+    gh = gw / 2.1,
+    depth = 0.09,
+    off = 0.04;
+  for (let i = 0; i <= 3; i++) {
+    const z = off + depth * (1 - i / 3);
+    quad(pos(cx - gw / 2, cy - gh / 2, z), pos(cx + gw / 2, cy - gh / 2, z), pos(cx + gw / 2, cy + gh / 2, z), pos(cx - gw / 2, cy + gh / 2, z), white, 'signboard', u, v, ou, ov);
+    signCode('signboard', gw, gh, i ? signKind.letterSide : signKind.letter, seed);
+  }
 }
 // Signs for one shop wall, in the wall frame of house().
 function tenantSigns(w, h, first, floors, look, seed) {
   const plan = tenantPlan(w, h, first, floors, look, seed),
     storey = (h - first) / Math.max(1, floors - 1),
-    frame = plan.frame;
+    frame = plan.frame,
+    r = random((seed ^ 0x5bd1e995 ^ Math.round(w * 131)) >>> 0);
   for (const it of plan.items) {
-    if (it.type === 'stack')
+    if (it.type === 'stack' && it.joined) {
+      // One box up the floors, a panel per storey, some blank.
+      const y0 = first + 0.32,
+        y1 = first + it.count * storey - 0.28,
+        step = (y1 - y0) / it.count,
+        panels = [];
+      for (let i = 0; i < it.count; i++)
+        panels.push(['signboard', signboardCell((it.start + i * 5) % 16, false), r() < 0.16 ? signKind.blank : signKind.box, r(), y0 + i * step, y0 + (i + 1) * step]);
+      signBlade(it.x, y0, y1, 0.11, 0.17 + it.depth, 0.24, signFrameOf(frame, r), panels, r);
+    } else if (it.type === 'stack')
       for (let i = 0; i < it.count; i++) {
         const y0 = first + i * storey + 0.32;
-        tenantBlade(it.x, y0, y0 + storey - 0.6, it.depth, frame, signboardCell((it.start + i * 5) % 16, false));
+        tenantBlade(it.x, y0, y0 + storey - 0.6, it.depth, frame, signboardCell((it.start + i * 5) % 16, false), 0.2, r, r() < 0.1 ? signKind.blank : signKind.box);
       }
-    else if (it.type === 'long') tenantBlade(it.x, it.y0, it.y0 + it.len, it.depth, frame, signboardLong(it.cell), 0.26);
+    else if (it.type === 'long') tenantBlade(it.x, it.y0, it.y0 + it.len, it.depth, frame, signboardLong(it.cell), 0.26, r);
     else if (it.type === 'fascia') {
       const [u, v, ou, ov] = signboardCell(it.cell, true),
-        y0 = first + 0.16,
-        y1 = y0 + 0.76;
-      box(0, first + 0.12, 0.03, it.bw + 0.12, 0.84, 0.06, frame);
-      quad(pos(-it.bw / 2, y0, 0.065), pos(it.bw / 2, y0, 0.065), pos(it.bw / 2, y1, 0.065), pos(-it.bw / 2, y1, 0.065), white, 'signboard', u, v, ou, ov);
-    } else if (it.type === 'band') {
+        y0 = first + 0.12,
+        y1 = y0 + 0.84,
+        x0 = -it.bw / 2 - 0.06,
+        x1 = it.bw / 2 + 0.06,
+        d = it.painted ? 0.06 : 0.2,
+        f = signFrameOf(frame, r);
+      if (it.painted) box(0, y0, d / 2, x1 - x0, y1 - y0, d, frame);
+      else box(0, y0, d / 2, x1 - x0, y1 - y0, d, signFrames[f]);
+      quad(pos(x0, y0, d + 0.003), pos(x1, y0, d + 0.003), pos(x1, y1, d + 0.003), pos(x0, y1, d + 0.003), white, 'signboard', u, v, ou, ov);
+      signCode('signboard', x1 - x0, y1 - y0, it.painted ? signKind.painted : signKind.box, r(), f);
+    } else if (it.type === 'letters') {
+      // Clear of the shop's eave below them.
+      const gw = Math.min(it.bw * 0.9, 2.4);
+      signLetters(0, first + 0.2 + gw / 4.2, gw, it.cell, r());
+    }
+    else if (it.type === 'neon') {
+      // Neon on a black board hung on the wall.
+      const [u, v, ou, ov] = signboardGlass(it.cell),
+        gw = Math.min(it.bw * 0.7, 1.9),
+        gh = gw / 2.1,
+        y = first + 0.3 + gh / 2;
+      box(0, y - gh / 2 - 0.06, 0.035, gw + 0.12, gh + 0.12, 0.07, 0x161618);
+      quad(pos(-gw / 2 - 0.06, y - gh / 2 - 0.06, 0.072), pos(gw / 2 + 0.06, y - gh / 2 - 0.06, 0.072), pos(gw / 2 + 0.06, y + gh / 2 + 0.06, 0.072), pos(-gw / 2 - 0.06, y + gh / 2 + 0.06, 0.072), white, 'signboard', u, v, ou, ov);
+      signCode('signboard', gw + 0.12, gh + 0.12, signKind.neon, r());
+    }
+    else if (it.type === 'band') {
       const [u, v, ou, ov] = signboardBand(it.cell),
         x0 = it.cx - it.bw / 2,
         x1 = it.cx + it.bw / 2;
       box(it.cx, it.y - 0.04, 0.04, it.bw + 0.08, it.bh + 0.08, 0.08, frame);
       quad(pos(x0, it.y, 0.085), pos(x1, it.y, 0.085), pos(x1, it.y + it.bh, 0.085), pos(x0, it.y + it.bh, 0.085), white, 'signboard', u, v, ou, ov);
+      signCode('signboard', it.bw, it.bh, it.lit ? signKind.boxThin : signKind.painted, r());
     }
   }
 }
@@ -334,7 +429,10 @@ function billboard(b, look, base) {
       strut([x, b.height, -0.75], [x, y0 + bh * 0.6, -0.02], 0.1, steel);
     }
     strut([-bw / 2, y0 - 0.05, -0.05], [bw / 2, y0 - 0.05, -0.05], 0.12, steel);
-    quad(pos(-bw / 2, y0, 0.09), pos(bw / 2, y0, 0.09), pos(bw / 2, y1, 0.09), pos(-bw / 2, y1, 0.09), white, 'signboard', u, v, ou, ov);
+    quad(pos(-bw / 2 - 0.08, y0 - 0.04, 0.084), pos(bw / 2 + 0.08, y0 - 0.04, 0.084), pos(bw / 2 + 0.08, y1 + 0.04, 0.084), pos(-bw / 2 - 0.08, y1 + 0.04, 0.084), white, 'signboard', u, v, ou, ov);
+    signCode('signboard', bw + 0.16, bh + 0.08, signKind.box, r(), 2);
     box(0, y0 - 0.04, 0.02, bw + 0.16, bh + 0.08, 0.12, 0x2f3134);
+    quad(pos(bw / 2 + 0.08, y0 - 0.04, -0.044), pos(-bw / 2 - 0.08, y0 - 0.04, -0.044), pos(-bw / 2 - 0.08, y1 + 0.04, -0.044), pos(bw / 2 + 0.08, y1 + 0.04, -0.044), white, 'signboard', u, v, ou, ov);
+    signCode('signboard', bw + 0.16, bh + 0.08, signKind.back, r(), 2);
   });
 }

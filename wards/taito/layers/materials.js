@@ -297,6 +297,7 @@ async function configureWard() {
   // lighting (rooms-interiors.js); the vertical signs are 16 pictures.
   layered('shopLayers', Array.from({ length: 16 }, (_, i) => 'shop' + i), Array.from({ length: 16 }, (_, i) => (i < 9 ? i : i - 9)));
   layered('signvLayers', Array.from({ length: 16 }, (_, i) => 'signv' + i));
+  if (typeof signLayers === 'function') signLayers();
   await loadPause();
   const field = paint(1024, 1024, () => {});
   field.generateMipmaps = false;
