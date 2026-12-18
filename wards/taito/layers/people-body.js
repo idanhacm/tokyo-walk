@@ -876,6 +876,16 @@ function peopleBody(level) {
         }
       }
     }
+    // In the rain, drops gather at the ribs' tips and fall: a quad at each
+    // tip that the vertex shader drops and stretches into a streak (strand
+    // slot: across, 2 + along, the drop's own phase); close and near only.
+    if (lod === 0)
+      for (let k = 0; k < ribs; k++) {
+        const p = at(1, (k / ribs) * 2 * PI, 0),
+          q = P.length / 3;
+        for (const [cx, cy] of [[-1, 0], [1, 0], [-1, 1], [1, 1]]) vert(p[0] + 0.0005 * cx, p[1], p[2] - 0.004 - 0.001 * cy, B.foreR, 0, Z.umbrella, 1, cx, 2 + cy, (k * 0.618) % 1);
+        I.push(q, q + 2, q + 1, q + 1, q + 2, q + 3);
+      }
   }
   // Winter things. A box with its own axes (u, v, w right-handed) and half
   // sizes, and the chest's front at height y, for parts that lie on it.
@@ -1369,6 +1379,7 @@ function peopleBikeBody(lod) {
 // own edges in metres.
 const peopleGlsl = `
 uniform float peopleTime;
+uniform float peopleWet;
 uniform vec4 peopleLod;
 vec3 pLin(float c) {
   uint u = uint(c);
@@ -2065,6 +2076,20 @@ if ((pZone >= 6 && pZone <= 9) || pZone == 19) {
   vPSun = vec3(-pCh * tl.x + pSh * tl.z, tl.y, -pSh * tl.x - pCh * tl.z);
 }
 vec3 pWorld = pMove.xyz + vec3(-pCh * pLocal.x + pSh * pLocal.z, pLocal.y, -pSh * pLocal.x - pCh * pLocal.z) * pHs;
+// A drop from a wet umbrella's rib tip: it swells there, lets go and falls,
+// a streak as long as it moves in a thirtieth of a second, turned to face
+// the eye; none in the dry, and none on a seat.
+if (pZone == 17 && pAux.y > 1.5) {
+  float per = .7 + .9 * fract(pAux.z * 7.3 + pL * 3.1), t = fract(pT / per + pAux.z) * per;
+  if (peopleWet < .5 || pSit || t > .5) { gl_Position = vec4(0., 0., -2., 1.); return; }
+  float fall = 4.9 * t * t, len = .006 + .33 * t;
+  vec3 side = cross(vec3(0., 1., 0.), cameraPosition - pWorld);
+  side = side / max(length(side), 1e-4) * (.0008 + .0004 * distance(cameraPosition, pWorld));
+  pWorld += side * pAux.x - vec3(0., fall + len * (pAux.y - 2.), 0.);
+  // Turned to the eye (and a little up, to the lamps), in the body's frame.
+  vec3 nw = normalize(normalize(cameraPosition - pWorld) + vec3(0., .5, 0.));
+  pNl = vec3(-pCh * nw.x - pSh * nw.z, nw.y, pSh * nw.x - pCh * nw.z);
+}
 vec3 objectNormal = vec3(-pCh * pNl.x + pSh * pNl.z, pNl.y, -pSh * pNl.x - pCh * pNl.z);
 // Colours either side of a hem: A below, B above (vPInfo.x is how far
 // above the hem the vertex is, in metres of the body).
@@ -2269,6 +2294,9 @@ float pHairShift = 0., pHairR = .085, pHairE = 80.;
 // sun's direction in the view, to know it among the lights.
 float pSelf = 1., pCav = 1., pTrans = 0.;
 vec3 pSunV = vec3(0., 1., 0.);
+// Rain (at night): 1 while it falls; and the time, for the drops.
+uniform float peopleWet;
+uniform float peopleTime;
 // Skin's oily sheen, a second, sharper lobe over its own (forehead, nose,
 // cheekbones and chin most), broken by its pores.
 float pOil = 0.;
@@ -2373,6 +2401,9 @@ uint pF2 = uint(vPX.x + .5), pF3 = uint(vPX.w + .5);
 uint pOuter = pF3 & 3u, pFront = (pF3 >> 2u) & 3u;
 float pFem = vPX.y;
 float pBump = 0., pAlpha = 1., pOpen = 0.;
+// How wet the rain makes a person's things: under an umbrella they stay
+// dry.
+float pWetK = peopleWet * (((pF2 >> ${PEOPLE_F2.umbrella}u) & 7u) != 0u ? 0. : 1.);
 float pNear = 1. - smoothstep(4., 11., vPInfo.w);
 vec2 pHst0 = dFdx(vPHair), pHst1 = dFdy(vPHair);
 pSunV = normalize(mat3(viewMatrix) * peopleSun);
@@ -2741,7 +2772,7 @@ if (pZ == 0) {
   // The close figure's outermost layer: stray hairs alone (the sheet's
   // blue), standing off the head.
   float halo = step(1.5, vPX.z);
-  vec2 sk = curl ? vec2(2.6, 1.8) : vec2(1. + .7 * outer - .4 * halo, 1.);
+  vec2 sk = curl ? vec2(2.6, 1.8) : vec2((1. + .7 * outer - .4 * halo) * (1. - .45 * pWetK), 1.);
   vec2 hst = vPHair + (curl ? vec2(.05 * sin(hv * 46. + vPHair.x * 9.), 0.) : vec2(0.));
   vec4 st = textureGrad(peopleStrands, hst * sk + vec2(.37 * outer, 0.), pHst0 * sk, pHst1 * sk);
   float cover = halo > .5 ? st.b : outer > .5 ? st.r * smoothstep(.5, .6, st.g) : st.r;
@@ -2823,6 +2854,11 @@ if (pZ == 0) {
   }
   pCol *= mix(.82, 1., smoothstep(0., .25, hv));
   pRough = .52;
+  // Rain-wet hair: darker, gathered into fewer locks, its strands smooth
+  // under the water and their band sharper and brighter.
+  pCol *= 1. - .4 * pWetK;
+  pHairE = mix(pHairE, 170., pWetK);
+  pHairR = mix(pHairR, .13, pWetK);
   // The parting on top: a line of scalp.
   if (pZ == 6 && vPX.z < .5) {
     float px = ((pF2 >> ${PEOPLE_F2.partMiddle}u) & 1u) == 1u ? 0. : ((pF2 >> ${PEOPLE_F2.partRight}u) & 1u) == 1u ? -.021 : .021;
@@ -2879,6 +2915,23 @@ if ((pZ == 1 || pZ == 2 || pZ == 10 || pZ == 29 || pZ == 30) && pUp > .5 && pOut
   } else if (pOuter == 1u) { pRough = .93; pSpec = .35; pF90 = .3; pSheen = .6; }
 }
 #endif
+// Out in the rain without an umbrella: the shoulders, the top of the
+// back, a hood or a hat darker where the water has soaked in, and
+// glossy; the face wet.
+if (pWetK > 0.) {
+  if (pZ == 0) pOil += .5 * pWetK;
+  else if (pZ != 17 && pHairW < .5 && pSkinW < .5) {
+    float w = pWetK * smoothstep(.95, 1.3, r.y) * (.3 + .7 * smoothstep(-.1, .6, dot(normalize(vNormal), mat3(viewMatrix) * vec3(0., 1., 0.))));
+#ifndef PEOPLE_FAR
+    w *= .7 + .6 * pNoise(r * 55.);
+#endif
+    w = min(w, 1.);
+    pCol *= 1. - .4 * w;
+    pRough = mix(pRough, .36, w);
+    pSpec = mix(pSpec, .95, w); pF90 = mix(pF90, .95, w);
+    pSheen *= 1. - w;
+  }
+}
 diffuseColor.rgb *= pCol;
 #ifdef PEOPLE_NEAR
 if (pAlpha < .02) discard;
@@ -3051,6 +3104,29 @@ if (pZ == 17 && pUp > .5) {
   } else {
     pCol *= 1. - .25 * rl - .15 * hem;
     pRough = .45; pSpec = .8; pF90 = .8; pSheen = .1;
+  }
+  if (vPHair.y > 1.5) {
+    // A falling drop: clear water, its streak brightest down its middle.
+    pCol = vec3(.85);
+    pRough = .25; pSpec = 1.6; pF90 = 1.; pSheen = 0.;
+    pAlpha = .65 * (1. - vPHair.x * vPHair.x) * smoothstep(2., 2.15, vPHair.y);
+  } else if (peopleWet > 0.) {
+    // In the rain the canopy is wet through: a little darker, glossy with
+    // its film of water; close by, beads stand on it and drops run down to
+    // the rim between the ribs.
+    pCol *= 1. - .22 * peopleWet * step(dot(vPColB, vec3(.333)), .7);
+    pRough = mix(pRough, .16, peopleWet); pSpec = mix(pSpec, 1.3, peopleWet); pF90 = 1.;
+#ifdef PEOPLE_NEAR
+    float uu = vPHair.x * .39 * max(vPHair.y, .05), vv = vPHair.y * .52;
+    float bead = smoothstep(.7, .82, pNoise(vec3(uu * 240., vv * 240., 4.))) * pRes(.004);
+    float ci = floor(uu / .02), h = fract(sin(ci * 78.233 + 1.3) * 43758.5453);
+    vec2 dd = vec2((fract(uu / .02) - .5) * .02, vv - fract(peopleTime * (.05 + .07 * h) + h) * .56);
+    float run = smoothstep(.0028, .0012, length(vec2(dd.x, dd.y * (dd.y < 0. ? .3 : 1.)))) * step(.45, fract(h * 7.3)) * pRes(.006);
+    float wd = max(bead, run) * peopleWet;
+    pRough = mix(pRough, .05, wd); pSpec = mix(pSpec, 2., wd);
+    pCol *= 1. - .3 * wd;
+    pBump += .0008 * wd * pNear;
+#endif
   }
 }
 #ifndef PEOPLE_FAR
@@ -3692,6 +3768,7 @@ function peopleMaterial(level = 2) {
     shader.uniforms.peopleLevel = m.userData.level;
     shader.uniforms.peopleStrands = { value: peopleStrandTexture() };
     shader.uniforms.peopleSun = peopleSunUniform();
+    shader.uniforms.peopleWet = peopleWetUniform();
     if (lit) {
       shader.uniforms.streetCenter = localLighting.center;
       shader.uniforms.lampPower = localLighting.amount;
@@ -3824,6 +3901,10 @@ void main() {
 // The direction toward the sun, shared by the figures (the shadows their
 // heads cast on their own faces and necks) and the shadows they lay on the
 // ground; people-crowd.js sets it before each view.
+// Whether it rains on the crowd (at night: people-crowd.js crowdLists).
+function peopleWetUniform() {
+  return peopleWetUniform.u || (peopleWetUniform.u = { value: 0 });
+}
 function peopleSunUniform() {
   return peopleSunUniform.u || (peopleSunUniform.u = { value: new T.Vector3(-60, 62, 85).normalize() });
 }

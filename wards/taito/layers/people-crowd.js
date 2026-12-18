@@ -1587,6 +1587,8 @@ function crowdLists() {
   }
   crowd.sun.geometry.instanceCount = sh.count;
   crowd.sun.visible = sh.count > 0 && mode !== 2;
+  // At night it rains: umbrellas and the uncovered wet, drops falling.
+  peopleWetUniform().value = mode === 2 ? 1 : 0;
   crowd.sun.material.userData.tint.value.set(...[[0.34, 0.38, 0.48, 1], [0.4, 0.4, 0.5, 0.95], [1, 1, 1, 0]][mode]);
   crowd.listAt = [c.x, c.z];
 }
