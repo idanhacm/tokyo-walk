@@ -554,7 +554,7 @@ function vehicleShadingBody(near, driver, reach = 48) {
       vec2 g=vehUV/vehCell,id=floor(g),f=fract(g)-.5;
       float h=vehicleHash(id),h2=vehicleHash(id+17.31);
       vec2 o=(vec2(h,fract(h*7.13))-.5)*.44;
-      float r=mix(.12,.36,fract(h*3.71)*fract(h*5.9)),dry=step(h2,.45+.3*step(abs(vehLN.y),.6));
+      float r=mix(.12,.36,fract(h*3.71)*fract(h*5.9))*(1.-.3*vehicleGlass),dry=step(h2,.45+.3*step(abs(vehLN.y),.6));
       ${driver ? 'dry=max(dry,vehSwept);' : ''}
       vec2 d=(f-o)/r;
       float l=dot(d,d),vis=(1.-smoothstep(.5,2.,vehFoot/(vehCell*r*2.)))*vehNear*vehicleRainOn*(1.-dry)*step(l,1.);
@@ -626,7 +626,7 @@ function vehicleShadingBody(near, driver, reach = 48) {
       // Dust on the screen greys the view in and blurs the mirror.
       vehIn=mix(vehIn,vehAmb*.2,vehDust*.5);
       vehM=mix(vehM,vehicleAround(vehR,vehAmb,vehSunC,vehSunD,.5),vehDust);
-      outgoingLight=mix(vehIn*vec3(.74,.8,.79)*vColor*(1.-vehRim*.25),vehM,clamp(vehF+vehWetK*.15+vehDust*.06,0.,1.))+reflectedLight.directSpecular*(1.-vehDust*.5);
+      outgoingLight=mix(vehIn*vec3(.74,.8,.79)*vColor*(1.-vehRim*.12),vehM,clamp(vehF+vehWetK*.15+vehDust*.06,0.,1.))+reflectedLight.directSpecular*(1.-vehDust*.5);
     }else{
       // Water beads darken at their rims; wet paint mirrors more crisply.
       outgoingLight*=1.-vehRim*.2;
