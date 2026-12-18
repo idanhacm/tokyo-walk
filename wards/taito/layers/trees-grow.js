@@ -28,7 +28,7 @@ const treeKinds = {
     cell: 3, scale: 1.35, fork: 0.27, limbs: 6, aim: [0.1, 0.9], reach: [0.4, 0.6], crown: [0.6, 0.5, 0.38],
     clump: 0.085, clumps: 58, cards: 3, cone: 1.05, dense: true, bark: 0x9d917f, tint: 0xf0f2e0,
   },
-  pine: { cell: 4, scale: 0.8, bark: 0x81746a, tint: 0xeef2ee },
+  pine: { cell: 4, scale: 0.8, bark: 0x8c6c5a, tint: 0xeef2ee },
 };
 // Planting mix per park ellipse in scene.js, then the avenues by location.
 const parkMixes = [
@@ -164,7 +164,7 @@ function treeKit(R, barkColor, tintColor) {
   // opaque rows each way in turn, so the leaves keep their size and no seam
   // shows. shade(q) gives the normal and colour at a corner, free(q) how
   // freely it sways (as a clump's cards there do).
-  function lobe(L, rx, ry, seg, seed, shade, free) {
+  function lobe(L, rx, ry, seg, seed, shade, free, [u0, u1, v0, v1] = [0.253, 0.497, 0.64, 0.997]) {
     const g = buf('crown'),
       els = seg > 5 ? [-1.15, -0.4, 0.25, 0.9, PI / 2] : [-1, 0.1, 0.95, PI / 2],
       p1 = seed * 6.28,
@@ -194,16 +194,18 @@ function treeKit(R, barkColor, tintColor) {
           [1, 1],
           [0, 1],
         ])
-          put(at(((i + di) / seg) * 2 * PI + turn, els[b + db]), di ? 0.497 : 0.253, (b + db) % 2 ? 0.997 : 0.64);
+          put(at(((i + di) / seg) * 2 * PI + turn, els[b + db]), di ? u1 : u0, (b + db) % 2 ? v1 : v0);
         g.i.push(n0, n0 + 2, n0 + 1, n0, n0 + 3, n0 + 2);
       }
     // The underside, a shallow fan to its lowest point, drawn from a disc of
     // the cell so its leaves are not drawn out.
     const n0 = g.p.length / 3;
-    put(at(0, -PI / 2), 0.375, 0.82);
+    const cu = (u0 + u1) / 2,
+      cv = (v0 + v1) / 2;
+    put(at(0, -PI / 2), cu, cv);
     for (let i = 0; i < seg; i++) {
       const a = (i / seg) * 2 * PI;
-      put(at(a + turn, els[0]), 0.375 + 0.115 * Math.cos(a), 0.82 + 0.17 * Math.sin(a));
+      put(at(a + turn, els[0]), cu + 0.47 * (u1 - u0) * Math.cos(a), cv + 0.47 * (v1 - v0) * Math.sin(a));
     }
     for (let i = 0; i < seg; i++) g.i.push(n0, n0 + 1 + i, n0 + 1 + ((i + 1) % seg));
   }
@@ -606,7 +608,7 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
 }
 // Clipped black pine: an S-bent trunk with branches ending in cloud pads, each
 // pad a ring of needle cards round a flattened dome, dark beneath.
-function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, sway }, treeHue, treeTone) {
+function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, lobe, sway, tint }, treeHue, treeTone) {
   const { norm } = treeMath,
     lean = [Math.cos(phase), 0, Math.sin(phase)],
     bend = (y) => {
@@ -645,7 +647,9 @@ function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, sway }, treeHu
         ],
         detail ? 4 : 3,
       );
-    // A ring of needle cards leaning out over the pad, and a dark one beneath.
+    // Each pad is a lumpy dome of needles (the dense middle of the pine cell,
+    // opaque, in the crowns' material), lit on top and dark beneath, under a
+    // ring of needle cards leaning out over it that make its ragged rim.
     // Up close a pad is a main tuft with one or two smaller ones beside it,
     // so its outline is a cloud, not a disc.
     sway.free = sway.free1;
@@ -657,7 +661,14 @@ function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, sway }, treeHu
           c = [C[0] + Math.cos(b) * A * (0.55 + 0.25 * R()), C[1] + (R() - 0.4) * B * 0.9, C[2] + Math.sin(b) * A * (0.55 + 0.25 * R())];
         pads.push([c, A * k, B * k * 1.1, size * k, 3]);
       }
-    for (const [c, a0, b0, s0, cards] of pads)
+    for (const [c, a0, b0, s0, cards] of pads) {
+      const padShade = (q) => {
+        const e = [(q[0] - c[0]) / a0, (q[1] - c[1]) / b0, (q[2] - c[2]) / a0],
+          n = norm([e[0] * 0.6, e[1] * 1.4 + 0.25, e[2] * 0.6]),
+          k = treeTone * (0.5 + 0.5 * Math.min(1, Math.max(0, e[1] * 0.6 + 0.55)));
+        return [n, [tint.r * k * treeHue[0] * 0.9, tint.g * k * treeHue[1] * 0.9, tint.b * k * treeHue[2] * 0.9]];
+      };
+      lobe([c[0], c[1] - b0 * 0.35, c[2]], a0 * 0.55, b0 * 0.62, detail ? 6 : 5, R(), padShade, () => sway.free1, [0.05, 0.2, 0.69, 0.81]);
       for (let i = 0; i < cards; i++) {
         const a = az + (i * 2 * PI) / cards + R() * 0.5,
           out = [Math.cos(a), 0, Math.sin(a)],
@@ -666,8 +677,7 @@ function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, sway }, treeHu
           len = s0 * (detail ? 0.95 : 1.15);
         card([c[0] - out[0] * a0 * 0.25, c[1] - b0 * 1.1, c[2] - out[2] * a0 * 0.25], dir, [-out[2], 0, out[0]], len, a0 * 2 * (0.9 + 0.2 * R()), leafCells.pine, shade(1));
       }
-    if (detail)
-      card([C[0] - size * 0.6, C[1] - B * 0.2, C[2]], [1, 0, 0], [0, 0, 1], size * 1.2, size * 1.15, leafCells.pine, shade(0.55));
+    }
   }
   if (detail) groundTufts(X, Z, girth, R);
 }
