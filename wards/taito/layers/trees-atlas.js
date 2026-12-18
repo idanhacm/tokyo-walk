@@ -421,50 +421,121 @@ function paintFoliage() {
     shoots: 3, fan: 0.95, reach: 0.85, twigs: 14, side: 0.45, spread: 0.82, curl: 0.05, fork: 0.85, gap: 7.5, len: [19, 28], angle: 0.8, gaps: 0.06,
     shape: 'camphor', hue: [76, 90], light: [30, 48], gloss: 1, flush: 10, bark: '#58503f',
   });
-  // Black pine: a flat cloud of needle shoots over a short stem, dark below
-  // and lighter on top, where pale new shoots (candles) stand up.
+  // Black pine: a branchlet that forks into shoots, each crowned with a tuft
+  // of needles 10 to 15 cm long that fans up and out round a pale winter
+  // bud, the older needles darker and lower down the shoot. The tufts stand
+  // apart with sky between them, so a pad built of these cards (pineTree in
+  // trees-grow.js) has a ragged, tufted outline, and its light tips stand
+  // over the darker needles within.
   inCell(leafCells.pine, 6, (ox, oy) => {
     const cx = ox + S / 2,
-      cy = oy + S * 0.5,
-      shoot = (x, y, angle, len, light) => {
-        const h = pick([104, 124]),
-          s = pick([20, 32]);
-        for (let n = 0; n < 26; n++) {
-          const a = angle + (r() - 0.5) * 2,
-            l = len * (0.55 + 0.45 * r()),
-            sag = 2 + 4 * r();
-          c.strokeStyle = hsl(h + (r() - 0.5) * 8, s + 4, pick([13, 25]) + light + (n > 19 ? 7 : 0));
-          c.lineWidth = 1.3;
-          c.beginPath();
-          c.moveTo(x, y);
-          c.quadraticCurveTo(x + Math.cos(a) * l * 0.5, y + Math.sin(a) * l * 0.5 - sag, x + Math.cos(a) * l, y + Math.sin(a) * l);
-          c.stroke();
-        }
-        if (light > 10 && r() < 0.45) {
-          c.strokeStyle = hsl(60 + 12 * r(), 20, 40 + light * 0.5);
-          c.lineWidth = 2.4;
-          c.beginPath();
-          c.moveTo(x, y);
-          c.lineTo(x + Math.cos(angle) * len * 0.2, y - len * 0.32);
-          c.stroke();
-        }
-      };
-    stroke(twigPath(cx, oy + S - 10, -PI / 2, S * 0.44, 8, 0), 6, '#3a302a');
-    c.fillStyle = hsl(118, 26, 9);
-    c.beginPath();
-    c.ellipse(cx, cy + S * 0.01, S * 0.33, S * 0.12, 0, 0, 2 * PI);
-    c.fill();
-    const shoots = [];
-    for (let k = 0; k < 330; k++) {
-      const a = r() * 2 * PI,
-        d = Math.sqrt(r()),
-        x = cx + Math.cos(a) * d * S * 0.41,
-        y = cy + Math.sin(a) * d * S * (Math.sin(a) > 0 ? 0.13 : 0.22);
-      shoots.push([x, y, (cy - y) / (S * 0.2), d]);
+      tufts = [],
+      wood = [];
+    // A shoot: a few steps of a twig, bending towards its aim.
+    const shoot = (x, y, a, len, aim, steps = 5) => {
+      const path = [[x, y, a]];
+      for (let i = 0; i < steps; i++) {
+        a += (aim - a) * 0.25 + (r() - 0.5) * 0.18;
+        x += (Math.cos(a) * len) / steps;
+        y += (Math.sin(a) * len) / steps;
+        path.push([x, y, a]);
+      }
+      return path;
+    };
+    // The branchlet rises from the foot of the card and forks twice; every
+    // shoot ends in a tuft, and the longer ones carry a side tuft too.
+    const stem = shoot(cx, oy + S - 8, -PI / 2 + (r() - 0.5) * 0.2, S * 0.22, -PI / 2, 4);
+    wood.push([stem, 5.5]);
+    const [sx, sy] = stem[stem.length - 1];
+    tufts.push([sx, sy - 4, -PI / 2 + (r() - 0.5) * 0.3, S * 0.28, 1]);
+    for (let k = 0, n = 9; k < n; k++) {
+      const f = k / (n - 1) - 0.5,
+        from = stem[k % 2 ? 3 : 4],
+        a = -PI / 2 + f * 2.9 + (r() - 0.5) * 0.25,
+        len = S * (0.22 + 0.12 * r()) * (1 - 0.3 * Math.abs(f)),
+        path = shoot(from[0], from[1], a, len, -PI / 2 + f * 1.4);
+      wood.push([path, 3.2]);
+      const [tx, ty, ta] = path[path.length - 1];
+      tufts.push([tx, ty, ta, S * (0.21 + 0.07 * r()), 0.7 + 0.3 * (0.5 - Math.abs(f))]);
+      if (len > S * 0.24 || r() < 0.4) {
+        const [mx, my, ma] = path[2],
+          side = r() < 0.5 ? -1 : 1;
+        tufts.push([mx, my, ma + side * (0.6 + 0.4 * r()), S * (0.15 + 0.05 * r()), 0.45]);
+      }
     }
-    // Lowest first, so the lit top shoots lie over the shaded ones.
-    shoots.sort((p, q) => p[2] - q[2]);
-    for (const [x, y, up, d] of shoots) shoot(x, y, Math.atan2((y - cy) * 1.6 - S * 0.05, x - cx), pick([30, 50]) * (0.8 + 0.3 * d), 9 * up + 4 * d);
+    // Shrink the branchlet about its foot until every needle stays inside
+    // the cell, so no card shows a cut edge.
+    const fx = cx,
+      fy = oy + S - 8,
+      reach = (x, y, L) => Math.max(Math.abs(x - fx) + L * 1.05, fy - y + L * 1.05),
+      k = Math.min(1, (S / 2 - 10) / Math.max(...tufts.map(([x, y, , L]) => Math.max(Math.abs(x - fx) + L, 0))), (S - 18) / Math.max(...tufts.map(([x, y, , L]) => reach(x, y, L))));
+    for (const [path] of wood)
+      for (const q of path) {
+        q[0] = fx + (q[0] - fx) * k;
+        q[1] = fy + (q[1] - fy) * k;
+      }
+    for (const t of tufts) {
+      t[0] = fx + (t[0] - fx) * k;
+      t[1] = fy + (t[1] - fy) * k;
+      t[3] *= k;
+    }
+    for (const [path, w] of wood) stroke(path, w, '#3b3029');
+    // The lower tufts lie behind and in shade, so paint them first and darker.
+    tufts.sort((p, q) => q[1] - p[1]);
+    const top = Math.min(...tufts.map((t) => t[1])),
+      bottom = Math.max(...tufts.map((t) => t[1]));
+    for (const [x, y, a, L, k] of tufts) {
+      const up = 1 - (y - top) / Math.max(1, bottom - top),
+        hue = pick([98, 116]),
+        sat = pick([20, 30]),
+        lit = 16 + 10 * up + 4 * k;
+      // Needles in pairs from the last hand's breadth of the shoot, widest
+      // spread at the bud and shorter at the sides of the fan.
+      for (let n = 0; n < 96; n++) {
+        const off = (r() + r() - 1) * 1.2,
+          b = a + off,
+          along = r(),
+          x0 = x - Math.cos(a) * L * 0.3 * along,
+          y0 = y - Math.sin(a) * L * 0.3 * along,
+          l = L * (0.62 + 0.38 * r()) * (1 - 0.3 * Math.abs(off)),
+          // Needles at the sides of the fan droop a little.
+          bend = Math.sign(off) * (0.1 + 0.2 * r()),
+          mx = x0 + Math.cos(b - bend) * l * 0.5,
+          my = y0 + Math.sin(b - bend) * l * 0.5,
+          ex = x0 + Math.cos(b) * l,
+          ey = y0 + Math.sin(b) * l + Math.abs(off) * l * 0.12,
+          old = along > 0.6;
+        c.lineWidth = 1.35;
+        c.strokeStyle = hsl(hue + (r() - 0.5) * 10, sat, lit - (old ? 5 : 0) + (r() - 0.5) * 5);
+        c.beginPath();
+        c.moveTo(x0, y0);
+        c.lineTo(mx, my);
+        c.stroke();
+        // The outer half of a needle catches more light, and the newest are
+        // a yellower green.
+        const fresh = !old && r() < 0.35 + 0.3 * up;
+        c.strokeStyle = hsl(fresh ? hue - 22 : hue - 6, sat + (fresh ? 10 : 4), lit + 8 + (fresh ? 7 : 0) + (r() - 0.5) * 6);
+        c.beginPath();
+        c.moveTo(mx, my);
+        c.lineTo(ex, ey);
+        c.stroke();
+      }
+      // The winter bud: a pale, scaly candle standing in the tuft.
+      const bl = L * (0.14 + 0.08 * r());
+      c.lineCap = 'round';
+      c.lineWidth = 3;
+      c.strokeStyle = hsl(32, 14, 44 + 10 * up);
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(x + Math.cos(a) * bl, y + Math.sin(a) * bl);
+      c.stroke();
+      c.lineWidth = 1.6;
+      c.strokeStyle = hsl(36, 12, 66 + 8 * up);
+      c.beginPath();
+      c.moveTo(x + Math.cos(a) * bl * 0.3, y + Math.sin(a) * bl * 0.3);
+      c.lineTo(x + Math.cos(a) * bl * 0.95, y + Math.sin(a) * bl * 0.95);
+      c.stroke();
+    }
   });
   // Clipped azalea: opaque below a ragged top rim, tiling left to right.
   inCell(leafCells.azalea, 0, (ox, oy) => {
