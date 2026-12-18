@@ -115,14 +115,14 @@ function trafficLampSpots(model) {
 // the angle each vehicle has rolled, and the front ones steer. near: the
 // detailed version, with a driver at the wheel.
 function trafficMaterial(map, surface, near) {
-  const m = vehicleMaterial(map, surface, false, { near, driver: near }),
+  const m = vehicleMaterial(map, surface, false, { near, driver: near, reach: TRAFFIC_NEAR }),
     base = m.onBeforeCompile;
   m.userData.lod.value.set(-1, 1e12);
   m.onBeforeCompile = (shader, r) => {
     base(shader, r);
     shader.uniforms.trafficNight = traffic.night;
     shader.vertexShader =
-      'attribute vec4 vehicleLamps;\nattribute vec4 vehicleWheel;\nattribute vec4 vehicleDrive;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\n' +
+      'attribute vec4 vehicleLamps;\nattribute vec4 vehicleWheel;\nattribute vec4 vehicleDrive;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\n' +
       shader.vertexShader
         .replace(
           '#include <beginnormal_vertex>',
@@ -140,10 +140,11 @@ function trafficMaterial(map, surface, near) {
   transformed.xy = vehicleWheel.xy + wheelTurn * (transformed.xy - vehicleWheel.xy);
   transformed.xz = vehicleWheel.xz + steerTurn * (transformed.xz - vehicleWheel.xz);
   vTrafficLamps = vehicleLamps.xyz;
-  vTrafficBlink = position.z > 0. ? vehicleDrive.z : vehicleDrive.y;`,
+  vTrafficBlink = position.z > 0. ? vehicleDrive.z : vehicleDrive.y;
+  vTrafficRear = step(position.x, 0.);`,
         );
     shader.fragmentShader =
-      'varying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nuniform float trafficNight;\n' +
+      'varying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nuniform float trafficNight;\n' +
       shader.fragmentShader.replace(
         '#include <opaque_fragment>',
         `#ifdef USE_MAP
@@ -156,12 +157,24 @@ function trafficMaterial(map, surface, near) {
     inStop = step(abs(lampUV.x - .90625) + abs(lampUV.y - .53125), .004),
     inRoof = step(abs(lampUV.x - .96875) + abs(lampUV.y - .53125), .004),
     inDest = step(.75, lampUV.x) * step(.625, lampUV.y) * step(lampUV.y, .6875) * smoothstep(.25, .6, diffuseColor.r);
-  outgoingLight += vec3(1., .92, .78) * inHead * vTrafficLamps.x * (1.2 + 7. * trafficNight)
-    + vec3(1., .05, .025) * inTail * (vTrafficLamps.y * (.6 + 1.8 * trafficNight) + vTrafficLamps.z * (2.6 + 3.4 * trafficNight))
+  // Lamps light through their lenses: brightest at the bulbs and reflectors
+  // of a head lamp and the red core of a tail lamp, dimmer round them, and
+  // never on the white of a reversing lamp.
+  float lampLum = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)),
+    headK = mix(1., .45 + 1.3 * smoothstep(.04, .45, lampLum), vehicleLook.z),
+    tailK = mix(1., .05 + 2.6 * clamp(diffuseColor.r - diffuseColor.g * 1.5, 0., 1.), vehicleLook.z);
+  outgoingLight += vec3(1., .92, .78) * inHead * headK * vTrafficLamps.x * (1.2 + 7. * trafficNight)
+    + vec3(1., .05, .025) * inTail * tailK * (vTrafficLamps.y * (.6 + 1.8 * trafficNight) + vTrafficLamps.z * (2.6 + 3.4 * trafficNight))
     + vec3(1., .05, .025) * inStop * vTrafficLamps.z * (3. + 3.4 * trafficNight)
     + vec3(1., .8, .46) * inRoof * (.3 + 2.6 * trafficNight)
     + vec3(1., .52, .1) * inDest * (.8 + 2.4 * trafficNight)
     + vec3(1., .36, .03) * inAmber * vTrafficBlink * (2.2 + 4. * trafficNight);
+  // The rear plate, lit from its lamp above (brighter at the top), and the
+  // lamp's own lens; the panel itself gives no light.
+  float inPlate = step(lampUV.x, .5) * step(.75, lampUV.y) * step(lampUV.y, .8125),
+    inPlateLamp = step(abs(lampUV.x - .84375) + abs(lampUV.y - .59375), .004);
+  outgoingLight += diffuseColor.rgb * inPlate * vTrafficRear * vTrafficLamps.y * trafficNight * (.5 - .34 * fract(lampUV.y * 16.))
+    + vec3(1., .97, .9) * inPlateLamp * vTrafficLamps.y * (.4 + 2.6 * trafficNight);
   #endif
   #include <opaque_fragment>`,
       );
@@ -885,6 +898,7 @@ function trafficDraw() {
     t = lifeTime.value,
     shade = traffic.shadow;
   traffic.night.value = night;
+  if (typeof vehicleStreetReady === 'function') vehicleStreetReady();
   let busy = false,
     shaded = 0;
   for (const c of traffic.cars) {

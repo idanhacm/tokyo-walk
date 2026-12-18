@@ -130,13 +130,29 @@ function vehicleSheet() {
   }
   // Tail lamp: a red lens over darker cells, a clear reversing lamp inboard.
   {
+    // Tail lamp: a deep red lens over a reflector, a brighter core where
+    // the lamps sit (a band along the middle, light guides along the edges),
+    // fine ribs in the lens, and the white of the reversing lamp inboard.
     const [x, y, w, h] = cell('tail', '#8a1410', 0.08, 0.25);
     const g = alb.createLinearGradient(0, y, 0, y + h);
-    g.addColorStop(0, '#b01e17');
-    g.addColorStop(0.5, '#7a110e');
-    g.addColorStop(1, '#5a0c0a');
+    g.addColorStop(0, '#7a130f');
+    g.addColorStop(0.5, '#5e0e0b');
+    g.addColorStop(1, '#420908');
     alb.fillStyle = g;
     alb.fillRect(x, y, w, h);
+    const core = alb.createLinearGradient(0, y + h * 0.32, 0, y + h * 0.68);
+    core.addColorStop(0, 'rgba(214,40,28,0)');
+    core.addColorStop(0.5, 'rgba(226,46,32,1)');
+    core.addColorStop(1, 'rgba(214,40,28,0)');
+    alb.fillStyle = core;
+    alb.fillRect(x + w * 0.18, y + h * 0.32, w * 0.8, h * 0.36);
+    alb.fillStyle = '#c8261b';
+    alb.fillRect(x + w * 0.2, y + h * 0.12, w * 0.76, h * 0.07);
+    alb.fillRect(x + w * 0.2, y + h * 0.81, w * 0.76, h * 0.06);
+    for (let i = 4; i < w; i += 7) {
+      alb.fillStyle = 'rgba(20,0,0,0.22)';
+      alb.fillRect(x + i, y, 1.5, h);
+    }
     for (let i = 8; i < h; i += 12) {
       alb.fillStyle = 'rgba(30,0,0,0.3)';
       alb.fillRect(x, y + i, w, 2);
@@ -152,22 +168,103 @@ function vehicleSheet() {
       alb.fillRect(x, y + i, w, 3);
     }
   }
-  // Plate: blank, with a pressed rim and two bolts. Its colour is the tint.
-  {
-    const [x, y, w, h] = cell('plate', '#f2f2ee', 0.35, 0.1);
-    alb.strokeStyle = '#bfbfb9';
-    alb.lineWidth = 3;
-    alb.strokeRect(x + 6, y + 6, w - 12, h - 12);
-    alb.fillStyle = '#8d8d89';
-    for (const cx of [0.25, 0.75]) {
+  // Number plates: a pressed aluminium panel with an embossed rim, two bolts
+  // at the top (a sealing cap over the left one), the characters pressed in
+  // and blurred past reading: a small line at the top (a place name and a
+  // class number), a kana at the left and four large digits in two pairs.
+  // White with green characters for private cars, yellow with black for kei
+  // cars, green with white for commercial vehicles and black with yellow for
+  // kei commercial ones; the plate a two-wheeler carries is the white one.
+  const plate = (name, bg, ink, seed) => {
+    const [x, y, w, h] = cell(name, bg, 0.42, 0.15),
+      r = random(seed);
+    alb.save();
+    alb.beginPath();
+    alb.rect(x, y, w, h);
+    alb.clip();
+    // The rim pressed up round the edge, and its shadow inside.
+    alb.strokeStyle = 'rgba(255,255,255,0.28)';
+    alb.lineWidth = 2;
+    alb.strokeRect(x + 3.5, y + 3.5, w - 7, h - 7);
+    alb.strokeStyle = 'rgba(0,0,0,0.25)';
+    alb.lineWidth = 1.5;
+    alb.strokeRect(x + 5.5, y + 5.5, w - 11, h - 11);
+    // The characters are drawn small and scaled up smooth, which blurs them
+    // the same in every browser (no canvas filters).
+    const q = 4,
+      ink2 = document.createElement('canvas');
+    ink2.width = w / q;
+    ink2.height = h / q;
+    const c2 = ink2.getContext('2d');
+    c2.scale(1 / q, 1 / q);
+    c2.fillStyle = ink;
+    c2.strokeStyle = ink;
+    c2.lineCap = 'round';
+    const bar = (bx, by, bw, bh) => c2.fillRect(bx * w, by * h, bw * w, bh * h);
+    // Top line, small: a few marks of a place name, a gap, three small
+    // digits, merged into a soft line.
+    const n = 2 + Math.floor(r() * 2);
+    c2.globalAlpha = 0.75;
+    for (let i = 0; i < n; i++) bar(0.29 + i * 0.085, 0.17 + 0.02 * r(), 0.062, 0.15);
+    bar(0.31 + n * 0.085 + 0.04, 0.17, 0.15, 0.13);
+    c2.globalAlpha = 1;
+    // The kana: a loop at the left.
+    c2.lineWidth = 0.03 * w;
+    c2.beginPath();
+    c2.arc(w * 0.11, h * 0.66, h * 0.1, 0.4 + r(), 5.4);
+    c2.stroke();
+    // Four large digits as two pairs with a dash between: the strokes of a
+    // pressed figure each, a soft mark of the right size.
+    c2.lineWidth = 0.034 * w;
+    // Each figure a soft mark of strokes in no figure's shape: a frame
+    // open on a random side with a stroke across it at a random height.
+    const digit = (cx) => {
+      const X = (u) => (cx + u * 0.1) * w,
+        Y = (v) => (0.45 + v * 0.42) * h,
+        open = Math.floor(r() * 4),
+        across = 0.3 + 0.4 * r();
+      const corners = [[0.15, 0], [0.85, 0], [0.85, 1], [0.15, 1]];
+      c2.beginPath();
+      for (let i = 0; i < 4; i++) {
+        if (i === open) continue;
+        const [a, b] = [corners[i], corners[(i + 1) % 4]];
+        c2.moveTo(X(a[0]), Y(a[1]));
+        c2.lineTo(X(b[0]), Y(b[1]));
+      }
+      c2.moveTo(X(0.15), Y(across));
+      c2.lineTo(X(0.85), Y(across + 0.1 * (r() - 0.5)));
+      c2.stroke();
+    };
+    for (const cx of [0.24, 0.37, 0.6, 0.73]) digit(cx);
+    bar(0.5, 0.64, 0.05, 0.05);
+    alb.imageSmoothingEnabled = true;
+    alb.globalAlpha = 0.85;
+    alb.drawImage(ink2, x, y, w, h);
+    alb.globalAlpha = 1;
+    // Bolts, the left one under a sealing cap.
+    for (const [cx, rr, c] of [
+      [0.16, 0.075, '#b9bbbd'],
+      [0.84, 0.05, '#8d8f91'],
+    ]) {
+      alb.fillStyle = c;
       alb.beginPath();
-      alb.arc(x + w * cx, y + h * 0.24, 3, 0, 2 * PI);
+      alb.arc(x + w * cx, y + h * 0.2, h * rr, 0, 2 * PI);
       alb.fill();
     }
-    alb.fillStyle = '#222';
-    alb.fillRect(x, y, w, 3);
-    alb.fillRect(x, y + h - 3, w, 3);
-  }
+    alb.restore();
+    // A shade of road dust over the lower half.
+    const gr = grime.createLinearGradient(0, y + h * 0.4, 0, y + h);
+    gr.addColorStop(0, 'rgb(0,0,0)');
+    gr.addColorStop(1, 'rgb(70,70,70)');
+    grime.fillStyle = gr;
+    grime.fillRect(x, y, w, h);
+  };
+  plate('plateW', '#e4e5df', '#1d4f30', 3101);
+  plate('plateY', '#e2bb1c', '#151515', 3102);
+  plate('plateG', '#1f5734', '#e9ebe6', 3103);
+  plate('plateB', '#18191a', '#dcb424', 3104);
+  plate('plate', '#e4e5df', '#1d4f30', 3105);
+  cell('plateLamp', '#c9ccce', 0.05, 0.3);
   // Tread: circumferential grooves and sipes.
   {
     const [x, y, w, h] = cell('tread', '#1d1d1f', 0.88, 0);
@@ -406,7 +503,7 @@ function vehicleSheet() {
 // shade and lamp light as on every other surface (materials.js lightShader).
 // Paint and glass are shaded in vehicles-shading.js: near versions (near)
 // trace the cabin and mirror the street, driven ones (driver) seat a driver.
-function vehicleMaterial(map, surface, far, { near = !far, driver = false } = {}) {
+function vehicleMaterial(map, surface, far, { near = !far, driver = false, reach = 48 } = {}) {
   const m = new T.MeshStandardMaterial({
     vertexColors: true,
     map,
@@ -426,7 +523,10 @@ function vehicleMaterial(map, surface, far, { near = !far, driver = false } = {}
       shader.uniforms.lampPower = localLighting.amount;
       shader.uniforms.streetField = localLighting.field;
     }
-    if (shaded && near) Object.assign(shader.uniforms, vehicleCabinUniforms);
+    if (shaded) {
+      shader.uniforms.vehicleLook = vehicleLook;
+      if (near) Object.assign(shader.uniforms, vehicleCabinUniforms, (lit && vehicleStreetUniforms()) || {});
+    }
     const cabin = shaded && near;
     shader.vertexShader =
       'attribute vec3 vehicleTint;\nattribute vec2 vehicleFinish;\nvarying vec3 vVehicleTint;\nvarying vec2 vVehicleFinish;\nvarying vec3 vVehicleSite;\nuniform vec2 vehicleLod;\n' +
@@ -452,17 +552,21 @@ function vehicleMaterial(map, surface, far, { near = !far, driver = false } = {}
   vVehicleEye = transpose(mat3(vehicleW)) * (cameraPosition - vehicleW[3].xyz);`
             : ''),
       );
-    const body = shaded ? vehicleShadingBody(near, driver) : '';
+    const body = shaded ? vehicleShadingBody(near, driver, reach) : '';
     shader.fragmentShader =
       'varying vec3 vVehicleTint;\nvarying vec2 vVehicleFinish;\nvarying vec3 vVehicleSite;\n' +
       (lit ? 'uniform vec2 streetCenter;\nuniform float lampPower;\nuniform sampler2D streetField;\n' : '') +
       shader.fragmentShader
-        .replace('void main() {', (shaded ? vehicleShadingHead(near) : '') + '\nvoid main() {')
+        .replace('void main() {', (shaded ? vehicleShadingHead(near, lit) : '') + '\nvoid main() {')
         .replace(
           '#include <metalnessmap_fragment>',
           `#include <metalnessmap_fragment>
   float vehiclePaint = texelRoughness.a;
-  float vehicleGrime = texelRoughness.r * vVehicleFinish.y;
+  // Road dust the body carries in the blue of its vertex colour (paint only).
+  float vehicleDustOn = vehiclePaint * step(.999, min(vColor.r, vColor.g)),
+    vehicleDust = vehicleDustOn * clamp(1. - vColor.b, 0., .5) * 2. * vehicleLook.w;
+  diffuseColor.b /= mix(1., max(vColor.b, .5), vehicleDustOn);
+  float vehicleGrime = clamp(texelRoughness.r * vVehicleFinish.y + vehicleDust * (.3 + .7 * vVehicleFinish.y), 0., 1.);
   // The glass cell, sampled at one point (vehicleCells.glass).
   float vehicleGlass = step(abs(vMapUv.x - .5625) + abs(vMapUv.y - .0625), .004);
   diffuseColor.rgb *= mix(vec3(1.), vVehicleTint, vehiclePaint);
@@ -625,6 +729,7 @@ function vehicleStream() {
   if (shade) vehicleShadowDone(shade, shaded);
   vehicleFleet.moved = false;
   vehicleFleet.at = [x, z];
+  if (typeof vehicleStreetReady === 'function') vehicleStreetReady();
   dirty = true;
   if (typeof bicycleStream === 'function') bicycleStream();
 }

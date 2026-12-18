@@ -46,10 +46,20 @@ const vehicleCells = {
   cloth: [768, 576, 64, 64],
   // A bus's destination display: amber LED dots on black, lit by traffic.
   dest: [768, 640, 256, 64],
+  // Number plates: a pressed panel in its frame with bolts, the characters
+  // blurred past reading (a small top line over a kana and four large
+  // digits): white with green for private cars, yellow with black for kei
+  // cars, green with white for commercial vehicles, black with yellow for
+  // kei commercial ones. The lamp over the rear plate: a clear lens.
+  plateW: [0, 768, 128, 64],
+  plateY: [128, 768, 128, 64],
+  plateG: [256, 768, 128, 64],
+  plateB: [384, 768, 128, 64],
+  plateLamp: [832, 576, 64, 64],
 };
 // Plain cells are sampled at their centre only, so no mip level ever reaches
 // into a neighbouring cell.
-const vehiclePlain = new Set(['glass', 'trim', 'chrome', 'under', 'amber', 'headPlain', 'tailPlain', 'seat', 'stop', 'roofLamp', 'cloth']);
+const vehiclePlain = new Set(['glass', 'trim', 'chrome', 'under', 'amber', 'headPlain', 'tailPlain', 'seat', 'stop', 'roofLamp', 'cloth', 'plateLamp']);
 function vehicleUV(name) {
   const [x, y, w, h] = vehicleCells[name];
   if (vehiclePlain.has(name)) return [(x + w / 2) / 1024, (y + h / 2) / 1024, (x + w / 2) / 1024, (y + h / 2) / 1024];
@@ -59,7 +69,8 @@ function vehicleTint(hex) {
   const c = new T.Color(hex);
   return [c.r, c.g, c.b];
 }
-const vehicleWhite = [1, 1, 1];
+const vehicleWhite = [1, 1, 1],
+  vehicleFrit = [0.035, 0.035, 0.035];
 // A geometry under construction: positions, normals, uvs, colours, indices.
 function vehicleGeo() {
   return { p: [], n: [], u: [], c: [], i: [] };
@@ -78,10 +89,11 @@ function vehicleNorm(a) {
 function vehicleQuadN(g, pts, ns, uvs, col) {
   const base = g.p.length / 3;
   for (let k = 0; k < 4; k++) {
+    const c = Array.isArray(col[0]) ? col[k] : col;
     g.p.push(pts[k][0], pts[k][1], pts[k][2]);
     g.n.push(ns[k][0], ns[k][1], ns[k][2]);
     g.u.push(uvs[k][0], uvs[k][1]);
-    g.c.push(col[0], col[1], col[2]);
+    g.c.push(c[0], c[1], c[2]);
   }
   g.i.push(base, base + 1, base + 2, base, base + 2, base + 3);
 }
@@ -400,14 +412,26 @@ function vehicleLoft(g, s, fine) {
     const steps = fine ? 6 : 2;
     for (let i = 1; i < steps; i++) xs.push(a + Ra * Math.cos((i / steps) * PI));
   }
-  for (const x of [s.xc, s.xf, s.xr, s.xt, ...s.top.map((p) => p[0]), ...(fine ? [...(s.glass || []).flat(), ...(s.pillars || []).flat()] : [])])
+  // The screen stops short of the roof under a header of paint (s.header,
+  // m along the slope), with a band of black frit printed round its top and
+  // its foot (s.frit) where it sits on the cowl; the rear glass has a frit
+  // band under the roof.
+  const slope = (a, b) => Math.hypot(1, (line(s.top, a) - line(s.top, b)) / (a - b || 1)),
+    sF = slope(s.xc, s.xf),
+    sB = slope(s.xr, s.xt),
+    frit = s.frit ?? 0.045,
+    xHead = s.xf + (s.header ?? 0) / sF,
+    xFrit = xHead + frit / sF,
+    xCowl = s.xc - (frit * 0.8) / sF,
+    xRear = s.xr - (frit * 0.9) / sB;
+  for (const x of [s.xc, s.xf, s.xr, s.xt, ...(s.header ? [xHead] : []), ...s.top.map((p) => p[0]), ...(fine ? [xFrit, xCowl, ...(s.rearGlass ? [xRear] : []), ...(s.glass || []).flat(), ...(s.pillars || []).flat()] : [])])
     if (x > xB && x < xF) xs.push(x);
   xs.sort((a, b) => b - a);
   const step = fine ? 0.3 : 1.2;
   for (let i = 0; i < xs.length - 1; i++)
     if (xs[i] - xs[i + 1] > step) xs.splice(i + 1, 0, xs[i] - Math.min(step, (xs[i] - xs[i + 1]) / 2));
   const st = [];
-  for (const x of xs) if (x <= xF && x >= xB && (!st.length || st[st.length - 1] - x > (fine ? 0.0005 : 0.16))) st.push(x);
+  for (const x of xs) if (x <= xF && x >= xB && (!st.length || st[st.length - 1] - x > (fine || (s.header && x === xHead) ? 0.0005 : 0.16))) st.push(x);
   if (st[st.length - 1] > xB + 1e-4) st.push(xB);
   const rows = fine ? [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16] : [0, 4, 6, 8, 12, 14, 16];
   const roles = fine
@@ -439,7 +463,9 @@ function vehicleLoft(g, s, fine) {
     if (role === 'seal') return 'trim';
     if (role === 'glass') return within(s.pillars, xm) ? s.pillar || 'trim' : within(s.glass, xm) ? 'glass' : 'paint';
     if (role === 'frame') return z === 'shield' || z === 'back' ? 'paint' : s.frame || 'paint';
-    return z === 'shield' || (z === 'back' && s.rearGlass) ? 'glass' : 'paint';
+    if (z === 'shield') return xm < xHead ? 'paint' : xm < xFrit || xm > xCowl ? 'frit' : 'glass';
+    if (z === 'back' && s.rearGlass) return xm > xRear ? 'frit' : 'glass';
+    return 'paint';
   };
   // Normals are smoothed within a group: creases at the sill, the shoulder,
   // round the glass and where bonnet meets screen and screen meets roof.
@@ -488,6 +514,18 @@ function vehicleLoft(g, s, fine) {
     const [u0, v0, u1, v1] = vehicleUV('paint');
     return [u0 + ((u1 - u0) * (p[0] - xB)) / L, v0 + ((v1 - v0) * Math.min(p[1], 1.98)) / 2];
   };
+  // Dust, 0 to .5: a plume behind each wheel fading up the door, more on
+  // work vehicles.
+  const dustK = s.van ? 0.5 : 0.32;
+  const dust = (p) => {
+    let f = 0;
+    for (const a of axles) {
+      const d = a - Ra * 0.75 - p[0];
+      f = Math.max(f, d > 0 ? Math.exp(-(((d - 0.12) / 0.42) ** 2)) : Math.exp(-((d / 0.2) ** 2)) * 0.5);
+    }
+    const up = clamp((p[1] - s.clear) / 0.75, 0, 1);
+    return dustK * Math.min(1, f * (1 - up) ** 1.5 + 0.25 * (1 - clamp(up * 3, 0, 1)));
+  };
   const tris = [];
   for (let i = 0; i < I - 1; i++)
     for (let k = 0; k < K - 1; k++) {
@@ -499,8 +537,11 @@ function vehicleLoft(g, s, fine) {
         nB = vn(i + 1, k, i, k),
         nC = vn(i + 1, k + 1, i, k),
         nD = vn(i, k + 1, i, k);
-      const cell = cells[i][k];
-      let uv;
+      let cell = cells[i][k],
+        uv;
+      // Frit: glass printed black, glossy under its face.
+      const fritted = cell === 'frit';
+      if (fritted) cell = 'glass';
       if (cell === 'paint') uv = [A, B, C, D].map(paintUV);
       else {
         const [u0, v0, u1, v1] = vehicleUV(cell);
@@ -511,12 +552,22 @@ function vehicleLoft(g, s, fine) {
           [u0, v1],
         ];
       }
-      const col = cell === 'glass' && s.privacy && st[i] < s.privacy ? s.privacyTint : vehicleWhite;
+      let col = fritted ? vehicleFrit : cell === 'glass' && s.privacy && st[i] < s.privacy ? s.privacyTint : vehicleWhite;
+      // Road dust on the paint, thrown up behind the wheels and along the
+      // sills (the shader reads it from the blue of the vertex colour).
+      if (cell === 'paint') {
+        const [dA, dB, dC, dD] = [A, B, C, D].map(dust);
+        if (dA + dB + dC + dD > 0.01) col = { A: dA, B: dB, C: dC, D: dD };
+      }
+      const cA = col.A === undefined ? col : [1, 1, 1 - col.A],
+        cB = col.A === undefined ? col : [1, 1, 1 - col.B],
+        cC = col.A === undefined ? col : [1, 1, 1 - col.C],
+        cD = col.A === undefined ? col : [1, 1, 1 - col.D];
       // Right half (z > 0): A, D, C, B is counterclockwise from outside.
-      vehicleQuadN(g, [A, D, C, B], [nA, nD, nC, nB], [uv[0], uv[3], uv[2], uv[1]], col);
+      vehicleQuadN(g, [A, D, C, B], [nA, nD, nC, nB], [uv[0], uv[3], uv[2], uv[1]], [cA, cD, cC, cB]);
       tris.push(...A, ...D, ...C, ...nA, ...nD, ...nC, ...A, ...C, ...B, ...nA, ...nC, ...nB);
       const m = (p) => [p[0], p[1], -p[2]];
-      vehicleQuadN(g, [m(A), m(B), m(C), m(D)], [m(nA), m(nB), m(nC), m(nD)], uv, col);
+      vehicleQuadN(g, [m(A), m(B), m(C), m(D)], [m(nA), m(nB), m(nC), m(nD)], uv, [cA, cB, cC, cD]);
     }
   // Underbody: a flat floor, and wells over the tyres with liners behind them.
   const zi = W2 - 0.065 - s.tw,
@@ -761,8 +812,9 @@ function vehicleFront(g, body, dir, y0, y1, zt, zb, cell, col = vehicleWhite, li
     false,
   );
 }
-// A blank plate on a bracket at height y on the front or back, in a recess.
-function vehiclePlate(g, body, dir, y, tint, recess = true) {
+// A plate on a bracket at height y on the front or back, in a recess, with
+// a lamp over the rear one.
+function vehiclePlate(g, body, dir, y, cell, recess = true) {
   const hit = vehicleCast(body, ...vehicleAlong(body, dir, y, 0));
   if (!hit) return;
   if (recess && body.fine) vehicleFront(g, body, dir, y - 0.1, y + 0.095, 0.2, 0.2, 'trim', [0.16, 0.165, 0.17], 0.002, 4, 1);
@@ -777,8 +829,16 @@ function vehiclePlate(g, body, dir, y, tint, recess = true) {
     o = [p[0] + ax * 0.012, p[1] + ay * 0.012],
     w = 0.165,
     h = 0.0825;
-  const P = (a, b) => [o[0] + ux * b, o[1] + uy * b, a];
-  vehicleQuad(g, P(-w, -h), P(w, -h), P(w, h), P(-w, h), 'plate', vehicleTint(tint), [ax, ay, 0], dir > 0 ? [[1, 1], [0, 1], [0, 0], [1, 0]] : [[0, 1], [1, 1], [1, 0], [0, 0]]);
+  const P = (a, b, out = 0) => [o[0] + ux * b + ax * out, o[1] + uy * b + ay * out, a];
+  vehicleQuad(g, P(-w, -h), P(w, -h), P(w, h), P(-w, h), cell, vehicleWhite, [ax, ay, 0], dir > 0 ? [[1, 1], [0, 1], [0, 0], [1, 0]] : [[0, 1], [1, 1], [1, 0], [0, 0]]);
+  if (dir < 0 && body.fine) {
+    // The lamp over the rear plate: a dark housing standing out of the
+    // recess above it, its clear lens on the underside.
+    const lo = h + 0.01,
+      hi = h + 0.036;
+    vehicleHex(g, [P(-0.065, lo, -0.004), P(0.065, lo, -0.004), P(0.065, lo, 0.03), P(-0.065, lo, 0.03), P(-0.065, hi, -0.004), P(0.065, hi, -0.004), P(0.065, hi, 0.024), P(-0.065, hi, 0.024)], 'trim');
+    vehicleQuad(g, P(-0.05, lo - 0.0015, 0.004), P(0.05, lo - 0.0015, 0.004), P(0.05, lo - 0.0015, 0.024), P(-0.05, lo - 0.0015, 0.024), 'plateLamp', vehicleWhite, [-ux, -uy, 0]);
+  }
 }
 // A thin dark line along a path on the side, cast across (both sides):
 // pts [[x, y], ...], each leg split into short steps.
@@ -895,6 +955,13 @@ function vehicleEnds(g, body, s) {
           [z0, z1] = E.reflector.z;
         vehicleDecal(g, body, 2, 1, (u, v) => vehicleAlong(body, dir, y0 + (y1 - y0) * v, k * (z0 + (z1 - z0) * u)), 'tailPlain', vehicleWhite, 0.004, false);
       }
+    // Glass in a slab back: the windows of the rear doors, split by the
+    // doors' shut line.
+    if (E.window) {
+      const [y0, y1, zt, zb] = E.window;
+      vehicleFront(g, body, dir, y0, y1, zt, zb, 'glass', s.privacyTint || vehicleWhite, 0.004, fine ? 4 : 1, 1);
+      if (fine) vehicleFront(g, body, dir, y0 - 0.02, y1 + 0.02, 0.012, 0.012, 'trim', vehicleWhite, 0.005, 1, 1);
+    }
     if (E.stop) {
       const [y0, y1, hw] = E.stop;
       vehicleFront(g, body, dir, y0, y1, hw, hw, 'stop', vehicleWhite, 0.006, fine ? 4 : 1, 1);
@@ -961,14 +1028,36 @@ function vehicleCarModel(s, fine) {
   if (fine) {
     vehicleWipers(g, body, s);
     vehicleSides(g, body, s);
+    vehicleUnder(g, body, s);
   }
   if (s.extra) s.extra(g, body, fine);
   return g;
 }
+// Under the body, near versions: rubber mud flaps behind the wheels of work
+// vehicles, and the tail pipe under the rear bumper on the left, its end
+// dark inside.
+function vehicleUnder(g, body, s) {
+  const Ra = s.R + (s.gap ?? 0.05);
+  if (s.van || s.flaps)
+    for (const a of s.axles) {
+      const x = a - Ra - 0.015,
+        z1 = body.halfW(x) - 0.03,
+        z0 = z1 - s.tw - 0.03;
+      if (x < body.xB + 0.05) continue;
+      for (const k of [-1, 1]) vehicleBox(g, x - 0.008, s.clear * 0.45 + 0.04, k > 0 ? z0 : -z1, x, s.R * 1.25, k > 0 ? z1 : -z0, 'trim');
+    }
+  if (s.pipe === false) return;
+  const x0 = body.xB + 0.5,
+    x1 = body.xB + 0.03,
+    y = s.clear - 0.035,
+    z = -(body.W2 * 0.55);
+  vehicleTube(g, [x0, y + 0.01, z], [x1, y, z], 0.026, 8, 'chrome', vehicleTint(0x6f7378));
+  vehicleTube(g, [x1 + 0.02, y, z], [x1 + 0.004, y, z], 0.02, 8, 'under', vehicleWhite, true);
+}
 
 // Plates are blank: white for private cars, yellow for kei, green for
 // commercial vans and taxis, black for kei commercial.
-const vehiclePlates = { white: 0xf0f0ea, kei: 0xf2cf3c, green: 0x2f6a46, black: 0x1d1d1f };
+const vehiclePlates = { white: 'plateW', kei: 'plateY', green: 'plateG', black: 'plateB' };
 // Lamps: y [bottom, top at the inner end, bottom, top at the outer end],
 // t [inner, outer] degrees round the corner from straight ahead.
 function vehicleSpecs() {
@@ -984,7 +1073,7 @@ function vehicleSpecs() {
       rim: 'steel', mirror: [1.08, 1.01], seams: [0.86, 0.06, -0.91], handles: [0.14, -0.8], fuel: [-1.22, 0.82],
       front: { lamp: { y: [0.6, 0.66, 0.6, 0.76], t: [-16, 66], sag: 0.012 }, grille: { y: [0.6, 0.665], z: [0.22, 0.21], frame: 'trim' }, intake: { y: [0.22, 0.34], z: [0.36, 0.4] }, plate: [0.43, P.kei], bumper: 0.54 },
       rear: { lamp: { y: [0.8, 1.04, 0.8, 1.04], t: [4, 70] }, amber: { y: [0.8, 0.86, 0.8, 0.86], t: [6, 68] }, plate: [0.64, P.kei], bumper: 0.52, stop: [1.64, 1.67, 0.16], wiper: [1.3, 0.34], reflector: { y: [0.33, 0.37], z: [0.5, 0.62] }, lower: [0.2, 0.27, 0.62] },
-      privacy: -0.5, privacyTint: [0.45, 0.47, 0.5], rail: [-0.9, -1.55, 1.0],
+      privacy: -0.5, privacyTint: [0.2, 0.21, 0.23], rail: [-0.9, -1.55, 1.0],
     },
     // A one-box kei van, cab over the front wheels.
     keiVan: {
@@ -995,7 +1084,7 @@ function vehicleSpecs() {
       rim: 'van', mirror: [1.36, 1.1], seams: [0.4, -0.66], handles: [0.5, -0.55], handleCell: 'trim', noRepeater: true,
       front: { lamp: { y: [0.62, 0.73, 0.62, 0.77], t: [-14, 58] }, grille: { y: [0.64, 0.74], z: [0.28, 0.28], frame: 'trim' }, bar: [0.2, 0.46, 0.7], barIntake: [0.26, 0.36, 0.36], plate: [0.33, P.kei] },
       rear: { lamp: { y: [0.62, 0.98, 0.62, 0.98], t: [0, 50] }, amber: { y: [0.62, 0.7, 0.62, 0.7], t: [2, 48] }, bar: [0.18, 0.4, 0.71], plate: [0.6, P.kei], stop: [1.78, 1.81, 0.16], wiper: [1.3, 0.34] },
-      privacy: 0.2, privacyTint: [0.5, 0.52, 0.55], rail: [-0.66, -1.5, 1.02], van: true,
+      privacy: 0.2, privacyTint: [0.22, 0.23, 0.25], rail: [-0.66, -1.5, 1.02], van: true, header: 0.07, mirrorCell: 'trim',
     },
     // A compact hatchback.
     hatch: {
@@ -1027,7 +1116,7 @@ function vehicleSpecs() {
       rim: 'steel', seams: [1.06, 0.42, -0.82], handles: [0.3, -0.7], handleCell: 'chrome', fuel: [-1.75, 0.9],
       front: { lamp: { y: [0.66, 0.735, 0.68, 0.8], t: [-22, 60] }, grille: { y: [0.48, 0.7], z: [0.36, 0.32], frame: 'chrome' }, intake: { y: [0.2, 0.32], z: [0.46, 0.5] }, plate: [0.41, P.green], bumper: 0.5 },
       rear: { lamp: { y: [0.86, 1.3, 0.86, 1.3], t: [2, 52] }, amber: { y: [0.86, 0.94, 0.86, 0.94], t: [4, 50] }, plate: [0.64, P.green], bumper: 0.55, stop: [1.64, 1.67, 0.18], wiper: [1.3, 0.36], reflector: { y: [0.33, 0.37], z: [0.55, 0.68] }, lower: [0.2, 0.27, 0.62] },
-      taxi: true, privacy: -0.8, privacyTint: [0.5, 0.52, 0.55],
+      taxi: true, privacy: -0.8, privacyTint: [0.26, 0.27, 0.29],
     },
     // A people carrier with sliding rear doors and roof rails.
     minivan: {
@@ -1038,7 +1127,7 @@ function vehicleSpecs() {
       rim: 'alloy', mirror: [1.42, 1.12], seams: [1.12, 0.3, -0.94], handles: [0.38, -0.86], handleCell: 'chrome', fuel: [-1.95, 0.92],
       front: { lamp: { y: [0.66, 0.74, 0.7, 0.82], t: [-24, 64], sag: 0.01 }, grille: { y: [0.56, 0.74], z: [0.34, 0.3], frame: 'chrome' }, intake: { y: [0.2, 0.37], z: [0.46, 0.52] }, plate: [0.46, P.white], fog: { y: [0.275, 0.325], t: [30, 50] }, bumper: 0.54 },
       rear: { lamp: { y: [0.86, 1.22, 0.86, 1.22], t: [-4, 50] }, amber: { y: [0.86, 0.93, 0.86, 0.93], t: [-2, 48] }, plate: [0.64, P.white], bumper: 0.56, stop: [1.79, 1.82, 0.2], wiper: [1.3, 0.36], reflector: { y: [0.33, 0.37], z: [0.55, 0.68] }, lower: [0.2, 0.28, 0.64] },
-      privacy: 0.3, privacyTint: [0.42, 0.44, 0.47], rail: [-0.95, -2.0, 1.03], roofRails: true,
+      privacy: 0.3, privacyTint: [0.17, 0.18, 0.2], rail: [-0.95, -2.0, 1.03], roofRails: true,
     },
     // A one-box delivery van, panel sides, steel wheels.
     van: {
@@ -1048,8 +1137,8 @@ function vehicleSpecs() {
       glass: [[2.18, 1.0]], pillar: 'trim', frame: 'trim', rearGlass: true,
       rim: 'van', mirror: [2.0, 1.17], seams: [1.04, 0.92, -0.36], handles: [1.1, 0.8], handleCell: 'trim', noRepeater: true,
       front: { lamp: { y: [0.66, 0.8, 0.66, 0.82], t: [-10, 52] }, grille: { y: [0.66, 0.8], z: [0.42, 0.42], frame: 'trim' }, bar: [0.22, 0.54, 0.8], barIntake: [0.28, 0.4, 0.42], plate: [0.4, P.green] },
-      rear: { lamp: { y: [0.62, 0.98, 0.62, 0.98], t: [0, 44] }, amber: { y: [0.62, 0.7, 0.62, 0.7], t: [2, 42] }, bar: [0.2, 0.42, 0.8], plate: [0.66, P.green], stop: [1.9, 1.93, 0.18] },
-      rail: [0.9, -0.4, 1.1], van: true,
+      rear: { lamp: { y: [0.62, 0.98, 0.62, 0.98], t: [0, 44] }, amber: { y: [0.62, 0.7, 0.62, 0.7], t: [2, 42] }, bar: [0.2, 0.42, 0.8], plate: [0.66, P.green], stop: [1.9, 1.93, 0.18], wiper: [1.42, 0.42], window: [1.24, 1.8, 0.68, 0.7] },
+      rail: [0.9, -0.4, 1.1], van: true, header: 0.09, mirrorCell: 'trim',
     },
   };
 }
@@ -1087,7 +1176,7 @@ function vehicleKeiTruck(fine) {
     L: 1.32, ox: 1.0375, W: 1.475, H: 1.78, R: 0.27, tw: 0.145, axles: [1.3, -0.6], clear: 0.2, cornerF: 0.18, cornerB: 0.04,
     top: [[1.6975, 0.5], [1.692, 0.68], [1.675, 0.84], [1.64, 0.96], [1.6, 1.02], [1.25, 1.74], [0.95, 1.78], [0.46, 1.77], [0.41, 1.7], [0.3775, 1.16]],
     belt: [[1.6, 1.06], [0.38, 1.1]], xc: 1.6, xf: 1.25, xr: 0.43, xt: 0.38, roofW: 0.88, crown: 0.03, tumble: 0.025, tuck: 0.05, filletB: 0.02,
-    glass: [[1.6, 0.62]], pillar: 'trim', frame: 'trim', rearGlass: true, rim: 'van', mirror: [1.48, 1.14],
+    glass: [[1.6, 0.62]], pillar: 'trim', frame: 'trim', rearGlass: true, rim: 'van', mirror: [1.48, 1.14], mirrorCell: 'trim', header: 0.06,
     seams: [0.6], handles: [0.7], handleCell: 'trim', noRepeater: true,
     front: { lamp: { y: [0.66, 0.82, 0.66, 0.84], t: [-12, 46] }, grille: { y: [0.7, 0.84], z: [0.3, 0.3], frame: 'trim' }, bar: [0.24, 0.5, 0.71], barIntake: [0.3, 0.4, 0.3], plate: [0.37, P.black] },
     rear: {},
@@ -1123,7 +1212,7 @@ function vehicleKeiTruck(fine) {
       vehicleFace(g, bx0 - 0.024, -1, k * 0.57, k * 0.645, 0.42, 0.51, 'amber');
       vehicleTube(g, [-0.6, 0.55, k * 0.6], [-0.6, 0.55, k * 0.75], 0.03, 5, 'under');
     }
-    vehicleFace(g, bx0 - 0.01, -1, -0.165, 0.165, 0.36, 0.52, 'plate', vehicleTint(P.black));
+    vehicleQuad(g, [bx0 - 0.01, 0.36, -0.165], [bx0 - 0.01, 0.36, 0.165], [bx0 - 0.01, 0.52, 0.165], [bx0 - 0.01, 0.52, -0.165], P.black, vehicleWhite, [-1, 0, 0], [[0, 1], [1, 1], [1, 0], [0, 0]]);
     vehicleBox(g, bx0 - 0.03, 0.3, -0.6, bx0 + 0.05, 0.38, 0.6, 'trim');
   } else {
     vehicleFace(g, bx0 - 0.01, -1, -0.62, 0.62, 0.4, 0.53, 'tailPlain');
@@ -1138,7 +1227,7 @@ function vehicleBoxTruck(fine) {
     L: 1.62, ox: 2.19, W: 1.7, H: 2.26, R: 0.36, tw: 0.195, axles: [2.3, -1.15], clear: 0.42, cornerF: 0.16, cornerB: 0.04,
     top: [[3.0, 0.86], [2.996, 1.0], [2.986, 1.12], [2.97, 1.2], [2.82, 2.06], [2.66, 2.22], [1.5, 2.26], [1.44, 2.2], [1.38, 1.4]],
     belt: [[2.97, 1.24], [1.39, 1.26]], xc: 2.97, xf: 2.8, xr: 1.45, xt: 1.39, roofW: 0.9, crown: 0.03, tumble: 0.02, tuck: 0.04, filletB: 0.02,
-    glass: [[2.97, 1.86]], pillar: 'trim', frame: 'trim', rearGlass: false, rim: 'van',
+    glass: [[2.97, 1.86]], pillar: 'trim', frame: 'trim', rearGlass: false, rim: 'van', header: 0.1,
     seams: [1.86], handles: [1.95], handleCell: 'trim', noRepeater: true,
     front: { lamp: { y: [0.66, 0.8, 0.66, 0.8], t: [-14, 40] }, grille: { y: [0.9, 1.1], z: [0.6, 0.6], frame: 'trim' }, bar: [0.3, 0.6, 0.86], barIntake: [0.36, 0.5, 0.5], plate: [0.45, P.green] },
     rear: {},
@@ -1212,7 +1301,7 @@ function vehicleBoxTruck(fine) {
       vehicleQuad(g, [2.897, 1.58, k * 1.03], [2.897, 1.58, k * 1.13], [2.897, 2.05, k * 1.13], [2.897, 2.05, k * 1.03], 'chrome', vehicleTint(0x8e98a1), [-1, 0, 0]);
     }
     vehicleTube(g, [0.2, 0.6, 0.66], [0.95, 0.6, 0.66], 0.17, 10, 'chrome', vehicleTint(0xb0b5ba), true);
-    vehicleFace(g, x0 - 0.074, -1, -0.165, 0.165, 0.2, 0.36, 'plate', vehicleTint(P.green));
+    vehicleQuad(g, [x0 - 0.074, 0.2, -0.165], [x0 - 0.074, 0.2, 0.165], [x0 - 0.074, 0.36, 0.165], [x0 - 0.074, 0.36, -0.165], P.green, vehicleWhite, [-1, 0, 0], [[0, 1], [1, 1], [1, 0], [0, 0]]);
     vehicleWipers(g, body, s);
     vehicleSides(g, body, s);
   } else {
@@ -1374,7 +1463,7 @@ function vehicleScooter(fine, box = false) {
   vehicleBlob(g, [[-0.42, 0.27, 0.165, 0.004, 0.004], [-0.45, 0.275, 0.165, 0.05, 0.05], [-0.7, 0.32, 0.165, 0.055, 0.055], [-0.78, 0.335, 0.165, 0.045, 0.045], [-0.79, 0.336, 0.165, 0.004, 0.004]], vehicleY, vehicleZ, fine ? 10 : 4, 'chrome', vehicleTint(0x5c6066));
   // Tail lamp, plate on its bracket under it, the rear guard.
   vehicleFace(g, -0.902, -1, -0.055, 0.055, 0.6, 0.66, 'tail');
-  vehicleQuad(g, [-0.93, 0.44, -0.085], [-0.93, 0.44, 0.085], [-0.95, 0.53, 0.085], [-0.95, 0.53, -0.085], 'plate', vehicleTint(0xf0f0ea), [-1, 0.2, 0]);
+  vehicleQuad(g, [-0.93, 0.44, -0.085], [-0.93, 0.44, 0.085], [-0.95, 0.53, 0.085], [-0.95, 0.53, -0.085], 'plate', vehicleWhite, [-1, 0.2, 0], [[0, 1], [1, 1], [1, 0], [0, 0]]);
   bicycleGuard(g, xr, R, 1.9, 3.0, fine, 'trim', dark, R + 0.03, 0.055);
   if (fine) {
     // Grips, levers and mirrors on stalks.
@@ -1493,7 +1582,7 @@ function vehicleMotorbike(fine, stand = true) {
     vehicleBlob(g, [[-0.92, 0.72, k * 0.15, 0.004, 0.004], [-0.93, 0.72, k * 0.15, 0.02, 0.02], [-0.98, 0.72, k * 0.15, 0.022, 0.022], [-0.985, 0.72, k * 0.15, 0.004, 0.004]], vehicleY, vehicleZ, fine ? 8 : 4, 'amber');
     if (fine) bicyclePath(g, [[-0.9, 0.73, k * 0.05], [-0.93, 0.72, k * 0.14]], 0.007, 4, 'trim', dark);
   }
-  vehicleQuad(g, [-0.98, 0.56, -0.1], [-0.98, 0.56, 0.1], [-1.0, 0.68, 0.1], [-1.0, 0.68, -0.1], 'plate', vehicleTint(0xf0f0ea), [-1, 0.2, 0]);
+  vehicleQuad(g, [-0.98, 0.56, -0.1], [-0.98, 0.56, 0.1], [-1.0, 0.68, 0.1], [-1.0, 0.68, -0.1], 'plate', vehicleWhite, [-1, 0.2, 0], [[0, 1], [1, 1], [1, 0], [0, 0]]);
   if (!stand) return g;
   // Lean about the tyre contact line onto the side stand.
   if (fine) bicyclePath(g, [[-0.08, 0.2, -0.1], [-0.02, 0.1, -0.2], [0.02, 0.0, -0.27]], 0.012, 5, 'trim', dark);

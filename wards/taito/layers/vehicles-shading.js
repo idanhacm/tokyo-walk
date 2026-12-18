@@ -1,7 +1,7 @@
 // Vehicle shading, shared by parked (vehicles-fleet.js) and moving vehicles
 // (traffic-cars.js): paint under a clear coat and glass that mirror the sky
-// and, near the walker, the street and the buildings across it (the same
-// picture the shop windows reflect, rooms-interiors.js); behind the glass a
+// and, near the walker, the street and the buildings across it (traced over
+// the canyon map of light-canyon.js); behind the glass a
 // simple cabin traced in the shader (seats with headrests, a dashboard, the
 // steering wheel on the right, a driver in moving vehicles) and the far
 // windows; and soft contact shadows on the road under every vehicle, with
@@ -36,28 +36,197 @@ const vehicleCabinUniforms = {
   vehicleRoom: { value: vehicleKinds.map((n) => new T.Vector4(...(vehicleCabins[n] || [0, [0, 0, 0, -1]])[1])) },
 };
 
+// The street that paint and glass mirror within reach of the eye: the canyon
+// map's picture of the buildings round the walker (light-canyon.js: the top
+// of what stands on every metre, the height of the sun's shadow, the colour
+// of the walls by day and the light of the shop fronts and signs by night),
+// shared by reference. vehicleLook: x the street (0 shows only the sky and a
+// plain street, for comparisons), y the new paint and glass, z the plates
+// and lamps, w the grime.
+const vehicleStreetMap = { value: null },
+  vehicleLook = { value: new T.Vector4(1, 1, 1, 1) };
+// Points the street map at the canyon's shade target once it exists.
+function vehicleStreetReady() {
+  if (!vehicleStreetMap.value && typeof canyon === 'object' && canyon.shade) vehicleStreetMap.value = canyon.shade.texture;
+}
+// The street's uniforms, or null where there is no canyon map.
+function vehicleStreetUniforms() {
+  if (typeof canyon !== 'object' || !canyon.frame || !canyon.look || !canyon.night) return null;
+  vehicleStreetReady();
+  return { vehicleStreetMap, vehicleStreetFrame: canyon.frame, vehicleStreetOn: canyon.look, vehicleStreetNight: canyon.night };
+}
+// GLSL: what a ray from p along r meets in the street. It steps over the
+// height map (1 m texels, 256 m square, 8 bits of 25 cm) from the vehicle
+// outward, lengthening its stride with distance, until it passes under the
+// top of a wall or reaches the road; the crossing is found between the last
+// two steps. A wall is lit by the sun where it faces it above the shadow of
+// the roofs across the street, its windows filtered by the pixel's footprint
+// (fw: the spread of the reflected rays across one pixel), with shop fronts
+// along its foot; by night the shop fronts and signs glow with the light the
+// canyon map holds and some windows are lit. rgb, and a: the share of the
+// pixel that meets the street (0: the ray goes on to the sky).
+function vehicleStreetGlsl() {
+  const size = typeof canyon === 'object' && canyon.mapSize ? canyon.mapSize : 256,
+    res = typeof canyon === 'object' && canyon.shadeRes ? canyon.shadeRes : 256;
+  return `#define VEHICLE_STREET
+uniform sampler2D vehicleStreetMap;
+uniform vec3 vehicleStreetFrame;
+uniform vec4 vehicleStreetOn,vehicleStreetNight;
+float vehicleHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}
+vec2 vehicleStreetUv(vec2 q){return (q-vehicleStreetFrame.xy)*${(1 / size).toFixed(8)}+.5;}
+// A pulse from a to b on the unit cell, averaged over the footprint w.
+float vehiclePulse(float x,float a,float b,float w){
+  w=max(w,1e-4);
+  float i0=floor(x-w*.5),i1=floor(x+w*.5);
+  float f0=x-w*.5-i0,f1=x+w*.5-i1;
+  float c0=clamp(f0,a,b)-a,c1=clamp(f1,a,b)-a;
+  return clamp(((i1-i0)*(b-a)+c1-c0)/w,0.,1.);
+}
+vec4 vehicleStreet(vec3 p,vec3 r,vec3 amb,vec3 sunC,vec3 sunD,vec2 fw){
+  float h=length(r.xz);
+  if(vehicleStreetOn.x<=0.||h<.03)return vec4(0.);
+  bool night=vehicleStreetNight.w>.5;
+  vec2 d=r.xz/h;
+  float k=r.y/h,sg=k<-1e-4?p.y/-k:1e4,s=.3,sp=0.,hit=-1.,shade=0.;
+  for(int i=0;i<26;i++){
+    if(s>sg)break;
+    vec2 uv=vehicleStreetUv(p.xz+d*s);
+    if(any(lessThan(uv,vec2(.003)))||any(greaterThan(uv,vec2(.997)))){sg=1e4;break;}
+    vec4 t=texture2D(vehicleStreetMap,uv);
+    float y=p.y+k*s,f=y-t.r*64.;
+    // Only what stands over 2.5 m counts as a wall: rails, kerbs and stalls
+    // are too thin for the stride and would flicker in and out.
+    if(f<0.&&y>(night?0.:t.a*16.)&&t.r>.04){
+      // Walls are steps in the heights: find the face between the last two
+      // samples by halving, so neighbouring rays meet it at the same place.
+      float lo=sp,hi=s;
+      for(int j=0;j<5;j++){
+        float m=(lo+hi)*.5;
+        if(p.y+k*m<texture2D(vehicleStreetMap,vehicleStreetUv(p.xz+d*m)).r*64.)hi=m;else lo=m;
+      }
+      hit=hi;
+      break;
+    }
+    if(y>66.){sg=1e4;break;}
+    sp=s;
+    shade=t.g*64.;
+    s+=max(.45,s*.17);
+  }
+  vec3 c;
+  if(hit>0.){
+    // The wall: its face from the heights round the crossing.
+    float y=p.y+k*hit;
+    vec2 q=p.xz+d*(hit+.3);
+    float e=1.6;
+    vec2 g=vec2(texture2D(vehicleStreetMap,vehicleStreetUv(q-vec2(e,0.))).r-texture2D(vehicleStreetMap,vehicleStreetUv(q+vec2(e,0.))).r,
+      texture2D(vehicleStreetMap,vehicleStreetUv(q-vec2(0.,e))).r-texture2D(vehicleStreetMap,vehicleStreetUv(q+vec2(0.,e))).r);
+    vec2 n=dot(g,g)>1e-7?normalize(g):-d;
+    if(dot(n,d)>0.)n=-d;
+    vec4 t=texelFetch(vehicleStreetMap,ivec2(clamp(vehicleStreetUv(q),0.,.999)*${res.toFixed(1)}),0);
+    // By day the map's blue is the wall's colour, the same over a building,
+    // and seeds its windows; by night it is the light of the shop fronts,
+    // which changes from metre to metre, so the windows go by 8 m blocks.
+    float tag=night?0.:floor(t.b*255.+.5),seed=vehicleHash(floor(q*.125)+tag);
+    // Windows: storeys of 3 to 3.5 m, bays of 1.8 to 3 m, along the face.
+    vec2 cell=vec2(mix(1.8,3.,seed),mix(3.,3.5,fract(seed*7.3)));
+    // Along the face: the world axis it runs nearest to. A coordinate from
+    // the face's normal would swing by metres from pixel to pixel this far
+    // from the origin as the normal wavers, scrambling the windows.
+    vec2 gp=vec2((abs(n.x)>abs(n.y)?q.y:q.x)/cell.x,(y-.4)/cell.y);
+    // The windows' footprint: the rays' spread over the face, widened where
+    // the face is met at a glancing angle or far off, which then shows only
+    // its average: the march's stride and the map's metre texels cannot
+    // place windows there from one pixel to the next.
+    float cosA=abs(dot(d,n));
+    vec2 gw=fw*hit/(cell*max(cosA,.1))*1.5+(1.-smoothstep(.3,.65,cosA))*.8+smoothstep(8.,28.,hit)*.8+1e-3;
+    float win=vehiclePulse(gp.x,.16,.84,gw.x)*vehiclePulse(gp.y,.32,.86,gw.y)*step(3.4,y);
+    float shop=1.-smoothstep(3.1,3.5,y);
+    if(!night){
+      float alb=floor(tag/16.)/15.*.8,warm=mod(tag,16.)/15.;
+      vec3 wall=alb*mix(vec3(1.),vec3(1.15,.99,.8),warm);
+      float lit=smoothstep(shade-.6,shade+.6,y)*max(dot(vec3(n.x,0.,n.y),sunD),0.);
+      c=wall*(amb*.85+sunC*lit*.3183);
+      // Glass: dark, with a little of the sky in it. Along the foot most
+      // bays are shop windows, some shuttered or walled.
+      c=mix(c,vec3(.025,.03,.035)+amb*.12,win*.8);
+      float bay=vehicleHash(vec2(floor(gp.x),tag+3.));
+      vec3 front=bay<.75?vec3(.03,.033,.036)+amb*.1:bay<.9?amb*.3:c;
+      c=mix(c,front,shop*vehiclePulse(gp.x,.03,.97,gw.x)*step(.4,y));
+    }else{
+      // By night: dark walls, a share of the windows lit, the shop fronts and
+      // the signs above them in the light the canyon map holds for them.
+      float on=vehicleHash(floor(gp)+tag*.37);
+      vec3 lamp=mix(vec3(1.,.7,.42),vec3(.75,.85,1.),step(.7,fract(on*9.7)));
+      float lw=mix(.3,step(.62,on),clamp(1.-max(gw.x,gw.y)*1.5,0.,1.));
+      c=vec3(.012)*amb+win*lamp*lw*.45;
+      // The light of shop fronts and signs, smoothly between the map's metres.
+      vec4 tl=texture2D(vehicleStreetMap,vehicleStreetUv(q));
+      c+=shop*vehicleStreetNight.rgb*tl.b*.22*vec3(1.,.86,.7);
+      float sign=(1.-shop)*(1.-smoothstep(9.,12.,y))*tl.a;
+      vec3 hue=mix(.5+.5*cos(6.283*(vehicleHash(vec2(floor(gp.x*.7),tag))+vec3(0.,.33,.67))),vec3(.8,.72,.62),smoothstep(.3,.8,gw.x));
+      c+=sign*mix(vec3(1.,.9,.75),hue,.7)*1.6*vehiclePulse(gp.x*.7,.2,.6,gw.x*.7);
+    }
+  }else if(sg<1e3){
+    // The road, in the shadow the map holds, the lamps' pools by night.
+    vec2 q=p.xz+d*sg;
+    vec4 t=texture2D(vehicleStreetMap,vehicleStreetUv(q));
+    float lit=night?0.:1.-smoothstep(.15,.8,t.g*64.);
+    c=vec3(.085,.087,.09)*(amb+sunC*max(sunD.y,0.)*lit*.3183);
+    #ifdef VEHICLE_LAMPS
+      c+=vec3(.085)*vec3(1.,.62,.32)*lampPower*1.6*texture2D(streetField,clamp((q-streetCenter)/96.+.5,0.,1.)).g;
+    #endif
+    // Under and beside the vehicle the road is in its shade.
+    c*=mix(.35,1.,smoothstep(.4,2.4,sg));
+  }else return vec4(0.);
+  return vec4(c,1.);
+}
+`;
+}
 // GLSL before main(): the mirror (sky, and the street within reach) and the
 // cabin. near: the cabin and the street are traced (near versions only).
-function vehicleShadingHead(near) {
-  // The street mirrored in façade glass (rooms-interiors.js), if it is there
-  // with the signature this was written against.
-  const street = near && typeof roomStreetGlsl === 'string' && typeof localLighting === 'object' && roomStreetGlsl.includes('vec4 roomStreet(vec3 r,vec3 p,vec3 n,vec3 amb,vec3 sun)'),
-    hash = street && !roomStreetGlsl.includes('float roomHash(') ? 'float roomHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}\n' : '';
-  return `${street ? '#define VEHICLE_STREET\n' + hash + roomStreetGlsl : ''}
-vec3 vehicleSky(vec3 r){
+// lit: the material carries the street's light field (vehicleMaterial).
+function vehicleShadingHead(near, lit = false) {
+  const street = near && lit && vehicleStreetUniforms();
+  return `uniform vec4 vehicleLook;
+${lit ? '#define VEHICLE_LIT\n' : ''}${street ? '#define VEHICLE_LAMPS\n' + vehicleStreetGlsl() : ''}
+// The sky, blurred as the pixel's footprint widens.
+vec3 vehicleSky(vec3 r,float blur){
   #ifdef ENVMAP_TYPE_CUBE_UV
-    return textureCubeUV(envMap,envMapRotation*r,0.).rgb;
+    return textureCubeUV(envMap,envMapRotation*r,blur).rgb;
   #else
     return vec3(.3,.34,.4);
   #endif
 }
-// What the paint or the glass mirrors in direction r from p (normal n).
+// The sharp sky, and the mirror as it was before the street was traced, for
+// the trains (trains-viaduct.js).
+vec3 vehicleSky(vec3 r){return vehicleSky(r,0.);}
 vec3 vehicleMirror(vec3 r,vec3 p,vec3 n,vec3 amb,vec3 sun,float near){
-  vec3 c=vehicleSky(r);
+  return mix(vehicleSky(r),vec3(.08)*(amb+sun*.5),smoothstep(.0,-.08,r.y));
+}
+// An average street round the horizon, seen in direction r: the sky above,
+// walls in the band below 20 degrees (lit by the sky and some sun, by night
+// a glow of shop fronts and windows near their foot), the road below.
+vec3 vehicleAround(vec3 r,vec3 amb,vec3 sunC,vec3 sunD,float blur){
+  vec3 c=vehicleSky(r,blur);
+  float walls=(1.-smoothstep(.04,.34,r.y))*vehicleLook.y,road=smoothstep(-.02,-.14,r.y);
+  vec3 wall=amb*.16+sunC*.022;
+  #ifdef VEHICLE_LIT
+    wall+=vec3(1.,.78,.55)*lampPower*mix(.05,.016,smoothstep(.02,.2,r.y));
+  #endif
+  c=mix(c,wall,walls*(1.-road));
+  return mix(c,vec3(.085)*(amb+sunC*max(sunD.y,0.)*.2),road);
+}
+// What the paint or the glass mirrors in direction r from p: the street
+// traced within reach (near), elsewhere and where the trace finds nothing
+// the average street round the horizon.
+vec3 vehicleMirror(vec3 r,vec3 p,vec3 amb,vec3 sunC,vec3 sunD,float near,vec2 fw){
+  float spread=max(fw.x,fw.y);
+  vec3 c=vehicleAround(r,amb,sunC,sunD,clamp(spread*1.5,0.,.6));
   #ifdef VEHICLE_STREET
-    if(near>0.){vec4 s=roomStreet(r,p,n,amb,sun);c=mix(c,s.rgb,s.a*near);}
-  #else
-    c=mix(c,vec3(.08)*(amb+sun*.5),smoothstep(.0,-.08,r.y));
+    if(near*vehicleLook.x>0.){
+      vec4 s=vehicleStreet(p,r,amb,sunC,sunD,fw);
+      c=mix(c,s.rgb,s.a*near*vehicleLook.x*(1.-smoothstep(.12,.4,spread)));
+    }
   #endif
   return c;
 }
@@ -164,28 +333,41 @@ vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,float driver,float seed){
 }`;
 // Fragment code at the end of the lit shading (before the street's contact
 // shade): clear coat over the paint, glass over the cabin. Expects
-// vehicleGlass, vehiclePaint and vehicleGrime from the surface patch.
-function vehicleShadingBody(near, driver) {
+// vehicleGlass, vehiclePaint and vehicleGrime from the surface patch. reach:
+// the distance by which the traced street has faded out (where the far
+// version takes over).
+function vehicleShadingBody(near, driver, reach = 48) {
   return `{
     vec3 vehN=inverseTransformDirection(normal,viewMatrix);
     vec3 vehV=normalize(vVehicleSite-cameraPosition);
     float vehNV=clamp(-dot(vehV,vehN),0.,1.);
     vec3 vehR=reflect(vehV,vehN);
-    vec3 vehAmb=(irradiance+iblIrradiance)*RECIPROCAL_PI,vehSun=vec3(0.);
+    // How far the reflected rays spread across one pixel: wide on tight
+    // curves and far away, where the mirror must blur rather than sparkle.
+    vec2 vehFw=vec2(length(dFdx(vehR)),length(dFdy(vehR)));
+    vec3 vehAmb=(irradiance+iblIrradiance)*RECIPROCAL_PI,vehSun=vec3(0.),vehSunC=vec3(0.),vehSunD=vec3(0.,1.,0.);
     #if NUM_DIR_LIGHTS > 0
-      vehSun=directionalLights[0].color*max(dot((viewMatrix*vec4(-vehN,0.)).xyz,directionalLights[0].direction),0.)*.6*RECIPROCAL_PI;
+      vehSunC=directionalLights[0].color;
+      #ifdef CLOUD_SHADE
+        vehSunC*=cloudShadeAt();
+      #endif
+      vehSunD=inverseTransformDirection(directionalLights[0].direction,viewMatrix);
+      vehSun=vehSunC*max(dot(vehN,vehSunD),0.)*.6*RECIPROCAL_PI;
     #endif
-    float vehNear=${near ? '1.-smoothstep(28.,48.,distance(vVehicleSite,cameraPosition))' : '0.'};
+    float vehNear=${near ? `1.-smoothstep(${(reach * 0.58).toFixed(1)},${(reach * 0.97).toFixed(1)},distance(vVehicleSite,cameraPosition))` : '0.'};
     float vehF=.04+.96*pow(1.-vehNV,5.);
-    vec3 vehM=vehicleMirror(vehR,vVehicleSite,vehN,vehAmb,vehSun,vehNear);
+    vec3 vehM=vehicleMirror(vehR,vVehicleSite,vehAmb,vehSunC,vehSunD,vehNear,vehFw);
     if(vehicleGlass>.5){
-      vec3 vehIn=vec3(.012)*vehAmb;
+      // Far off: the dark inside with the street showing through the far
+      // windows.
+      vec3 vehIn=vec3(.012)*vehAmb+vehicleAround(vehV,vehAmb,vehSunC,vehSunD,.4)*.12*vColor;
       ${near ? `if(vehNear>0.){
         vec3 vehRd=normalize(vVehicleLocal-vVehicleEye);
         vec4 vehC=vehicleCabin(vVehicleLocal+vehRd*.004,vehRd,vehAmb*.42,${driver ? '1.' : '0.'},dot(vVehicleTint,vec3(.31,.57,.83))+vVehicleFinish.y);
         // Out through the far glass: the street and the buildings round
-        // the horizon, the sky only well above it, behind a second pane.
-        vec3 vehOut=mix(vec3(.07)*(vehAmb+vehSun),vehicleSky(vehV)*.8,smoothstep(.06,.3,vehV.y))*.6;
+        // the horizon, the sky only well above it, behind a second pane
+        // tinted as this one.
+        vec3 vehOut=vehicleAround(vehV,vehAmb,vehSunC,vehSunD,.3)*.6*vColor;
         vehIn=mix(vehIn,mix(vehC.rgb,vehOut,vehC.a),vehNear);
       }` : ''}
       outgoingLight=mix(vehIn*vec3(.74,.8,.79)*vColor,vehM,vehF)+reflectedLight.directSpecular;
