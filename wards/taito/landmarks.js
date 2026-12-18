@@ -610,6 +610,7 @@ async function landmarks() {
       const z = -354 - i * 8;
       for (const s of [-1, 1]) at(axis(z) + s * 11, z, 0.076, courtLantern);
     }
+    if (typeof templeGrounds === 'function') templeGrounds();
   }));
   templeFinish(combine(() => {
     hall(-2310, -170, -2.06, 16, 15, 7, 'benten');

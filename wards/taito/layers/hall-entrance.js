@@ -43,6 +43,7 @@ function hallEntrance() {
     box(x, 10.54, 20.31, 3.72, 2.13, 0.16, cream);
   }
 
+  offertoryBox();
   at(0, 18.23, 0, () => {
     hallLanternPaper();
     lantern(3.51, 1.94, 3.42, 'Blessing');
@@ -52,6 +53,51 @@ function hallEntrance() {
     box(0, 7.76, 0, 0.78, 0.36, 0.68, wood);
     luminaire(0, 0, 1.48, 5.22);
   });
+}
+
+// The offertory box (saisen-bako) on the porch floor (1 m up) under the
+// great lantern, at the top of the steps: a long chest of dark timber on an
+// iron-shod foot, bound at the corners in brass, its top a row of sloping
+// boards that coins slide between, the temple's crest on its front.
+// Visitors stand to pray between it and the porch's edge (z 19.2 to 20.5),
+// which is world (6.4, -433.3) at the middle, facing north.
+function offertoryBox() {
+  const y = 1,
+    z = 18.55,
+    w = 4.4,
+    d = 1.15,
+    h = 0.9,
+    top = y + h,
+    front = z + d / 2;
+  box(0, y, z, w + 0.06, 0.08, d + 0.06, dark);
+  box(0, y + 0.08, z, w, h - 0.08, d, 0x663321);
+  // Stiles and a rail divide the front into panels; brass binds the corners.
+  for (let i = -2; i <= 2; i++) box(i * 1.08, y + 0.08, front + 0.012, 0.1, h - 0.12, 0.03, wood);
+  box(0, y + h - 0.12, front + 0.012, w, 0.08, 0.035, wood);
+  box(0, y + 0.08, front + 0.012, w, 0.07, 0.035, wood);
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) {
+      box(sx * (w / 2 - 0.02), y + 0.08, z + sz * (d / 2 - 0.02), 0.065, h - 0.06, 0.065, gold);
+      box(sx * (w / 2 - 0.12), y + h - 0.1, z + sz * (d / 2 + 0.006), 0.22, 0.08, 0.012, gold);
+    }
+  wall(0, y + 0.24, front + 0.03, 0.46, 0.46, white, 'medallion');
+  // The rim round the top, then the boards: each pair slopes down to a slot.
+  for (const s of [-1, 1]) {
+    box(0, top, z + s * (d / 2 - 0.05), w + 0.04, 0.07, 0.1, wood);
+    box(s * (w / 2 - 0.05), top, z, 0.1, 0.07, d - 0.02, wood);
+  }
+  const boards = 6,
+    span = (d - 0.2) / boards;
+  for (let k = 0; k < boards; k++) {
+    const z0 = z - d / 2 + 0.1 + k * span,
+      ridge = (dz, dy) => [pos(-w / 2 + 0.1, top + dy, z0 + dz), pos(w / 2 - 0.1, top + dy, z0 + dz)];
+    const [a, b] = ridge(0.012, 0.055),
+      [c, e] = ridge(span / 2 - 0.012, -0.045),
+      [f, g] = ridge(span - 0.012, 0.055);
+    quad(a, b, e, c, wood);
+    quad(c, e, g, f, wood);
+    box(0, top - 0.07, z0 + span / 2, w - 0.2, 0.02, 0.02, dark);
+  }
 }
 
 function hallLanternPaper() {
