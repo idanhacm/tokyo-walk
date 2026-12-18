@@ -303,6 +303,12 @@ function parkSquare() {
       at(s * (B.w - 0.004), 0, s * PI / 2, () => wall(0, 0.003, 0, 2 * B.d, 0.075, 0x505655));
       at(0, s * (B.d - 0.004), s > 0 ? PI : 0, () => wall(0, 0.003, 0, 2 * B.w, 0.075, 0x505655));
     }
+    // Low hoops keep the walkers off the hedge rows either side of the
+    // basin.
+    for (const s of [-1, 1]) {
+      parkHoops(s * 14.72, -24.2, s * 14.72, -0.6);
+      parkHoops(s * 14.72, 0.6, s * 14.72, 24.2);
+    }
     // Nozzles in the water: a ring of bronze round each jet.
     for (const [u, v, h] of parkJets()) {
       const big = h > 3.5;
@@ -350,6 +356,52 @@ function parkSquare() {
   const c = Math.cos(a),
     s = Math.sin(a);
   parkFountain(parkJets().map(([u, v, h]) => [x + c * u - s * v, z + s * u + c * v, h]), [x, z, 27], [-s, c]);
+}
+// A park bench along z at (x, z): wooden slats on two granite legs, its seat
+// at the height the crowd sits it (people-places.js), split in two by an
+// armrest.
+function parkBench(x, z) {
+  for (const e of [-0.78, 0.78]) {
+    box(x, 0, z + e, 0.56, 0.47, 0.2, 0x8a8881);
+    box(x, 0.47, z + e, 0.64, 0.05, 0.12, dark);
+  }
+  for (let k = -2; k <= 2; k++) box(x + k * 0.128, 0.52, z, 0.108, 0.12, 2.1, wood);
+  box(x, 0.64, z, 0.4, 0.17, 0.045, dark);
+  box(x, 0.79, z, 0.44, 0.035, 0.07, dark);
+}
+// A litter bin of green-grey steel with its lid.
+function parkBin(x, z) {
+  pole(x, 0, z, 0.24, 0.76, 0x34403a, 10);
+  pole(x, 0.76, z, 0.265, 0.07, 0x4c5852, 10, 0.2);
+  pole(x, 0.83, z, 0.09, 0.03, 0x22282a, 8);
+  obstacle(x, z, 0.5, 0.5);
+}
+// A low fence of steel hoops overlapping by half, as round Tokyo's lawns and
+// beds, from (x0, z0) to (x1, z1) in the frame.
+function parkHoops(x0, z0, x1, z1) {
+  const len = Math.hypot(x1 - x0, z1 - z0),
+    n = Math.max(1, Math.round((len - 0.9) / 0.45)),
+    step = (len - 0.9) / n,
+    tint = 0x3c4a44;
+  segment(x0, z0, x1, z1, () => {
+    for (let k = 0; k <= n; k++) {
+      const c = -len / 2 + 0.45 + k * step,
+        pts = [];
+      for (let j = 0; j <= 8; j++) {
+        const t = (j / 8) * PI;
+        pts.push([c - 0.45 * Math.cos(t), 0.38 * Math.sin(t) + 0.01]);
+      }
+      for (let j = 0; j < 8; j++) {
+        const [a, ay] = pts[j],
+          [b, by] = pts[j + 1],
+          l = Math.hypot(b - a, by - ay),
+          nx = (-(by - ay) / l) * 0.012,
+          ny = ((b - a) / l) * 0.012;
+        quad(pos(a, ay, -0.012), pos(b, by, -0.012), pos(b, by, 0.012), pos(a, ay, 0.012), tint);
+        quad(pos(a - nx, ay - ny, 0), pos(b - nx, by - ny, 0), pos(b + nx, by + ny, 0), pos(a + nx, ay + ny, 0), tint);
+      }
+    }
+  });
 }
 // Whether a point of the square lies on one of the park's paths, as they are
 // drawn (1.6 times their width, src/city.js road()).

@@ -663,8 +663,8 @@ async function landmarks() {
         at(-1973 + i * 4 + s * 19, -655 - i * 6.95 + s * 11, 0.51, () => {
           if (i % 2 === 0) {
             lamp(0, 0, true);
-            box(0, 0.48, 2.6, 0.68, 0.16, 2.1, wood);
-            box(0, 0, 2.6, 0.42, 0.5, 1.67, dark);
+            parkBench(0, 2.6);
+            if (i % 4 === 2) parkBin(0.1, 4.35);
           } else tree(0, 0, 8);
         });
     for (let i = 0; i < 7; i++)
