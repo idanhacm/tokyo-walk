@@ -1,18 +1,6 @@
 // Public realm along the pond, museum forecourt and river walk.
 function gardenMaterials() {
   const randomValue = random(14);
-  material(
-    'mist',
-    paint(256, 512, (c, w, h) => {
-      for (let j = 0; j < 9200; j++) {
-        const t = randomValue(),
-          x = w * (0.5 + (randomValue() + randomValue() - 1) * (0.1 + 0.43 * t));
-        c.fillStyle = j % 3 ? '#e2f9ff8f' : '#ffffffbd';
-        c.fillRect(x, t * h, randomValue() * 3 + 1, randomValue() * 10 + 1);
-      }
-    }),
-    { transparent: true, depthWrite: false, opacity: 0.72 },
-  );
   surface(
     'masonry',
     paint(1024, 1024, (c) => {
@@ -29,14 +17,6 @@ function gardenMaterials() {
     }),
     0.78,
   );
-}
-function jet(x, z, h) {
-  for (let j = 0; j < 3; j++)
-    at(x, z, (j * PI) / 3, () => wall(0, 0.035, 0, 0.7 + h * 0.21, h, white, 'mist'));
-  for (let j = 0; j < 6; j++)
-    at(x, z, (j * PI) / 3, () =>
-      pole(0.077, 0.02, 0, 0.039, h * (0.55 + 0.24 * Math.sin(1 + j * 4)), 0xcedfe2, 5, 0.007, 'mist'),
-    );
 }
 function museumWing(x, y, z, w, h) {
   wall(x, y, z, w, h, 0x596774, 'window');

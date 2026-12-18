@@ -664,18 +664,9 @@ async function landmarks() {
       museumEntrance();
       wall(0, 12, 26.3, 17, 3.6, white, 'signmuseum');
     });
-    // Stone rim, water jets and benches at the fountain square.
-    at(-1951, -692, 0.51, () => {
-      for (let s of [-1, 1]) {
-        box(s * 12, 0.03, 0, 0.57, 0.42, 49, 0xbfb29e);
-        box(0, 0.03, s * 24, 24, 0.42, 0.57, 0xbfb29e);
-        for (let i = -4; i <= 4; i++) {
-          jet(s * 5, 4 * i, 1.9 + 0.9 * Math.cos(i));
-          pole(s * 5, 0, 4 * i, 0.84, 0.09, 0xa1ddfa, 10, 0.5);
-        }
-      }
-      for (let j = -2; j <= 2; j++) jet(0, 4 * j, 4.4 - j * j * 0.46);
-    });
+    // The sand, the granite basin and its jets, and benches at the fountain
+    // square (layers/park-square.js).
+    parkSquare();
     for (let i = 0; i < 8; i++)
       for (let s of [-1, 1])
         at(-1973 + i * 4 + s * 19, -655 - i * 6.95 + s * 11, 0.51, () => {
