@@ -362,8 +362,8 @@ const roomLayoutGlsl = `
       // stepped display tables of bowls, open to the street.
       deep = 4. + r1; lid = clamp(lid, 2.4, 2.8);
       floorC = vec3(.42, .41, .39); wallC = vec3(.7, .69, .66); ceilC = vec3(.74);
-      lightC = vec3(1., .98, .93); level = 1.1; tubes = 1.; tile = .6; gloss = .4;
-      sideSt = 4.; backSt = 5.; upperSt = 3.; upperY = 1.7; shelfTop = 2.4; rowH = .34; itemW = .2; closeP = .55; glassOn = 0.;
+      lightC = vec3(1., .98, .93); level = 1.3; tubes = 1.; tile = .6; gloss = .4; backTone = .6;
+      sideSt = 4.; backSt = 5.; upperSt = 3.; upperY = 1.7; shelfTop = 2.4; rowH = .34; itemW = .2; closeP = .35; glassOn = 0.;
       lo0 = vec3(1., 0., 1.4); hi0 = vec3(bw - .7, .55, 2.6); st0 = vec4(3., 22., 3., 0.); bc0 = vec3(.6);
       lo1 = vec3(1.3, 0., 1.75); hi1 = vec3(bw - 1., .85, 2.25); st1 = vec4(4., 22., 4., 0.); bc1 = vec3(.6);
       pa = vec4(.4 + r3 * max(d1 - .5, .1), deep - .75, 1., 2.);
@@ -494,7 +494,7 @@ function roomShopGlsl(layered) {
     float deep = 4., lid = bh * .8 + .1 + .25 * r2, d1 = .15 + min(1.1, bw * .4);
     vec3 floorC = vec3(.4), wallC = vec3(.6), ceilC = vec3(.8), lightC = vec3(1.), staffC = vec3(.2);
     float tile = .3, level = 1., tubes = 1., gloss = 0., sideSt = 1., backSt = 0., upperSt = 0., upperY = 9.;
-    float shelfTop = 2., rowH = .36, itemW = .12, glassOn = 1., closeP = .3, decal = 0.;
+    float shelfTop = 2., rowH = .36, itemW = .12, glassOn = 1., closeP = .3, decal = 0., backTone = .35;
     vec3 lo0 = vec3(-9.), hi0 = vec3(-9.), lo1 = vec3(-9.), hi1 = vec3(-9.), lo2 = vec3(-9.), hi2 = vec3(-9.), lo3 = vec3(-9.), hi3 = vec3(-9.);
     vec2 rep0 = vec2(0.), rep1 = vec2(0.), rep2 = vec2(0.), rep3 = vec2(0.);
     vec4 st0 = vec4(0.), st1 = vec4(0.), st2 = vec4(0.), st3 = vec4(0.);
@@ -592,7 +592,7 @@ function roomShopGlsl(layered) {
       float ih = mix(.55, .9, fract(h1 * 7.13));
       float s = sty > 9.5 ? 2. : sty;
       vec4 item = roomItem(u, v, ih, s, goodsC, h1);
-      vec3 backing = mix(wallC * .35, vec3(.9), fridge);
+      vec3 backing = mix(wallC * backTone, vec3(.9), fridge);
       vec3 shelfC = mix(backing * mix(1., .55, smoothstep(.6, 1., inRow)), item.rgb, item.a * step(0., v));
       // The board's edge, with white price labels.
       float lab = step(.35, fract(sy.x / .17)) * step(fract(sy.x / .17), .75);
