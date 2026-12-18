@@ -125,7 +125,11 @@ function roof(y, w, d, h, style = '') {
     });
   box(0, y + h, 0, w - d * 0.65, 0.42, 0.57, ridge);
   box(0, y + h + 0.38, 0, w - d * 0.61, 0.11, 0.66, tile);
-  for (let s of [-1, 1]) box(s * (w - d * 0.65) * 0.48, y + h, 0, 0.27, 0.63, 0.68, gold);
+  // Ridge-end tiles on the gates; the halls keep their gilt end caps.
+  for (let s of [-1, 1])
+    if (style === 'kaminarimon' || style === 'upper')
+      onigawara(s * (w - d * 0.65) * 0.5, y + h + 0.3, 0, -s * PI / 2, style === 'upper' ? 1.7 : 1.35, style === 'upper' ? 1.15 : 0.95);
+    else box(s * (w - d * 0.65) * 0.48, y + h, 0, 0.27, 0.63, 0.68, gold);
 }
 function lantern(y, r, h, label, carved = false) {
   const profile = [0.62, 0.76, 0.88, 0.95, 0.98, 1, 1, 1, 0.98, 0.95, 0.88, 0.76, 0.62],

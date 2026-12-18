@@ -216,9 +216,10 @@ const templeGlsl = `
       float fade = 1. - smoothstep(.12, .35, length(fwidth(site.xz)) * 1.7);
       float glaze = mix(.5, tTile.a, fade);
       tCol *= mix(vec3(.82, .84, .9), vec3(1.12, 1.08, 1.04), glaze) * (.9 + .2 * tMid.r);
-      float north = smoothstep(-.1, -.7, tN.z) * .7 + .3 * smoothstep(.2, -.6, tN.z);
-      float lichen = smoothstep(.5, .78, tBig.b * .7 + tMid.a * .5 + .12 * north) * (.25 + .75 * north);
-      tCol = mix(tCol, mix(vec3(.21, .22, .15), vec3(.46, .45, .33), tMid.g), lichen * .6);
+      // Most on the north slopes; a sunny slope keeps only the odd patch.
+      float north = smoothstep(-.1, -.7, tN.z);
+      float lichen = smoothstep(.5, .78, tBig.b * .7 + tMid.a * .5 + .12 * north) * (.08 + .92 * north);
+      tCol = mix(tCol, mix(vec3(.08, .09, .05), vec3(.3, .3, .22), tMid.g), lichen * .45);
       float trough = 1. - smoothstep(.04, .14, tLum);
       tCol = mix(tCol, vec3(.2, .19, .17), trough * .35 * tTop);
       float streak = smoothstep(.45, .8, texture(templeNoise, vec2(tH * 2.1, site.y * .2)).g);
@@ -463,4 +464,77 @@ function templePole(x, y, z, r, h, tint, n = 24, top = r) {
     g.u.push((Math.sin(a) * top) / scale, (Math.cos(a) * top) / scale);
     if (i) g.i.push(centre, centre + i, centre + i + 1);
   }
+}
+
+// A ridge-end tile (onigawara) standing on a ridge at (x, y, z), its face
+// turned outward by angle (local +z): an arched slab with a raised border
+// round a sunken field, flared shoulders, a pair of horns over the arch and
+// a round crest, in the ridge tiles' finish. height and width in metres.
+function onigawara(x, y, z, angle, height, width, thick = 0.3, tint = 0x666773) {
+  const W = width / 2,
+    H = height;
+  // The outline in the face, (across, up), round from the bottom left.
+  const outline = [[-W, 0], [W, 0], [W * 0.96, H * 0.42], [W * 1.14, H * 0.58], [W * 0.9, H * 0.66]];
+  for (let i = 0; i <= 8; i++) {
+    const a = (i / 8) * PI;
+    outline.push([W * 0.84 * Math.cos(a), H * 0.66 + (H * 0.27) * Math.sin(a)]);
+  }
+  outline.push([-W * 0.9, H * 0.66], [-W * 1.14, H * 0.58], [-W * 0.96, H * 0.42]);
+  const centre = [0, H * 0.46],
+    inset = outline.map(([u, v]) => [centre[0] + (u - centre[0]) * 0.8, centre[1] + (v - centre[1]) * 0.8]),
+    front = thick / 2,
+    sunk = front - 0.035;
+  at(x, z, angle, () => {
+    const p = ([u, v], d) => pos(u, y + v, d),
+      n = outline.length;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n,
+        a = outline[i],
+        b = outline[j],
+        c = inset[i],
+        e = inset[j];
+      // Border, the step down to the field, the field, the back and the rim.
+      quad(p(a, front), p(b, front), p(e, front), p(c, front), tint);
+      quad(p(c, front), p(e, front), p(e, sunk), p(c, sunk), tint);
+      quad(p(centre, sunk), p(c, sunk), p(e, sunk), p(e, sunk), tint);
+      quad(p(b, -front), p(a, -front), p(centre, -front), p(centre, -front), tint);
+      quad(p(b, front), p(a, front), p(a, -front), p(b, -front), tint);
+    }
+    // Two horns curl up over the arch.
+    for (const s of [-1, 1]) {
+      const base = [s * W * 0.5, H * 0.86],
+        tip = [s * W * 0.78, H * 1.08];
+      const q = (u, v) => [u, v];
+      quad(p(q(base[0] - 0.08, base[1]), front * 0.7), p(q(base[0] + 0.08, base[1]), front * 0.7),
+        p(tip, front * 0.4), p(tip, front * 0.4), tint);
+      quad(p(q(base[0] + 0.08, base[1]), -front * 0.7), p(q(base[0] - 0.08, base[1]), -front * 0.7),
+        p(tip, -front * 0.4), p(tip, -front * 0.4), tint);
+      quad(p(q(base[0] - 0.08, base[1]), -front * 0.7), p(q(base[0] - 0.08, base[1]), front * 0.7),
+        p(tip, front * 0.4), p(tip, -front * 0.4), tint);
+      quad(p(q(base[0] + 0.08, base[1]), front * 0.7), p(q(base[0] + 0.08, base[1]), -front * 0.7),
+        p(tip, -front * 0.4), p(tip, front * 0.4), tint);
+    }
+    // The crest: a raised disc with a rim, three commas cut in its face.
+    const r = W * 0.42,
+      ring = (k, R, d) => p([R * Math.cos((k * PI) / 8), centre[1] + R * Math.sin((k * PI) / 8)], d);
+    for (let k = 0; k < 16; k++) {
+      quad(ring(k, r, sunk), ring(k + 1, r, sunk), ring(k + 1, r, front + 0.02), ring(k, r, front + 0.02), tint);
+      quad(ring(k, r, front + 0.02), ring(k + 1, r, front + 0.02), ring(k + 1, r * 0.82, front + 0.02), ring(k, r * 0.82, front + 0.02), tint);
+      quad(p(centre, front), ring(k + 1, r * 0.82, front), ring(k, r * 0.82, front), ring(k, r * 0.82, front), tint);
+      quad(ring(k, r * 0.82, front), ring(k + 1, r * 0.82, front), ring(k + 1, r * 0.82, front + 0.02), ring(k, r * 0.82, front + 0.02), tint);
+    }
+    for (let m = 0; m < 3; m++) {
+      const a0 = (m * 2 * PI) / 3;
+      const comma = (t, w) => {
+        const a = a0 + t * 2.2,
+          R = r * (0.12 + 0.55 * t);
+        return p([R * Math.cos(a) + w * Math.cos(a), centre[1] + R * Math.sin(a) + w * Math.sin(a)], front + 0.03 * (1 - t));
+      };
+      for (let t = 0; t < 4; t++) {
+        const w0 = r * 0.16 * (1 - t / 4),
+          w1 = r * 0.16 * (1 - (t + 1) / 4);
+        quad(comma(t / 4, -w0), comma((t + 1) / 4, -w1), comma((t + 1) / 4, w1), comma(t / 4, w0), tint);
+      }
+    }
+  });
 }

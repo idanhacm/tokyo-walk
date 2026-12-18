@@ -93,5 +93,5 @@ function mainHallRoof() {
       quad(top(i, -0.6, z), top(i + 1, -0.6, z), top(i + 1, 0.68, z), top(i, 0.68, z), tile);
     quad(top(i, 0.68, -0.42), top(i + 1, 0.68, -0.42), top(i + 1, 0.68, 0.42), top(i, 0.68, 0.42), ridge);
   }
-  for (const side of [-1, 1]) box(side * 18, rise(26, 1) - 0.7, 0, 0.53, 1.74, 1.15, ridge);
+  for (const side of [-1, 1]) onigawara(side * 18.1, rise(26, 1) - 0.45, 0, -side * PI / 2, 2.3, 1.7, 0.5, ridge);
 }
