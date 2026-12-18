@@ -665,7 +665,7 @@ function paintFoliage() {
     // Painted light and neutral: each species tints its twigs with its bark.
     // Zelkova: a broom of fine, many-times-forked twigs all reaching up.
     twigSpray(twigCells.zelkova, {
-      shoots: 4, fan: 0.75, reach: 0.5, width: 2.8, depth: 4, nodes: 6, zig: 0.17, wobble: 0.22, aim: -PI / 2, rise: 0.12, branch: 0.74, spread: 0.44, shrink: 0.66,
+      shoots: 3, fan: 0.6, reach: 0.5, width: 2.8, depth: 3, nodes: 6, zig: 0.17, wobble: 0.22, aim: -PI / 2, rise: 0.12, branch: 0.72, spread: 0.44, shrink: 0.66,
       bark: '#97918b', tip: '#a39a94',
     });
     // Ginkgo: few stiff shoots angled up, studded with short spurs.
