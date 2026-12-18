@@ -130,11 +130,14 @@ vec3 skyClear(vec3 d) {
 // way. Shaders that skip opaque_fragment fall back to the fog chunk.
 function skyChunks() {
   const C = T.ShaderChunk;
-  C.fog_pars_vertex = '#ifdef USE_FOG\nvarying vec3 vHazeView;\n#endif';
-  C.fog_vertex = '#ifdef USE_FOG\nvHazeView = mvPosition.xyz;\n#endif';
+  // The world-space offset from the eye, turned out of the view per vertex
+  // rather than per pixel: it is linear across a triangle, so each pixel gets
+  // the same offset as before (the view rotation is orthonormal).
+  C.fog_pars_vertex = '#ifdef USE_FOG\nvarying vec3 vHazeRel;\n#endif';
+  C.fog_vertex = '#ifdef USE_FOG\nvHazeRel = mvPosition.xyz * mat3(viewMatrix);\n#endif';
   C.fog_pars_fragment = `#ifdef USE_FOG
 uniform vec3 fogColor;
-varying vec3 vHazeView;
+varying vec3 vHazeRel;
 #ifdef FOG_EXP2
 uniform float fogDensity;
 #else
@@ -146,8 +149,8 @@ uniform vec4 hazeSun;
 uniform vec4 hazeDome;
 ${skyHazeColor}
 vec3 hazeMix(vec3 color) {
-  // World-space offset from the eye: the view rotation is orthonormal.
-  vec3 rel = vHazeView * mat3(viewMatrix);
+  // World-space offset from the eye.
+  vec3 rel = vHazeRel;
   float dist = length(rel);
   #ifdef FOG_EXP2
   float scale = max(hazeToward.w, 1.);
