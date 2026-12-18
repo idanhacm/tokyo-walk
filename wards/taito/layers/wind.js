@@ -55,7 +55,7 @@ function windAttribute(g, b, key) {
   }
   if (!windKeys.has(key)) return;
   windMaterial(key);
-  const n = b.p.length / 3,
+  const n = b.vertices ?? b.p.length / 3,
     out = new Uint8Array(n * 4),
     w = b.w || [];
   for (let i = 0, l = Math.min(w.length, n * 4); i < l; i++) if (w[i] > 0) out[i] = Math.round(Math.min(1, w[i]) * 255);

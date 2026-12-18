@@ -673,17 +673,28 @@ function* combineMeshes(made) {
   const group = new T.Group();
   for (const [key, b] of shared) {
     let g = new T.BufferGeometry();
-    for (let [name, a, n] of [
-      ['position', b.p, 3],
-      ['color', b.c, 3],
-      ['uv', b.u, 2],
-    ])
-      g.setAttribute(name, new T.Float32BufferAttribute(a, n));
-    g.setIndex(b.i);
+    if (b instanceof BatchBuffers && !b.a) {
+      // Straight from the typed arrays, which then go back for reuse.
+      const { f, v, x } = b;
+      g.setAttribute('position', new T.BufferAttribute(f.p.slice(0, v * 3), 3));
+      g.setAttribute('color', new T.BufferAttribute(f.c.slice(0, v * 3), 3));
+      g.setAttribute('uv', new T.BufferAttribute(f.u.slice(0, v * 2), 2));
+      g.setIndex(new T.BufferAttribute(v > 65535 ? f.i.slice(0, x) : new Uint16Array(f.i.subarray(0, x)), 1));
+      if (b.layers) g.setAttribute('layer', new T.BufferAttribute(f.l.slice(0, v), 1));
+      b.done();
+    } else {
+      for (let [name, a, n] of [
+        ['position', b.p, 3],
+        ['color', b.c, 3],
+        ['uv', b.u, 2],
+      ])
+        g.setAttribute(name, new T.Float32BufferAttribute(a, n));
+      g.setIndex(b.i);
+      if (b.l) g.setAttribute('layer', new T.Float32BufferAttribute(b.l, 1));
+    }
     // Foliage brings normals bent out of each crown.
     if (b.n) g.setAttribute('normal', new T.Float32BufferAttribute(b.n, 3));
     else g.computeVertexNormals();
-    if (b.l) g.setAttribute('layer', new T.Float32BufferAttribute(b.l, 1));
     // Whatever sways in the wind brings how freely each vertex moves (wind.js).
     if (typeof windAttribute === 'function') windAttribute(g, b, key);
     if (b.k && !b.n) closedFaces(g, b.k);
@@ -710,20 +721,19 @@ function combineShared() {
   for (const [key, b] of batch) {
     const [into, index] = layerKeys.get(key) || [];
     if (into && materials[into] && !b.n && !b.w) {
-      if (!out.has(into)) out.set(into, { p: [], u: [], c: [], i: [], l: [] });
-      const t = out.get(into),
-        n = t.p.length / 3;
-      for (const k of ['p', 'u', 'c']) for (const v of b[k]) t[k].push(v);
-      for (const i of b.i) t.i.push(i + n);
-      for (let j = b.p.length / 3; j > 0; j--) t.l.push(index);
-      if (b.k) for (const v of b.k) (t.k ||= []).push(v + n);
+      if (!out.has(into)) out.set(into, new BatchBuffers(into));
+      out.get(into).add(b, index);
       continue;
     }
     const m = materials[key],
       same = m && !m.transparent && first.get(m);
     if (same && combineCasts(same) === combineCasts(key) && !batch.get(same).n === !b.n) {
-      const into = out.get(same),
-        n = into.p.length / 3;
+      const into = out.get(same);
+      if (!b.n) {
+        into.add(b);
+        continue;
+      }
+      const n = into.p.length / 3;
       for (const k of ['p', 'u', 'c', 'n']) if (b[k]) for (const v of b[k]) into[k].push(v);
       for (const i of b.i) into.i.push(i + n);
       if (b.k) for (const v of b.k) (into.k ||= []).push(v + n);
@@ -769,8 +779,130 @@ function closedFaces(g, starts) {
     }
   }
 }
+// A batch's vertices for one material key. quad() writes corners, colours,
+// texture coordinates and indices into typed arrays that double as they fill
+// and go back, once the mesh is made, to a spare list of that key for the
+// next sector: a sector streaming in while you walk leaves no growing arrays
+// behind for the garbage collector. Code that reaches into a batch itself
+// (g.p.push, g.p.length) gets plain arrays: the first such access copies
+// what quad() wrote into them, and that batch goes on in arrays.
+const batchSpare = new Map();
+class BatchBuffers {
+  constructor(key) {
+    this.key = key;
+    this.f = batchSpare.get(key)?.pop() || { p: new Float32Array(192), u: new Float32Array(128), c: new Float32Array(192), i: new Uint32Array(96), l: null };
+    // Vertices and indices written, and the arrays once anything reads them.
+    this.v = 0;
+    this.x = 0;
+    this.a = null;
+  }
+  get vertices() {
+    return this.a ? this.a.p.length / 3 : this.v;
+  }
+  // Room for v more vertices and x more indices.
+  room(v, x) {
+    const f = this.f;
+    if ((this.v + v) * 3 > f.p.length) {
+      let n = f.p.length;
+      while (n < (this.v + v) * 3) n *= 2;
+      const grow = (a, size, used) => {
+        const b = new Float32Array(size);
+        b.set(a.subarray(0, used));
+        return b;
+      };
+      f.p = grow(f.p, n, this.v * 3);
+      f.c = grow(f.c, n, this.v * 3);
+      f.u = grow(f.u, (n / 3) * 2, this.v * 2);
+      if (f.l) f.l = grow(f.l, n / 3, this.v);
+    }
+    if (this.x + x > f.i.length) {
+      let n = f.i.length;
+      while (n < this.x + x) n *= 2;
+      const b = new Uint32Array(n);
+      b.set(f.i.subarray(0, this.x));
+      f.i = b;
+    }
+  }
+  arrays() {
+    if (!this.a) {
+      const { f, v, x } = this;
+      this.a = { p: Array.from(f.p.subarray(0, v * 3)), u: Array.from(f.u.subarray(0, v * 2)), c: Array.from(f.c.subarray(0, v * 3)), i: Array.from(f.i.subarray(0, x)) };
+      if (this.layers) this.l = Array.from(f.l.subarray(0, v));
+      this.done();
+    }
+    return this.a;
+  }
+  get p() {
+    return this.arrays().p;
+  }
+  set p(a) {
+    this.arrays().p = a;
+  }
+  get u() {
+    return this.arrays().u;
+  }
+  set u(a) {
+    this.arrays().u = a;
+  }
+  get c() {
+    return this.arrays().c;
+  }
+  set c(a) {
+    this.arrays().c = a;
+  }
+  get i() {
+    return this.arrays().i;
+  }
+  set i(a) {
+    this.arrays().i = a;
+  }
+  // Adds another batch's vertices after these (combineShared()), with the
+  // picture it reads (layer) for every vertex when given. b is spent.
+  add(b, layer) {
+    const n = this.vertices,
+      typed = b instanceof BatchBuffers && !b.a,
+      count = typed ? b.v : b.p.length / 3;
+    if (this.a) {
+      const a = this.a;
+      for (const k of ['p', 'u', 'c']) for (const v of b[k]) a[k].push(v);
+      for (const i of b.i) a.i.push(i + n);
+      if (layer !== undefined) for (let j = count; j > 0; j--) (this.l ||= []).push(layer);
+    } else {
+      const indices = typed ? b.x : b.i.length;
+      this.room(count, indices);
+      const f = this.f,
+        src = typed ? b.f : b;
+      f.p.set(typed ? src.p.subarray(0, count * 3) : src.p, n * 3);
+      f.u.set(typed ? src.u.subarray(0, count * 2) : src.u, n * 2);
+      f.c.set(typed ? src.c.subarray(0, count * 3) : src.c, n * 3);
+      for (let j = 0, i = src.i; j < indices; j++) f.i[this.x + j] = i[j] + n;
+      if (layer !== undefined) {
+        if (!f.l || f.l.length < f.p.length / 3) {
+          const l = new Float32Array(f.p.length / 3);
+          if (f.l && this.layers) l.set(f.l.subarray(0, n));
+          f.l = l;
+        }
+        f.l.fill(layer, n, n + count);
+        this.layers = true;
+      }
+      this.v += count;
+      this.x += indices;
+    }
+    if (b.k) for (const v of b.k) (this.k ||= []).push(v + n);
+    if (typed) b.done();
+  }
+  // Gives the typed arrays back for the next batch of this key.
+  // Past four million floats (16 MB) an array is left to the collector.
+  done() {
+    if (!this.f) return;
+    let spare = batchSpare.get(this.key);
+    if (!spare) batchSpare.set(this.key, (spare = []));
+    if (this.f.p.length <= 1 << 22) spare.push(this.f);
+    this.f = null;
+  }
+}
 function buf(key) {
-  if (!batch.has(key)) batch.set(key, { p: [], u: [], c: [], i: [] });
+  if (!batch.has(key)) batch.set(key, new BatchBuffers(key));
   return batch.get(key);
 }
 function quad(a, b, c, d, tint, key = 'plain', u = 1, v = 1, ox = 0, oy = 0) {
@@ -786,15 +918,56 @@ function quad(a, b, c, d, tint, key = 'plain', u = 1, v = 1, ox = 0, oy = 0) {
     }
   }
   const g = buf(key),
-    n = g.p.length / 3,
     col = color(tint),
     { r, g: G, b: B } = col;
+  // Corners are [x, y, z] arrays, written one by one into the batch's typed
+  // arrays (BatchBuffers) while nothing else has reached into it.
+  if (!g.a && a.length === 3 && b.length === 3 && c.length === 3 && d.length === 3) {
+    const n = g.v;
+    if (boxing) (g.k ||= []).push(n);
+    g.room(4, 6);
+    const { p: P, c: C, u: U, i: I } = g.f,
+      o = n * 3,
+      t = n * 2,
+      x = g.x;
+    P[o] = a[0];
+    P[o + 1] = a[1];
+    P[o + 2] = a[2];
+    P[o + 3] = b[0];
+    P[o + 4] = b[1];
+    P[o + 5] = b[2];
+    P[o + 6] = c[0];
+    P[o + 7] = c[1];
+    P[o + 8] = c[2];
+    P[o + 9] = d[0];
+    P[o + 10] = d[1];
+    P[o + 11] = d[2];
+    for (let k = o; k < o + 12; k += 3) {
+      C[k] = r;
+      C[k + 1] = G;
+      C[k + 2] = B;
+    }
+    U[t] = ox;
+    U[t + 1] = oy;
+    U[t + 2] = u + ox;
+    U[t + 3] = oy;
+    U[t + 4] = u + ox;
+    U[t + 5] = v + oy;
+    U[t + 6] = ox;
+    U[t + 7] = v + oy;
+    I[x] = n;
+    I[x + 1] = n + 1;
+    I[x + 2] = n + 2;
+    I[x + 3] = n;
+    I[x + 4] = n + 2;
+    I[x + 5] = n + 3;
+    g.v = n + 4;
+    g.x = x + 6;
+    return;
+  }
+  const n = g.p.length / 3;
   if (boxing) (g.k ||= []).push(n);
-  // Corners are [x, y, z] arrays: pushed one by one, as spreading them costs
-  // more than the rest of the quad while a ward is built.
-  if (a.length === 3 && b.length === 3 && c.length === 3 && d.length === 3)
-    g.p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]);
-  else g.p.push(...a, ...b, ...c, ...d);
+  g.p.push(...a, ...b, ...c, ...d);
   g.c.push(r, G, B, r, G, B, r, G, B, r, G, B);
   g.u.push(ox, oy, u + ox, oy, u + ox, v + oy, ox, v + oy);
   g.i.push(n, n + 1, n + 2, n, n + 2, n + 3);
@@ -874,8 +1047,37 @@ function horizontal(rings, y, tint, key = 'plain', repeat = 4) {
   });
   const tris = T.ShapeUtils.triangulateShape(paths[0], paths.slice(1)),
     g = buf(key),
-    n = g.p.length / 3,
     col = color(tint);
+  if (!g.a) {
+    // Into the batch's typed arrays, as quad() writes.
+    const points = paths.flat(),
+      n = g.v;
+    g.room(points.length, tris.length * 3);
+    const { p: P, c: C, u: U, i: I } = g.f;
+    for (let j = 0; j < points.length; j++) {
+      const { x, y: z } = points[j],
+        o = (n + j) * 3,
+        t = (n + j) * 2;
+      P[o] = x;
+      P[o + 1] = y;
+      P[o + 2] = z;
+      C[o] = col.r;
+      C[o + 1] = col.g;
+      C[o + 2] = col.b;
+      U[t] = x / repeat;
+      U[t + 1] = -z / repeat;
+    }
+    let x = g.x;
+    for (const [a, b, c] of tris) {
+      I[x++] = n + c;
+      I[x++] = n + b;
+      I[x++] = n + a;
+    }
+    g.v = n + points.length;
+    g.x = x;
+    return;
+  }
+  const n = g.p.length / 3;
   for (const p of paths.flat()) {
     g.p.push(p.x, y, p.y);
     g.c.push(col.r, col.g, col.b);
