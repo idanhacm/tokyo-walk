@@ -795,7 +795,13 @@ function* trafficRegionWork(x, z, fresh) {
     if (near > r) continue;
     for (const dir of [1, -1])
       for (let j = 0; j < trafficLaneOffsets[link.k].length; j++) {
-        const path = trafficPath(link, dir, j);
+        // A lane met for the first time takes a while to lay out (its
+        // parked cars, its stop line): a step of its own.
+        let path = trafficNet.paths.get(link.id * 8 + (dir > 0 ? 4 : 0) + j);
+        if (!path) {
+          path = trafficPath(link, dir, j);
+          yield;
+        }
         if (path.len < 1) continue;
         // The stretch of lane within reach, sampled every 8 m.
         let s0 = Infinity,
@@ -808,6 +814,17 @@ function* trafficRegionWork(x, z, fresh) {
         path.reach = [Math.max(0, s0 - 4), Math.min(path.len, s1 + 4)];
         path.radius = r;
         active.push(path);
+        // On a walk, the ways on from its end too, a step each, before the
+        // cars that will take them get there (trafficChoose).
+        if (!fresh)
+          for (const A of path.endNode.arms) {
+            if (A === path.endArm || !A.link.drive) continue;
+            for (let k = 0; k < trafficLaneOffsets[A.link.k].length; k++)
+              if (!trafficNet.paths.has(A.link.id * 8 + (A.dir > 0 ? 4 : 0) + k)) {
+                trafficPath(A.link, A.dir, k);
+                yield;
+              }
+          }
         if (fresh || !path.filled) trafficFill(path, fresh);
         yield;
       }
