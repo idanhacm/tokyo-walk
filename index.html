@@ -7786,11 +7786,15 @@ vec3 birdPaint(out float rough, out float iris) {
 }`;
 // The material: three's standard lighting and the aerial haze, painted and
 // posed per instance. far: the far version (no legs, eyes or iridescence).
+// Both versions draw with one program: the near one's iridescence is behind a
+// uniform (birdNear), which the far one sets to 0.
 function birdMaterial(shapes, far) {
-  const m = new T.MeshStandardMaterial({ roughness: 0.8, metalness: 0 });
+  const m = new T.MeshStandardMaterial({ roughness: 0.8, metalness: 0 }),
+    near = { value: far ? 0 : 1 };
   m.onBeforeCompile = (shader) => {
     shader.uniforms.birdShape = shapes;
     shader.uniforms.birdTime = lifeTime;
+    shader.uniforms.birdNear = near;
     shader.vertexShader = shader.vertexShader
       .replace('void main() {', birdPoseGlsl + '\nvoid main() {')
       .replace(
@@ -7805,7 +7809,7 @@ function birdMaterial(shapes, far) {
       )
       .replace('#include <begin_vertex>', 'vec3 transformed = birdP;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', birdPaintGlsl + '\nvoid main() {')
+      .replace('void main() {', 'uniform float birdNear;\n' + birdPaintGlsl + '\nvoid main() {')
       .replace(
         '#include <color_fragment>',
         `float birdRough, birdIris;
@@ -7825,16 +7829,14 @@ function birdMaterial(shapes, far) {
       )
       .replace(
         '#include <emissivemap_fragment>',
-        far
-          ? ''
-          : `// Iridescent necks: green face-on, purple at a glance.
-  if (birdIris > 0.) {
+        `// Iridescent necks: green face-on, purple at a glance.
+  if (birdNear > .5 && birdIris > 0.) {
     float facing = abs(dot(normal, normalize(vViewPosition)));
     diffuseColor.rgb += birdIris * mix(vec3(.16, .02, .2), vec3(.02, .2, .08), smoothstep(.2, .8, facing)) * .55;
   }`,
       );
   };
-  m.customProgramCacheKey = () => 'bird' + (far ? 'f' : 'n');
+  m.customProgramCacheKey = () => 'bird';
   return m;
 }
 // Sun shadows of birds: a soft oval on the ground below and away from the
@@ -15264,8 +15266,10 @@ function floodlit(group, finishes, frame, kind) {
     if (!finishes.has(base)) continue;
     // The finish's own shader patches as they are now, before programs are
     // shared (sharePrograms() in programs-shared.js wraps them later).
+    // A finish that carries the floodlights already, dark (the temple's,
+    // templeMaterial() in temple-finish.js), keeps its program.
     const mat = base.clone(),
-      key = 'floodlit:' + base.customProgramCacheKey(),
+      key = (base.userData.floodlights ? '' : 'floodlit:') + base.customProgramCacheKey(),
       compile = base.onBeforeCompile,
       floodKind = { value: kind };
     mesh.material = mat;
@@ -19445,9 +19449,15 @@ function lightShader(mat, key) {
     if (asphalt) reflectionShader(shader, key === 'water');
     if (typeof canyonShader === 'function') canyonShader(shader);
     closedFaceCull(shader);
+    // The street's programs carry the paper lanterns' ribs, off (0 rings)
+    // but on the lanterns (templeLanterns() in temple-finish.js), so a
+    // lantern draws with the program of the street finishes like it.
+    if (street && typeof templeRibsShader === 'function') templeRibsShader(shader, mat);
   };
   const own = asphalt || (typeof surfaceKey === 'function' && surfaceKey(key)),
-    room = typeof roomKey === 'function' && roomKey(key);
+    room = typeof roomKey === 'function' && roomKey(key),
+    street = !layers && !room && !facade && !own;
+  if (street) mat.userData.lit = 'street';
   mat.customProgramCacheKey = () => (layers ? key : room || (facade ? (key === 'facadeMix' ? key : 'apartment') : own ? key : 'street'));
 }
 // Pictures that differ only in their texture draw as one batch per sector:
@@ -21217,14 +21227,14 @@ function peopleBody(level) {
     // with a person's prominence, jaw width and softness.
     // A column runs down the middle of the face and the back of the head,
     // so the profile keeps the nose's ridge, the lips and the chin.
-    const n = lod ? 12 : lite ? 26 : 40,
+    const n = lod ? 12 : lite ? 26 : 52,
       ys = lod
         ? [1.452, 1.475, 1.5, 1.52, 1.54, 1.56, 1.58, 1.6, 1.625, 1.655, 1.685, 1.701]
         : lite
         ? [1.452, 1.466, 1.477, 1.487, 1.497, 1.506, 1.514, 1.522, 1.53, 1.538, 1.546, 1.555, 1.565, 1.575, 1.585, 1.593, 1.601, 1.609, 1.618, 1.632, 1.654, 1.68, 1.701]
-        : [1.452, 1.459, 1.466, 1.472, 1.477, 1.482, 1.487, 1.492, 1.497, 1.502, 1.506, 1.51, 1.514, 1.518, 1.522, 1.526, 1.53, 1.534, 1.538, 1.542, 1.546, 1.55, 1.555, 1.56, 1.565, 1.57, 1.575, 1.58, 1.585, 1.589, 1.593, 1.597, 1.601, 1.605, 1.609, 1.613, 1.618, 1.624, 1.632, 1.642, 1.654, 1.667, 1.68, 1.691, 1.701],
+        : [1.452, 1.459, 1.466, 1.472, 1.477, 1.482, 1.487, 1.492, 1.497, 1.502, 1.506, 1.51, 1.514, 1.518, 1.522, 1.526, 1.53, 1.534, 1.538, 1.542, 1.546, 1.55, 1.555, 1.56, 1.565, 1.57, 1.575, 1.58, 1.585, 1.589, 1.593, 1.597, 1.601, 1.605, 1.609, 1.613, 1.618, 1.624, 1.631, 1.638, 1.645, 1.652, 1.659, 1.666, 1.673, 1.68, 1.686, 1.692, 1.697, 1.701, 1.704],
       e = 2 / 2.05,
-      k0 = lod ? 0.55 : 0.3,
+      k0 = lod ? 0.55 : lite ? 0.3 : 0.42,
       first = P.length / 3;
     for (const y of ys) {
       const [hw, rf, rb, cz] = peopleSkull(y);
@@ -22076,11 +22086,20 @@ float pKimono = float((pFlags >> 12u) & 1u), pUmb = float((pFlags >> 17u) & 1u);
 // turned out, the width of the step and the lean.
 float pL = pLook.w;
 float pStrideK = .93 + .14 * fract(pL * 13.7);
-float pSwingK = .7 + .6 * fract(pL * 7.13);
+float pSwingK = .55 + .9 * fract(pL * 7.13);
 float pElbowK = fract(pL * 3.31);
 float pToe = .04 + .18 * fract(pL * 5.77);
 float pWidthK = (.85 + .3 * fract(pL * 9.41)) * (.94 + .55 * max(pBody.y - 1., 0.));
 float pLeanK = -.012 + .05 * fract(pL * 2.39);
+// And how much the body bounces and the knees give as each heel takes the
+// weight (less with age), how far the hips sway and drop, how far the
+// shoulders turn and rock against them, and how far the back rounds (a
+// slouch, the head brought forward to look ahead).
+float pBounceK = (.55 + .9 * fract(pL * 19.31)) * (((uint(pExtra.x + .5) >> ${PEOPLE_F2.age}u) & 3u) > 1u ? .55 : 1.);
+float pHipK = (.7 + .7 * fract(pL * 8.73)) * (1. + .3 * pBody.z);
+float pTwistK = 1.3 + .7 * fract(pL * 15.17);
+float pRockK = .5 + fract(pL * 4.43);
+float pSlouch = .1 * pow(fract(pL * 27.1), 2.) + (abs(pKind - 1.) < .5 ? .05 : 0.);
 float pWalk = pCycle || pSit ? 0. : smoothstep(.05, .42, pSpeed);
 float pRun = smoothstep(1.9, 2.7, pSpeed);
 float pIdle = 1. - pWalk;
@@ -22207,8 +22226,39 @@ if (pZone == 10) {
   float sw = pWalk * u * u * (pStyle.y < 0. ? 1.3 : 1.) * (.6 + .4 * pLook.y / .45);
   v.x += sw * .026 * sin(6.2832 * (pPhase - .14));
   v.z += sw * (.016 * cos(12.566 * (pPhase - .1)) - .012);
+  v.y += .008 * pWalk * u * u * sin(12.566 * pPhase - 2.4);
 }
 if (pZone == 13 && (pFlags & (1u << 20u)) != 0u) v.x = -v.x;
+// What hangs or lies loose answers the walk a beat late, as a damped spring
+// driven by the stride would once it has settled into it: it swings with
+// the hips' sway (once a stride) and bounces with each step (twice), its
+// phase behind the body's by the spring's own lag. A shoulder bag swings
+// forward and back on its strap and kicks out off the thigh; a backpack
+// rides up and down; a scarf's ends lift off the chest and swing; hair
+// swings at its ends and a ponytail from its tie (below, in the head's
+// frame); a coat's hem bounces (above).
+float pK2 = pWalk * (1. - pRun);
+if (pK2 > 0. && pZone >= 13 && pZone <= 21) {
+  float sway = sin(6.2831853 * pPhase - 2.2), bob = sin(12.566371 * pPhase - 2.5);
+  if (pZone == 13) {
+    vec3 piv = vec3(sign(v.x) * .2, 1.1, .03);
+    v = piv + pRx(.09 * pK2 * sin(6.2831853 * pPhase - 2.1)) * pRz(sign(v.x) * .05 * pK2 * (.6 + .4 * bob)) * (v - piv);
+    v.y += .01 * pK2 * pBounceK * bob;
+  } else if (pZone == 14) v.y += .007 * pK2 * pBounceK * bob;
+  else if (pZone == 21) {
+    float t = clamp((1.43 - v.y) / .4, 0., 1.);
+    v.z += t * t * .02 * pK2 * (.6 + .4 * bob);
+    v.x += t * t * .02 * pK2 * sway;
+  } else if (pZone == 19) {
+    vec3 piv = vec3(0., 1.605, -.118);
+    float w = smoothstep(1.6, 1.5, v.y);
+    v = piv + pRz(.22 * pK2 * sway * w) * pRx(-.1 * pK2 * bob * w) * (v - piv);
+  } else if (pZone == 7 || pZone == 8) {
+    float w = pZone == 8 ? smoothstep(1.52, 1.22, v.y) : smoothstep(1.57, 1.475, v.y);
+    v.x += (pZone == 8 ? .014 : .005) * pK2 * w * sway;
+    v.y += .004 * pK2 * w * bob;
+  }
+}
 // Winter layers swell the clothed body along its normals; what lies on
 // them (a scarf, a hood, a collar, bags, a camera) moves out with them.
 if (pBulk > 0.) {
@@ -22222,6 +22272,21 @@ if (pBulk > 0.) {
   else if (pZone == 13) v.x += sign(v.x) * pBulk * .9;
 }
 if (pBone == 2) v = vec3(0., 1.5, 0.) + (v - vec3(0., 1.5, 0.)) * pBody.w;
+// Fingers curl toward the palm as a relaxed hand's do, the little finger
+// most, and close round a handle, a cup or a phone: each finger bends along
+// an arc from its knuckle (the close figure's fingers each their own, the
+// others' hands as one). The rest position (vPRest) stays straight, so the
+// nails and creases keep their places.
+vec3 pN0 = normal;
+if (pZone == 3 && v.y < .752) {
+  float sd = sign(v.x);
+  bool grip = pCart || pCycle || (sd < 0. ? pItem != 0u || pUmb > .5 || ((pF3 >> 16u) & 3u) != 0u || pCase || pPhone : ((pFlags >> 15u) & 1u) == 1u);
+  float curl = grip ? 1.7 : .75 + .4 * fract(pL * 5.1 + sd * .3);
+  float k = curl / .072 * (peopleLevel < .5 ? .85 + .15 * clamp(floor((.0384 - v.z) / .0173), 0., 3.) : .8);
+  float a = k * (.752 - v.y), ca = cos(a), sa = sin(a), ox = v.x - sd * .172;
+  v.xy = vec2(sd * .172 - sd * (1. - ca) / k + ox * ca, .752 - sa / k - sd * ox * sa);
+  pN0.xy = vec2(pN0.x * ca + sd * pN0.y * sa, -sd * pN0.x * sa + pN0.y * ca);
+}
 // Feet: where each ankle is and how the foot is pitched.
 vec4 fL, fR;
 float pTilt, pLean, pHip;
@@ -22234,6 +22299,25 @@ float pc = cos(6.2831853 * pPhase), ps = sin(6.2831853 * pPhase);
 float pLookYaw = clamp(pAct.x, -.75, .75);
 // Talking: a friend in a group speaks now and then, with a hand.
 float pTalk = abs(pParam - 4.) < .5 ? smoothstep(.15, .75, sin(pT * .41 + pL * 30.)) : 0.;
+// Standing still is never frozen. The weight moves from one leg to the
+// other every few seconds, now and then onto both (pRest: 1 on the left
+// leg, -1 on the right); the head turns to look about and holds; and in
+// their own time a person puts their hands in their pockets, folds their
+// arms or clasps them, straightens the collar or a strap, or looks at the
+// time (pGest, eased in and out by pGenv). Each person keeps their own
+// rhythm, from their look.
+float pStand = pIdle * float(!pSit && !pCycle);
+float pRest = 0., pLookAbout = 0., pGest = 1., pGenv = 0., pGive = 0.;
+if (pStand > 0.) {
+  float wp = pT / (4. + 5. * fract(pL * 3.9)) + pL * 11., wc = floor(wp);
+  pRest = pStand * mix(pShift(wc - 1., pL), pShift(wc, pL), smoothstep(0., .16, fract(wp)));
+  float hp = pT / (2.5 + 3. * fract(pL * 6.7)) + pL * 5., hc = floor(hp);
+  pLookAbout = mix(pLookAt(pHash(hc - 1. + pL * 17.)), pLookAt(pHash(hc + pL * 17.)), smoothstep(0., .12, fract(hp)));
+  float gl = 8. + 8. * fract(pL * 2.3), gp = pT / gl + pL * 3., gt = fract(gp) * gl;
+  pGest = pHash(floor(gp) + pL * 13.);
+  // A brief gesture lasts two or three seconds, a hold its whole while.
+  pGenv = pGest > .55 && pGest < .73 ? smoothstep(.3, .9, gt) * smoothstep(3.3, 2.6, gt) : smoothstep(.3, 1.2, gt) * smoothstep(gl - .2, gl - 1.1, gt);
+}
 if (pCycle) {
   // Pedals turn with the phase; the hips sit on the saddle.
   float a = 6.2831853 * pPhase;
@@ -22261,35 +22345,43 @@ if (pCycle) {
 } else {
   fL = pFoot(pPhase, pS, pBeta, pWidthK, pWalk, pSpeed, pRun);
   fR = pFoot(fract(pPhase + .5), pS, pBeta, -pWidthK, pWalk, pSpeed, pRun);
-  // Standing, the weight rests on one leg now and then, the other knee
-  // eased.
-  float rest = pIdle * smoothstep(-.3, .6, sin(pT * .13 + pL * 17.)) * (fract(pL * 6.1) < .5 ? 1. : -1.);
-  fL.z += .05 * max(-rest, 0.);
-  fR.z += .05 * max(rest, 0.);
-  pSway = .022 * ps * pWalk * (1. - pRun) * (1. + .5 * pFem + .8 * max(pBuild - 1., 0.)) + pIdle * (.02 * sin(pT * .42) + .028 * rest);
+  // Standing, the free leg eases: it steps a little forward and out, its
+  // heel lifts and its knee bends.
+  float freeL = max(-pRest, 0.), freeR = max(pRest, 0.);
+  fL += vec4(.03, .022, .075, -.2) * freeL;
+  fR += vec4(-.03, .022, .075, -.2) * freeR;
+  // The body sways over the stance foot, each person by their own hips;
+  // standing, it rides over the leg that bears the weight and balances.
+  float pHeavy = smoothstep(1.02, 1.2, pBuild);
+  pSway = .02 * pHipK * ps * pWalk * (1. - pRun) * (1. + .6 * max(pBuild - 1., 0.)) + pIdle * (.045 * pRest + .006 * sin(pT * .83 + pL * 20.) + .004 * sin(pT * 1.9 + pL * 7.));
   // The pelvis turns with the swing leg and drops on its side; a heavier
   // build rolls more over each step.
-  float pHeavy = smoothstep(1.02, 1.2, pBuild);
-  pYaw = -.085 * pc * pWalk * (.7 + .3 * min(pSpeed, 1.6));
-  pRoll = .055 * (1. + .25 * pFem + .5 * pHeavy) * sin(6.2831853 * (pPhase + .06)) * pWalk * (1. - .5 * pRun) + pIdle * (.035 * sin(pT * .42) + .04 * rest);
+  pYaw = -(.065 + .045 * fract(pL * 2.71)) * pc * pWalk * (.7 + .3 * min(pSpeed, 1.6));
+  pRoll = .05 * pHipK * (1. + .5 * pHeavy) * sin(6.2831853 * (pPhase + .06)) * pWalk * (1. - .5 * pRun) + pIdle * (.085 * pRest + .012 * sin(pT * .83 + pL * 20.));
   pTilt = .05 + .04 * pWalk + .08 * pRun;
-  pLean = .03 + .045 * pWalk * min(pSpeed, 1.6) + .1 * pRun + .01 * sin(pT * 1.55) + pLook.z + pLeanK + (pCart ? .12 : 0.);
+  pLean = .03 + .045 * pWalk * min(pSpeed, 1.6) + .1 * pRun + .012 * sin(pT * 1.55) + pLook.z + pLeanK + pSlouch + (pCart ? .12 : 0.);
   // The stance legs hold the hips up as far as they reach: the body rises
-  // over a straight leg and dips between steps.
+  // over a straight leg and dips between steps. A springy walker's knees
+  // give as each heel takes the weight, the body dropping into the step; a
+  // flat one keeps the knees a little bent throughout.
   float Lm = .796;
   float cL = fL.y + sqrt(max(Lm * Lm - pow(fL.x - .085 - pSway, 2.) - fL.z * fL.z, 1e-4));
   float cR = fR.y + sqrt(max(Lm * Lm - pow(fR.x + .085 - pSway, 2.) - fR.z * fR.z, 1e-4));
-  pHip = pSmin(.872 - .035 * pRun - .004 * pIdle * (1. + sin(pT * .42)), pSmin(cL, cR, .03), .025);
+  pHip = pSmin(.872 - .035 * pRun - .004 * pIdle * (1. + sin(pT * .42)) - .03 * max(.9 - pBounceK, 0.) * pWalk, pSmin(cL, cR, .03), .025);
+  float d1 = fract(pPhase + .42) - .5, d2 = fract(pPhase + .92) - .5;
+  pGive = (exp(-d1 * d1 / .0049) + exp(-d2 * d2 / .0049)) * pWalk * (1. - pRun);
+  pHip -= .022 * pBounceK * pGive;
   pHip += .045 * pRun * max(0., -cos(12.566371 * pPhase));
   oP = vec3(pSway, pHip, 0.);
-  // Standing: now and then a look around.
-  pHeadTurn = pIdle * .55 * sin(pT * .23) * smoothstep(.2, .7, sin(pT * .11 + 1.3)) * (1. - pTalk) + pLookYaw;
+  // Standing: a look about now and then.
+  pHeadTurn = pLookYaw + (pParam < .5 && !pPhone ? pStand * pLookAbout : 0.);
 }
 Rp = pRy(pYaw) * pRz(pRoll) * pRx(pTilt);
 if (pPhone || (pSit && abs(pParam - 1.) < .5)) pHeadDown = .45;
 else if (pSit) pHeadDown = .1;
 if (pIdle > .5 && !pSit && pParam > .5 && pParam < 2.5) pHeadDown += .18;
 pHeadDown += .045 * sin(pT * 4.3) * pTalk;
+if (pStand > 0. && pParam < .5 && pGest > .65 && pGest < .73) pHeadDown += .32 * pGenv;
 vec3 pivot = vec3(0., .88, 0.), pivotQ = pivot;
 // How far the joints of this part bend, for the creases the fragment shader
 // draws: the waist's forward lean; an arm's elbow and how far the upper arm
@@ -22299,7 +22391,7 @@ mat3 Rb = Rp, Rq = Rp;
 vec3 ob = oP, oq = oP;
 float pW = pSkin.y;
 if (pSit && pZone == 10) pW = .75 * (1. - smoothstep(0., .45, pSkin.w));
-mat3 Rc = Rp * pRy(-1.6 * pYaw) * pRz(-.8 * pRoll) * pRx(pLean);
+mat3 Rc = Rp * pRy(-pTwistK * pYaw) * pRz(-(pRockK + .7 * pStand) * pRoll) * pRx(pLean);
 vec3 oC = Rp * vec3(0., .14, 0.) + oP;
 if (pBone == 13) {
   // Carried on the ground with the walker (suitcase, walker): no bone.
@@ -22307,8 +22399,8 @@ if (pBone == 13) {
 } else if (pBone >= 1 && pBone <= 6) {
   if (pBone == 1) { Rb = Rc; ob = oC; pivot = vec3(0., 1.02, 0.); }
   else if (pBone == 2) {
-    float hPitch = -(pTilt + pLean) * .75 + pHeadDown;
-    Rb = Rc * pRy(.85 * .6 * pYaw + pHeadTurn) * pRx(hPitch);
+    float hPitch = -(pTilt + pLean) * .75 - .25 * pSlouch + pHeadDown + .022 * pGive;
+    Rb = Rc * pRy(.85 * (pTwistK - 1.) * pYaw + pHeadTurn) * pRz(.8 * (pRockK + .7 * pStand - 1.) * pRoll) * pRx(hPitch);
     ob = Rc * vec3(0., .48, 0.) + oC;
     pivot = vec3(0., 1.5, 0.);
     Rq = Rc; oq = oC; pivotQ = vec3(0., 1.02, 0.);
@@ -22317,8 +22409,8 @@ if (pBone == 13) {
     float lag = 6.2831853 * (pPhase - .05);
     float amp = (.27 + .12 * pRun) * pWalk * (.55 + .45 * min(pSpeed, 1.6)) * mix(1., .45, pKimono) * pSwingK;
     float swing = .04 - side * amp * cos(lag) + pIdle * .03 * sin(pT * .42 + side);
-    float elbow = .1 + .22 * pElbowK + .38 * max(swing, 0.) + .06 * pIdle + 1.25 * pRun;
-    float abd = .085 + .03 * pBuild + 2.2 * pBulk, twist = 0.;
+    float elbow = .14 + .24 * pElbowK + .6 * max(.04 - side * amp * cos(lag - .5), 0.) + .06 * pIdle + 1.25 * pRun;
+    float abd = .085 + .03 * pBuild + 2.2 * pBulk - .3 * max(swing - .04, 0.) * pWalk, twist = 0.;
     bool stick = ((pF3 >> 16u) & 1u) == 1u, folded = ((pF3 >> 17u) & 1u) == 1u, handBag = ((pFlags >> 15u) & 1u) == 1u;
     // Clear of a skirt, a dress or a coat.
     if (((pFlags >> 10u) & 1u) == 1u) abd += .04 + .22 * pLook.y;
@@ -22346,7 +22438,7 @@ if (pBone == 13) {
       twist = mix(twist, .35, k);
     }
     mat3 Ru = Rc * pRz(side * abd) * pRx(-swing) * pRy(-side * twist), Rf = Ru * pRx(-elbow);
-    vec3 sh = vec3(side * .175 * pShoulder, 1.375 + .01 * pBulk / .03, -.01);
+    vec3 sh = vec3(side * .175 * pShoulder, 1.375 + .01 * pBulk / .03, -.01 + .15 * pSlouch);
     vec3 oS = Rc * (sh - vec3(0., 1.02, 0.)) + oC;
     // Hands that reach for something: a walker's handlebar, a suitcase's
     // handle, a child's (or a parent's) hand, the coat's pockets, the other
@@ -22354,23 +22446,50 @@ if (pBone == 13) {
     bool hold = abs(pAct.y) > .01 && side * pAct.y > 0.;
     bool free = !hold && !pCart && !pCycle && !pSit && pKimono < .5 && pRun < .5 && pTalk * float(side < 0.) < .1 &&
       (side > 0. ? !handBag && pParam < 1.5 : !pPhone && pUmb < .5 && !stick && !folded && !pCase && !carry);
-    float idleArm = fract(pL * 17.3);
+    // Standing, the hands change what they do now and then (pGest): into
+    // the pockets, arms folded (behind the back with a stoop) or clasped in
+    // front, a hand to the collar, the wrist up to read the time; each eased
+    // in from the hanging arm and back. Walking, some hold their bag's strap
+    // or both straps of a backpack.
     bool standing = pIdle > .5 && !pSit && !pCycle && pParam < .5;
+    float idleArm = standing ? pGest : fract(pL * 17.3);
+    bool pockets = ((pF3 >> 10u) & 1u) == 1u, mirror = (pFlags & (1u << 20u)) != 0u;
+    bool strap = pWalk > .5 && fract(pL * 41.7) < .4;
     vec3 tgt = vec3(0.), pole = vec3(side * .45, -.2, -1.);
-    bool ik = true;
-    if (pCart) { tgt = vec3(side * .17, .86, .3); pole = vec3(side * .7, -.4, -1.); }
-    else if (pCase && side < 0.) tgt = vec3(-.25, .767, -.248);
-    else if (hold) tgt = pAct.yzw;
-    else if (free && (((pF3 >> 10u) & 1u) == 1u || (standing && idleArm < .3 && pOuter != 0u))) {
+    bool ik = true, ease = standing;
+    if (pCart) { tgt = vec3(side * .17, .86, .3); pole = vec3(side * .7, -.4, -1.); ease = false; }
+    else if (pCase && side < 0.) { tgt = vec3(-.25, .767, -.248); ease = false; }
+    else if (hold) { tgt = pAct.yzw; ease = false; }
+    else if (free && (pockets || (standing && idleArm < .3 && pOuter != 0u))) {
       tgt = Rp * (vec3(side * (.13 + .6 * pBulk), .9, .075 + 1.2 * pBulk) - vec3(0., .88, 0.)) + oP;
       pole = vec3(side * .35, -.2, -1.);
-    } else if (free && standing && idleArm < .42 && pLook.z < .05) {
+      ease = ease && !pockets;
+    } else if (free && standing && idleArm >= .3 && idleArm < .42 && pLook.z < .05) {
       tgt = Rc * (vec3(-side * .1, 1.1 - .015 * side, .135 + pBulk) - vec3(0., 1.02, 0.)) + oC;
       pole = vec3(side * .8, -1., .1);
-    } else if (free && standing && idleArm < .55 && pLook.z >= .05) {
+    } else if (free && standing && idleArm >= .3 && idleArm < .42) {
       tgt = Rp * (vec3(side * .035, .97, -.14 - pBulk) - vec3(0., .88, 0.)) + oP;
       pole = vec3(side, -.3, .4);
+    } else if (free && standing && idleArm >= .42 && idleArm < .55) {
+      tgt = Rp * (vec3(side * .03, .935, .125 + 1.3 * pBulk) - vec3(0., .88, 0.)) + oP;
+      pole = vec3(side * .5, -.3, -1.);
+    } else if (free && standing && idleArm >= .55 && idleArm < .65 && side < 0.) {
+      tgt = Rc * (vec3(.06, 1.325 + .01 * sin(pT * 5.3), .115 + 1.2 * pBulk) - vec3(0., 1.02, 0.)) + oC;
+      pole = vec3(side * .8, -1., .2);
+    } else if (free && standing && idleArm >= .65 && idleArm < .73 && side > 0.) {
+      tgt = Rc * (vec3(.03, 1.14, .27 + pBulk) - vec3(0., 1.02, 0.)) + oC;
+      pole = vec3(side * .9, -1., -.1);
+    } else if (free && strap && ((pFlags >> 13u) & 1u) == 1u && side == (mirror ? 1. : -1.)) {
+      tgt = Rc * (vec3(mirror ? -.02 : .02, 1.18, .12 + 1.2 * pBulk) - vec3(0., 1.02, 0.)) + oC;
+      pole = vec3(side * .6, -1., -.3);
+    } else if (free && strap && fract(pL * 41.7) < .3 && ((pFlags >> 14u) & 1u) == 1u) {
+      tgt = Rc * (vec3(side * .085, 1.25, .115 + 1.2 * pBulk) - vec3(0., 1.02, 0.)) + oC;
+      pole = vec3(side * .7, -1., -.2);
     } else ik = false;
+    if (ik && ease) {
+      if (pGenv < .01) ik = false;
+      else tgt = mix(oS - Ru[1] * .3 - Rf[1] * .315, tgt, pGenv);
+    }
     if (ik) pArm(oS, tgt, Rc * normalize(pole), Ru, Rf);
     vec3 pUa = transpose(Rc) * -Ru[1];
     pBendA = vec2(acos(clamp(dot(Ru[1], Rf[1]), -1., 1.)), atan(pUa.z, -pUa.y));
@@ -22402,7 +22521,7 @@ if (pBone == 13) {
   }
 }
 vec3 pLocal = mix(Rb * (v - pivot) + ob, Rq * (v - pivotQ) + oq, pW);
-vec3 pNl = normalize(mix(Rb * normal, Rq * normal, pW));
+vec3 pNl = normalize(mix(Rb * pN0, Rq * pN0, pW));
 if (pZone == 24) {
   // The stick: from the hand down to its tip, which is set down with the
   // other foot and lifted as it steps; the crook curls forward over the hand.
@@ -22411,6 +22530,15 @@ if (pZone == 24) {
   float t = position.y;
   if (t < 1.5) { pLocal = mix(tip, hand, t) + vec3(position.x, 0., position.z); pNl = normalize(vec3(position.x, 0., position.z)); }
   else { pLocal = hand + (t < 2.5 ? vec3(0., .03, -.012) : t < 3.5 ? vec3(0., .048, .03) : vec3(0., .034, .078)) + vec3(position.x, position.z, 0.); pNl = normalize(vec3(position.x, position.z, 0.)); }
+}
+if (pZone == 15 && !pCycle && !pSit) {
+  // A tote hangs from the hand, upright with the hips, and swings a little
+  // behind the arm.
+  vec3 G = vec3(.19, .735, 0.);
+  float bs = -.5 * (.27 + .12 * pRun) * pWalk * (.55 + .45 * min(pSpeed, 1.6)) * pSwingK * .5 * cos(6.2831853 * (pPhase - .17));
+  mat3 Rh = Rp * pRx(-bs) * pRz(.05);
+  pLocal = Rb * (G - pivot) + ob + Rh * (v - G);
+  pNl = Rh * normal;
 }
 if (pZone == 31 && pSit) {
   // Set down on the seat against the right hip, upright, its handles up.
@@ -22549,6 +22677,12 @@ varying vec2 vPHair;
 flat varying vec4 vPX;
 varying vec3 vPSun;
 uniform vec3 peopleSun;
+float pHash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+// The leg a standing person rests on in their c-th while: the other one each
+// time, now and then both (pRest).
+float pShift(float c, float l) { float h = pHash(c + l * 31.); return (mod(c, 2.) < .5 ? 1. : -1.) * (h < .2 ? .15 : .65 + .35 * h); }
+// Where a standing person looks in a while: ahead, or off to a side.
+float pLookAt(float h) { return h < .4 ? 0. : (h - .7) * 2.; }
 float pSmin(float a, float b, float k) {
   float h = clamp(.5 + .5 * (b - a) / k, 0., 1.);
   return mix(b, a, h) - k * h * (1. - h);
@@ -27872,44 +28006,65 @@ function roadsLanePaint(ends, len, k, h, yp, yc, base) {
 }
 
 // Rooms behind the glass. Each shop bay and each bare window pane is drawn as
-// glass over a room found by one ray–box intersection in the fragment shader
-// ("interior mapping"), so the floor, walls, ceiling and a counter keep their
-// depth as you walk past, with no extra geometry. The room is measured in
-// metres in the wall's own frame: up is world up, the normal comes from the
-// wall and the bay width from the screen derivatives of its uv.
+// glass over a room found in the fragment shader ("interior mapping"), so the
+// floor, walls and ceiling keep their depth as you walk past, with no extra
+// geometry. The room is measured in metres in the wall's own frame: x across
+// the bay from its left edge as seen from the street, y up, z into the room
+// from the glass; up is world up, the normal comes from the wall and the bay
+// width from the screen derivatives of its uv.
 //
-// Shop bays: the back wall is the inside of the bay's storefront picture, the
-// side walls hold shelves stocked with colours picked from that picture, and
-// the floor, ceiling lights and counter are painted per shop kind. The top
-// fifth of the bay keeps the picture as a fascia, and the bottom its sill, for
-// the storefront frames to sit on.
+// Shop bays: one ray-box intersection finds the floor, side walls, ceiling
+// or back wall. The storefront pictures are photographs of real-looking shop
+// interiors, the most real thing in a shop, so the room is built from them:
+// the back wall is the inside of the bay's picture and the side walls are
+// lined with crops of it (its fridges, shelves of books or tea, its kitchen,
+// bread or plants) at the picture's own scale, one texture read per pixel.
+// The floor (tiles, stone flags or boards) and the ceiling with its tubes or
+// downlights are drawn per kind; the picture keeps its own light, a little
+// darker into the corners and further in, while floor and ceiling take the
+// fixtures' falloff; glossy floors mirror the fixtures, and the glass mirrors
+// the street (roomMirror). The top fifth of the bay keeps the picture as a
+// fascia, and the bottom its sill, for the storefront frames to sit on.
 
-// Per shop kind (shopKindNames): the inside of the picture used as the back
-// wall (x0, y0, x1, y1 in the cell, y up), the part of the picture whose
-// colours stock the side shelves, the part shown on the face of a display
-// unit, the floor colour, the width of one item on the shelves (m), which
-// shelf rows are stocked, the counter or display unit (depth m, height m,
-// from, to as fractions of the bay) and its colour, ceiling fixtures
-// (0 downlights, 1 tubes) and the colour of the lights.
+// Per room kind (shopKindNames for 0 to 7; 8 the kitchenware shops of
+// Kappabashi and 9 the stock rooms of Ameyoko, whose open fronts the market
+// layer stocks): rect, the inside of the picture used as the back wall (x0,
+// y0, x1, y1 in the cell, y up); goods, the part of the picture whose colours
+// stock the kitchenware shelves; left and right, the crops of the picture that
+// line the side walls as you look in (a crop of no width leaves a plain wall);
+// spans, the heights in metres the two crops cover on their walls (left from,
+// to, right from, to); light, the colour of the room's light. The pictures
+// are photographs of real-looking rooms, so the room keeps them: the back wall
+// is the picture, and the shelves along the sides are pieces of it. The
+// kitchenware shops have no picture of their own: their rooms take the tea
+// shop's shelves of teapots, pots and boxed tea, repeated along the back wall
+// too (rect is then the crop repeated), while their fascia keeps the mart's.
 const roomKinds = [
-  { rect: [0.05, 0.12, 0.95, 0.69], goods: [0.08, 0.25, 0.45, 0.6], show: [0.6, 0.12, 0.95, 0.42], floor: 0x3e2c20, item: 0.13, rows: [0, 4], counter: [1.3, 0.85, 0.55, 0.92], top: 0x5a3a24, tubes: 0, light: 0xffd6a8 },
-  { rect: [0.16, 0.05, 0.97, 0.69], goods: [0.2, 0.45, 0.6, 0.62], show: null, floor: 0x3b3733, item: 0.3, rows: [3, 4], counter: [1.7, 1.0, 0.06, 0.8], top: 0x6b4429, tubes: 1, light: 0xffe7c6 },
-  { rect: [0.03, 0.06, 0.97, 0.8], goods: [0.03, 0.3, 0.45, 0.75], show: [0.62, 0.3, 0.97, 0.75], floor: 0xbdbbb3, item: 0.11, rows: [0, 4], counter: [2.1, 1.35, 0.36, 0.64], top: 0xd8d8d2, tubes: 1, light: 0xeef4ff },
-  { rect: [0.04, 0.06, 0.97, 0.83], goods: [0.65, 0.45, 0.85, 0.6], show: null, floor: 0x5e412c, item: 0.18, rows: [2, 4], counter: [2.5, 1.0, 0.56, 0.95], top: 0x3b302a, tubes: 0, light: 0xffcf98 },
-  { rect: [0.04, 0.1, 0.96, 0.6], goods: [0.4, 0.35, 0.6, 0.55], show: null, floor: 0x302a26, item: 0.085, rows: [2, 4], counter: [1.5, 1.05, 0.08, 0.8], top: 0x7a5230, tubes: 0, light: 0xffbf7c },
-  { rect: [0.04, 0.06, 0.96, 0.84], goods: [0.05, 0.35, 0.65, 0.85], show: [0.05, 0.06, 0.45, 0.32], floor: 0x553d2e, item: 0.045, rows: [0, 5], counter: [1.1, 0.75, 0.14, 0.56], top: 0x6b4a33, tubes: 0, light: 0xffe2bd },
-  { rect: [0.02, 0.03, 0.97, 0.9], goods: [0.02, 0.1, 0.95, 0.6], show: [0.0, 0.02, 0.6, 0.35], floor: 0x6d6a64, item: 0.32, rows: [0, 2], counter: [0.8, 0.62, 0.05, 0.95], top: 0x5d6a4a, tubes: 0, light: 0xfff0d8 },
-  { rect: [0.04, 0.07, 0.95, 0.87], goods: [0.3, 0.35, 0.55, 0.55], show: [0.12, 0.12, 0.6, 0.45], floor: 0x7a4f35, item: 0.2, rows: [0, 4], counter: [1.2, 0.95, 0.06, 0.66], top: 0x9a6a3e, tubes: 0, light: 0xffd9a8 },
+  { rect: [0.05, 0.12, 0.95, 0.6], goods: [0.08, 0.25, 0.45, 0.6], left: [0.2, 0.18, 0.46, 0.6], right: [0.7, 0.06, 0.94, 0.58], spans: [0.42, 1.95, 0.04, 1.95], light: 0xffd6a8 },
+  { rect: [0.16, 0.05, 0.97, 0.6], goods: [0.2, 0.45, 0.6, 0.62], left: [0.11, 0.36, 0.64, 0.6], right: [0.68, 0.05, 0.86, 0.6], spans: [1.02, 2.05, 0.04, 2.1], light: 0xffe7c6 },
+  { rect: [0.03, 0.06, 0.97, 0.8], goods: [0.62, 0.3, 0.97, 0.75], left: [0.045, 0.08, 0.385, 0.66], right: [0.395, 0.1, 0.475, 0.56], spans: [0.02, 2.1, 0.1, 1.75], light: 0xeef4ff },
+  { rect: [0.04, 0.06, 0.97, 0.83], goods: [0.65, 0.45, 0.85, 0.6], left: [0, 0, 0, 0], right: [0.5, 0.05, 0.97, 0.72], spans: [0, 0, 0.02, 2.4], light: 0xffcf98 },
+  { rect: [0.04, 0.1, 0.96, 0.6], goods: [0.4, 0.35, 0.6, 0.55], left: [0.6, 0.36, 0.74, 0.65], right: [0.3, 0.36, 0.42, 0.66], spans: [1.0, 2.1, 1.0, 2.1], light: 0xffbf7c },
+  { rect: [0.04, 0.06, 0.96, 0.84], goods: [0.05, 0.35, 0.65, 0.85], left: [0.11, 0.36, 0.51, 0.93], right: [0.11, 0.36, 0.51, 0.93], spans: [0.15, 2.25, 0.15, 2.25], light: 0xffe2bd },
+  { rect: [0.02, 0.03, 0.97, 0.9], goods: [0.02, 0.3, 0.95, 0.75], left: [0, 0.05, 0.27, 0.92], right: [0.56, 0.05, 0.97, 0.92], spans: [0.02, 2.45, 0.02, 2.45], light: 0xfff0d8 },
+  { rect: [0.04, 0.07, 0.95, 0.87], goods: [0.3, 0.35, 0.55, 0.55], left: [0.82, 0.35, 0.92, 0.86], right: [0.15, 0.3, 0.7, 0.63], spans: [0.6, 2.2, 0.55, 1.75], light: 0xffd9a8 },
+  { rect: [0.7, 0.06, 0.94, 0.58], goods: [0.62, 0.3, 0.97, 0.75], left: [0.7, 0.06, 0.94, 0.58], right: [0.2, 0.18, 0.46, 0.6], spans: [0.04, 1.95, 0.42, 1.95], light: 0xfff3e4 },
+  { rect: [0.03, 0.06, 0.97, 0.8], goods: [0.62, 0.3, 0.97, 0.75], left: [0.045, 0.08, 0.385, 0.66], right: [0.395, 0.1, 0.475, 0.56], spans: [0.02, 2.1, 0.1, 1.75], light: 0xffe6c8 },
 ];
+// The market bays draw with the mart picture, as before, under picture numbers
+// of their own (shopWallPicture in shop-kinds.js): 16 at Kappabashi and 17 at
+// Ameyoko. They join the shop pictures' texture array as its 17th and 18th.
+const roomMarketPictures = { kitchen: 16, ameyoko: 17 };
 // Shared by every room material; roomLights sets them per light mode.
 const roomShared = {
   roomOn: { value: 1 },
   roomGlow: { value: new T.Vector4(0.4, 0.38, 0.35, 2) },
   roomReflect: { value: new T.Vector4(1, 1, 1, 1) },
   roomHome: { value: new T.Vector4(0.1, 0, 0, 0) },
+  // x: night (0 to 1), y: how much of the outside light falls in.
+  roomMode: { value: new T.Vector4(0, 1, 0, 0) },
   roomSky: { value: null },
 };
-const roomLinear = (hex) => new T.Color(hex);
 // Give each shop picture its own material, so a kind can carry its uniforms,
 // and the pictures 9 to 15 vary the lighting of the kinds they repeat.
 function roomMaterials() {
@@ -27921,6 +28076,9 @@ function roomMaterials() {
     m.userData.roomVariant = i < 9 ? 0 : 1;
     materials['shop' + i] = m;
   }
+  // The market bays: the mart picture, in the texture array (layered() in
+  // materials.js keeps entries it did not make).
+  for (const n of Object.values(roomMarketPictures)) layerKeys.set('shop' + n, ['shopLayers', n]);
 }
 function roomLights(n) {
   const rich = !(typeof look === 'object' && look && look.rich === false);
@@ -27937,6 +28095,7 @@ function roomLights(n) {
   roomShared.roomSky.value = skies ? skies[n] : scene.environment;
   // Homes and offices: the light of an unlit room, and of a lit one.
   roomShared.roomHome.value.set(...[[0.085, 0], [0.04, 0.75], [0.006, 1.6]][n], 0, 0);
+  roomShared.roomMode.value.set([0, 0.25, 1][n], [1, 0.45, 0.06][n], 0, 0);
 }
 // The cache key of a material that the room shader changes, or null.
 // shopLayers draws every shop picture from one texture array (layered() in
@@ -27944,22 +28103,7 @@ function roomLights(n) {
 function roomKey(key) {
   if (key === 'shopLayers') return 'roomShopLayers';
   const m = /^shop\d+$/.test(key) && materials[key];
-  return m && m.userData.roomKind < roomKinds.length ? 'roomShop' : null;
-}
-// The mean colour of the inside of a picture, in linear light, for the plain
-// parts of the walls (read once from the canvas, not per pixel).
-function roomAverage(map, [x0, y0, x1, y1]) {
-  const out = new T.Color(),
-    image = map && map.image;
-  if (!image || !image.width) return new T.Vector3(0.2, 0.19, 0.17);
-  const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-  c.canvas.width = c.canvas.height = 1;
-  const w = image.width,
-    h = image.height;
-  c.drawImage(image, x0 * w, (1 - y1) * h, (x1 - x0) * w, (y1 - y0) * h, 0, 0, 1, 1);
-  const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
-  out.setRGB(r / 255, g / 255, b / 255, T.SRGBColorSpace);
-  return new T.Vector3(out.r * 0.5 + 0.05, out.g * 0.5 + 0.05, out.b * 0.5 + 0.05);
+  return m && m.userData.roomKind < 8 ? 'roomShop' : null;
 }
 const roomVertex = `
     roomRel = (modelMatrix * vec4(transformed, 1.)).xyz - cameraPosition;
@@ -28007,9 +28151,135 @@ vec4 roomStreet(vec3 r,vec3 p,vec3 n,vec3 amb,vec3 sun){
   c=mix(c,mix(vec3(.75,.72,.66),vec3(.62,.2,.16),step(.6,k2))*(amb+sun*.5)*1.1+night*.45,low*step(2.7,y)*step(.35,k));
   return vec4(c,1.);
 }`;
+// Shapes for the rooms, inserted before main(). roomBox: the distance along
+// the ray P + t d (id = 1 / d) at which it enters the box lo..hi, or 1e4 if
+// it misses or starts inside; ax gets the axis of the face it enters by.
+// roomPerson: a person on the plane of their body, q the point relative to
+// their feet (m): pose 0 standing, 1 sitting on a chair, 2 on a stool; back 1
+// when they face away; k their seed; fp the pixel footprint (m). Returns their
+// colour and coverage. roomItem: one item on a shelf, at (u, v) across its
+// cell and up from the board (0 to 1, v in shelf heights), ih its height, of
+// a style (1 packets, 2 bottles, 3 cartons, 4 stacked bowls, 5 pans, 6 books,
+// 7 tins, 8 bread, 9 flowers) and colour c; returns albedo and coverage.
+const roomShapesGlsl = `
+float roomBox(vec3 P,vec3 id,vec3 lo,vec3 hi,out float ax){
+  vec3 a=(lo-P)*id,b=(hi-P)*id,n=min(a,b),f=max(a,b);
+  float t0=max(max(n.x,n.y),n.z),t1=min(min(f.x,f.y),f.z);
+  ax=n.x>=t0?0.:n.y>=t0?1.:2.;
+  return t0<t1&&t0>0.?t0:1e4;
+}
+vec4 roomPerson(vec2 q,float pose,float back,float k,float fp,vec3 staff){
+  float seat=pose<.5?0.:pose<1.5?.45:.66;
+  float hip=pose<.5?.86+.06*fract(k*3.1):seat+.1;
+  float sh=hip+.5+.05*fract(k*5.3),hy=sh+.2,x=abs(q.x);
+  float tw=mix(.205,.165,clamp((sh-q.y)/.5,0.,1.))+.02*fract(k*9.7);
+  float head=length(vec2(q.x,(q.y-hy)*.82))-.092;
+  float neck=max(x-.055,abs(q.y-sh-.05)-.07);
+  float torso=max(x-tw,max(q.y-sh,hip-.05-q.y));
+  torso=max(torso,length(max(vec2(x-tw+.08,q.y-sh+.08),0.))-.08);
+  float legs=pose<.5?max(max(x-.125,max(q.y-hip,-q.y)),mix(-1.,.02-x,step(q.y,.78)))
+    :max(x-.14,max(q.y-seat-.02,-q.y));
+  float sd=min(min(head,neck),min(torso,legs));
+  // A soft edge, never sharper than a couple of centimetres: seen through
+  // glass and across a room, nobody has a cut-out's outline.
+  float a=1.-smoothstep(-max(fp,.018),max(fp,.018),sd);
+  // Clothes from the crowd's December palette, muted.
+  float ck=fract(k*7.),cj=fract(k*13.);
+  vec3 coat=ck<.3?vec3(.045,.05,.075):ck<.5?vec3(.09,.09,.095):ck<.62?vec3(.03):ck<.74?vec3(.3,.25,.19):ck<.84?vec3(.36,.36,.35):ck<.92?vec3(.17,.06,.06):vec3(.14,.15,.11);
+  coat*=.85+.3*cj;
+  vec3 skin=vec3(.6,.43,.34)*(.8+.35*fract(k*23.));
+  vec3 hair=fract(k*29.)<.8?vec3(.03,.025,.022):vec3(.32,.3,.29);
+  if(back>1.5){coat=staff;back=0.;}
+  vec3 c=q.y<hip-.05?mix(vec3(.035,.04,.05),vec3(.08,.1,.16),step(.6,fract(k*31.))):coat;
+  float face=(1.-back)*step(q.y,hy+.035)*step(x,.07);
+  c=q.y>sh+.01?mix(hair,skin,max(face,step(q.y,sh+.11)*(1.-back*.6))):c;
+  // Rounded and lit from the fittings above: bright across the shoulders
+  // and the top of the head, falling off round the sides and into shadow
+  // below the waist.
+  float round_=sqrt(max(1.-pow(q.x/(q.y>sh?.11:tw+.02),2.),0.));
+  c*=(.45+.55*round_)*mix(.35,1.,smoothstep(.1,sh+.05,q.y))*(1.+.35*smoothstep(sh-.12,sh+.02,q.y)*step(q.y,sh+.06)*round_);
+  return vec4(c,a);
+}
+vec4 roomItem(float u,float v,float ih,float style,vec3 c,float k){
+  float m=0.;vec3 a=c;
+  if(style<1.5){
+    m=step(abs(u-.5),.44)*step(v,ih);
+    a=mix(c,c*.6+.25,step(ih-.08,v))*(1.+.35*smoothstep(.15,.3,u)*(1.-smoothstep(.3,.45,u)));
+    a=mix(a,vec3(.86,.85,.82),step(.55,fract(k*3.3))*step(abs(v-ih*.45),.08*ih));
+  }else if(style<2.5){
+    float w=v<ih*.6?.3:v<ih*.78?mix(.3,.11,(v-ih*.6)/(ih*.18)):v<ih*.93?.11:.13;
+    m=step(abs(u-.5),w)*step(v,ih);
+    a=c*.55+.12;
+    a=mix(a,c,step(abs(v-ih*.37),ih*.12));
+    a=mix(a,fract(k*5.)<.5?vec3(.9):c*.5,step(ih*.93,v));
+    a*=1.+1.4*(1.-smoothstep(.0,.05,abs(u-.38)))*step(v,ih*.9);
+  }else if(style<3.5){
+    m=step(abs(u-.5),.47)*step(v,ih);
+    a=c*mix(.75,1.,smoothstep(.0,.15,.47-abs(u-.5)));
+    a=mix(a,mix(c,vec3(.9,.88,.84),.55),step(abs(u-.5),.3)*step(abs(v-ih*.55),ih*.18));
+  }else if(style<4.5){
+    float n=floor(3.+4.*fract(k*7.)),b=fract(v/ih*n);
+    m=step(abs(u-.5),mix(.27,.45,b))*step(v,ih);
+    float g=fract(k*11.);
+    a=g<.5?vec3(.84,.82,.78):g<.65?vec3(.1,.14,.32):g<.75?vec3(.3,.17,.09):g<.83?vec3(.05):g<.93?vec3(.44,.53,.45):vec3(.5,.09,.06);
+    a=mix(a,a*.55+.35,step(.82,b)*.7)*(1.+.5*(1.-smoothstep(.0,.08,abs(u-.36))));
+  }else if(style<5.5){
+    float body=step(abs(u-.5),.36)*step(v,ih*.62);
+    float handle=step(.86,u)*step(abs(v-ih*.5),.035);
+    m=max(body,handle);
+    float g=fract(k*13.);
+    a=g<.55?vec3(.55,.57,.6):g<.8?vec3(.07):vec3(.46,.26,.15);
+    a*=.55+.9*(1.-smoothstep(.0,.25,abs(u-.38)));
+    a=mix(a,vec3(.8),step(ih*.62-.05,v)*body*.6);
+    a=mix(a,vec3(.06),handle);
+  }else if(style<6.5){
+    m=step(abs(u-.5),.42)*step(v,ih);
+    a=mix(c,vec3(.85,.82,.74),step(abs(v-ih*.8),.05)*.6)*(.8+.3*step(.5,u));
+  }else if(style<7.5){
+    m=step(abs(u-.5),.4)*step(v,ih);
+    float g=fract(k*17.);
+    a=g<.3?vec3(.1,.22,.13):g<.5?vec3(.05):g<.7?vec3(.45,.1,.07):g<.85?vec3(.55,.42,.18):vec3(.75,.7,.6);
+    a=mix(a,c*.7+.2,step(abs(v-ih*.5),ih*.17));
+    a=mix(a,a*.5,step(ih-.05,v))*(1.+.8*(1.-smoothstep(.0,.12,abs(u-.35))));
+  }else if(style<8.5){
+    vec2 e=vec2((u-.5)/.44,(v-.04-ih*.25)/(ih*.32));
+    m=step(length(e),1.)+step(v,.04)*step(abs(u-.5),.5);
+    a=mix(vec3(.62,.36,.14),vec3(.3,.15,.06),smoothstep(-.2,.9,length(e)))*(1.+.3*step(e.y,.2)*step(.0,e.y));
+    a=mix(a,vec3(.12,.1,.09),step(v,.04));
+    m=min(m,1.);
+  }else{
+    float bucket=step(abs(u-.5),.36)*step(v,.35);
+    vec2 f=vec2(u*3.,v*4.8)+k*7.;
+    float bloom=step(length(fract(f)-.5),.42)*step(.3,v)*step(v,ih+.1);
+    float stem=step(abs(fract(u*6.)-.5),.06)*step(.3,v)*step(v,ih);
+    m=max(bucket,max(bloom,stem));
+    float g=fract(k*19.+floor(f.x)*.37+floor(f.y)*.61);
+    vec3 fl=g<.3?vec3(.8,.35,.45):g<.5?vec3(.85,.83,.78):g<.7?vec3(.85,.7,.2):g<.85?vec3(.6,.1,.12):vec3(.5,.35,.7);
+    a=bucket>.5?vec3(.42,.43,.44):bloom>.5?fl:vec3(.12,.25,.08);
+  }
+  return vec4(a,m);
+}
+// The light of a room's fixtures at Q (normal n): rows of tubes across the
+// room every 1.3 m, or downlights 1.3 by 1.4 m apart, under a ceiling at lid.
+float roomLightAt(vec3 Q,vec3 n,float lid,float tubes){
+  if(tubes>.5){
+    float zt=(floor(Q.z/1.3)+.5)*1.3;
+    vec3 a=vec3(0.,lid-.05-Q.y,zt-Q.z),b=vec3(0.,a.y,zt+1.3*sign(Q.z-zt)-Q.z);
+    float la=length(a)+1e-4,lb=length(b)+1e-4;
+    return 1.5*(max(dot(n,a/la),0.)/(la+.4)+max(dot(n,b/lb),0.)/(lb+.4));
+  }
+  // The nearest downlight on the room's side of the surface (a wall's own
+  // cell can lie beyond it).
+  vec2 g=(floor((Q.xz+n.xz*.65)/vec2(1.3,1.4))+.5)*vec2(1.3,1.4);
+  vec3 a=vec3(g.x-Q.x,lid-.05-Q.y,g.y-Q.z);
+  float l=length(a)+1e-4;a/=l;
+  // A downlight's beam: the wall just under the ceiling stays in shade.
+  return max(dot(n,a),0.)*a.y*a.y*smoothstep(.7,.9,a.y)/(l*l+.3)*2.4+.16;
+}
+`;
 // Inserted just before main(), so it may read the environment map.
 const roomHead = `varying vec3 roomRel;varying vec3 roomNormal;
-uniform float roomOn;uniform vec4 roomGlow,roomReflect,roomHome;uniform sampler2D roomSky;
+uniform float roomOn;uniform vec4 roomGlow,roomReflect,roomHome,roomMode;uniform sampler2D roomSky;
 float roomHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}
 ${roomStreetGlsl}
 // What a pane of glass reflects at p: the street and the buildings across
@@ -28034,71 +28304,127 @@ function roomShader(shader, key) {
     'varying vec3 roomRel;varying vec3 roomNormal;\n' +
     shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>' + roomVertex);
   if (!shop) {
-    shader.fragmentShader = shader.fragmentShader.replace('void main() {', roomHead + 'void main() {');
+    shader.fragmentShader = shader.fragmentShader.replace('void main() {', roomHead + roomShapesGlsl + 'void main() {');
     return;
   }
+  const n = roomKinds.length,
+    arrays = `uniform vec4 roomSeedA[5],roomRectA[${n}],roomGoodsA[${n}],roomLeftA[${n}],roomRightA[${n}],roomSpanA[${n}];uniform vec3 roomTintA[${n}];\n`;
   if (shop === 'roomShopLayers') {
     Object.assign(shader.uniforms, roomLayerUniforms());
+    // The market bays' pictures (16, 17) read the mart picture's layer (the
+    // kitchenware rooms read the tea picture's, in roomShopGlsl).
+    shader.vertexShader = shader.vertexShader.replace(
+      'vLayerMap = layerOf[int(layer + .5)];',
+      'vLayerMap = layer > 15.5 ? layerOf[2] : layerOf[int(layer + .5)];',
+    );
     shader.fragmentShader = shader.fragmentShader
-      .replace(
-        'void main() {',
-        roomHead +
-          `uniform vec4 roomSeedA[4];uniform vec2 roomShelfA[${roomKinds.length}];uniform vec3 roomWallA[${roomKinds.length}];` +
-          `uniform vec4 roomRectA[${roomKinds.length}],roomGoodsA[${roomKinds.length}],roomShowA[${roomKinds.length}],roomFloorA[${roomKinds.length}],` +
-          `roomCounterA[${roomKinds.length}],roomTopA[${roomKinds.length}],roomTintA[${roomKinds.length}];\nvoid main() {`,
-      )
-      .replace('#include <opaque_fragment>', roomLayersGlsl + '\n#include <opaque_fragment>');
+      .replace('void main() {', roomHead + roomShapesGlsl + arrays + 'void main() {')
+      .replace('#include <opaque_fragment>', roomShopGlsl(true) + '\n#include <opaque_fragment>');
     return;
   }
   const m = materials[key];
-  Object.assign(shader.uniforms, roomUniforms(m.userData.roomKind, m.userData.roomVariant, m.map));
+  Object.assign(shader.uniforms, roomLayerUniforms(), {
+    roomPicture: { value: m.userData.roomKind + 9 * m.userData.roomVariant },
+  });
   shader.fragmentShader = shader.fragmentShader
-    .replace(
-      'void main() {',
-      roomHead +
-        'uniform float roomSeed;uniform vec2 roomShelf;uniform vec3 roomWall;uniform vec4 roomRect,roomGoods,roomShow,roomFloor,roomCounter,roomTop,roomTint;\nvoid main() {',
-    )
-    .replace('#include <opaque_fragment>', roomShopGlsl + '\n#include <opaque_fragment>');
+    .replace('void main() {', roomHead + roomShapesGlsl + arrays + 'uniform float roomPicture;\nvoid main() {')
+    .replace('#include <opaque_fragment>', roomShopGlsl(false) + '\n#include <opaque_fragment>');
 }
-// The room uniforms of a shop picture: its kind's values, and a seed of its
-// own for the pictures that repeat a kind.
-function roomUniforms(kind, variant, map) {
-  const k = roomKinds[kind],
-    floor = roomLinear(k.floor),
-    top = roomLinear(k.top),
-    light = roomLinear(k.light);
-  return {
-    roomRect: { value: new T.Vector4(...k.rect) },
-    roomGoods: { value: new T.Vector4(...k.goods) },
-    roomShow: { value: new T.Vector4(...(k.show || [0, 0, 1, 1])) },
-    roomFloor: { value: new T.Vector4(floor.r, floor.g, floor.b, k.item) },
-    roomShelf: { value: new T.Vector2(...k.rows) },
-    roomCounter: { value: new T.Vector4(...k.counter) },
-    roomTop: { value: new T.Vector4(top.r, top.g, top.b, k.show ? 1 : 0) },
-    roomTint: { value: new T.Vector4(light.r, light.g, light.b, k.tubes) },
-    roomSeed: { value: variant * 0.37 + kind * 0.11 },
-    roomWall: { value: roomAverage(map, k.rect) },
-  };
-}
-// The same uniforms as arrays: each kind's values at its layer of the shop
-// texture array (the layers are the kinds), and the seeds by picture, four
-// to a vector (shop9 to shop15 repeat the kinds 0 to 6 with seeds of their
-// own). Made once, at the first compile.
+// The room uniforms, as arrays by room kind, and a seed per picture, four to
+// a vector (shop9 to shop15 repeat the kinds 0 to 6 with seeds of their own;
+// 16 and 17 are the market bays). Made once, at the first compile.
 let roomLayerValues = null;
 function roomLayerUniforms() {
   if (!roomLayerValues) {
-    const kinds = roomKinds.map((_, i) => roomUniforms(i, 0, materials['shop' + i].map)),
-      seeds = [];
-    for (let i = 0; i < 16; i++) seeds.push(materials['shop' + i].userData.roomVariant * 0.37 + materials['shop' + i].userData.roomKind * 0.11);
-    roomLayerValues = { roomSeedA: { value: [0, 4, 8, 12].map((i) => new T.Vector4(...seeds.slice(i, i + 4))) } };
-    for (const name of ['roomRect', 'roomGoods', 'roomShow', 'roomFloor', 'roomShelf', 'roomCounter', 'roomTop', 'roomTint', 'roomWall'])
-      roomLayerValues[name + 'A'] = { value: kinds.map((u) => u[name].value) };
+    const seeds = [];
+    for (let i = 0; i < 20; i++) seeds.push(i < 16 ? materials['shop' + i].userData.roomVariant * 0.37 + materials['shop' + i].userData.roomKind * 0.11 : i * 0.13);
+    roomLayerValues = {
+      roomSeedA: { value: [0, 4, 8, 12, 16].map((i) => new T.Vector4(...seeds.slice(i, i + 4))) },
+      roomRectA: { value: roomKinds.map((k) => new T.Vector4(...k.rect)) },
+      roomGoodsA: { value: roomKinds.map((k) => new T.Vector4(...k.goods)) },
+      roomLeftA: { value: roomKinds.map((k) => new T.Vector4(...k.left)) },
+      roomRightA: { value: roomKinds.map((k) => new T.Vector4(...k.right)) },
+      roomSpanA: { value: roomKinds.map((k) => new T.Vector4(...k.spans)) },
+      // The light's colour in linear light, as the room's tint.
+      roomTintA: { value: roomKinds.map((k) => { const c = new T.Color(k.light); return new T.Vector3(c.r, c.g, c.b); }) },
+    };
   }
   return roomLayerValues;
 }
-// One bay: glass from 2 % to 98 % across and from 5 % to 80 % up.
-const roomShopGlsl = `
-  if (roomOn > .5) {
+// The layout of each kind of room, in the bay frame (x across from the left
+// edge as seen from the street, y up, z in from the glass; bw the bay's
+// width, r1 to r4 the bay's randoms): the depth and height of the room, the
+// colours of floor, walls and ceiling, the floor (0 tiles, 1 stone flags, 2
+// boards) and the fixtures. Every kind keeps a picture as its back wall and
+// lines its side walls with crops of it: the pictures are the most real thing
+// in a shop, so the room only adds the depth, the light and the floor and
+// ceiling around them. backSt 41 repeats the crop along the back wall instead.
+const roomLayoutGlsl = `
+    if (rk == 8) {
+      // Kappabashi: shelves of teapots, pots and boxed goods on three walls
+      // under bright tubes, a worn concrete floor, open to the street.
+      deep = 3.4 + .8 * r1;
+      floorC = vec3(.36, .35, .33); wallC = vec3(.5, .48, .45); ceilC = vec3(.42);
+      tubes = 1.; tile = .6; gloss = .2; floorSt = 1.; backSt = 41.; glassOn = 0.; stack = 1.;
+    } else if (rk == 2 || rk == 9) {
+      // A convenience store (and the stock rooms of Ameyoko behind their
+      // stalls, with the same picture): drinks fridges down one side, a
+      // gondola of goods down the other, a white floor that mirrors the tubes.
+      deep = 3.6 + .8 * r1;
+      floorC = vec3(.66, .66, .64); wallC = vec3(.78, .79, .8); ceilC = vec3(.5);
+      tubes = 1.; tile = .3; gloss = .55; floorSt = 0.;
+      if (rk == 9) { floorC = vec3(.3, .29, .27); wallC = vec3(.5, .46, .42); ceilC = vec3(.3); gloss = 0.; tubes = 0.; tile = .5; glassOn = 0.; }
+    } else if (rk == 1) {
+      // A ramen shop: the kitchen line down one side above a timber counter,
+      // the dining room down the other, dark tiles, warm downlights.
+      deep = 3. + .6 * r1;
+      floorC = vec3(.12, .11, .1); wallC = vec3(.26, .16, .09); ceilC = vec3(.16, .12, .08);
+      tubes = 0.; tile = .3; floorSt = 1.;
+    } else if (rk == 4) {
+      // An izakaya: timber walls with shelves and lanterns, dark boards.
+      deep = 3.6 + r1;
+      floorC = vec3(.13, .09, .06); wallC = vec3(.24, .15, .08); ceilC = vec3(.14, .1, .06);
+      tubes = 0.; tile = .16; floorSt = 2.;
+    } else if (rk == 3) {
+      // A café: the counter and its machine down one side, a plaster wall
+      // down the other, oak boards, a dark ceiling.
+      deep = 3.8 + r1;
+      floorC = vec3(.26, .17, .1); wallC = vec3(.4, .35, .29); ceilC = vec3(.1, .095, .09);
+      tubes = 0.; tile = .14; floorSt = 2.;
+    } else if (rk == 5) {
+      // A bookshop: shelves of books up to the ceiling down both sides,
+      // boards, downlights.
+      deep = 3.6 + 1.2 * r1;
+      floorC = vec3(.3, .22, .14); wallC = vec3(.55, .52, .47); ceilC = vec3(.2);
+      tubes = 0.; tile = .12; floorSt = 2.; stack = 1.;
+    } else if (rk == 6) {
+      // A florist: plants up both sides, a wet concrete floor.
+      deep = 3. + .8 * r1;
+      floorC = vec3(.3, .29, .27); wallC = vec3(.5, .5, .48); ceilC = vec3(.16);
+      tubes = 0.; tile = .4; floorSt = 1.; gloss = .25;
+    } else if (rk == 7) {
+      // A bakery: bread on shelves and in a case, terracotta tiles.
+      deep = 3.2 + .8 * r1;
+      floorC = vec3(.4, .24, .15); wallC = vec3(.46, .32, .19); ceilC = vec3(.22, .18, .14);
+      tubes = 0.; tile = .3; floorSt = 0.;
+    } else {
+      // A tea shop: canisters and teapots on timber shelves, stone flags.
+      deep = 3.2 + .8 * r1;
+      floorC = vec3(.19, .18, .16); wallC = vec3(.24, .15, .08); ceilC = vec3(.18, .12, .08);
+      tubes = 0.; tile = .45; floorSt = 1.;
+    }`;
+// One bay: glass from 2 % to 98 % across and from 5 % to 80 % up, over the
+// room. layered: the shopLayers material, which reads the picture's layer
+// of the texture array; otherwise one shop picture's own material.
+function roomShopGlsl(layered) {
+  const read = (uv, lod) => (layered ? `textureLod(layerArray, vec3(${uv}, rk == 8 ? 0. : vLayerMap), ${lod})` : `textureLod(map, ${uv}, ${lod})`);
+  return `
+  {
+  int rp = ${layered ? 'int(vLayer + .5)' : 'int(roomPicture + .5)'};
+  if (roomOn > .5 && rp != 8) {
+    int rk = rp > 15 ? rp - 8 : rp > 8 ? rp - 9 : rp;
+    float roomSeed = roomSeedA[rp / 4][rp % 4];
+    vec4 roomRect = roomRectA[rk];
     vec2 ruv = vMapUv;
     vec3 rN = normalize(roomNormal);
     vec3 rV = normalize(roomRel);
@@ -28109,113 +28435,151 @@ const roomShopGlsl = `
     vec2 dU = vec2(dFdx(ruv.x), dFdy(ruv.x));
     float bw = clamp(dot(vec2(dFdx(rs), dFdy(rs)), dU) / max(dot(dU, dU), 1e-14), 2., 9.);
     float bh = (site.y + .08) / max(ruv.y, .05);
-    // Smooth per-bay randoms from the bay's centre (no seams inside a bay).
+    // The angle a pixel spans, and how far the glass is: the footprint of a
+    // pixel at a hit t metres behind the glass is (dist + t) * pixA.
+    float pixA = length(fwidth(rV)), dist = length(roomRel);
+    // Per-bay randoms from the bay's centre, rounded to half a metre so that
+    // the width's small errors from the derivatives give every pixel of a
+    // bay the same ones.
     vec2 centre = site.xz + rT.xz * (.5 - ruv.x) * bw;
-    float r1 = .5 + .5 * sin(dot(centre, vec2(1.37, 2.11)) + roomSeed * 7.);
-    float r2 = .5 + .5 * sin(dot(centre, vec2(-1.93, .77)) + 1.3 + roomSeed * 3.);
-    float deep = mix(3.4, 4.6, r1);
-    float lid = bh * .8 - .08 + .18 + .25 * r2;
+    vec2 cq = mod(floor(centre * 2. + .5), 4096.);
+    float r1 = roomHash(cq * .731 + roomSeed * 17.), r2 = roomHash(cq.yx * 1.37 + 5.3 + roomSeed * 3.);
+    float r3 = fract(r1 * 13.7 + r2 * 7.1 + roomSeed);
+    // The ceiling stands clear of the head of the glass (2.9 m), as before.
+    float deep = 4., lid = bh * .8 + .1 + .25 * r2, stack = 0.;
+    vec3 floorC = vec3(.4), wallC = vec3(.6), ceilC = vec3(.8), lightC = roomTintA[rk];
+    float tile = .3, level = 1., tubes = 1., gloss = 0., backSt = 0., glassOn = 1., floorSt = 0.;
+    ${roomLayoutGlsl}
+    // Timber walls where the room is dark wood.
+    float woodW = step(wallC.b * 2.2, wallC.r);
+    // The ray from the glass into the room and the wall, floor or ceiling it meets.
     vec3 P = vec3(ruv.x * bw, site.y, 0.);
     vec3 d = vec3(dot(rV, rT), rV.y, max(facing, 1e-3));
     d = (step(0., d) * 2. - 1.) * max(abs(d), vec3(1e-4));
+    vec3 id = 1. / d;
     vec3 lo = vec3(0., .03, 0.), hi = vec3(bw, lid, deep);
-    vec3 tv = (mix(lo, hi, step(0., d)) - P) / d;
+    vec3 tv = (mix(lo, hi, step(0., d)) - P) * id;
     float t = min(min(tv.x, tv.y), tv.z);
-    vec3 Q = P + d * t;
-    float back = step(tv.z, min(tv.x, tv.y));
-    float wallSide = (1. - back) * step(tv.x, tv.y);
-    float flat_ = (1. - back) * (1. - wallSide);
-    float ceil_ = flat_ * step(0., d.y);
-    // A counter or display unit: a vertical face at a fixed depth.
-    float tc = roomCounter.x / d.z;
-    vec3 C = P + d * tc;
-    float counter = step(tc, t) * step(C.y, roomCounter.y) * step(roomCounter.z * bw, C.x) * step(C.x, roomCounter.w * bw);
-    float solid = 1. - counter;
-    // Shelves along the side walls: boards every 0.36 m, items picked from the picture.
-    float rowF = (Q.y - .12) / .36;
-    float row = floor(rowF), inRow = fract(rowF);
-    float sideId = step(0., d.x);
-    float slot = Q.z / roomFloor.w + row * .37 + sideId * 5.1;
-    float cell = floor(slot), inCell = fract(slot);
-    float h1 = roomHash(vec2(cell + roomSeed * 31., row + sideId * 17.));
-    float rows = step(roomShelf.x, row) * step(row, roomShelf.y + 1.);
-    float item = rows * step(row, roomShelf.y) * step(.1, inRow) * step(inRow, mix(.42, .86, fract(h1 * 7.13)))
-      * step(.08, inCell) * step(inCell, .95) * step(.12, fract(h1 * 3.7));
-    float board = rows * step(inRow, .07);
-    // One picture read: the back wall, the face of a display unit, or an item's colour.
+    float ax = tv.z <= min(tv.x, tv.y) ? 2. : tv.x <= tv.y ? 0. : 1.;
+    vec3 Q = clamp(P + d * t, lo, hi);
+    vec3 nrm = ax < .5 ? vec3(-sign(d.x), 0., 0.) : ax < 1.5 ? vec3(0., -sign(d.y), 0.) : vec3(0., 0., -sign(d.z));
+    float fp = (dist + t) * pixA, sideId = step(0., d.x), up = step(0., d.y);
+    // The one picture read: the back wall, or a crop of the picture on a wall.
+    float photo = step(1.5, ax) * step(backSt, .5);
     vec2 backUv = vec2(Q.x / bw, (Q.y - lo.y) / (lid - lo.y));
-    vec2 showUv = vec2((C.x / bw - roomCounter.z) / (roomCounter.w - roomCounter.z), C.y / roomCounter.y);
-    vec2 pickUv = vec2(h1, fract(h1 * 13.7 + .31));
-    float display = counter * roomTop.w;
-    vec2 fuv = mix(mix(roomGoods.xy, roomGoods.zw, pickUv), mix(roomRect.xy, roomRect.zw, backUv), back * solid);
-    fuv = mix(fuv, mix(roomShow.xy, roomShow.zw, showUv), display);
-    vec3 pic = texture2D(map, fuv, mix(2.5, 0., max(back * solid, display))).rgb;
-    vec3 wallTone = roomWall;
-    // Floor tiles and a ceiling with downlights or tubes.
-    vec2 fl = Q.xz;
-    vec2 tile = fract(fl / .45);
-    float seam = step(.03, min(tile.x, tile.y));
-    vec3 floorTone = roomFloor.rgb * (.8 + .2 * roomHash(floor(fl / .45))) * mix(.6, 1., seam);
-    vec2 lamp = fract(vec2(fl.x / 1.4 + .5 * r2, fl.y / 1.3)) - .5;
-    float spot = 1. - smoothstep(.06, .1, length(lamp * vec2(1.4, 1.3)));
-    float tube = (1. - smoothstep(.035, .06, abs(fract(fl.y / 1.5) - .5) * 1.5)) * step(.35, fl.x) * step(fl.x, bw - .35);
-    float fixture = mix(spot, tube, roomTint.w);
-    vec3 ceilTone = vec3(.13, .127, .123);
-    vec3 sideTone = mix(mix(wallTone, roomTop.rgb * .9, board), mix(pic, wallTone, .25) * (.75 + .5 * fract(h1 * 5.3)), item);
-    sideTone *= 1. - .4 * rows * smoothstep(.75, 1., inRow);
-    float lip = step(roomCounter.y - .05, C.y), kick = 1. - step(.1, C.y);
-    vec3 counterTone = mix(roomTop.rgb * (.66 + .08 * step(.5, fract(C.x / .18))), pic, display);
-    counterTone = mix(counterTone, roomTop.rgb * 1.25, lip) * mix(1., .35, kick);
-    vec3 albedo = back * solid * pic
-      + wallSide * solid * sideTone
-      + flat_ * solid * mix(floorTone, ceilTone, ceil_)
-      + counter * counterTone;
-    float edge = min(min(Q.x, bw - Q.x), min(Q.y - lo.y, lid - Q.y));
-    float ao = mix(.55, 1., smoothstep(0., .45, edge + back * .25 + ceil_ * .3));
-    float reach = mix(1., .72, smoothstep(.0, deep, Q.z) * (1. - back * .3));
-    float level = mix(.75, 1.2, r2);
-    vec3 inside = albedo * roomTint.rgb * roomGlow.rgb * ao * reach * level;
-    inside += ceil_ * solid * fixture * roomTint.rgb * roomGlow.w;
-    // Light pooled on the floor under the lamps.
-    inside *= 1. + flat_ * (1. - ceil_) * solid * .45 * (1. - smoothstep(.0, .5, length(lamp)));
+    vec2 fuv = mix(roomRect.xy, roomRect.zw, backUv);
+    float lod = log2(max(fp * 512. * (roomRect.z - roomRect.x) / bw, 1.));
+    // The side walls are lined with crops of the picture (its shelves,
+    // fridges, kitchen or plants), at the picture's own scale and from the
+    // heights the kind gives, repeated along the wall with every other copy
+    // mirrored so the joins match, and the left and right crops swapped in
+    // some bays. Seen at a slant, a picture of shelves reads as shelves.
+    float crop = 0.;
+    if (ax < .5 || (ax > 1.5 && backSt > 40.5)) {
+      float back = step(1.5, ax), flip = abs(sideId - step(.5, r2)) * (1. - back);
+      vec4 sc = flip > .5 ? roomRightA[rk] : roomLeftA[rk];
+      vec2 sh = flip > .5 ? roomSpanA[rk].zw : roomSpanA[rk].xy;
+      float cw = sc.z - sc.x, ch = max(sc.w - sc.y, .001), span = max(sh.y - sh.x, .1);
+      // A cell of the picture stands for about 5.45 m by 3.63 m.
+      float L = max(cw / ch * 1.5 * span, .1);
+      float zz = mix(Q.z - .2, Q.x, back) / L + floor(r3 * 4.) * .5;
+      float tu = fract(zz);
+      tu = mod(floor(zz), 2.) < .5 ? tu : 1. - tu;
+      tu = sideId > .5 || back > .5 ? tu : 1. - tu;
+      float tw = (Q.y - sh.x) / span;
+      tw = stack > .5 && tw > 1. ? fract(tw) : tw;
+      crop = step(.001, cw) * step(0., tw) * step(tw, 1.) * mix(step(.2, Q.z) * step(Q.z, deep - .04), 1., back);
+      fuv = mix(fuv, vec2(mix(sc.x + .004, sc.z - .004, tu), mix(sc.y, sc.w, tw)), crop);
+      // Texels across a metre of wall, and the footprint stretched along a
+      // wall seen at a slant.
+      float tpm = ch * 341. / span;
+      lod = mix(lod, log2(max(fp * tpm * inversesqrt(max(mix(abs(d.x), d.z, back), .05)), 1.)) - .25, crop);
+    }
+    vec3 pic = ${read('fuv', 'lod')}.rgb;
+    // Floors: vinyl tiles, stone flags or boards, each tile or board a tone
+    // of its own; joints and grain fade into the mean as they shrink.
+    vec3 floorTone;
+    if (floorSt > 1.5) {
+      float bx = Q.x / tile, bi = floor(bx);
+      float bz = Q.z / 1.3 + roomHash(vec2(bi, 3.1)), bk = roomHash(vec2(bi, floor(bz)) + roomSeed);
+      float gap = min(min(fract(bx), 1. - fract(bx)) * tile, min(fract(bz), 1. - fract(bz)) * 1.3);
+      float grain = sin(Q.x * 230. + sin(Q.z * 3.1 + bk * 6.3) * 3. + bk * 9.) * (1. - smoothstep(.0015, .006, fp));
+      floorTone = floorC * (.78 + .38 * bk) * (1. + .08 * grain) * mix(.45, 1., mix(smoothstep(0., .003 + fp, gap), .92, smoothstep(.01, .04, fp)));
+    } else {
+      vec2 tl = fract(Q.xz / tile);
+      float seamW = clamp(mix(.002, .006, floorSt) / tile + fp / tile, .01, .5);
+      float seam = mix(smoothstep(0., seamW, min(min(tl.x, 1. - tl.x), min(tl.y, 1. - tl.y))), .85, smoothstep(.1, .4, fp / tile));
+      floorTone = floorC * (.88 + mix(.12, .3, floorSt) * roomHash(floor(Q.xz / tile) + roomSeed)) * mix(mix(.72, .5, floorSt), 1., seam);
+    }
+    // The ceiling and its fixtures: rows of tubes, or downlights.
+    float tubeD = abs(fract(Q.z / 1.3) - .5) * 1.3;
+    vec2 dl = (fract(Q.xz / vec2(1.3, 1.4)) - .5) * vec2(1.3, 1.4);
+    float fw = max(fp, .004);
+    float fixture = tubes > .5
+      ? (1. - smoothstep(.035 - fw, .035 + fw, tubeD)) * step(.3, Q.x) * step(Q.x, bw - .3)
+      : 1. - smoothstep(.065 - fw, .065 + fw, length(dl));
+    float housing = tubes > .5 ? (1. - smoothstep(.09 - fw, .09 + fw, tubeD)) * step(.25, Q.x) * step(Q.x, bw - .25) : 0.;
+    vec3 ceilTone = mix(ceilC, vec3(.9), housing);
+    // Plain side walls: boards where the room is timber, a skirting below.
+    float wb = floor(Q.z / .14);
+    vec3 sideTone = wallC * mix(1., .78 + .36 * roomHash(vec2(wb, roomSeed)), woodW)
+      * mix(1., .55, woodW * (1. - smoothstep(.0, .006 + fp, min(fract(Q.z / .14), 1. - fract(Q.z / .14)) * .14)))
+      * mix(1., .55, step(Q.y, .1));
+    vec3 albedo = ax < .5 ? mix(sideTone, pic, crop) : ax > 1.5 ? mix(wallC, pic, max(photo, crop)) : up > .5 ? ceilTone : floorTone;
+    float emit = ax > .5 && ax < 1.5 && up > .5 ? fixture : 0.;
+    // Light: the fixtures with falloff, daylight near the glass, darker in
+    // the corners and at the back.
+    float E = roomLightAt(Q, nrm, lid, tubes);
+    float edge = min(min(Q.x, bw - Q.x), min(Q.y - lo.y, lid - Q.y) * 1.4);
+    float ao = mix(.45, 1., smoothstep(0., .55, edge)) * mix(1., .78, smoothstep(.5, deep, Q.z));
+    E = (E * level + mix(.22, .1, step(.5, -nrm.y)) + roomMode.y * .9 * exp(-1.1 * Q.z) * (.4 + .6 * max(nrm.y, -nrm.z))) * ao;
+    // The picture, on the back wall or in crops along the sides, keeps the
+    // light it was taken in, a little darker into the corners and further
+    // in, brighter or dimmer from bay to bay.
+    float isPhoto = max(photo, crop);
+    float photoE = mix(.8, 1.15, r2) * mix(.6, 1., smoothstep(0., .5, edge + photo * .25))
+      * mix(1., .78, smoothstep(0., deep, Q.z) * (1. - photo * .3)) * mix(1., .9, crop);
+    vec3 inside = albedo * lightC * roomGlow.rgb * mix(E, photoE, isPhoto);
+    inside += emit * lightC * roomGlow.w;
+    // A glossy floor mirrors the tubes or downlights above it.
+    if (ax > .5 && ax < 1.5 && up < .5 && gloss > 0.) {
+      float k = (lid - .05) / max(-d.y, .05);
+      vec2 R = Q.xz + d.xz * k;
+      float spread = .05 + .02 * k;
+      float m = tubes > .5
+        ? (1. - smoothstep(.0, spread, abs(fract(R.y / 1.3) - .5) * 1.3)) * step(.3, R.x) * step(R.x, bw - .3)
+        : 1. - smoothstep(.0, spread * 1.6, length((fract(R / vec2(1.3, 1.4)) - .5) * vec2(1.3, 1.4)));
+      inside += m * gloss * lightC * roomGlow.w * .16 * (1. - smoothstep(.0, .3, fp)) * step(R.y, deep);
+    }
     // Glass: Fresnel reflection of the street below the skyline and the sky above.
-    float F = .045 + .955 * pow(1. - clamp(facing, 0., 1.), 5.);
+    float F = (.045 + .955 * pow(1. - clamp(facing, 0., 1.), 5.)) * glassOn;
     vec3 refl = roomMirror(rV, rN, r1 + roomSeed, site);
-    float grime = .1 * (1. - smoothstep(.05, .35, ruv.y)) * roomReflect.w;
-    vec3 glass = inside * (1. - F) * .9 + refl * (F + .05) + grime;
+    float grime = .1 * (1. - smoothstep(.05, .35, ruv.y)) * roomReflect.w * glassOn;
+    vec3 glass = inside * (1. - F) * mix(1., .9, glassOn) + refl * (F + .05 * glassOn) + grime;
     // Beyond the reach of the storefront frames, paint a door frame and a transom.
-    float far = smoothstep(105., 121., length(roomRel));
+    float far = smoothstep(105., 121., dist);
     float doorR = .15 + min(1.1, bw * .4);
     float bar = max(max(1. - smoothstep(.0, .05, abs(P.x - .15)), 1. - smoothstep(.0, .05, abs(P.x - doorR))),
       (1. - smoothstep(.0, .05, abs(P.y - 2.1))));
     glass = mix(glass, vec3(.2) * roomReflect.w + .01, far * bar);
     float pane = step(.02, ruv.x) * step(ruv.x, .98) * step(.05, ruv.y) * step(ruv.y, .8) * step(0., facing);
     outgoingLight = mix(outgoingLight, glass, pane);
+  }
   }`;
-
-// roomShopGlsl for shopLayers: the kind is the picture's layer (vLayerMap),
-// whose values it takes from the arrays, and it reads the layer for the
-// picture. The last kind has no room, as its own material has none.
-const roomLayersGlsl = roomShopGlsl
-  .replace(
-    'if (roomOn > .5) {',
-    `if (roomOn > .5 && vLayerMap < ${roomKinds.length - 0.5}) {
-    int rk = int(vLayerMap + .5), rp = int(vLayer + .5);
-    float roomSeed = roomSeedA[rp / 4][rp % 4];
-    vec4 roomRect = roomRectA[rk], roomGoods = roomGoodsA[rk], roomShow = roomShowA[rk], roomFloor = roomFloorA[rk],
-      roomCounter = roomCounterA[rk], roomTop = roomTopA[rk], roomTint = roomTintA[rk];
-    vec2 roomShelf = roomShelfA[rk];
-    vec3 roomWall = roomWallA[rk];`,
-  )
-  .replace('texture2D(map, fuv,', 'texture(layerArray, vec3(fuv, vLayerMap),');
+}
 
 // The room behind a façade pane, found by one ray-box intersection: the bay
 // is the room's front, its depth 3.2 to 4.8 m. Walls, floor and ceiling
-// differ per room (paper, plaster, panelling; wood, tatami, carpet), with a
-// cupboard on the back wall and a sofa or desk along a side; lit rooms have
-// a round lamp (homes) or tube rows (offices). Returns the light leaving the
-// room towards the glass in 'inside'. In windowLight's block: bay, office,
-// roomA, roomB, lit and tone are its locals; glass is the pane mask.
+// differ per room (paper, plaster, panelling; wood, tatami, carpet). Within
+// 34 m an office has a row of desks with monitors (their backs to the
+// street) and people at some of them, under a grid of ceiling panels with
+// light panels; a home has curtains drawn to the sides, a bookshelf or
+// cupboard on the back wall, a sofa along a side, a lamp's warm pool in a
+// corner, a television's blue glow in some rooms at night and sometimes
+// someone at home. Lit rooms have a round lamp (homes) or light panels
+// (offices). Returns the light leaving the room towards the glass in
+// 'inside'. In windowLight's block: bay, office, roomA, roomB, lit and tone
+// are its locals; glass is the pane mask.
 function roomCore(bay, glass) {
   return `
     {
@@ -28227,37 +28591,97 @@ function roomCore(bay, glass) {
       vec2 dU = vec2(dFdx(vMapUv.x), dFdy(vMapUv.x)), dV = vec2(dFdx(vMapUv.y), dFdy(vMapUv.y));
       float bayW = clamp(.5 * dot(vec2(dFdx(ws), dFdy(ws)), dU) / max(dot(dU, dU), 1e-14), 1.5, 6.);
       float bayH = clamp(.5 * dot(vec2(dFdx(roomRel.y), dFdy(roomRel.y)), dV) / max(dot(dV, dV), 1e-14), 2.2, 4.5);
+      float wPix = length(fwidth(wV)), wDist = length(roomRel), wNear = 1. - smoothstep(24., 34., wDist);
       if (${glass} > .002 && wFace > 0.) {
         float wDeep = mix(3.2, 4.8, roomB);
         vec3 P = vec3(${bay}.x * bayW, ${bay}.y * bayH, 0.);
         vec3 d = vec3(dot(wV, wT), wV.y, max(wFace, 1e-3));
         d = (step(0., d) * 2. - 1.) * max(abs(d), vec3(1e-4));
-        vec3 tv = (step(0., d) * vec3(bayW, bayH, wDeep) - P) / d;
+        vec3 id = 1. / d;
+        vec3 tv = (step(0., d) * vec3(bayW, bayH, wDeep) - P) * id;
         float t = min(min(tv.x, tv.y), tv.z);
-        vec3 Q = P + d * t;
         float back = step(tv.z, min(tv.x, tv.y));
         float sideW = (1. - back) * step(tv.x, tv.y);
+        // Offices: a row of desks across the room.
+        float desk = 0.;
+        if (wNear > 0. && office > .5) {
+          float a, td = roomBox(P, id, vec3(.25, 0., 1.15), vec3(bayW - .25, .72, 1.85), a);
+          if (td < t) { t = td; desk = 1.; back = step(1.5, a); sideW = step(a, .5); }
+        }
+        vec3 Q = P + d * t;
         float flatW = (1. - back) * (1. - sideW);
-        float ceilW = flatW * step(0., d.y);
+        float ceilW = flatW * step(0., d.y) * (1. - desk);
         // A cupboard or shelf against the back wall, a low sofa or desk along a side.
-        float fx = fract(roomA * 7.1) * (bayW - 1.4);
-        float tallF = back * step(fx, Q.x) * step(Q.x, fx + mix(.7, 1.5, fract(roomB * 5.3))) * step(Q.y, mix(.75, 1.95, fract(roomA * 3.7)));
-        float lowF = sideW * step(Q.y, mix(.45, .78, office)) * step(.6, Q.z) * step(Q.z, mix(2.2, 3.8, fract(roomB * 3.1)));
+        float fx = fract(roomA * 7.1) * (bayW - 1.4), fw = mix(.7, 1.5, fract(roomB * 5.3)), fh = mix(.75, 1.95, fract(roomA * 3.7));
+        float tallF = back * (1. - desk) * step(fx, Q.x) * step(Q.x, fx + fw) * step(Q.y, fh);
+        float lowF = sideW * (1. - desk) * step(Q.y, mix(.45, .78, office)) * step(.6, Q.z) * step(Q.z, mix(2.2, 3.8, fract(roomB * 3.1)));
         float pk = fract(roomA * 11.);
         vec3 paper = pk < .3 ? vec3(.68, .62, .53) : pk < .55 ? vec3(.74, .73, .69) : pk < .7 ? vec3(.56, .58, .58) : pk < .85 ? vec3(.56, .6, .52) : vec3(.44, .32, .23);
         float fk = fract(roomB * 9.);
         vec3 floorC = fk < .45 ? vec3(.3, .2, .13) : fk < .65 ? vec3(.46, .43, .3) : fk < .85 ? vec3(.5, .48, .32) : vec3(.3, .3, .31);
+        floorC = mix(floorC, vec3(.28, .29, .31), office);
         // Tatami: mats edged in dark cloth.
-        floorC *= fk >= .65 && fk < .85 ? .82 + .18 * step(.06, min(fract(Q.x / .9), fract(Q.z / 1.8))) : 1.;
+        floorC *= fk >= .65 && fk < .85 && office < .5 ? .82 + .18 * step(.06, min(fract(Q.x / .9), fract(Q.z / 1.8))) : 1.;
         vec3 alb = mix(paper * mix(1., .82, sideW), floorC, flatW);
+        // Office ceilings: a grid of panels.
+        float grid = office * ceilW * (1. - .25 * step(min(abs(fract(Q.x / .6) - .5), abs(fract(Q.z / .6) - .5)), .02) * wNear);
         alb = mix(alb, vec3(.82), ceilW);
+        alb *= 1. - .2 * (ceilW * office - grid);
         alb = mix(alb, mix(vec3(.2, .14, .1), vec3(.32, .3, .29), office), max(tallF, lowF));
+        // Homes: books on the shelf where the cupboard is short.
+        float shelfF = tallF * (1. - office) * step(.5, fract(roomB * 7.7)) * step(.12, Q.y) * wNear;
+        if (shelfF > .5) {
+          float rowF = Q.y / .32, cell = floor(Q.x / .04 + floor(rowF) * .37), h = roomHash(vec2(cell, floor(rowF) + roomA * 9.));
+          float v = fract(rowF), ih = mix(.6, .9, fract(h * 7.13));
+          vec4 it = roomItem(fract(Q.x / .04 + floor(rowF) * .37), (v - .1) / .9, ih, 6., vec3(.55, .35, .25) * (.5 + h), h);
+          alb = mix(mix(vec3(.12, .09, .07), it.rgb, it.a * step(.1, v)), vec3(.3, .22, .16), step(v, .1));
+          alb = mix(alb, (vec3(.12, .09, .07) + it.rgb) * .5, smoothstep(.01, .03, (wDist + t) * wPix));
+        }
+        // Desks: a pale top on dark legs.
+        alb = mix(alb, mix(vec3(.12), vec3(.62, .6, .56), step(.69, Q.y)), desk);
         vec2 cl = Q.xz - vec2(bayW * .5, wDeep * .42);
         float lamp = ceilW * mix(1. - smoothstep(.2, .26, length(cl)),
           step(.62, fract(Q.z / 1.4)) * step(.25, fract(Q.x / 1.8 + .1)), office);
-        float ao = mix(.45, 1., smoothstep(0., .6, min(min(Q.x, bayW - Q.x), min(Q.y, bayH - Q.y)) + back * .15));
+        float ao = mix(.45, 1., smoothstep(0., .6, min(min(Q.x, bayW - Q.x), min(Q.y, bayH - Q.y)) + back * .15 + desk * .3));
         float fall = mix(1., .6, smoothstep(0., wDeep, Q.z) * (1. - ceilW));
-        inside = alb * ao * fall * (roomHome.x + lit * roomHome.y * tone * (.6 + .5 * roomB)) + lamp * lit * roomHome.y * 2.6 * tone;
+        vec3 light = roomHome.x + lit * roomHome.y * tone * (.6 + .5 * roomB);
+        // A lamp's warm pool in a corner of some homes, and a television's
+        // blue glow in others, at night.
+        float telly = lit * (1. - office) * step(.86, fract(roomA * 5.9)) * step(.5, roomHome.y);
+        vec2 lampAt = vec2(mix(.4, bayW - .4, step(.5, fract(roomB * 3.3))), 1.25);
+        float corner = lit * (1. - office) * step(.4, fract(roomB * 13.1)) * back * (1. - smoothstep(.0, .9, length(Q.xy - lampAt)));
+        // A room watching television keeps its main light low: the screen's
+        // cool flicker falls on the walls around it, not over the whole room.
+        light = mix(light, roomHome.x + lit * roomHome.y * tone * .3, telly);
+        light += roomHome.y * (corner * vec3(1., .62, .3) * 1.4 + telly * vec3(.1, .15, .3) * (.3 + .7 * smoothstep(1.6, 0., abs(Q.x - bayW * .5) + abs(Q.z - wDeep) * .5)));
+        inside = alb * ao * fall * light + lamp * lit * roomHome.y * 2.6 * tone;
+        if (wNear > 0.) {
+          // Monitors on the desks, their backs to the street, a glow round them at night.
+          float tm = (1.42 - P.z) * id.z;
+          vec3 M = P + d * tm;
+          float mx = abs(fract((M.x - .25) / 1.2) - .5) * 1.2;
+          float mon = office * step(tm, t) * step(.76, M.y) * step(M.y, 1.12) * step(mx, .27) * step(.3, M.x) * step(M.x, bayW - .3);
+          inside = mix(inside, vec3(.04, .042, .05) * (roomHome.x * 2. + lit * roomHome.y * .2) + lit * roomHome.y * vec3(.2, .3, .5) * .25 * step(.24, mx), mon * wNear);
+          // People: at a desk in an office, at home now and then.
+          float who = office > .5 ? step(.35, fract(roomB * 17.3)) * max(lit, step(roomHome.y, .1)) : lit * step(.75, fract(roomA * 23.1));
+          if (who > .5) {
+            float pz = office > .5 ? 2.15 : 1.6 + 1.2 * fract(roomB * 4.1);
+            float px = office > .5 ? .25 + 1.2 * (floor(fract(roomA * 3.1) * max(bayW - .6, .1) / 1.2) + .5) : .5 + fract(roomA * 8.3) * (bayW - 1.);
+            float tp = (pz - P.z) * id.z;
+            vec4 pp = roomPerson((P + d * tp).xy - vec2(px, 0.), office > .5 ? 1. : 0., office > .5 ? 0. : step(.5, fract(roomB * 2.7)), fract(roomA * 31.), (wDist + tp) * wPix, vec3(.2));
+            vec3 pl = (roomHome.x + lit * roomHome.y * tone * .9) * (1. + office * lit * roomHome.y * vec3(.1, .2, .4));
+            inside = mix(inside, pp.rgb * pl, pp.a * step(tp, t) * wNear);
+          }
+          // Curtains drawn to the sides of a home's window, glowing at night.
+          float cw = bayW * mix(.1, .3, fract(roomB * 6.7)) * (1. - office);
+          float tc = (.12 - P.z) * id.z;
+          float cx = (P + d * tc).x;
+          float cur = (step(cx, cw) + step(bayW - cw, cx)) * step(tc, t);
+          float ck = fract(roomA * 41.);
+          vec3 cloth = ck < .3 ? vec3(.62, .58, .5) : ck < .5 ? vec3(.36, .42, .5) : ck < .7 ? vec3(.55, .5, .42) : ck < .85 ? vec3(.4, .45, .36) : vec3(.7, .66, .6);
+          float fold = .75 + .25 * sin(cx * 21. + ck * 6.);
+          inside = mix(inside, cloth * fold * (light * .8 + lit * roomHome.y * tone * .35), cur * wNear);
+        }
       }
     }`;
 }
@@ -29213,10 +29637,16 @@ function eachShopBay(w, seed, fn) {
 }
 // The picture house() puts on the shop bay centred at x of the wall frame.
 // Market bays show the mart variant, a stock room of shelves, whatever trade
-// the market layer gives their open front.
+// the market layer gives their open front; with rooms-interiors.js they take
+// picture numbers of their own (roomMarketPictures), drawn with the mart
+// picture, so the room behind is a kitchenware shop at Kappabashi and a stock
+// room at Ameyoko.
 function shopWallPicture(x, picture) {
   const [u, v] = world(x, 0);
-  return typeof marketBay === 'function' && (kitchenTown(u, v) || ameyokoLane(u, v)) ? 11 : picture;
+  if (typeof marketBay !== 'function') return picture;
+  const market = kitchenTown(u, v) ? 'kitchen' : ameyokoLane(u, v) ? 'ameyoko' : null;
+  if (!market) return picture;
+  return typeof roomMarketPictures === 'object' && layerKeys.has('shop' + roomMarketPictures[market]) ? roomMarketPictures[market] : 11;
 }
 // Runs in buildingDetail's wall frame for a shop edge (detail layer, within
 // 121 m). Every hook is optional. A market bay is left wholly to marketBay,
@@ -38375,14 +38805,22 @@ function templeMaterial(key, map, normal) {
   materials[name] = m;
   lightShader(m, name);
   const lit = m.onBeforeCompile;
+  // Every finish carries the floodlights of Hōzōmon and the main hall, dark
+  // (kind 2) unless floodlit() gives it a building's frame and kind, so the
+  // floodlit finishes draw with the same program as the rest.
   m.onBeforeCompile = (shader) => {
     lit(shader);
     templeShader(shader, kind);
+    if (typeof floodShader === 'function') floodShader(shader, templeFloodFrame, templeFloodNone);
   };
   m.customProgramCacheKey = () => 'temple';
+  m.userData.floodlights = typeof floodShader === 'function';
   templeSwap.set(base, m);
   return m;
 }
+// The floodlights' uniforms for a finish that is not floodlit.
+const templeFloodFrame = { value: new T.Vector4() },
+  templeFloodNone = { value: 2 };
 // The temple's finishes in place of the street's in a built group.
 function templeFinish(group) {
   if (!templeSwap.size) templeMaterials();
@@ -38409,7 +38847,12 @@ function templeSet(keys) {
 
 // The paper lanterns: the paper bulges between bamboo rings, which catch
 // the light as fine bands by day and darken the glow at night. ribs: rings
-// over the picture's height (its painted rib lines).
+// over the picture's height (its painted rib lines). A lantern lit as the
+// street is (lightShader() in materials.js, key 'street') keeps the street's
+// program, which carries the ribs behind a uniform (templeRibsShader); any
+// other takes them in a program of its own.
+const templeRibCounts = new Map(),
+  templeRibsNone = { value: 0 };
 function templeLanterns() {
   for (const [key, ribs] of [
     ['lantern雷門', 1024 / 15],
@@ -38422,37 +38865,51 @@ function templeLanterns() {
     const m = materials[key];
     if (!m || m.userData.templeRibs) continue;
     m.userData.templeRibs = ribs;
-    const before = m.onBeforeCompile,
-      count = { value: ribs };
+    const count = { value: ribs };
+    templeRibCounts.set(m, count);
+    if (m.userData.lit === 'street') continue;
+    const before = m.onBeforeCompile;
     m.onBeforeCompile = function (shader, renderer) {
       before.call(this, shader, renderer);
-      shader.uniforms.lanternRibs = count;
-      shader.fragmentShader =
-        'uniform float lanternRibs;\n' +
-        shader.fragmentShader
-          .replace(
-            '#include <normal_fragment_maps>',
-            `#include <normal_fragment_maps>
-  // The phase across a strip of paper between two rings, and how much of
-  // the bulge a pixel resolves.
-  float ribS = vMapUv.y * lanternRibs;
-  float ribQ = fract(ribS - lanternRibs + .1);
-  float ribFade = 1. - smoothstep(.2, .55, fwidth(ribS));
-  vec3 ribUp = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);
-  vec3 ribT = normalize(ribUp - normal * dot(ribUp, normal) + 1e-4);
-  normal = normalize(normal - ribT * .42 * cos(3.14159 * ribQ) * ribFade);`,
-          )
-          .replace(
-            '#include <emissivemap_fragment>',
-            `#include <emissivemap_fragment>
-  // At night the rings show dark against the glow, the paper between them
-  // brighter; the mean stays as it was.
-  totalEmissiveRadiance *= mix(1., (.5 + .65 * sin(3.14159 * ribQ)) / .914, ribFade);`,
-          );
+      templeRibsShader(shader, m);
     };
     const key0 = m.customProgramCacheKey.bind(m);
     m.customProgramCacheKey = () => key0() + '|ribs';
   }
+}
+// The ribs in a lit shader with a picture: on where the material is a
+// lantern (lanternRibs, the rings over the picture's height), else off.
+function templeRibsShader(shader, m) {
+  shader.uniforms.lanternRibs = templeRibCounts.get(m) || templeRibsNone;
+  const f = shader.fragmentShader;
+  if (f.includes('uniform float lanternRibs;') || !f.includes('#include <normal_fragment_maps>') || !f.includes('#include <emissivemap_fragment>')) return;
+  shader.fragmentShader =
+    'uniform float lanternRibs;\n' +
+    shader.fragmentShader
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+  // The phase across a strip of paper between two rings, and how much of
+  // the bulge a pixel resolves.
+  float ribQ = 0., ribFade = 0.;
+#ifdef USE_MAP
+  if (lanternRibs > 0.) {
+    float ribS = vMapUv.y * lanternRibs;
+    ribQ = fract(ribS - lanternRibs + .1);
+    ribFade = 1. - smoothstep(.2, .55, fwidth(ribS));
+    vec3 ribUp = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);
+    vec3 ribT = normalize(ribUp - normal * dot(ribUp, normal) + 1e-4);
+    normal = normalize(normal - ribT * .42 * cos(3.14159 * ribQ) * ribFade);
+  }
+#endif`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+  // At night the rings show dark against the glow, the paper between them
+  // brighter; the mean stays as it was.
+  if (lanternRibs > 0.) totalEmissiveRadiance *= mix(1., (.5 + .65 * sin(3.14159 * ribQ)) / .914, ribFade);`,
+      );
 }
 
 // A round post with smooth normals and its grain running along its length
@@ -39785,7 +40242,7 @@ function trafficMaterial(map, surface, near) {
     base(shader, r);
     shader.uniforms.trafficNight = traffic.night;
     shader.vertexShader =
-      'attribute vec4 vehicleLamps;\nattribute vec4 vehicleWheel;\nattribute vec4 vehicleDrive;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\n' +
+      'attribute vec4 vehicleLamps;\nattribute vec4 vehicleWheel;\nattribute vec4 vehicleDrive;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\n' +
       shader.vertexShader
         .replace(
           '#include <beginnormal_vertex>',
@@ -39804,10 +40261,15 @@ function trafficMaterial(map, surface, near) {
   transformed.xz = vehicleWheel.xz + steerTurn * (transformed.xz - vehicleWheel.xz);
   vTrafficLamps = vehicleLamps.xyz;
   vTrafficBlink = position.z > 0. ? vehicleDrive.z : vehicleDrive.y;
-  vTrafficRear = step(position.x, 0.);`,
+  vTrafficRear = step(position.x, 0.);
+  #ifdef USE_INSTANCING
+    vTrafficFwd = (modelMatrix * instanceMatrix * vec4(1., 0., 0., 0.)).xyz;
+  #else
+    vTrafficFwd = (modelMatrix * vec4(1., 0., 0., 0.)).xyz;
+  #endif`,
         );
     shader.fragmentShader =
-      'varying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nuniform float trafficNight;\n' +
+      'varying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\nuniform float trafficNight;\n' +
       shader.fragmentShader.replace(
         '#include <opaque_fragment>',
         `#ifdef USE_MAP
@@ -39829,14 +40291,21 @@ function trafficMaterial(map, surface, near) {
   inHead += inLedHead;
   inTail += inLedTail;
   outgoingLight += vec3(.5, .54, .56) * vColor * inSaloon${near ? ` * smoothstep(${(TRAFFIC_NEAR * 0.58).toFixed(1)}, ${(TRAFFIC_NEAR * 0.97).toFixed(1)}, distance(vVehicleSite, cameraPosition))` : ''};
-  // Lamps light through their lenses: brightest at the bulbs and reflectors
-  // of a head lamp and the red core of a tail lamp, dimmer round them, and
-  // never on the white of a reversing lamp.
+  // Lamps light through their lenses: brightest at the bulbs, projector
+  // lenses and reflectors of a head lamp and the red core of a tail lamp,
+  // the dark housing round them barely lit, and never the white of a
+  // reversing lamp. A head lamp throws its light ahead: seen from in front,
+  // in its beam, it dazzles; from the side only its lenses and running
+  // light glow, so the lamp keeps its shape. A tail lamp spreads wider.
   float lampLum = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)),
-    headK = mix(1., .45 + 1.3 * smoothstep(.04, .45, lampLum), vehicleLook.z),
+    lampAxis = dot(normalize(cameraPosition - vVehicleSite), normalize(vTrafficFwd)),
+    headBeam = mix(1., .13 + .87 * pow(clamp(lampAxis, 0., 1.), 6.), vehicleLook.z),
+    tailBeam = mix(1., .5 + .5 * pow(clamp(-lampAxis, 0., 1.), 2.), vehicleLook.z),
+    headCore = smoothstep(.12, .5, lampLum),
+    headK = mix(1., .03 + 1.5 * headCore * headCore, vehicleLook.z),
     tailK = mix(1., .05 + 2.6 * clamp(diffuseColor.r - diffuseColor.g * 1.5, 0., 1.), vehicleLook.z);
-  outgoingLight += vec3(1., .92, .78) * inHead * headK * vTrafficLamps.x * (1.2 + 7. * trafficNight)
-    + vec3(1., .05, .025) * inTail * tailK * (vTrafficLamps.y * (.6 + 1.8 * trafficNight) + vTrafficLamps.z * (2.6 + 3.4 * trafficNight))
+  outgoingLight += vec3(1., .93, .82) * inHead * headK * vTrafficLamps.x * (1.2 + 6.2 * trafficNight * headBeam)
+    + vec3(1., .05, .025) * inTail * tailK * (vTrafficLamps.y * (.6 + 1.5 * trafficNight * tailBeam) + vTrafficLamps.z * (2.6 + 3. * trafficNight * tailBeam))
     + vec3(1., .05, .025) * inStop * vTrafficLamps.z * (3. + 3.4 * trafficNight)
     + vec3(1., .8, .46) * inRoof * (.3 + 2.6 * trafficNight)
     + vec3(1., .52, .1) * inDest * (.8 + 2.4 * trafficNight)
@@ -39853,6 +40322,17 @@ function trafficMaterial(map, surface, near) {
   };
   m.customProgramCacheKey = () => 'trafficVehicle' + (typeof localLighting === 'object' ? 1 : 0) + (near ? 'n' : 'f');
   return m;
+}
+// How much of a lamp's glare (traffic-lights.js) reaches the eye: a head
+// lamp (dir 1) dazzles only from within its beam ahead, a tail lamp (dir -1)
+// shows over a wider angle behind; from the side the glare shrinks to the
+// lens, so a lamp seen across the street keeps its shape.
+function trafficLampBeam(c, px, py, pz, dir) {
+  const ex = camera.position.x - px,
+    ey = camera.position.y - py,
+    ez = camera.position.z - pz,
+    a = Math.max(0, (dir * (c.hx * ex + c.hz * ez)) / (Math.hypot(ex, ey, ez) || 1));
+  return dir > 0 ? 0.08 + 0.92 * a ** 6 : 0.3 + 0.7 * a * a;
 }
 function trafficPick(list, rnd) {
   let pick = rnd() * list.reduce((s, c) => s + c[1], 0);
@@ -40780,7 +41260,7 @@ void main() {
   float d = -mv.z;
   vColor = flareColor * exp(-d * .0045);
   mv.xy += position.xy * flare.w * max(1., d / 45.);
-  mv.z += min(.45, d * .5);
+  mv.xyz *= 1. - min(.45, d * .5) / max(d, .01);
   gl_Position = projectionMatrix * mv;
 }`,
       fragmentShader: `varying vec2 vUv;
@@ -40814,19 +41294,31 @@ void main() {
 attribute vec3 poolSize;
 varying vec2 vUv;
 varying float vPower;
+varying vec2 vSize;
 void main() {
   vUv = uv;
   vPower = poolSize.z;
+  vSize = poolSize.xy;
   vec2 dir = pool.zw, left = vec2(dir.y, -dir.x);
   vec2 p = pool.xy + dir * (uv.y * poolSize.x) + left * ((uv.x - .5) * poolSize.y * (.45 + .55 * uv.y));
   gl_Position = projectionMatrix * viewMatrix * vec4(p.x, .006, p.y, 1.);
 }`,
       fragmentShader: `varying vec2 vUv;
 varying float vPower;
+varying vec2 vSize;
 void main() {
-  float across = 1. - smoothstep(.15, .5, abs(vUv.x - .5));
-  float along = smoothstep(0., .12, vUv.y) * (1. - vUv.y) * (1. - vUv.y);
-  gl_FragColor = vec4(vec3(1., .88, .68) * across * along * vPower, 1.);
+  // Metres ahead of the bumper, and to the left of the middle.
+  float d = vUv.y * vSize.x, s = (vUv.x - .5) * vSize.y * (.45 + .55 * vUv.y);
+  // Two low beams from lamps either side, each a cone spreading wider on
+  // the kerb side (left) than towards oncoming traffic, brightest some
+  // metres out where they meet the road, fading with distance.
+  float lobe = 0.;
+  for (int i = 0; i < 2; i++) {
+    float a = (s - (i == 0 ? .62 : -.62)) / (d + .9), w = a > 0. ? .44 : .3;
+    lobe += exp(-a * a / (w * w));
+  }
+  float fall = smoothstep(.6, 6., d) / (1. + d * d / 150.) * (1. - smoothstep(.8, 1., vUv.y)) * (1. - smoothstep(.4, .5, abs(vUv.x - .5)));
+  gl_FragColor = vec4(vec3(1., .9, .74) * lobe * .55 * fall * vPower, 1.);
 }`,
       blending: T.AdditiveBlending,
       transparent: true,
@@ -40934,16 +41426,17 @@ function trafficLightsDraw() {
     const sides = spots.one ? [1] : [-1, 1];
     if (night > 0) {
       for (const sd of sides) {
-        const [px, py, pz] = at(spots.head, sd);
-        glow(px, py, pz, 0.75, 1.5 * night, 1.36 * night, 1.12 * night);
+        const [px, py, pz] = at(spots.head, sd),
+          k = typeof trafficLampBeam === 'function' ? trafficLampBeam(c, px, py, pz, 1) : 1;
+        glow(px, py, pz, 0.75 * (0.4 + 0.6 * k), 1.5 * night * k, 1.36 * night * k, 1.12 * night * k);
       }
       if (np < 300 && !e.bike) {
         pa[np * 4] = c.x + hx * (c.len / 2 + 0.3);
         pa[np * 4 + 1] = c.z + hz * (c.len / 2 + 0.3);
         pa[np * 4 + 2] = hx;
         pa[np * 4 + 3] = hz;
-        ps[np * 3] = 11;
-        ps[np * 3 + 1] = Math.max(2.4, c.wid + 1.2);
+        ps[np * 3] = 18;
+        ps[np * 3 + 1] = Math.max(4.4, c.wid * 2.6);
         ps[np * 3 + 2] = 0.55 * night;
         np++;
       }
@@ -40951,8 +41444,9 @@ function trafficLightsDraw() {
     if (night > 0 || c.brake) {
       const red = c.brake ? 1.0 : 0.32;
       for (const sd of sides) {
-        const [px, py, pz] = at(spots.tail, sd);
-        glow(px, py, pz, night > 0 ? 0.55 : 0.3, red * (night > 0 ? 1.4 : 0.35), red * 0.08, red * 0.04);
+        const [px, py, pz] = at(spots.tail, sd),
+          k = typeof trafficLampBeam === 'function' ? trafficLampBeam(c, px, py, pz, -1) : 1;
+        glow(px, py, pz, (night > 0 ? 0.55 : 0.3) * (0.4 + 0.6 * k), red * (night > 0 ? 1.4 : 0.35) * k, red * 0.08 * k, red * 0.04 * k);
       }
     }
   }
@@ -41478,7 +41972,9 @@ const TRAIN_CAR = 20,
   TRAIN_PITCH = 20.5,
   TRAIN_CARS = 10,
   TRAIN_RAIL = 6.35,
-  TRAIN_BOGIE = 6.9;
+  TRAIN_BOGIE = 6.9,
+  // Cars nearer than this draw their detailed version.
+  TRAIN_NEAR = 110;
 const trainBands = [
   [0.47, 0.73, 0.16],
   [0.0, 0.62, 0.86],
@@ -41716,8 +42212,10 @@ function trainsStart() {
   for (const t of trains.tracks) trainPlan(t, trains.tracks);
   const [map, mask] = trainSheet(),
     material = trainMaterial(map, mask);
-  trains.meshes = ['mid', 'panto', 'cab'].map((kind) => {
-    const g = trainGeometry(kind),
+  // The detailed versions of a middle car, one with a pantograph and a cab
+  // car, then their far versions.
+  trains.meshes = ['mid', 'panto', 'cab', 'mid', 'panto', 'cab'].map((kind, i) => {
+    const g = trainGeometry(kind, i > 2),
       cap = kind === 'cab' ? 48 : 160;
     g.setAttribute('trainBand', new T.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(T.DynamicDrawUsage));
     // Per car: a seed for its passengers, the doors open on its right and
@@ -41811,13 +42309,24 @@ function trainSheet() {
     c.fillRect(20, 256 + 26, 216, 100);
     c.fillStyle = '#16181a';
     c.fillRect(124, 256 + 20, 8, 112);
+    // The destination display over the screen: amber dots on black,
+    // blurred past reading.
+    c.fillStyle = '#060606';
+    c.fillRect(74, 256 + 27, 108, 20);
+    for (let i = 0; i < 26; i++) {
+      c.fillStyle = 'rgba(214,128,30,' + (0.35 + 0.4 * rnd()) + ')';
+      c.fillRect(80 + i * 3.7 + rnd(), 256 + 31 + rnd() * 3, 2.4, 6 + rnd() * 6);
+    }
     for (const x of [40, 216]) {
+      // A lamp housing: the head lamp's lens over the tail lamp.
+      c.fillStyle = '#16191c';
+      c.fillRect(x - 17, 256 + 180, 34, 50);
       c.fillStyle = '#e8eef2';
       c.beginPath();
       c.arc(x, 256 + 196, 11, 0, 2 * PI);
       c.fill();
       c.fillStyle = '#9b1a14';
-      c.fillRect(x - 10, 256 + 216, 20, 8);
+      c.fillRect(x - 12, 256 + 214, 24, 10);
     }
     c.fillStyle = '#4b5056';
     c.fillRect(100, 256 + 172, 56, 74);
@@ -41892,6 +42401,22 @@ function trainMaterial(map, mask) {
         )
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .08, trainM.r);')
         .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+  {
+    // Beads pressed along the stainless panels under the windows, every
+    // 4.5 cm, catching the light; gone on the door leaves, and faded out
+    // where a pixel spans more than a bead.
+    float by = vTrainLocal.y, ax = abs(vTrainLocal.x), dd = abs(ax - (ax < 4.9 ? 2.45 : 7.35));
+    float bead = step(1.3, abs(vTrainLocal.z)) * step(.5, vMapUv.y) * step(1.14, by) * step(by, 1.94) * step(.7, dd) * step(ax, 9.85) * (1. - trainGap);
+    bead *= 1. - smoothstep(.006, .018, fwidth(by));
+    if (bead > 0.) {
+      vec3 trUp = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);
+      normal = normalize(normal + trUp * sin(by * 139.6) * .13 * bead);
+    }
+  }`,
+        )
+        .replace(
           '#include <opaque_fragment>',
           `{
     // Windows and open doorways: the lit inside with its passengers seen
@@ -41914,6 +42439,18 @@ function trainMaterial(map, mask) {
       float trF = (.04 + .96 * pow(1. - trNV, 5.)) * (1. - trainGap);
       vec3 trM = vehicleMirror(reflect(trV, trN), vec3(0.), trN, trAmb, vec3(0.), 0.);
       outgoingLight = mix(trIn * mix(vec3(.72, .8, .78), vec3(1.), trainGap), trM, trF) + reflectedLight.directSpecular * (1. - trainGap);
+    }
+    // The cab: head lamps lit at the front of the train, tail lamps at the
+    // back, and the destination display's amber dots, too blurred to read.
+    if (vMapUv.x < .25 && vMapUv.y < .5) {
+      vec3 tc = sampledDiffuseColor.rgb;
+      float trRear = step(5., vTrainInfo.x),
+        trWhite = smoothstep(.55, .75, min(tc.r, min(tc.g, tc.b))) * (1. - trainM.g),
+        trRed = step(.2, tc.r - tc.g * 3.) * step(tc.g, .06),
+        trAmber = step(.1, tc.r) * step(.03, tc.g) * step(tc.b, .03) * step(tc.g * 1.5, tc.r);
+      outgoingLight += vec3(1., .95, .86) * trWhite * (1. - trRear) * (.6 + 4.2 * trainLit)
+        + vec3(1., .07, .03) * trRed * trRear * (.5 + 2.6 * trainLit)
+        + vec3(1., .55, .12) * trAmber * (.3 + 1.2 * trainLit);
     }
   }
   #include <opaque_fragment>`,
@@ -42003,99 +42540,285 @@ vec4 trainInside(vec3 ro,vec3 rd,vec4 info,vec3 light,vec3 lamp){
 }
 `;
 // A car: origin at its middle on the rail top, length along x (front +x).
-function trainGeometry(kind) {
+// Near (far false): a wide body that bulges out above the skirt and leans
+// in under the cantrail, beaded below the windows (in the shader), rubber
+// bellows of folds at the gangways, a cab with a raked screen standing
+// proud of the body on chamfered corners, bogies with side frames, axle
+// boxes, coil springs and brake units, equipment cases under the floor and
+// air conditioners with their fans on the roof. Far: the same outline in a
+// few faces.
+function trainGeometry(kind, far = false) {
   const p = [],
     n = [],
     u = [],
     c = [],
     idx = [],
     U = (x, y) => [x / 1024, 1 - y / 512];
-  const quad = (a, b, d, e, uv, col = [1, 1, 1]) => {
+  const quadN = (a, b, d, e, uv, col, ns) => {
     const base = p.length / 3,
       nn = vehicleNorm(vehicleCross(vehicleSub(d, a), vehicleSub(e, b)));
-    for (const v of [a, b, d, e]) p.push(...v), n.push(...nn), c.push(...col);
+    [a, b, d, e].forEach((v, i) => {
+      p.push(...v);
+      n.push(...(ns ? ns[i] : nn));
+      c.push(...col);
+    });
     u.push(...uv[0], ...uv[1], ...uv[2], ...uv[3]);
     idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
+  const quad = (a, b, d, e, uv, col = [1, 1, 1], ns = null) => quadN(a, b, d, e, uv, col, ns);
   const plain = (px, py) => {
     const t = U(px, py);
     return [t, t, t, t];
   };
-  const box = (x0, y0, z0, x1, y1, z1, uv, col) => {
+  const box = (x0, y0, z0, x1, y1, z1, uv, col, bottom = false) => {
     quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], uv, col);
     quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], uv, col);
     quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], uv, col);
     quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], uv, col);
     quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], uv, col);
+    if (bottom) quad([x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], uv, col);
+  };
+  // A tube along x (or y when up) of radius r with seg sides.
+  const tube = (a, b, r, seg, uv, col, axis = 'x') => {
+    for (let i = 0; i < seg; i++) {
+      const a0 = (i / seg) * 2 * PI,
+        a1 = ((i + 1) / seg) * 2 * PI,
+        P = (o, t) => (axis === 'x' ? [o[0], o[1] + Math.cos(t) * r, o[2] + Math.sin(t) * r] : [o[0] + Math.cos(t) * r, o[1], o[2] + Math.sin(t) * r]),
+        N = (t) => (axis === 'x' ? [0, Math.cos(t), Math.sin(t)] : [Math.cos(t), 0, Math.sin(t)]);
+      if (axis === 'x') quad(P(a, a1), P(b, a1), P(b, a0), P(a, a0), uv, col, [N(a1), N(a1), N(a0), N(a0)]);
+      else quad(P(a, a0), P(b, a0), P(b, a1), P(a, a1), uv, col, [N(a0), N(a0), N(a1), N(a1)]);
+    }
   };
   const L = 9.9,
     Wd = 1.475,
     y0 = 1.05,
     y1 = 3.25,
-    roof = 3.62;
-  // Sides.
-  for (const s of [-1, 1]) {
-    const z = s * Wd,
-      uv = s > 0 ? [U(0, 255), U(1024, 255), U(1024, 0), U(0, 0)] : [U(1024, 255), U(0, 255), U(0, 0), U(1024, 0)];
-    if (s > 0) quad([-L, y0, z], [L, y0, z], [L, y1, z], [-L, y1, z], uv);
-    else quad([L, y0, z], [-L, y0, z], [-L, y1, z], [L, y1, z], uv);
-  }
-  // The roof: four facets curving over.
-  const arc = [[Wd, y1], [Wd - 0.12, y1 + 0.18], [Wd - 0.45, roof - 0.06], [0.8, roof], [-0.8, roof], [-Wd + 0.45, roof - 0.06], [-Wd + 0.12, y1 + 0.18], [-Wd, y1]];
+    roof = 3.62,
+    dark = plain(640, 384),
+    grey = plain(384, 384),
+    sideV = (y) => 1 - (255 * (1 - (y - 1.05) / 2.2)) / 512;
+  // The body's section, skirt to cantrail, as [z, y].
+  const sec = far
+    ? [[Wd - 0.05, y0], [Wd, 1.6], [Wd - 0.04, y1]]
+    : [[Wd - 0.085, y0], [Wd - 0.035, 1.16], [Wd - 0.006, 1.38], [Wd, 1.75], [Wd, 2.45], [Wd - 0.014, 2.95], [Wd - 0.042, y1]];
+  // Normals at each row: across the section, smoothed between strips.
+  const secN = sec.map((_, i) => {
+    const a = sec[Math.max(0, i - 1)],
+      b = sec[Math.min(sec.length - 1, i + 1)],
+      dz = b[0] - a[0],
+      dy = b[1] - a[1],
+      l = Math.hypot(dz, dy) || 1;
+    return [0, -dz / l, dy / l];
+  });
+  for (const s of [-1, 1])
+    for (let i = 0; i + 1 < sec.length; i++) {
+      const [za, ya] = sec[i],
+        [zb, yb] = sec[i + 1],
+        na = [0, secN[i][1], secN[i][2] * s],
+        nb = [0, secN[i + 1][1], secN[i + 1][2] * s],
+        va = sideV(ya),
+        vb = sideV(yb);
+      if (s > 0) quad([-L, ya, za], [L, ya, za], [L, yb, zb], [-L, yb, zb], [[0, va], [1, va], [1, vb], [0, vb]], [1, 1, 1], [na, na, nb, nb]);
+      else quad([L, ya, -za], [-L, ya, -za], [-L, yb, -zb], [L, yb, -zb], [[1, va], [0, va], [0, vb], [1, vb]], [1, 1, 1], [na, na, nb, nb]);
+    }
+  // The roof: an arc from the cantrail over the top, smooth shaded.
+  const top = sec[sec.length - 1][0],
+    arc = far
+      ? [[top, y1], [Wd - 0.4, roof - 0.07], [-(Wd - 0.4), roof - 0.07], [-top, y1]]
+      : [[top, y1], [top - 0.1, y1 + 0.15], [Wd - 0.42, roof - 0.08], [0.75, roof - 0.01], [-0.75, roof - 0.01], [-(Wd - 0.42), roof - 0.08], [-(top - 0.1), y1 + 0.15], [-top, y1]];
+  const arcN = arc.map((_, i) => {
+    const a = arc[Math.max(0, i - 1)],
+      b = arc[Math.min(arc.length - 1, i + 1)],
+      dz = b[0] - a[0],
+      dy = b[1] - a[1],
+      l = Math.hypot(dz, dy) || 1;
+    return [0, -dz / l, dy / l];
+  });
   for (let i = 0; i + 1 < arc.length; i++) {
     const [za, ya] = arc[i],
-      [zb, yb] = arc[i + 1];
-    quad([-L, ya, za], [L, ya, za], [L, yb, zb], [-L, yb, zb], plain(384, 384));
+      [zb, yb] = arc[i + 1],
+      na = arcN[i],
+      nb = arcN[i + 1];
+    quad([-L, ya, za], [L, ya, za], [L, yb, zb], [-L, yb, zb], grey, [1, 1, 1], [na, na, nb, nb]);
   }
-  // Ends: a cab front, or a gangway end.
-  for (const e of [-1, 1]) {
-    const x = e * L,
-      cab = kind === 'cab' && e > 0,
-      uv = cab ? [U(0, 511), U(256, 511), U(256, 256), U(0, 256)] : [U(768, 511), U(1024, 511), U(1024, 256), U(768, 256)];
-    quad([x, y0, e * Wd], [x, y0, -e * Wd], [x, y1, -e * Wd], [x, y1, e * Wd], uv);
-    // The end of the roof's curve.
+  // The ends: a gangway end, or a cab.
+  const endFace = (x, e, cell) => {
+    // Strips following the section, the end's cell spread over them.
+    const [cu0, cu1] = cell;
+    for (let i = 0; i + 1 < sec.length; i++) {
+      const [za, ya] = sec[i],
+        [zb, yb] = sec[i + 1],
+        V = (y) => 1 - (511 - ((y - y0) / (y1 - y0)) * 255) / 512,
+        Uz = (z) => (cu0 + ((Wd - e * z) / (2 * Wd)) * (cu1 - cu0)) / 1024;
+      quad([x, ya, e * za], [x, ya, -e * za], [x, yb, -e * zb], [x, yb, e * zb], [[Uz(e * za), V(ya)], [Uz(-e * za), V(ya)], [Uz(-e * zb), V(yb)], [Uz(e * zb), V(yb)]]);
+    }
+    // The end of the roof's arc.
     for (let i = 0; i + 1 < arc.length; i++) {
       const [za, ya] = arc[i],
         [zb, yb] = arc[i + 1];
-      if (e > 0) quad([x, y1, 0], [x, y1, 0], [x, yb, zb], [x, ya, za], plain(384, 384));
-      else quad([x, y1, 0], [x, y1, 0], [x, ya, za], [x, yb, zb], plain(384, 384));
+      if (e > 0) quad([x, y1, 0], [x, y1, 0], [x, yb, zb], [x, ya, za], grey);
+      else quad([x, y1, 0], [x, y1, 0], [x, ya, za], [x, yb, zb], grey);
     }
-    if (cab) {
-      // A skirt under the cab and a coupler.
-      box(L - 0.25, 0.55, -1.3, L + 0.05, y0, 1.3, plain(640, 384), [0.8, 0.8, 0.8]);
-      box(L, 0.75, -0.12, L + 0.35, 0.95, 0.12, plain(640, 384));
+  };
+  for (const e of [-1, 1]) {
+    const cab = kind === 'cab' && e > 0;
+    if (!cab) {
+      endFace(e * L, e, [768, 1024]);
+      continue;
     }
+    if (far) {
+      endFace(L, 1, [0, 256]);
+      box(L - 0.25, 0.55, -1.3, L + 0.05, y0, 1.3, dark, [0.8, 0.8, 0.8]);
+      continue;
+    }
+    // The cab: its face stands 0.3 m proud of the body on chamfered
+    // corners, upright to the waist and raked back above it to the roof.
+    const xs = L + 0.3,
+      xt = L + 0.07,
+      yw = 2.06,
+      wn = Wd - 0.24,
+      fx = (y) => (y <= yw ? xs : xs + ((xt - xs) * (y - yw)) / (y1 - yw)),
+      V = (y) => 1 - (511 - ((y - y0) / (y1 - y0)) * 255) / 512,
+      Uz = (z) => ((wn - z) / (2 * wn)) * 0.25,
+      rows = [y0, 1.38, 1.75, yw, 2.6, y1],
+      zs = (y) => {
+        let z = sec[0][0];
+        for (let i = 0; i + 1 < sec.length; i++) if (y >= sec[i][1] && y <= sec[i + 1][1]) z = sec[i][0] + ((sec[i + 1][0] - sec[i][0]) * (y - sec[i][1])) / (sec[i + 1][1] - sec[i][1] || 1);
+        return z;
+      };
+    for (let i = 0; i + 1 < rows.length; i++) {
+      const ya = rows[i],
+        yb = rows[i + 1],
+        xa = fx(ya),
+        xb = fx(yb);
+      // The face, across the cab texture.
+      quad([xa, ya, wn], [xa, ya, -wn], [xb, yb, -wn], [xb, yb, wn], [[Uz(wn), V(ya)], [Uz(-wn), V(ya)], [Uz(-wn), V(yb)], [Uz(wn), V(yb)]]);
+      // The chamfered corners back to the body's side, the cab's paint
+      // and band carried round them.
+      for (const k of [-1, 1]) {
+        const ua = 0.004,
+          A = [L, ya, k * zs(ya)],
+          B = [L, yb, k * zs(yb)],
+          C = [xb, yb, k * wn],
+          D = [xa, ya, k * wn],
+          uv = [[ua, V(ya)], [ua, V(yb)], [ua, V(yb)], [ua, V(ya)]];
+        if (k > 0) quad(A, B, C, D, uv);
+        else quad(A, D, C, B, [uv[0], uv[3], uv[2], uv[1]]);
+      }
+    }
+    // The cab roof over the raked screen, back to the body's roof.
+    const zt = zs(y1);
+    quad([L, y1, zt], [L, y1, -zt], [xt, y1, -wn], [xt, y1, wn], grey);
+    for (let i = 0; i + 1 < arc.length; i++) {
+      const [za, ya] = arc[i],
+        [zb, yb] = arc[i + 1];
+      quad([L, y1, 0], [L, y1, 0], [L, yb, zb], [L, ya, za], grey);
+    }
+    // The skirt under the cab, the coupler and its cover.
+    box(L - 0.2, 0.5, -1.25, xs + 0.02, y0, 1.25, dark, [0.85, 0.85, 0.85], true);
+    box(xs, 0.72, -0.13, xs + 0.32, 0.92, 0.13, dark, [1.2, 1.2, 1.2]);
+    // Wiper arms lying on the screen.
+    for (const z of [-0.45, 0.45]) quad([fx(2.2) + 0.012, 2.2, z - 0.4], [fx(2.2) + 0.012, 2.2, z + 0.02], [fx(2.24) + 0.012, 2.24, z + 0.02], [fx(2.24) + 0.012, 2.24, z - 0.4], dark, [0.6, 0.6, 0.6]);
   }
-  // Rubber gangway bellows meeting the next car's in the 0.5 m between.
+  // Rubber gangway bellows of folds, meeting the next car's in the gap.
   for (const e of [-1, 1]) {
     if (kind === 'cab' && e > 0) continue;
-    const a = e * L,
-      b = e * (L + 0.245);
-    box(Math.min(a, b), 1.2, -0.62, Math.max(a, b), 3.08, 0.62, plain(640, 384), [0.55, 0.55, 0.55]);
+    if (far) {
+      box(Math.min(e * L, e * (L + 0.245)), 1.2, -0.62, Math.max(e * L, e * (L + 0.245)), 3.08, 0.62, dark, [0.55, 0.55, 0.55]);
+      continue;
+    }
+    for (let f = 0; f < 5; f++) {
+      const a = e * (L + f * 0.05),
+        b = e * (L + f * 0.05 + 0.05),
+        w = f % 2 ? 0.6 : 0.66,
+        h = f % 2 ? 0.03 : 0;
+      box(Math.min(a, b), 1.18 + h, -w, Math.max(a, b), 3.1 - h, w, dark, f % 2 ? [0.45, 0.45, 0.45] : [0.7, 0.7, 0.72]);
+    }
   }
-  // Underframe equipment and the bogies.
-  box(-5.2, 0.5, -1.25, 5.2, y0, 1.25, plain(640, 384));
+  // Under the floor: the sole bar and equipment cases of several sizes,
+  // an air tank.
+  if (far) box(-5.2, 0.5, -1.25, 5.2, y0, 1.25, dark);
+  else {
+    box(-L + 0.4, 0.92, -1.32, L - 0.4, y0, 1.32, dark, [0.7, 0.7, 0.7]);
+    for (const [xa, xb, ya, d, k] of [[-5.1, -3.0, 0.42, 1.18, 1.1], [-2.7, -0.4, 0.5, 1.22, 0.95], [-0.1, 1.5, 0.36, 1.1, 1.25], [1.8, 3.4, 0.55, 1.2, 1.0], [3.7, 5.0, 0.45, 1.15, 1.15]])
+      box(xa, ya, -d, xb, 0.92, d, dark, [k, k, k * 1.02], true);
+    tube([-2.6, 0.62, -0.85], [-0.5, 0.62, -0.85], 0.2, 8, dark, [1.3, 1.3, 1.3]);
+  }
+  // The bogies: wheel sets, and near ones their side frames with axle
+  // boxes and coil springs over them, brake units and a bolster.
   for (const bx of [-TRAIN_BOGIE, TRAIN_BOGIE]) {
-    box(bx - 1.35, 0.32, -1.05, bx + 1.35, 0.78, 1.05, plain(640, 384), [1.4, 1.4, 1.4]);
+    if (far) {
+      box(bx - 1.35, 0.25, -1.05, bx + 1.35, 0.8, 1.05, dark, [1.2, 1.2, 1.2]);
+      continue;
+    }
+    for (const k of [-1, 1]) {
+      const z = k * 0.86;
+      // Side frame: deep in the middle, lifting over the axle boxes.
+      box(bx - 0.55, 0.42, z - 0.08, bx + 0.55, 0.72, z + 0.08, dark, [1.35, 1.35, 1.35]);
+      for (const s of [-1, 1]) {
+        box(bx + s * 0.55, 0.62, z - 0.07, bx + s * 1.45, 0.76, z + 0.07, dark, [1.35, 1.35, 1.35]);
+        // Axle box and the coil spring over it.
+        box(bx + s * 1.05 - 0.16, 0.3, z - 0.1, bx + s * 1.05 + 0.16, 0.52, z + 0.1, dark, [1.1, 1.1, 1.1]);
+        tube([bx + s * 1.05, 0.52, z], [bx + s * 1.05, 0.64, z], 0.085, 8, dark, [0.8, 0.8, 0.8], 'y');
+        // A brake unit inside the wheel.
+        box(bx + s * 0.62, 0.34, z - 0.42 * k - 0.09, bx + s * 0.82, 0.56, z - 0.42 * k + 0.09, dark, [0.9, 0.9, 0.9]);
+      }
+    }
+    // The bolster across, with the air springs under the body.
+    box(bx - 0.3, 0.55, -1.0, bx + 0.3, 0.74, 1.0, dark, [1.2, 1.2, 1.2]);
+    for (const k of [-1, 1]) tube([bx, 0.74, k * 0.98], [bx, 0.9, k * 0.98], 0.2, 10, dark, [0.7, 0.7, 0.7], 'y');
+    // Wheels: tread and flange, a face with its hub.
     for (const wx of [-1.05, 1.05])
       for (const wz of [-0.535, 0.535]) {
         const R = 0.43,
-          seg = 10;
+          seg = 14;
         for (let i = 0; i < seg; i++) {
           const a0 = (i / seg) * 2 * PI,
             a1 = ((i + 1) / seg) * 2 * PI,
-            P = (a, z) => [bx + wx + Math.cos(a) * R, R + Math.sin(a) * R, wz + z];
-          quad(P(a0, 0.07), P(a1, 0.07), P(a1, -0.07), P(a0, -0.07), plain(640, 384), [1.6, 1.6, 1.6]);
-          quad([bx + wx, R, wz + 0.07 * Math.sign(wz)], [bx + wx, R, wz + 0.07 * Math.sign(wz)], P(wz > 0 ? a0 : a1, 0.07 * Math.sign(wz)), P(wz > 0 ? a1 : a0, 0.07 * Math.sign(wz)), plain(640, 384), [1.2, 1.2, 1.2]);
+            P = (a, z, r = R) => [bx + wx + Math.cos(a) * r, R + Math.sin(a) * r, wz + z],
+            sg = Math.sign(wz);
+          quad(P(a0, 0.07), P(a1, 0.07), P(a1, -0.07), P(a0, -0.07), dark, [1.7, 1.7, 1.7], [[Math.cos(a0), Math.sin(a0), 0], [Math.cos(a1), Math.sin(a1), 0], [Math.cos(a1), Math.sin(a1), 0], [Math.cos(a0), Math.sin(a0), 0]]);
+          // The face, dished to the hub.
+          const hub = [bx + wx, R, wz + 0.09 * sg];
+          if (sg > 0) quad(P(a0, 0.07), P(a1, 0.07), P(a1, 0.08, R * 0.3), P(a0, 0.08, R * 0.3), dark, [1.15, 1.15, 1.15]);
+          else quad(P(a1, -0.07), P(a0, -0.07), P(a0, -0.08, R * 0.3), P(a1, -0.08, R * 0.3), dark, [1.15, 1.15, 1.15]);
+          quad(hub, hub, P(sg > 0 ? a1 : a0, 0.08 * sg, R * 0.3), P(sg > 0 ? a0 : a1, 0.08 * sg, R * 0.3), dark, [1.4, 1.4, 1.4]);
         }
       }
   }
-  // Air conditioners on the roof.
-  for (const ax of [-4.6, 4.6]) box(ax - 1.4, roof - 0.02, -0.75, ax + 1.4, roof + 0.32, 0.75, plain(384, 384), [1.15, 1.15, 1.15]);
+  // Air conditioners on the roof: a low case on a plinth, a darker top
+  // with two fans in their rings.
+  for (const ax of [-4.6, 4.6]) {
+    if (far) {
+      box(ax - 1.4, roof - 0.02, -0.75, ax + 1.4, roof + 0.32, 0.75, grey, [1.15, 1.15, 1.15]);
+      continue;
+    }
+    box(ax - 1.45, roof - 0.04, -0.8, ax + 1.45, roof + 0.05, 0.8, grey, [0.8, 0.8, 0.8]);
+    box(ax - 1.38, roof + 0.05, -0.74, ax + 1.38, roof + 0.3, 0.74, grey, [1.2, 1.2, 1.2]);
+    for (const fx of [-0.7, 0.7]) {
+      tube([ax + fx, roof + 0.3, 0], [ax + fx, roof + 0.33, 0], 0.36, 12, grey, [1.0, 1.0, 1.0], 'y');
+      const seg = 12,
+        y = roof + 0.33;
+      for (let i = 0; i < seg; i++) {
+        const a0 = (i / seg) * 2 * PI,
+          a1 = ((i + 1) / seg) * 2 * PI,
+          C = [ax + fx, y - 0.04, 0],
+          P = (a) => [ax + fx + Math.cos(a) * 0.36, y, Math.sin(a) * 0.36];
+        quad(C, C, P(a0), P(a1), dark, [0.5, 0.5, 0.5]);
+      }
+    }
+  }
+  if (!far) {
+    // A roof walkway of grating along the middle and the antenna at the cab.
+    box(-3.0, roof - 0.01, -0.2, 3.0, roof + 0.03, 0.2, dark, [0.9, 0.9, 0.9]);
+    if (kind === 'cab') box(L - 1.4, roof - 0.01, 0.3, L - 1.0, roof + 0.18, 0.34, dark, [0.8, 0.8, 0.8]);
+  }
   if (kind === 'panto') {
-    // A single-arm pantograph raised to the contact wire 4.95 m up.
+    // A single-arm pantograph raised to the contact wire 4.95 m up, on
+    // insulators over its base frame.
     const g = [0.35, 0.36, 0.38];
     box(1.2, roof, -0.55, 2.4, roof + 0.18, 0.55, plain(640, 384), g);
+    if (!far) for (const [ix, iz] of [[1.3, -0.45], [1.3, 0.45], [2.3, -0.45], [2.3, 0.45]]) tube([ix, roof - 0.02, iz], [ix, roof + 0.16, iz], 0.05, 6, grey, [1.4, 1.35, 1.2], 'y');
     const arm = (a, b, w) => {
       const dx = b[0] - a[0],
         dy = b[1] - a[1],
@@ -42135,7 +42858,7 @@ function trainsMove(dt, time) {
     r = trains.r,
     run = trains.run || (trains.run = [0, 0, 0]),
     cars = trains.cars || (trains.cars = new Float32Array(TRAIN_CARS * 5)),
-    counts = [0, 0, 0],
+    counts = [0, 0, 0, 0, 0, 0],
     M = trains.meshes.map((m) => m.instanceMatrix.array),
     B = trains.meshes.map((m) => m.geometry.attributes.trainBand.array),
     I = trains.meshes.map((m) => m.geometry.attributes.trainInfo.array),
@@ -42202,7 +42925,7 @@ function trainsMove(dt, time) {
         const o = i * 5;
         if (!cars[o + 4]) continue;
         const cab = i === 0 || i === TRAIN_CARS - 1,
-          kind = cab ? 2 : i % 2 ? 1 : 0,
+          kind = (cab ? 2 : i % 2 ? 1 : 0) + (Math.hypot(cars[o] - x, cars[o + 1] - z) > TRAIN_NEAR ? 3 : 0),
           j = counts[kind]++;
         if (j >= trains.meshes[kind].instanceMatrix.count) continue;
         // The rear cab faces backwards.
@@ -42234,7 +42957,8 @@ function trainsMove(dt, time) {
           left = Math.max(0, back ? doors : -doors),
           f = I[kind],
           n = j * 4;
-        f[n] = roadsHash(ti * 31 + i, k, 53);
+        // A cab at the back of the train shows its tail lamps (+10).
+        f[n] = roadsHash(ti * 31 + i, k, 53) + (back ? 10 : 0);
         f[n + 1] = right;
         f[n + 2] = left;
         f[n + 3] = crowd;
@@ -42252,7 +42976,7 @@ function trainsMove(dt, time) {
     m.geometry.attributes.trainBand.needsUpdate = true;
     m.geometry.attributes.trainInfo.needsUpdate = true;
   });
-  trains.drawn = counts[0] + counts[1] + counts[2];
+  trains.drawn = counts.reduce((a, b) => a + b, 0);
   return busy;
 }
 lifeMovers.push({ move: trainsMove });
@@ -42929,18 +43653,20 @@ function paintFoliage() {
     });
     // Ginkgo: few stiff shoots angled up, studded with short spurs.
     twigSpray(twigCells.ginkgo, {
-      shoots: 2, fan: 0.7, reach: 0.62, width: 3.4, depth: 2, nodes: 6, zig: 0.04, wobble: 0.07, aim: -PI / 2, rise: 0.05, branch: 0.42, spread: 0.72, shrink: 0.62, knot: 0.75, spur: true,
+      shoots: 3, fan: 0.8, reach: 0.62, width: 3.4, depth: 3, nodes: 6, zig: 0.04, wobble: 0.07, aim: -PI / 2, rise: 0.05, branch: 0.45, spread: 0.72, shrink: 0.62, knot: 0.75, spur: true,
       bark: '#97918b', tip: '#aaa298',
     });
     // Cherry: spreading, dark twigs with clusters of flower buds on spurs.
     twigSpray(twigCells.cherry, {
-      shoots: 2, fan: 1.1, reach: 0.52, width: 3.4, depth: 3, nodes: 5, zig: 0.1, wobble: 0.24, aim: -PI / 2, rise: 0.03, branch: 0.62, spread: 0.78, shrink: 0.64, knot: 0.45,
+      shoots: 3, fan: 1.2, reach: 0.52, width: 3.2, depth: 4, nodes: 5, zig: 0.1, wobble: 0.24, aim: -PI / 2, rise: 0.03, branch: 0.66, spread: 0.78, shrink: 0.64, knot: 0.4,
       bark: '#8f8686', tip: '#9a8c8a', bud: '#7a5a56',
     });
     // A whole limb's twigs for distant bare crowns, finer towards the rim.
+    // Its strokes are fine, so from afar a bare crown is a light haze that the
+    // sky shows through, with its limbs dark within it.
     twigSpray(twigCells.broom, {
-      shoots: 4, fan: 1.05, reach: 0.5, width: 4, depth: 4, nodes: 6, zig: 0.14, wobble: 0.25, aim: -PI / 2, rise: 0.08, branch: 0.7, spread: 0.46, shrink: 0.66,
-      bark: '#8a847e', tip: '#999089',
+      shoots: 4, fan: 1.05, reach: 0.5, width: 2.8, depth: 4, nodes: 6, zig: 0.14, wobble: 0.25, aim: -PI / 2, rise: 0.08, branch: 0.7, spread: 0.46, shrink: 0.66,
+      bark: '#8a847e', tip: '#a39b93',
     });
     // Fallen leaves, lying flat: a drift of ginkgo, browns of zelkova and
     // cherry, cherry petals, and a dense heap of ginkgo swept to a kerb.
@@ -43122,6 +43848,9 @@ function coverageTexture(canvas, cut, means) {
 // the leaves glows yellow-green where the crown stands against it (only where
 // the shadow map lets the sun reach the leaf); and waxy leaves (camphor most,
 // cherry and azalea less) catch a soft sheen on their lighter leaves.
+// The crowns' inner masses (crownLobe in trees-grow.js) are opaque and lit
+// the same way, with less light through them: their material is made before
+// the leaves', so they draw first, and a leaf card behind one is never shaded.
 function foliageMaterial() {
   if (materials.foliage) return;
   // Bark takes relief from its own picture: its dark furrows read as
@@ -43132,17 +43861,18 @@ function foliageMaterial() {
     bark.bumpScale = 3;
     bark.needsUpdate = true;
   }
+  const map = foliageTexture(0.5),
+    core = new T.MeshLambertMaterial({ vertexColors: true, map });
+  materials.crown = core;
   const m = new T.MeshLambertMaterial({
     vertexColors: true,
     side: T.DoubleSide,
-    map: foliageTexture(0.5),
+    map,
     alphaTest: 0.5,
     alphaToCoverage: true,
   });
   m.shadowSide = T.DoubleSide;
   materials.foliage = m;
-  if (typeof lightShader === 'function') lightShader(m, 'foliage');
-  const street = m.onBeforeCompile;
   // The mean brightness of each cell's leaves, for leafTurn below.
   const leafMean = { value: leafMeans.map((c) => Math.max(0.01, 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2])) };
   // The twig sheet, or a clear texel when no tree needs it today.
@@ -43151,11 +43881,24 @@ function foliageMaterial() {
     twigTexture.needsUpdate = true;
   }
   const twigMap = { value: twigTexture };
-  m.onBeforeCompile = (shader) => {
-    street?.(shader);
-    shader.uniforms.leafMean = leafMean;
-    shader.uniforms.twigMap = twigMap;
-    shader.fragmentShader = 'uniform float leafMean[8];uniform sampler2D twigMap;\n' + shader.fragmentShader;
+  for (const [mat, key] of [
+    [core, 'crown'],
+    [m, 'foliage'],
+  ]) {
+    if (typeof lightShader === 'function') lightShader(mat, key);
+    const street = mat.onBeforeCompile;
+    mat.onBeforeCompile = (shader) => {
+      street?.(shader);
+      shader.uniforms.leafMean = leafMean;
+      shader.uniforms.twigMap = twigMap;
+      foliageShader(shader, key === 'crown');
+    };
+    mat.customProgramCacheKey = () => key;
+  }
+}
+function foliageShader(shader, core) {
+  shader.fragmentShader = 'uniform float leafMean[8];uniform sampler2D twigMap;\n' + shader.fragmentShader;
+  if (!core)
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <map_fragment>',
@@ -43180,48 +43923,56 @@ function foliageMaterial() {
     diffuseColor.a *= smoothstep(.16, .5, edgeOn);
     // A bare limb's broom stands for its twigs only from afar; close by, the
     // twig sprays and branches show instead.
-    if (leafLit < .5 && vMapUv.x > 1.75) diffuseColor.a *= smoothstep(9., 22., length(vViewPosition));
+    if (leafLit < .5 && vMapUv.x > 1.75) diffuseColor.a *= smoothstep(10., 24., length(vViewPosition));
     }
     #include <alphatest_fragment>`,
       )
       .replace(
         '#include <normal_fragment_begin>',
         T.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''),
-      )
-      .replace(
-        '#include <lights_fragment_end>',
-        `#include <lights_fragment_end>
+      );
+  else
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `const float leafLit = 1.;
+    vec4 sampledDiffuseColor = texture2D(map, vMapUv);
+    diffuseColor *= sampledDiffuseColor;`,
+    );
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
     #if NUM_HEMI_LIGHTS > 0
     {
     // Skylight through the leaves: seen from below against the sky a leaf
     // glows yellow-green, most where the crown is thin, at its sides and top.
     vec3 skyUp = hemisphereLights[ 0 ].direction;
     float looking = saturate( dot( - geometryViewDir, skyUp ) ), open = .4 + .6 * saturate( .5 + dot( geometryNormal, skyUp ) );
-    reflectedLight.indirectDiffuse += hemisphereLights[ 0 ].skyColor * BRDF_Lambert( material.diffuseColor * vec3( 1.05, 1.4, .5 ) ) * ( .1 + .8 * looking ) * open * leafLit;
+    reflectedLight.indirectDiffuse += hemisphereLights[ 0 ].skyColor * BRDF_Lambert( material.diffuseColor * vec3( 1.05, 1.4, .5 ) ) * ( .1 + .8 * looking ) * open * leafLit * ${core ? '.35' : '1.'};
     }
     #endif`,
-      )
-      .replace(
-        '#include <lights_lambert_fragment>',
-        `#include <lights_lambert_fragment>
+    )
+    .replace(
+      '#include <lights_lambert_fragment>',
+      `#include <lights_lambert_fragment>
     {
     // Sheen by species, from the cell the texel lies in, on the brighter leaves.
     vec2 cell = floor(vec2(vMapUv.x - 1. + leafLit, vMapUv.y) * vec2(4., 2.));
     float gloss = leafLit * (cell.y < .5 ? (cell.x > 2.5 ? 1. : cell.x > 1.5 ? .55 : .25) : (cell.x > .5 && cell.x < 1.5 ? .6 : .15));
     float bright = dot(diffuseColor.rgb, vec3(.3, .6, .1)) / max(.02, dot(vColor, vec3(.3, .6, .1)));
-    material.specularStrength = gloss * smoothstep(.05, .2, bright);
+    material.specularStrength = gloss * smoothstep(.05, .2, bright)${core ? ' * .5' : ''};
     // How much brighter or darker this leaf is painted than its clump, which
     // stands for how squarely it is turned to the light. Bark and leaves on
-    // the ground take no light through them.
+    // the ground take no light through them; the inner crown little.
     leafTurn = leafLit * clamp(dot(sampledDiffuseColor.rgb, vec3(.3, .6, .1)) / leafMean[int(clamp(cell.x + 4. * cell.y, 0., 7.))] - 1., -.6, .8);
-    leafThrough = leafLit;
+    leafThrough = leafLit${core ? ' * .4' : ''};
     }`,
-      )
-      .replace(
-        '#include <lights_lambert_pars_fragment>',
-        'float leafTurn = 0., leafThrough = 1.;\n' + T.ShaderChunk.lights_lambert_pars_fragment.replace(
-          'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
-          `float facing = dot( geometryNormal, directLight.direction );
+    )
+    .replace(
+      '#include <lights_lambert_pars_fragment>',
+      'float leafTurn = 0., leafThrough = 1.;\n' + T.ShaderChunk.lights_lambert_pars_fragment.replace(
+        'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
+        `float facing = dot( geometryNormal, directLight.direction );
 	float dotNL = saturate( ( facing + .3 ) / 1.3 ) * ( 1. + .7 * leafTurn );
 	// Through the leaves: strongest looking into the sun, on the far side of the crown.
 	float into = saturate( dot( - geometryViewDir, directLight.direction ) );
@@ -43229,10 +43980,8 @@ function foliageMaterial() {
 	reflectedLight.directDiffuse += directLight.color * behind * .5 * leafThrough * BRDF_Lambert( material.diffuseColor * vec3( 1.1, 1.45, .45 ) );
 	float sheen = pow( saturate( dot( geometryNormal, normalize( directLight.direction + geometryViewDir ) ) ), 14. );
 	reflectedLight.directDiffuse += directLight.color * sheen * material.specularStrength * .035;`,
-        ),
-      );
-  };
-  m.customProgramCacheKey = () => 'foliage';
+      ),
+    );
 }
 
 // Trees grow from a seeded skeleton: a flared trunk, scaffold limbs and the
@@ -43251,21 +44000,21 @@ function foliageMaterial() {
 const treeKinds = {
   zelkova: {
     cell: 0, scale: 1.08, fork: 0.26, limbs: 7, aim: [0.35, 0.95], reach: [0.45, 0.62], crown: [0.66, 0.47, 0.31],
-    clump: 0.095, clumps: 46, cards: 3, twigCards: 2, cone: 0.8, bark: 0xb8ab9a, tint: 0xf2f4e4,
+    clump: 0.095, clumps: 46, cards: 3, cone: 0.8, bark: 0xb8ab9a, tint: 0xf2f4e4,
   },
   ginkgo: {
     cell: 1, scale: 1.25, fork: 0.14, limbs: 13, aim: [0.45, 0.85], reach: [0.7, 1], crown: [0.56, 0.21, 0.42],
-    clump: 0.07, clumps: 44, cards: 3, twigCards: 2, cone: 0.7, leader: true, bark: 0xaea293, tint: 0xf2f4e2,
+    clump: 0.07, clumps: 44, cards: 3, cone: 0.7, leader: true, bark: 0xaea293, tint: 0xf2f4e2,
   },
   cherry: {
     cell: 2, scale: 0.95, fork: 0.2, limbs: 6, aim: [-0.1, 0.45], reach: [0.55, 0.72], crown: [0.6, 0.64, 0.28],
-    clump: 0.1, clumps: 48, cards: 3, twigCards: 1, cone: 1, droop: true, bark: 0x6e5c5a, tint: 0xecefe8,
+    clump: 0.1, clumps: 48, cards: 3, cone: 1, droop: true, bark: 0x6b5e5a, tint: 0xecefe8,
   },
   camphor: {
     cell: 3, scale: 1.35, fork: 0.27, limbs: 6, aim: [0.1, 0.9], reach: [0.4, 0.6], crown: [0.6, 0.5, 0.38],
     clump: 0.085, clumps: 58, cards: 3, cone: 1.05, dense: true, bark: 0x9d917f, tint: 0xf0f2e0,
   },
-  pine: { cell: 4, scale: 0.8, bark: 0x81746a, tint: 0xeef2ee },
+  pine: { cell: 4, scale: 0.8, bark: 0x8c6c5a, tint: 0xeef2ee },
 };
 // Planting mix per park ellipse in scene.js, then the avenues by location.
 const parkMixes = [
@@ -43394,7 +44143,66 @@ function treeKit(R, barkColor, tintColor) {
     ])
       leaves.i.push(n0 + a, n0 + b, n0 + b + 1, n0 + a, n0 + b + 1, n0 + a + 1);
   }
-  return { tube, card, leaves, bark, sway, tint };
+  // An inner mass of the crown: a lumpy ellipsoid round L, rx across and ry
+  // up, flatter beneath where the leaves hang, opaque and drawn in the clipped
+  // azalea cell's dense leaves (material crown). Each segment round it spans
+  // one cell, which tiles left to right, and the bands up it run the cell's
+  // opaque rows each way in turn, so the leaves keep their size and no seam
+  // shows. shade(q) gives the normal and colour at a corner, free(q) how
+  // freely it sways (as a clump's cards there do).
+  function lobe(L, rx, ry, seg, seed, shade, free, [u0, u1, v0, v1] = [0.253, 0.497, 0.64, 0.997]) {
+    const g = buf('crown'),
+      els = seg > 5 ? [-1.15, -0.4, 0.25, 0.9, PI / 2] : [-1, 0.1, 0.95, PI / 2],
+      p1 = seed * 6.28,
+      p2 = seed * 17.3,
+      p3 = seed * 29.1,
+      turn = seed * 7,
+      at = (a, e) => {
+        const k = 1 + Math.cos(e) * (0.11 * Math.sin(3 * a + p1) * Math.cos(2 * e + p2) + 0.07 * Math.sin(5 * a + p3)),
+          ce = Math.cos(e) * k;
+        return [L[0] + Math.cos(a) * ce * rx, L[1] + Math.sin(e) * ry * (e < 0 ? 0.8 : 1) * k, L[2] + Math.sin(a) * ce * rx];
+      },
+      // A corner's place, normal, colour and sway, worked out once however
+      // many quads share it.
+      corner = (a, e) => {
+        const q = at(a, e),
+          [n, c] = shade(q);
+        return [q, n, c, free(q)];
+      },
+      grid = els.map((e) => Array.from({ length: seg }, (_, i) => corner((i / seg) * 2 * PI + turn, e))),
+      put = ([q, n, c, f], u, v) => {
+        g.p.push(q[0], q[1], q[2]);
+        g.n.push(n[0], n[1], n[2]);
+        g.c.push(c[0], c[1], c[2]);
+        g.u.push(u, v);
+        mark(g, q[1], f);
+      };
+    if (!g.n) g.n = [];
+    for (let b = 0; b < els.length - 1; b++)
+      for (let i = 0; i < seg; i++) {
+        const n0 = g.p.length / 3;
+        for (const [di, db] of [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+        ])
+          put(grid[b + db][(i + di) % seg], di ? u1 : u0, (b + db) % 2 ? v1 : v0);
+        g.i.push(n0, n0 + 2, n0 + 1, n0, n0 + 3, n0 + 2);
+      }
+    // The underside, a shallow fan to its lowest point, drawn from a disc of
+    // the cell so its leaves are not drawn out.
+    const n0 = g.p.length / 3;
+    const cu = (u0 + u1) / 2,
+      cv = (v0 + v1) / 2;
+    put(corner(0, -PI / 2), cu, cv);
+    for (let i = 0; i < seg; i++) {
+      const a = (i / seg) * 2 * PI;
+      put(grid[0][i], cu + 0.47 * (u1 - u0) * Math.cos(a), cv + 0.47 * (v1 - v0) * Math.sin(a));
+    }
+    for (let i = 0; i < seg; i++) g.i.push(n0, n0 + 1 + i, n0 + 1 + ((i + 1) % seg));
+  }
+  return { tube, card, lobe, leaves, bark, sway, tint };
 }
 // The crown's shading at a point: an ellipsoid around C with radii A (across)
 // and B (up), a clump around P of radius s. Deep and low points are darker.
@@ -43406,13 +44214,18 @@ function crownShade(C, A, B, P, s, tone, hue) {
       g = norm([d[0] / A, d[1] / B, d[2] / A]),
       e = [q[0] - P[0], q[1] - P[1], q[2] - P[2]],
       el = Math.hypot(e[0], e[1], e[2]) || 1,
-      n = norm([g[0] * 0.8 + (e[0] / el) * 0.2, g[1] * 0.8 + (e[1] / el) * 0.2 + 0.12, g[2] * 0.8 + (e[2] / el) * 0.2]),
+      n = norm([g[0] * 0.68 + (e[0] / el) * 0.32, g[1] * 0.68 + (e[1] / el) * 0.32 + 0.12, g[2] * 0.68 + (e[2] / el) * 0.32]),
       inner = 0.5 + 0.5 * Math.min(1, Math.max(0, (depth - 0.2) / 0.8)) ** 1.2,
-      low = 0.88 + 0.12 * Math.min(1, Math.max(0, (d[1] + 1) / 2)),
-      under = 0.9 + 0.1 * Math.min(1, Math.max(0, e[1] / s + 0.5));
+      low = 0.86 + 0.14 * Math.min(1, Math.max(0, (d[1] + 1) / 2)),
+      under = 0.7 + 0.3 * Math.min(1, Math.max(0, (0.8 * e[1]) / s + 0.55));
     return [n, inner * low * under * tone, hue];
   };
 }
+// Inner masses in full crowns (growTree), held back until near crowns are full
+// on their own: a park's distant trees still draw over its near ones, since
+// farSync in src/sky.js shows every batch within 640 m, and the masses of
+// both levels close a crown seen from beneath.
+const crownMasses = false;
 // detail 1 builds the full tree, 0 the distant one. Planted trees come from
 // landmarks through tree(); park trees from the sector loader. shape, for a
 // tree in a tight spot, may name its kind, narrow its crown (narrow), keep
@@ -43429,6 +44242,9 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
     // cards in leaf or flower; the rest carry bare twigs.
     season = typeof treeSeason === 'function' ? treeSeason(name, X, Z, planted) : null,
     share = season ? Math.min(1, season.cover / seasonSpecies[name].dens) : 1,
+    // The last few leaves of a tree all but bare would read as specks on
+    // its twigs: they have fallen and lie beneath it (fallenLeaves).
+    leafShare = share < 0.45 ? 0 : share,
     // A cherry in flower: blossom on bare twigs, with no green core.
     blooming = season?.bloom > 0.3,
     S = season?.rand,
@@ -43502,7 +44318,8 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
     perLimb = Math.max(2, Math.round(want / kind.limbs)),
     cone = kind.cone * Math.sqrt(7 / kind.limbs),
     clumps = [],
-    groups = [];
+    groups = [],
+    axes = [];
   for (let i = 0; i < kind.limbs; i++) {
     const t = i / Math.max(1, kind.limbs - 1),
       az = phase + i * 2.4 + (R() - 0.5) * 0.5,
@@ -43540,6 +44357,7 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
       b1 = norm(cross(w, Math.abs(w[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0])),
       b2 = cross(w, b1),
       group = [];
+    axes.push([w, limbPhase]);
     for (let k = 0; k < perLimb; k++) {
       const th = cone * Math.sqrt(R()),
         ph = R() * 2 * PI,
@@ -43548,7 +44366,8 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
         size = H * kind.clump * 0.74 * (0.7 + 0.6 * R()) * (1.12 - 0.25 * f),
         P = [C[0] + u[0] * A * f, Math.max(2.4 + size * 0.6, C[1] + u[1] * B * f), C[2] + u[2] * A * f];
       group.push([P, size]);
-      clumps.push([P, size, 0.92 + 0.16 * R(), limbPhase, freedom(P)]);
+      const clump = [P, size, 0.92 + 0.16 * R(), limbPhase, freedom(P), mix(mid, end, 0.5)];
+      clumps.push(clump);
       // A twig from the limb's outer half towards some of the clumps, and
       // to nearly all of them once the leaves are off and the branches show.
       const twigged = R() < 0.36;
@@ -43557,10 +44376,11 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
           from = g < 0.45 ? mix(start, mid, g / 0.45) : mix(mid, end, (g - 0.45) / 0.55),
           // Bare, the branches thin out to the twigs; in leaf only the
           // thicker ones show between the clumps.
-          rb = r0 * (share < 1 ? 0.19 : 0.3) * (1.2 - 0.5 * g),
+          rb = r0 * (share < 1 ? 0.23 : 0.3) * (1.2 - 0.5 * g),
           // The twig bows up a little on its way out, as shoots seek the light.
           bend = mix(from, P, 0.45),
           tip = mix(from, P, share < 1 ? 0.97 : 0.82);
+        clump[5] = from;
         bend[1] += 0.06 * Math.hypot(P[0] - from[0], P[2] - from[2]);
         sway.free = 0.03 + (limbFree - 0.03) * g;
         sway.free1 = freedom(P) * 0.9;
@@ -43586,9 +44406,64 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
     }
     groups.push(group);
   }
+  // The crown's inner masses (lobe() in treeKit), in leaf only: one round each
+  // limb's end and one in the middle, or for a tree with a leader a few up
+  // it, smaller in the lighter crowns. They hide the far side of the crown,
+  // so the leaf cards are left to make its ragged outline and the sunlit
+  // clumps over them, with darker leaves showing in the hollows between.
+  // Held back (crownMasses): seen from beneath, or close by in shade, a mass
+  // reads as a dark lid with no sky through it.
+  // Their own sequence, so the rest of the tree keeps its shape.
+  const core = crownMasses && share >= 1 && !blooming ? (kind.dense ? 0.36 : 0.3) : 0,
+    lobes = [];
+  if (core) {
+    const L = random(Math.abs(Math.floor(X * 59 + Z * 83)) + 17);
+    if (kind.leader)
+      for (const t of [0.3, 0.55, 0.8]) lobes.push([mix(fork, top, t), A * (0.75 - 0.35 * t) * (0.9 + 0.2 * L()), B * 0.24, L(), sway.tree]);
+    else {
+      lobes.push([[C[0], C[1] + B * 0.06, C[2]], A * (core + 0.08), B * (core + 0.1), L(), sway.tree]);
+      for (const [w, limbPhase] of axes)
+        lobes.push([[C[0] + w[0] * A * 0.45, C[1] + w[1] * B * 0.45, C[2] + w[2] * A * 0.45], A * core * (0.85 + 0.3 * L()), B * core * 0.85 * (0.85 + 0.3 * L()), L(), limbPhase]);
+    }
+  }
+  // The inner masses' leaves take the species' colour, as painted today, in
+  // the shade of the crown: darker deep inside, low down, beneath each mass
+  // and in the hollows where two meet.
+  const coreMean = leafMeans[kind.cell],
+    coreBase = leafMeans[leafCells.azalea],
+    coreHue = coreMean && coreBase ? [0, 1, 2].map((k) => (0.62 * treeHue[k] * coreMean[k]) / Math.max(1e-4, coreBase[k])) : treeHue,
+    lobeShade = (lb, tone) => (q) => {
+      const [Lc, rx, ry] = lb,
+        d = [(q[0] - C[0]) / A, (q[1] - C[1]) / B, (q[2] - C[2]) / A],
+        depth = Math.hypot(d[0], d[1], d[2]),
+        gC = norm([d[0] / A, d[1] / B, d[2] / A]),
+        gL = norm([(q[0] - Lc[0]) / (rx * rx), (q[1] - Lc[1]) / (ry * ry), (q[2] - Lc[2]) / (rx * rx)]),
+        n = norm([gC[0] * 0.45 + gL[0] * 0.55, gC[1] * 0.45 + gL[1] * 0.55 + 0.1, gC[2] * 0.45 + gL[2] * 0.55]);
+      let ao = 1;
+      for (const [M, mx, my] of lobes)
+        if (M !== Lc) {
+          const e = Math.hypot((q[0] - M[0]) / mx, (q[1] - M[1]) / my, (q[2] - M[2]) / mx);
+          if (e < 1.35) ao *= 0.6 + 0.4 * Math.min(1, Math.max(0, (e - 0.9) / 0.45));
+        }
+      const k =
+        tone *
+        ao *
+        (0.6 + 0.4 * Math.min(1, Math.max(0, (depth - 0.3) / 0.7))) *
+        (0.82 + 0.18 * Math.min(1, Math.max(0, (d[1] + 1) / 2))) *
+        (0.68 + 0.32 * Math.min(1, Math.max(0, gL[1] + 0.6)));
+      return [n, [kit.tint.r * k * coreHue[0], kit.tint.g * k * coreHue[1], kit.tint.b * k * coreHue[2]]];
+    },
+    growLobes = (seg) => {
+      for (const lb of lobes) {
+        sway.limb = lb[4];
+        kit.lobe(lb[0], lb[1], lb[2], seg, lb[3], lobeShade(lb, treeTone * (0.9 + 0.2 * lb[3])), (q) => freedom(q) * 0.85);
+      }
+    },
+    // How deep a point lies in the inner masses: under 1 inside one.
+    inCore = (P) => lobes.reduce((m, [L, rx, ry]) => Math.min(m, Math.hypot((P[0] - L[0]) / rx, (P[1] - L[1]) / ry, (P[2] - L[2]) / rx)), 9);
   // A bare limb's twigs as one broom from its middle out past its end: at a
   // distance the fine twigs of a whole limb read as a haze round it.
-  const broom = (group) => {
+  const broom = (group, k = 1) => {
     const P = [0, 0, 0];
     for (const [q] of group) for (let k = 0; k < 3; k++) P[k] += q[k] / group.length;
     let extent = 0;
@@ -43600,13 +44475,17 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
       dir = norm([P[0] - from[0], P[1] - from[1] + len * (kind.droop ? 0.1 : 0.45), P[2] - from[2]]),
       twig = color(kind.bark),
       hue = [twig.r / kit.tint.r, twig.g / kit.tint.g, twig.b / kit.tint.b];
-    card(from, dir, across, len, Math.min(extent * 2.1, len * 1.25), twigCells.broom, () => [norm([o[0], 0.6, o[2]]), 0.85, hue]);
+    card(from, dir, across, len * k, Math.min(extent * 2.1, len * 1.25) * k, twigCells.broom, () => [norm([o[0], 0.6, o[2]]), 0.85, hue]);
   };
+  // Near by, the twig sprays and branches make the crown, and a smaller broom
+  // on each limb thickens its haze from afar.
   if (detail && share < 1)
-    for (const group of groups) if (group.length && S() > share) broom(group);
+    for (const group of groups) if (group.length && S() > share) broom(group, 0.8);
   if (!detail) {
-    // One card per limb across its clumps, and a crossed pair through the
-    // middle, tinted from the shared clump to this species' leaves.
+    // The inner masses, coarser; one card per limb across its clumps, and,
+    // without inner masses, a crossed pair through the middle, tinted from
+    // the shared clump to this species' leaves.
+    growLobes(5);
     const mean = leafMeans[kind.cell],
       base = leafMeans[leafCells.crown],
       hue = mean && base ? [0, 1, 2].map((k) => (treeHue[k] * mean[k]) / Math.max(1e-4, base[k])) : treeHue,
@@ -43621,19 +44500,19 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
       for (const [q, s] of group) extent = Math.max(extent, Math.hypot(q[0] - P[0], q[1] - P[1], q[2] - P[2]) + s);
       const o = norm([P[0] - C[0], 0, P[2] - C[2]]),
         across = [-o[2], 0, o[0]],
-        size = Math.min(extent * 2, Math.max(A, B) * 1.6);
+        size = Math.min(extent * 2, Math.max(A, B) * 1.6) * (lobes.length ? 0.82 : 1);
       if (share >= 1 && !blooming) card([P[0], P[1] - size * 0.5, P[2]], [0, 1, 0], across, size, size, leafCells.crown, shadeAt(P, size * 0.5));
       else {
         // Thinning or in flower: the limb's twigs, and over some of them the
         // species' sprays as painted today, as sparse as the near tree's, in
         // their own colours.
         broom(group);
-        if (S() < share) card([P[0], P[1] - size * 0.45, P[2]], norm([o[0] * 0.3, 1, o[2] * 0.3]), across, size * 0.9, size * 0.9, kind.cell, crownShade(C, A, B, P, size * 0.5, treeTone, treeHue));
+        if (S() < leafShare) card([P[0], P[1] - size * 0.45, P[2]], norm([o[0] * 0.3, 1, o[2] * 0.3]), across, size * 0.9, size * 0.9, kind.cell, crownShade(C, A, B, P, size * 0.5, treeTone, treeHue));
       }
     }
     sway.limb = sway.tree;
     sway.free = 0.25;
-    for (let i = 0; i < 2 && share >= 1; i++) {
+    for (let i = 0; i < 2 && share >= 1 && !lobes.length; i++) {
       const a = phase + (i * PI) / 2,
         across = [Math.cos(a), 0, Math.sin(a)];
       // A cherry in flower fills out with its own blossom sprays.
@@ -43648,7 +44527,8 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
   // A thinning crown has no dense core left, and one in autumn colour tints
   // the shared clump to its species' leaves as painted today.
   // A cherry in flower fills its core with blossom sprays instead.
-  const fill = share < 1 ? (share > 0.75 ? Math.round((kind.dense ? 9 : 5) * share * share) : 0) : kind.dense ? 9 : 5,
+  growLobes(6);
+  const fill = lobes.length ? 0 : share < 1 ? (share > 0.75 ? Math.round((kind.dense ? 9 : 5) * share * share) : 0) : kind.dense ? 9 : 5,
     turned = share < 1 || season?.turn > 0.02 || season?.fresh > 0.02,
     mean = turned && leafMeans[kind.cell],
     base = turned && leafMeans[leafCells.crown],
@@ -43670,46 +44550,57 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
   }
   // Bare twigs take the bark's colour, lit from outside the crown like the
   // leaves, a little lighter than the trunk as thin twigs are.
+  // Seen against the sky a twig shows mostly its shaded sides, so the sprays
+  // are darker and greyer than the bark of the trunk in the sun.
   const twigTint = color(kind.bark),
+    twigGrey = (twigTint.r + twigTint.g + twigTint.b) / 3,
     twigShade = (q) => {
       const d = norm([(q[0] - C[0]) / A, (q[1] - C[1]) / B + 0.15, (q[2] - C[2]) / A]);
-      return [d, 1, [twigTint.r / kit.tint.r, twigTint.g / kit.tint.g, twigTint.b / kit.tint.b]];
+      return [d, 0.62, [0, 1, 2].map((k) => (0.75 * [twigTint.r, twigTint.g, twigTint.b][k] + 0.25 * twigGrey) / [kit.tint.r, kit.tint.g, kit.tint.b][k])];
     };
   // Each clump: spray cards turned every way about the clump's outward
   // direction, their twigs entering from the crown side.
-  for (const [P, size, tone, limbPhase, free] of clumps) {
+  for (const [P, size, tone, limbPhase, free, root] of clumps) {
+    // A clump deep in the inner masses never shows; one at their surface
+    // needs fewer cards, as the mass fills in behind it.
+    const sunk = lobes.length ? inCore(P) : 9;
+    if (sunk < 0.5) continue;
+    const cards = lobes.length ? (sunk > 0.8 && R() < 0.35 ? 3 : 2) : kind.cards;
     sway.limb = limbPhase;
     sway.free = free;
     const out = norm([(P[0] - C[0]) / (A * A), (P[1] - C[1]) / (B * B) + 0.4 / (B * B), (P[2] - C[2]) / (A * A)]),
       hue = [treeHue[0] * (1 + (R() - 0.5) * 0.08), treeHue[1], treeHue[2] * (1 + (R() - 0.5) * 0.1)],
       shade = crownShade(C, A, B, P, size, treeTone * tone, hue);
-    for (let j = 0; j < kind.cards; j++) {
+    for (let j = 0; j < cards; j++) {
       const v = norm([R() - 0.5, R() - 0.5, R() - 0.5]),
-        leafy = share >= 1 || S() < share,
-        // Bare twigs spring from the end of their branch, reaching up and out
-        // as each species grows: zelkova steeply, cherry nearly level.
-        [ko, ku] = leafy ? [0.75, 0.2] : kind.droop ? [0.95, 0.12] : kind.leader ? [0.75, 0.45] : [0.5, 0.75],
-        dir = norm([out[0] * ko + v[0] * (leafy ? 1 : 0.45), out[1] * ko + v[1] * (leafy ? 1 : 0.45) + ku, out[2] * ko + v[2] * (leafy ? 1 : 0.45)]),
+        leafy = share >= 1 || S() < leafShare;
+      if (!leafy) {
+        // Bare: two crossed sprays of twigs carry the clump's branch on
+        // outwards, rising as each species grows (zelkova steeply, cherry
+        // nearly level), so the branches fan out into their twigs instead of
+        // a tangle of sprays turned every way; one of the two faces the eye
+        // from any side.
+        R();
+        R();
+        if (j > 1) continue;
+        const o = norm([P[0] - root[0], P[1] - root[1], P[2] - root[2]]),
+          dir = norm([o[0], o[1] + (kind.droop ? 0.12 : kind.leader ? 0.45 : 0.7), o[2]]),
+          flat = cross(dir, [0, 1, 0]),
+          a0 = norm(Math.hypot(...flat) > 0.1 ? flat : [1, 0, 0]),
+          a1 = cross(dir, a0),
+          turn = (j ? PI / 2 : 0) + (R() - 0.5) * 0.8,
+          across = norm(a0.map((a, k) => a * Math.cos(turn) + a1[k] * Math.sin(turn))),
+          len = size * (1.9 + 0.4 * R());
+        card([P[0] - dir[0] * len * 0.22, P[1] - dir[1] * len * 0.22, P[2] - dir[2] * len * 0.22], dir, across, len, len * (0.8 + 0.2 * R()), twigCells[name], twigShade);
+        continue;
+      }
+      const dir = norm([out[0] * 0.75 + v[0], out[1] * 0.75 + v[1] + 0.2, out[2] * 0.75 + v[2]]),
         len = size * (1.7 + 0.5 * R()),
         face = norm(cross(dir, out)),
         roll = (R() - 0.5) * 1.4,
         up = cross(face, dir),
-        across = norm(face.map((f, k) => f * Math.cos(roll) + up[k] * Math.sin(roll))),
-        back = leafy ? 0.42 : 0.12;
-      if (!leafy && j >= (kind.twigCards || kind.cards)) {
-        R();
-        R();
-        continue;
-      }
-      card(
-        [P[0] - dir[0] * len * back, P[1] - dir[1] * len * back, P[2] - dir[2] * len * back],
-        dir,
-        across,
-        len,
-        len * (0.85 + 0.25 * R()),
-        leafy ? kind.cell : twigCells[name],
-        leafy ? shade : twigShade,
-      );
+        across = norm(face.map((f, k) => f * Math.cos(roll) + up[k] * Math.sin(roll)));
+      card([P[0] - dir[0] * len * 0.42, P[1] - dir[1] * len * 0.42, P[2] - dir[2] * len * 0.42], dir, across, len, len * (0.85 + 0.25 * R()), kind.cell, shade);
     }
   }
   if (!shape?.bare) groundTufts(X, Z, girth, R);
@@ -43717,7 +44608,7 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
 }
 // Clipped black pine: an S-bent trunk with branches ending in cloud pads, each
 // pad a ring of needle cards round a flattened dome, dark beneath.
-function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, sway }, treeHue, treeTone) {
+function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, lobe, sway, tint }, treeHue, treeTone) {
   const { norm } = treeMath,
     lean = [Math.cos(phase), 0, Math.sin(phase)],
     bend = (y) => {
@@ -43756,7 +44647,9 @@ function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, sway }, treeHu
         ],
         detail ? 4 : 3,
       );
-    // A ring of needle cards leaning out over the pad, and a dark one beneath.
+    // Each pad is a lumpy dome of needles (the dense middle of the pine cell,
+    // opaque, in the crowns' material), lit on top and dark beneath, under a
+    // ring of needle cards leaning out over it that make its ragged rim.
     // Up close a pad is a main tuft with one or two smaller ones beside it,
     // so its outline is a cloud, not a disc.
     sway.free = sway.free1;
@@ -43768,7 +44661,14 @@ function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, sway }, treeHu
           c = [C[0] + Math.cos(b) * A * (0.55 + 0.25 * R()), C[1] + (R() - 0.4) * B * 0.9, C[2] + Math.sin(b) * A * (0.55 + 0.25 * R())];
         pads.push([c, A * k, B * k * 1.1, size * k, 3]);
       }
-    for (const [c, a0, b0, s0, cards] of pads)
+    for (const [c, a0, b0, s0, cards] of pads) {
+      const padShade = (q) => {
+        const e = [(q[0] - c[0]) / a0, (q[1] - c[1]) / b0, (q[2] - c[2]) / a0],
+          n = norm([e[0] * 0.6, e[1] * 1.4 + 0.25, e[2] * 0.6]),
+          k = treeTone * (0.5 + 0.5 * Math.min(1, Math.max(0, e[1] * 0.6 + 0.55)));
+        return [n, [tint.r * k * treeHue[0] * 0.9, tint.g * k * treeHue[1] * 0.9, tint.b * k * treeHue[2] * 0.9]];
+      };
+      lobe([c[0], c[1] - b0 * 0.35, c[2]], a0 * 0.55, b0 * 0.62, detail ? 6 : 5, R(), padShade, () => sway.free1, [0.05, 0.2, 0.69, 0.81]);
       for (let i = 0; i < cards; i++) {
         const a = az + (i * 2 * PI) / cards + R() * 0.5,
           out = [Math.cos(a), 0, Math.sin(a)],
@@ -43777,8 +44677,7 @@ function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, sway }, treeHu
           len = s0 * (detail ? 0.95 : 1.15);
         card([c[0] - out[0] * a0 * 0.25, c[1] - b0 * 1.1, c[2] - out[2] * a0 * 0.25], dir, [-out[2], 0, out[0]], len, a0 * 2 * (0.9 + 0.2 * R()), leafCells.pine, shade(1));
       }
-    if (detail)
-      card([C[0] - size * 0.6, C[1] - B * 0.2, C[2]], [1, 0, 0], [0, 0, 1], size * 1.2, size * 1.15, leafCells.pine, shade(0.55));
+    }
   }
   if (detail) groundTufts(X, Z, girth, R);
 }
@@ -46245,7 +47144,7 @@ function vehicleLoft(g, s, fine) {
   const flareOut = (x) => {
     let f = 0;
     for (const a of axles) f = Math.max(f, Math.exp(-(((x - a) / (Ra * 1.25)) ** 2)));
-    return f * (s.flare ?? 0.018);
+    return f * (s.flare ?? 0.024);
   };
   const lipAt = (x) => {
     let f = 0;
@@ -46253,10 +47152,10 @@ function vehicleLoft(g, s, fine) {
       const d = Math.abs(x - a);
       f = Math.max(f, d < Ra ? 1 : d < Ra + flare ? 1 - (d - Ra) / flare : 0);
     }
-    return f * (s.lip ?? 0.014);
+    return f * (s.lip ?? 0.019);
   };
   const tuck = s.tuck ?? 0.07,
-    tumble = s.tumble ?? 0.035,
+    tumble = s.tumble ?? 0.052,
     crease = s.crease ?? 0.8,
     crownH = s.crown ?? 0.05;
   // Rows of the fine half section, bottom to top, as [z, y]: 0-1 the sill's
@@ -46275,16 +47174,16 @@ function vehicleLoft(g, s, fine) {
     let wr = s.roofW * W2;
     if (x > s.xf) wr = lerp(wr, w - 0.1, clamp((x - s.xf) / (s.xc - s.xf), 0, 1));
     else if (x < s.xr) wr = lerp(wr, w - 0.1, clamp((s.xr - x) / (s.xr - s.xt), 0, 1));
-    const wb = w - tumble - 0.012;
+    const wb = w - tumble - 0.014;
     wr = Math.min(wr, wb - 0.03);
     const side = [
       [w - tuck - 0.035, sl],
-      [w - tuck * 0.45 + lp * 0.4, sl + Math.min(0.014, h * 0.06)],
-      [w - 0.016 + lp, sl + Math.min(0.045, h * 0.16)],
-      [w - 0.006 + lp * 0.35 + fo * 0.7, sl + Math.min(0.1, h * 0.3)],
-      [w + fo, sl + h * 0.44],
-      [w - 0.004 + fo * 0.5, sl + h * 0.66],
-      [w - 0.009 + fo * 0.2, sl + h * crease],
+      [w - tuck * 0.5 + lp * 0.4, sl + Math.min(0.014, h * 0.06)],
+      [w - 0.03 + lp, sl + Math.min(0.045, h * 0.16)],
+      [w - 0.011 + lp * 0.35 + fo * 0.7, sl + Math.min(0.1, h * 0.3)],
+      [w + fo, sl + h * 0.47],
+      [w - 0.006 + fo * 0.5, sl + h * 0.66],
+      [w - 0.015 + fo * 0.2, sl + h * crease],
       [w - tumble, b - Math.min(0.016, h * 0.1)],
       [wb, b],
     ];
@@ -46309,14 +47208,14 @@ function vehicleLoft(g, s, fine) {
   const corner = (x0, r, dir, steps) => {
     for (let i = 0; i <= steps; i++) xs.push(x0 + dir * r * (1 - Math.sin((i / steps) * PI * 0.5)));
   };
-  corner(xF - cf, cf, 1, fine ? 5 : 1);
-  corner(xB + cb, cb, -1, fine ? 4 : 1);
+  corner(xF - cf, cf, 1, fine ? 8 : 1);
+  corner(xB + cb, cb, -1, fine ? 7 : 1);
   // The ends round over: the last few centimetres of each end draw in
   // towards the middle of its face, so no edge of the face is sharp.
   const filF = fine ? (s.filletF ?? 0.07) : 0,
     filB = fine ? (s.filletB ?? 0.06) : 0;
   if (fine) {
-    for (const f of [0.5, 0.13]) xs.push(xF - filF * f, xB + filB * f);
+    for (const f of [0.7, 0.42, 0.2, 0.06]) xs.push(xF - filF * f, xB + filB * f);
     xs.push(xF - filF, xB + filB);
   }
   for (const a of axles) {
@@ -46340,15 +47239,15 @@ function vehicleLoft(g, s, fine) {
   for (const x of [s.xc, s.xf, s.xr, s.xt, ...(s.header ? [xHead] : []), ...s.top.map((p) => p[0]), ...(fine ? [xFrit, xCowl, ...(s.rearGlass ? [xRear] : []), ...(s.glass || []).flat(), ...(s.pillars || []).flat()] : [])])
     if (x > xB && x < xF) xs.push(x);
   xs.sort((a, b) => b - a);
-  const step = fine ? 0.3 : 1.2;
+  const step = fine ? 0.24 : 1.2;
   for (let i = 0; i < xs.length - 1; i++)
     if (xs[i] - xs[i + 1] > step) xs.splice(i + 1, 0, xs[i] - Math.min(step, (xs[i] - xs[i + 1]) / 2));
   const st = [];
   for (const x of xs) if (x <= xF && x >= xB && (!st.length || st[st.length - 1] - x > (fine || (s.header && x === xHead) ? 0.0005 : 0.16))) st.push(x);
   if (st[st.length - 1] > xB + 1e-4) st.push(xB);
-  const rows = fine ? [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16] : [0, 4, 6, 8, 12, 14, 16];
+  const rows = fine ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] : [0, 4, 6, 8, 12, 14, 16];
   const roles = fine
-    ? ['rocker', 'rocker', 'sill', 'side', 'side', 'upper', 'shoulder', 'belt', 'seal', 'glass', 'glass', 'frame', 'top', 'top']
+    ? ['rocker', 'rocker', 'sill', 'side', 'side', 'side', 'upper', 'shoulder', 'belt', 'seal', 'glass', 'glass', 'frame', 'top', 'top', 'top']
     : ['side', 'side', 'upper', 'glass', 'frame', 'top'];
   // A station's ring as built: the section, its ends drawn in. [x, y, z] per row.
   const ringAt = (x) => {
@@ -48757,7 +49656,7 @@ function warajiBay(span, side) {
 // its position (windSet) and gathered by combine() (windAttribute). Every
 // batch of a key in windKeys gets the attribute, zero where nothing was
 // marked, as a shader must never read an attribute that its mesh lacks.
-// For trees (foliage and bark) the bytes are
+// For trees (foliage, the crowns' inner masses and bark) the bytes are
 //   x  the trunk's bend at that height (0 at the foot, 1 atop a big tree)
 //   y  the tree's phase    z  the limb's phase
 //   w  how freely the limb moves there (0 at the trunk, about 1 at its tips)
@@ -48767,7 +49666,7 @@ function warajiBay(span, side) {
 //   y  phase    z  kind (windKind)    w  its size in metres, halved
 // The plain material has no texture, so laundry in it carries its marks in
 // the texture coordinates instead (windLinen).
-const windKeys = new Set(['foliage', 'bark_willow_02', 'noren', 'frontAtlas', 'streetKit']),
+const windKeys = new Set(['foliage', 'crown', 'bark_willow_02', 'noren', 'frontAtlas', 'streetKit']),
   windKind = { curtain: 0.25, banner: 0.5, lantern: 0.75 };
 // Sets the wind bytes of vertex k of batch g, padding what lies before it.
 function windSet(g, k, a, b, c, d) {
@@ -48884,7 +49783,7 @@ vec3 windCloth(vec3 p, vec4 a, float t, inout vec3 n) {
 `;
 function windShader(shader, key) {
   shader.uniforms.windTime = lifeTime;
-  const tree = key === 'foliage' || key === 'bark_willow_02',
+  const tree = key === 'foliage' || key === 'crown' || key === 'bark_willow_02',
     plain = key === 'plain';
   // A leaf card's tip, from its place in its cell of the foliage sheet; the
   // clipped azalea cell does not flutter and the pine needles little.
@@ -50104,19 +51003,23 @@ function sceneTextures() {
   return [...found];
 }
 // Compiles the programs that the view from the camera can draw (compileView
-// in src/post.js). A mesh wholly out of view has its material set aside for
-// the call, and compiles after the loading card hides (compileLater), so the
-// load links no program that its first view does not draw.
+// in src/post.js). A mesh wholly out of view, or hidden (three.js compiles
+// hidden meshes too, such as the night's glows by day), has its material set
+// aside for the call, and compiles after the loading card hides
+// (compileLater), so the load links no program that its first view does not
+// draw.
 const seenFrustum = new T.Frustum(),
   seenMatrix = new T.Matrix4();
 function compileSeen() {
   scene.updateMatrixWorld();
   camera.updateMatrixWorld();
   seenFrustum.setFromProjectionMatrix(seenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-  const aside = [];
+  const aside = [],
+    shown = new Set();
+  scene.traverseVisible((o) => shown.add(o));
   scene.traverse((o) => {
-    if (!o.material || !(o.isMesh || o.isLine || o.isPoints || o.isSprite) || !o.frustumCulled) return;
-    if (o.isSprite ? seenFrustum.intersectsSprite(o) : seenFrustum.intersectsObject(o)) return;
+    if (!o.material || !(o.isMesh || o.isLine || o.isPoints || o.isSprite)) return;
+    if (shown.has(o) && (!o.frustumCulled || (o.isSprite ? seenFrustum.intersectsSprite(o) : seenFrustum.intersectsObject(o)))) return;
     aside.push(o, o.material);
     o.material = null;
   });
