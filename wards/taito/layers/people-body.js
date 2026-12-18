@@ -1538,9 +1538,10 @@ bool pLongCoat = pStyle.y < 0. && pLook.x > .7;
 // The skirt is open down the front (pAux.x runs from -1 at its right front
 // edge round the back to 1 at its left; pAux.y marks the lining, which only
 // the close and near figures have): a long coat's fronts part there near
-// by, each going with its own thigh; elsewhere the two edges are one (both
-// on the right thigh, as the front was) and the lining is left out.
-bool pPart = pLongCoat && pNearL && !pSit;
+// by, each going with its own thigh; elsewhere, and on a coat zipped to
+// the hem (a long down coat), the two edges are one (both on the right
+// thigh, as the front was) and the lining is left out.
+bool pPart = pLongCoat && pNearL && !pSit && ((pF3 >> 2u) & 3u) != 3u;
 if (pZone == 10 && !pPart) {
   if (pAux.y > .5) { gl_Position = vec4(0., 0., -2., 1.); return; }
   if (pAux.x > .999) pBone = 10;
@@ -2672,6 +2673,14 @@ if (pZ == 0) {
   // A bare crown and a receding hairline on some older men.
   if (pZ == 6 && ((pF2 >> ${PEOPLE_F2.bald}u) & 1u) == 1u)
     need = max(need, 1.2 * smoothstep(1.638, 1.668, r.y + .02 * smoothstep(.0, .08, r.z) - .03 * smoothstep(.03, .06, abs(r.x))));
+  // Close by, its outline against what lies behind breaks up into strands
+  // too: where the hair turns away from the eye, whose ray there passes
+  // through hair alone, clear of the head under it (the cap stands off the
+  // skull most over the crown, least at the hairline).
+  if (peopleLevel < .5 && pZ != 9) {
+    float nv = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+    need = max(need, .92 * smoothstep(pZ == 6 ? .06 + .36 * sqrt(max(1. - hv, 0.)) : .3, 0., nv));
+  }
   // Hair shows where its strands' coverage beats what this place needs,
   // with an edge a pixel wide: locks end in points and part in gaps
   // instead of fading into a dithered band.
