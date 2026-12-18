@@ -1267,13 +1267,18 @@ function cloudShadeChunks() {
     `#ifdef CLOUD_SHADE
 uniform sampler2D cloudShadow;
 uniform vec4 cloudShadowSlope, cloudShadowAt;
-// The share of sunlight that reaches this point through the clouds.
+// The share of sunlight that reaches this point through the clouds, worked
+// out once for the pixel: the sun's light and the street canyon's bounce
+// (light-canyon.js) both ask for it.
+float cloudShadeKept = -1.;
 float cloudShadeAt() {
+	if ( cloudShadeKept >= 0. ) return cloudShadeKept;
 	vec3 site = cameraPosition - vViewPosition * mat3( viewMatrix );
 	vec2 uv = ( site.xz + cloudShadowSlope.xy * ( cloudShadowSlope.z - site.y ) - cloudShadowAt.xy ) * cloudShadowAt.z;
 	vec2 rim = abs( uv - .5 ) * 2.;
 	float lit = mix( texture2D( cloudShadow, uv ).r, 1., smoothstep( .8, 1., max( rim.x, rim.y ) ) );
-	return 1. - cloudShadowSlope.w * ( 1. - lit );
+	cloudShadeKept = 1. - cloudShadowSlope.w * ( 1. - lit );
+	return cloudShadeKept;
 }
 #endif
 ` + C.lights_pars_begin.replace(sun, sun + '\n\t\t#ifdef CLOUD_SHADE\n\t\tlight.color *= cloudShadeAt();\n\t\t#endif');

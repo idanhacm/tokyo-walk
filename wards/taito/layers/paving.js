@@ -25,6 +25,8 @@ function pavingShader(shader) {
     .replace(
       '#include <map_fragment>',
       `${kinds}
+    // The normal map, read once for the stone's mineral flecks and its relief.
+    vec4 pavingNormalTex = texture2D(normalMap, vNormalMapUv);
     vec2 pavingTilt = vec2(0.);
     if (!sidewalk && !temple && !park) {
       #include <map_fragment>
@@ -53,7 +55,7 @@ function pavingShader(shader) {
       float grit = textureGrad(aggregate, uv + slab.xy, dFdx(uv), dFdy(uv)).g;
       float wear = texture2D(aggregate, mat2(.08, .05, -.05, .08) * p).g;
       // Fine mineral flecks follow the relief without repeating a painted stain.
-      vec2 mineral = texture2D(normalMap, vNormalMapUv).xy - .5;
+      vec2 mineral = pavingNormalTex.xy - .5;
       float value = .235 + .52 * grit + .30 * wear + .16 * (slab.z - .5)
                   + .28 * (mineral.x - mineral.y);
       // Granite from several quarries: grey, warm and a few darker blue stones.
@@ -135,7 +137,7 @@ function pavingShader(shader) {
     )
     .replace(
       '#include <normal_fragment_maps>',
-      `#include <normal_fragment_maps>
+      `${T.ShaderChunk.normal_fragment_maps.split('texture2D( normalMap, vNormalMapUv )').join('pavingNormalTex')}
     normal = normalize(mix(normal, nonPerturbedNormal, puddleMask * .9) + (tbn[0] * pavingTilt.x + tbn[1] * pavingTilt.y) * (1. - puddleMask));`,
     );
 }

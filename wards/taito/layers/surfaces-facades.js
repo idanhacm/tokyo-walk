@@ -483,20 +483,28 @@ vec3 facadeFinishAt(float m,vec2 p,float b,vec3 c,float fw,vec2 bay,vec4 rect,ve
     vec2 s=m<1.5?vec2(b2<.55?.028:.048):m<2.5?vec2(.1,.05):m<3.5?vec2(.235,.068):b2<.5?vec2(.303):vec2(.603,.303);
     float j=m<1.5?.0035:m<2.5?.005:m<3.5?.009:.003;
     float bond=m<1.5||(m>3.5&&b2<.5)||(m<2.5&&b3<.35)?0.:.5;
-    vec2 t=facadeTile(p,s,j,bond,fw,j*.8,tsl,f);
-    float h=t.y,h2=fract(h*13.7),h3=fract(h*57.1);
     vec3 grout=(m>2.5&&m<3.5?vec3(.33,.31,.29):vec3(.44,.43,.41))/cc;
-    vec3 tile=vec3(1.+(h-.5)*(m<1.5?.3:m<2.5?.16:m<3.5?.36:.08));
-    if(m<1.5){
-      // Mosaics mix two or three glazes; now and then a tile has fallen.
-      vec3 accent=b3<.3?vec3(.76,.74,.7):b3<.55?vec3(1.12,1.02,.84):b3<.8?vec3(.82,.92,1.08):vec3(.9,1.05,.94);
-      tile*=h2<.34?accent:vec3(1.);
-      if(h3<.006)tile=vec3(.19)/cc;
-    }else if(m<2.5)tile*=h2<.3?.9:1.;
-    else if(m<3.5)tile*=(h2<.08?.7:1.)*vec3(1.,.96+.08*h3,.93+.12*h3);
-    float area=(1.-j/s.x)*(1.-j/s.y);
+    float area=(1.-j/s.x)*(1.-j/s.y),cover=area;
     fade=1.-smoothstep(.3*s.y,.75*s.y,fw);
-    mul=mix(mix(grout,vec3(1.),area),mix(grout,tile,t.x),fade);
+    mul=mix(grout,vec3(1.),area);
+    // Where a pixel spans several tiles they have faded to their mean: the
+    // single tiles are worked out only where they can show.
+    if(fade>0.){
+      vec2 t=facadeTile(p,s,j,bond,fw,j*.8,tsl,f);
+      float h=t.y,h2=fract(h*13.7),h3=fract(h*57.1);
+      vec3 tile=vec3(1.+(h-.5)*(m<1.5?.3:m<2.5?.16:m<3.5?.36:.08));
+      if(m<1.5){
+        // Mosaics mix two or three glazes; now and then a tile has fallen.
+        vec3 accent=b3<.3?vec3(.76,.74,.7):b3<.55?vec3(1.12,1.02,.84):b3<.8?vec3(.82,.92,1.08):vec3(.9,1.05,.94);
+        tile*=h2<.34?accent:vec3(1.);
+        if(h3<.006)tile=vec3(.19)/cc;
+      }else if(m<2.5)tile*=h2<.3?.9:1.;
+      else if(m<3.5)tile*=(h2<.08?.7:1.)*vec3(1.,.96+.08*h3,.93+.12*h3);
+      mul=mix(mul,mix(grout,tile,t.x),fade);
+      // Each glazed tile sits at its own slight tilt and catches the light on its own.
+      sl=(tsl*.55+(vec2(h,h2)-.5)*.05*t.x)*fade;
+      cover=mix(area,t.x,fade);
+    }
     // Sealed movement joints at every floor and at the bay lines (every
     // second one on some buildings), and patches of newer tiles here and there.
     vec2 jd=min(bay,1.-bay)*vec2(3.6,3.2);
@@ -505,9 +513,7 @@ vec3 facadeFinishAt(float m,vec2 p,float b,vec3 c,float fw,vec2 bay,vec4 rect,ve
     mul*=1.-.5*(1.-smoothstep(0.,fw+jw*.5,mj))*min(1.,jw*1.5/max(fw,1e-4));
     float tp=facadeHash(floor(p/vec2(1.2,.9))+b*31.);
     mul*=tp<.05?.92:tp>.97?1.06:1.;
-    // Each glazed tile sits at its own slight tilt and catches the light on its own.
-    sl=(tsl*.55+(vec2(h,h2)-.5)*.05*t.x)*fade;
-    rough=mix(.85,m>3.5&&b3<.5?.55:.3,mix(area,t.x,fade));
+    rough=mix(.85,m>3.5&&b3<.5?.55:.3,cover);
   }else if(m<5.5){
     // Fair-faced concrete: formwork panels, their joints and plugged tie holes.
     vec2 s=b2<.6?vec2(.9,1.8):vec2(.6,1.8);
@@ -644,16 +650,23 @@ function facadeAgeGlsl(concrete, atlas = false) {
       diffuseColor.rgb*=mix(vec3(1.),vec3(.7,.66,.6),splash*.5*age)*(1.-streak*age);
       diffuseColor.rgb*=mix(vec3(1.),vec3(.84,.92,.72),${concrete}*(1.-smoothstep(0.,2.2,site.y))*smoothstep(.5,.8,ageQ.a)*.7*age);
     }${atlas ? `
-    {
+    // The broad patches, the soot and the streaks lie on the wall alone:
+    // glass and frames read none of them. The soot runs down the top storey
+    // only, the streaks hang under the sills, at most 0.36 of a bay down.
+    if(facadeWall>0.){
       float macro=textureLod(groundDetail,vec2(ageAlong*.013,site.y*.021)+vec2(.61,.17),5.).r;
       diffuseColor.rgb*=mix(1.,.9+.2*macro,facadeWall);
       if(ageDist<220.){
-        float sn=textureLod(groundDetail,vec2(ageAlong*.19,.63),2.).r;
-        float soot=facadeTop*smoothstep(1.-(.2+.7*sn),1.,fract(facadeLocal.y*2.))*(.35+.65*sn);
+        float soot=0.,under=0.;
+        if(facadeTop>.5){
+          float sn=textureLod(groundDetail,vec2(ageAlong*.19,.63),2.).r;
+          soot=facadeTop*smoothstep(1.-(.2+.7*sn),1.,fract(facadeLocal.y*2.))*(.35+.65*sn);
+        }
         float sill=facadeR.y-facadeBay.y;
-        float sn2=textureLod(groundDetail,vec2(ageAlong*.9,.21+facadeId.y*.137),1.).r;
-        float under=step(facadeR.x-.02,facadeBay.x)*step(facadeBay.x,facadeR.z+.02)*step(0.,sill)
-          *(1.-smoothstep(0.,.06+.3*sn2,sill))*smoothstep(.4,.75,sn2);
+        if(sill>=0.&&sill<.36&&facadeBay.x>=facadeR.x-.02&&facadeBay.x<=facadeR.z+.02){
+          float sn2=textureLod(groundDetail,vec2(ageAlong*.9,.21+facadeId.y*.137),1.).r;
+          under=(1.-smoothstep(0.,.06+.3*sn2,sill))*smoothstep(.4,.75,sn2);
+        }
         diffuseColor.rgb*=1.-(soot*.34+under*.22)*facadeWall*age;
       }
     }` : ''}`;
@@ -715,18 +728,22 @@ function facadeSurfaceShader(shader, key) {
         `
     // Relief within 130 m; beyond, a pixel spans whole tiles anyway.
     if(facadeDist<130.){
-      vec3 facadeN=textureGrad(normalMap,facadeAtlas,facadeGx,facadeGy).xyz*2.-1.;
-      facadeN.x*=1.-2.*facadeMirror;
-      facadeN.xy*=normalScale;
-      // Glass is flat: the painted relief belongs to the frames and the wall.
-      // On a pane it would bend the mirrored street, 10 m and more away, into
-      // melting shapes.
-      facadeN.xy*=1.-facadeGlass;
-      // Corrugations in place of the painted render.
-      facadeN=mix(facadeN,vec3(-sin(facadeRibPhase)*.45,0.,1.),facadeRibFine);
-      // The joints and faces of the finish; the side of a reveal square to the wall.
-      facadeN.xy+=facadeSlope*(1.-facadeGlass);
-      if(facadeInReveal>.5)facadeN=facadeRevealN;
+      // The side of a reveal square to the wall; bare glass flat (below):
+      // neither reads the relief.
+      vec3 facadeN=facadeInReveal>.5?facadeRevealN:vec3(0.,0.,1.);
+      if(facadeInReveal<.5&&facadeGlass<1.){
+        facadeN=textureGrad(normalMap,facadeAtlas,facadeGx,facadeGy).xyz*2.-1.;
+        facadeN.x*=1.-2.*facadeMirror;
+        facadeN.xy*=normalScale;
+        // Glass is flat: the painted relief belongs to the frames and the wall.
+        // On a pane it would bend the mirrored street, 10 m and more away, into
+        // melting shapes.
+        facadeN.xy*=1.-facadeGlass;
+        // Corrugations in place of the painted render.
+        facadeN=mix(facadeN,vec3(-sin(facadeRibPhase)*.45,0.,1.),facadeRibFine);
+        // The joints and faces of the finish.
+        facadeN.xy+=facadeSlope*(1.-facadeGlass);
+      }
       normal=normalize(tbn*facadeN);
     }
     ${facadePaneGlsl()}

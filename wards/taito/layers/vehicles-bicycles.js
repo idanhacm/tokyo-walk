@@ -595,6 +595,7 @@ function bicycleStream() {
       mesh.visible = n > 0;
       mesh.instanceMatrix.needsUpdate = tint.needsUpdate = fin.needsUpdate = true;
       if (n) mesh.computeBoundingSphere();
+      if (mesh === m.far && typeof vehicleShadowReach === 'function') vehicleShadowReach(mesh, list);
     }
   });
   bicycles.at = [x, z];
