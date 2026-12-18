@@ -1754,7 +1754,8 @@ if (pZone == 10 && !pSit) {
 float pCh = cos(pMove.w), pSh = sin(pMove.w);
 // The sun in the head's own frame, for the shadows its forms cast on the
 // face and the neck (no person draws into the shadow map).
-vPSun = transpose(Rb) * vec3(-pCh * peopleSun.x - pSh * peopleSun.z, peopleSun.y, pSh * peopleSun.x - pCh * peopleSun.z);
+// (Only the skin shades itself.)
+vPSun = pZone != 0 ? vec3(0.) : transpose(Rb) * vec3(-pCh * peopleSun.x - pSh * peopleSun.z, peopleSun.y, pSh * peopleSun.x - pCh * peopleSun.z);
 vec3 pWorld = pMove.xyz + vec3(-pCh * pLocal.x + pSh * pLocal.z, pLocal.y, -pSh * pLocal.x - pCh * pLocal.z) * pHs;
 vec3 objectNormal = vec3(-pCh * pNl.x + pSh * pNl.z, pNl.y, -pSh * pNl.x - pCh * pNl.z);
 // Colours either side of a hem: A below, B above (vPInfo.x is how far
@@ -2123,7 +2124,7 @@ if (pZ == 0) {
     // ring at its rim; blue, grey, green or hazel in some fair faces.
     float light = step(.7, vPColA.r) * step(fract(ph * 7.13), .55);
     vec3 irisIn = light > .5 ? mix(vec3(.13, .2, .26), vec3(.16, .17, .07), step(.5, fract(ph * 3.1))) : vec3(.085, .045, .022);
-    float streak = .75 + .25 * sin(atan(ic.y, ic.x) * 23. + ph * 40.) * detail;
+    float streak = detail > 0. ? .75 + .25 * sin(atan(ic.y, ic.x) * 23. + ph * 40.) * detail : .75;
     vec3 irisC = mix(irisIn * 1.6 * streak, irisIn * streak, smoothstep(.0016, .0045, ir));
     irisC = mix(irisC, irisIn * .25, smoothstep(irR - .0014, irR - .0002, ir));
     irisC = mix(irisC, vec3(.004), smoothstep(.0021, .0015, ir));
@@ -2155,8 +2156,13 @@ if (pZ == 0) {
     float bw = mix(.0026, .0009, bt * bt) * (1. + .4 * (1. - pFem)) * (1. - .25 * old) * (.85 + .3 * fract(ph * 5.3));
     float bdy = r.y - bc, ang = mix(1.25, .3, smoothstep(.0, .35, bt));
     vec2 bh = vec2(ax * cos(ang) - bdy * sin(ang), ax * sin(ang) + bdy * cos(ang));
-    float jag = pNoise(vec3(bh.x * 1100., bh.y * 260., ph * 9.)) - .5;
-    float hairs = pNoise(vec3(bh.x * 2600., bh.y * 380., ph * 5.)) - .5;
+    // (Single hairs only within a metre or so; further off they cost
+    // nothing.)
+    float jag = 0., hairs = 0.;
+    if (pPx < .0012) {
+      jag = pNoise(vec3(bh.x * 1100., bh.y * 260., ph * 9.)) - .5;
+      hairs = pNoise(vec3(bh.x * 2600., bh.y * 380., ph * 5.)) - .5;
+    }
     float edge = bw * (1. + .7 * jag * pRes(.0018));
     float brow = smoothstep(edge + aa * 1.2, edge - aa * .6, abs(bdy)) * step(.0105, ax) * smoothstep(.06, .053, ax);
     brow *= mix(.66, .42, bt) * (1. + .5 * jag * pRes(.0018) + .8 * hairs * pRes(.0008)) * (1. - .5 * old * step(.5, pFem));
@@ -2204,7 +2210,7 @@ if (pZ == 0) {
     pCol = mix(pCol, pCol * 1.05, ageL * exp(-pow((ox + .004) / .003, 2.)) * smoothstep(1.505, 1.52, r.y) * smoothstep(1.552, 1.54, r.y));
     pBump -= .0004 * ageL * fold * pNear;
     vec2 cf = vec2(ax - .046, r.y - 1.594);
-    float crow = pow(.5 + .5 * sin(atan(cf.y, cf.x) * 11. + 1.), 6.) * smoothstep(.0022, .006, length(cf)) * smoothstep(.013, .006, length(cf)) * step(0., cf.x);
+    float crow = ageL <= 0. ? 0. : pow(.5 + .5 * sin(atan(cf.y, cf.x) * 11. + 1.), 6.) * smoothstep(.0022, .006, length(cf)) * smoothstep(.013, .006, length(cf)) * step(0., cf.x);
     pCol *= 1. - .1 * ageL * crow * mix(.4, 1., detail);
     float bag = exp(-pow((r.y - 1.5835 + .0035 * (1. - exn * exn)) / .0012, 2.)) * smoothstep(ew + .002, ew * .3, abs(ex));
     pCol *= 1. - .14 * ageL * bag;
@@ -2213,7 +2219,7 @@ if (pZ == 0) {
     float mar = exp(-pow((ax - .026 - .1 * (1.518 - r.y)) / .0018, 2.)) * smoothstep(1.518, 1.512, r.y) * smoothstep(1.484, 1.498, r.y);
     pCol *= 1. - .1 * old * mar;
     // Freckles and age spots on some.
-    float spots = smoothstep(.72, .86, pNoise(r * 900. + ph * 17.)) * pRes(.0015);
+    float spots = pPx < .00075 ? smoothstep(.72, .86, pNoise(r * 900. + ph * 17.)) * pRes(.0015) : 0.;
     pCol *= 1. - spots * (.14 * old + .08 * step(.8, fract(ph * 13.3)) * step(.74, vPColA.r)) * vec3(.7, 1., 1.2);
     // The face's hollows, as soft shade in the light of the sky (pCav),
     // deeper in age: the eye sockets, deepest at the inner corners under the
@@ -2229,8 +2235,10 @@ if (pZ == 0) {
     // Blush on some.
     if (makeup) pCol *= mix(vec3(1.), vec3(1.06, .95, .97), exp(-pow((ax - .05) / .016, 2.) - pow((r.y - 1.556) / .014, 2.)));
     // The shadows the face casts on itself in the sun: the nose across the
-    // cheek and the lip, the brows on the lids.
-    {
+    // cheek and the lip, the brows on the lids; faded out where a face is
+    // too small for them to show.
+    float selfK = smoothstep(.006, .004, fwf);
+    if (selfK > 0.) {
       vec3 L = normalize(vPSun);
       if (L.y > -.2) {
         vec3 ro = r + vec3(0., 0., .0006);
@@ -2238,6 +2246,7 @@ if (pZ == 0) {
         float d0 = length(ro - mix(nA, nB, clamp(dot(ro - nA, nB - nA) / dot(nB - nA, nB - nA), 0., 1.)));
         if (d0 > .0125) pSelf = min(pSelf, .3 + .7 * pCap(ro, L, nA, nB, .0085));
         pSelf = min(pSelf, .68 + .32 * pCap(ro, L, vec3(sign(r.x) * .013, 1.6122, .0935), vec3(sign(r.x) * .048, 1.6085, .0805), .0034 + .0008 * (1. - pFem)));
+        pSelf = mix(1., pSelf, selfK);
       }
     }
 #endif
@@ -2292,10 +2301,12 @@ if (pZ == 0) {
     float sn = pNoise(r * 160. + vPColA * 7.), sf = pNoise(r * 520. + vPColA * 3.);
     pCol *= (.982 + .036 * sn) * mix(vec3(1.), vec3(1.035, .975, .965), (sf - .3) * pRes(.006));
     pRough += .1 * (sf - .5) * pRes(.006) + .04 * (sn - .5);
-    float pore = pNoise(r * 2300. + ph * 31.);
-    pBump -= .000025 * smoothstep(.55, .85, pore) * pRes(.0012) * (1. - .5 * pFem);
-    pBump += .00004 * (pNoise(r * 900. + 5.) - .5) * pRes(.0028);
-    pRough += .06 * (pore - .5) * (1. - pRes(.0012)) * smoothstep(1.53, 1.56, r.y);
+    if (pPx < .003) {
+      float pore = pNoise(r * 2300. + ph * 31.);
+      pBump -= .000025 * smoothstep(.55, .85, pore) * pRes(.0012) * (1. - .5 * pFem);
+      pBump += .00004 * (pNoise(r * 900. + 5.) - .5) * pRes(.0028);
+      pRough += .06 * (pore - .5) * (1. - pRes(.0012)) * smoothstep(1.53, 1.56, r.y) * smoothstep(.003, .0015, pPx);
+    }
   }
 #endif
   // Blood under the skin: the shaded hollows redder and deeper.
