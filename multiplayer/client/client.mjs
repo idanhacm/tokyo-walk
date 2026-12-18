@@ -19,6 +19,23 @@ export function loopback(url) {
   }
 }
 
+// The game may draw other walkers as its own people: window.tokyoFigure,
+// { create(color, id) -> object or null, pose(object, state) -> changed,
+// dispose(object) } (wards/taito/layers/people-remote.js). Without it, or if
+// it declines, they are the plain figure from walker.mjs.
+function figures() {
+  const own = globalThis.tokyoFigure;
+  return own && ['create', 'pose', 'dispose'].every((k) => typeof own[k] === 'function') ? own : null;
+}
+function attempt(make) {
+  try {
+    return make() || null;
+  } catch (err) {
+    console.warn('Shared walk: plain figure instead', err);
+    return null;
+  }
+}
+
 const colors = [0x5b7d8c, 0x9a6b4f, 0x6f8a52, 0x8b5d7e, 0xa38a3d, 0x4f6fa3, 0x9b4f4f];
 const colorFor = (id) => colors[[...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % colors.length];
 
@@ -44,7 +61,8 @@ export function createSession(options) {
   const drop = (peer) => {
     const r = remotes.get(peer);
     if (!r) return;
-    disposeFigure(r.figure);
+    if (r.own) r.own.dispose(r.figure);
+    else disposeFigure(r.figure);
     remotes.delete(peer);
     announce();
   };
@@ -53,7 +71,9 @@ export function createSession(options) {
     if (peer === id) return null;
     let r = remotes.get(peer);
     if (!r) {
-      r = { walker: new RemoteWalker(), figure: createFigure(T, colorFor(peer)) };
+      const own = figures(),
+        made = own && attempt(() => own.create(colorFor(peer), peer));
+      r = { walker: new RemoteWalker(), figure: made || createFigure(T, colorFor(peer)), own: made ? own : null };
       scene.add(r.figure);
       remotes.set(peer, r);
       announce();
@@ -132,6 +152,10 @@ export function createSession(options) {
       for (const r of remotes.values()) {
         const state = r.walker.update(t);
         if (!state) continue;
+        if (r.own) {
+          if (r.own.pose(r.figure, state)) moved = true;
+          continue;
+        }
         const before = r.figure.position.x + r.figure.position.y + r.figure.position.z + r.figure.rotation.y;
         poseFigure(r.figure, state);
         if (before !== r.figure.position.x + r.figure.position.y + r.figure.position.z + r.figure.rotation.y) moved = true;
