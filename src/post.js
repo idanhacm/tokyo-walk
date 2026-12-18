@@ -371,19 +371,55 @@ void main(){
   for(int i=0;i<SHAFT_TAPS;i++){sum+=texture2D(source,uv).rgb*w;total+=w;w*=.93;uv+=stride;}
   gl_FragColor=vec4(sum/total,1.);
 }`;
+// The last pass runs on every pixel of the screen, so what does not change
+// from pixel to pixel is worked out before it: the exposure the eye chose
+// (read once per vertex, not per pixel), the corner and fringe offsets
+// (linear across the screen), and on the CPU the constants of a light
+// (kneeScale, bloomTint). Its terms that are the same in every light (a
+// contrast and a gamma of 1) compile out (POST_CONTRAST, POST_GAMMA). At full
+// scale (VIEW_EXACT) every read of the view, its depth and the occlusion
+// lands on a texel's centre, so it fetches that texel without filtering; a
+// view drawn at a smaller scale is read filtered, as it is stretched.
+const postFinalVertex = `
+uniform sampler2D eye;uniform vec3 balance;uniform float trim,grain,aspect,fringe;uniform vec2 viewTexel;
+varying vec2 vUv,vCorner,vFringe;
+flat varying vec4 vExpose;
+void main(){
+  vUv=uv;
+  vCorner=(uv-.5)*vec2(aspect,1.)/length(vec2(aspect,1.)*.5);
+  vFringe=(uv-.5)*fringe/viewTexel;
+  float ev=texelFetch(eye,ivec2(0),0).r;
+  ev=abs(ev)<8.?ev:0.;
+  vExpose=vec4(balance*trim*exp2(ev),grain*exp2(.5*max(ev,0.)));
+  gl_Position=vec4(position.xy,0.,1.);
+}`;
 const postFinalShader = `
 #include <tonemapping_pars_fragment>
-uniform sampler2D view,bloom,depth,occlusion,shafts,eye;uniform vec2 viewTexel,occlusionTexel,clip,viewScale,viewLimit;
-uniform float strength,threshold,knee,trim,sharpen,soften,fringe,contrast,pivot,saturation,vibrance,polarizer,vignette,aspect,exposure,occlude,grain,seed;
-uniform vec3 balance,lift,gamma,gain,shadows,highlights,shaftTint,glow;
-varying vec2 vUv;
+uniform sampler2D view,bloom,depth,occlusion,shafts;uniform vec2 viewTexel,occlusionTexel,clip,viewScale,viewLimit;
+uniform float strength,threshold,knee,kneeScale,sharpen,soften,contrast,pivot,saturation,vibrance,polarizer,vignette,exposure,occlude,seed;
+uniform vec3 lift,gamma,gain,shadows,highlights,shaftTint,bloomTint;
+varying vec2 vUv,vCorner,vFringe;
+flat varying vec4 vExpose;
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+#ifdef VIEW_EXACT
+#define VIEW_AT(dx,dy) texelFetch(view,clamp(p+ivec2(dx,dy),ivec2(0),last),0).rgb
+#else
 vec3 viewTap(vec2 uv){return texture2D(view,min(uv*viewScale,viewLimit)).rgb;}
+#endif
 float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 void main(){
+#ifdef VIEW_EXACT
+  // The texel under the pixel and its neighbours, clamped at the edges as
+  // the filtered reads clamp.
+  ivec2 p=ivec2(gl_FragCoord.xy),last=textureSize(view,0)-1;
+  vec3 c=texelFetch(view,p,0).rgb,up=VIEW_AT(0,1),dn=VIEW_AT(0,-1),rt=VIEW_AT(1,0),lf=VIEW_AT(-1,0);
+  float zd=texelFetch(depth,p,0).r;
+#else
   vec3 c=viewTap(vUv);
   vec3 up=viewTap(vUv+vec2(0.,viewTexel.y)),dn=viewTap(vUv-vec2(0.,viewTexel.y));
   vec3 rt=viewTap(vUv+vec2(viewTexel.x,0.)),lf=viewTap(vUv-vec2(viewTexel.x,0.));
+  float zd=texture2D(depth,min(vUv*viewScale,viewLimit)).r;
+#endif
   vec3 lo=min(c,min(min(up,dn),min(rt,lf))),hi=max(c,max(max(up,dn),max(rt,lf)));
   // A lens resolves fine, faint detail but cannot draw a hard edge between
   // light and dark as crisply as a renderer: sharpen where the neighbours
@@ -393,21 +429,21 @@ void main(){
   // Lateral colour: the red image is a little larger than the blue, so
   // toward the edges red comes from nearer the centre and blue from further
   // out, read along the local slope of each channel.
-  vec2 s=(vUv-.5)*fringe/viewTexel;
   vec3 gx=(rt-lf)*.5,gy=(up-dn)*.5;
-  c.r=clamp(c.r-s.x*gx.r-s.y*gy.r,lo.r,hi.r);
-  c.b=clamp(c.b+s.x*gx.b+s.y*gy.b,lo.b,hi.b);
+  c.r=clamp(c.r-vFringe.x*gx.r-vFringe.y*gy.r,lo.r,hi.r);
+  c.b=clamp(c.b+vFringe.x*gx.b+vFringe.y*gy.b,lo.b,hi.b);
   // Occlusion, upsampled from the four nearest half-resolution pixels by how
   // close their depth is to this one's. It shades the light from the sky and
   // the surroundings, so practical lights and sunlit surfaces, which owe
   // most of their light to the lamp or the sun, keep most of theirs; the sky
-  // has none to lose.
-  float zd=texture2D(depth,min(vUv*viewScale,viewLimit)).r;
+  // has none to lose. The four are read whole, clamped at the edges.
   if(zd<1.&&occlude>0.){
     float rz=clip.x*clip.y/(clip.y-(clip.y-clip.x)*zd);
-    vec2 t=vUv/occlusionTexel-.5,f=fract(t),o=(floor(t)+.5)*occlusionTexel;
-    vec2 a=texture2D(occlusion,o).rg,e=texture2D(occlusion,o+vec2(occlusionTexel.x,0.)).rg;
-    vec2 g=texture2D(occlusion,o+vec2(0.,occlusionTexel.y)).rg,h=texture2D(occlusion,o+occlusionTexel).rg;
+    vec2 t=vUv/occlusionTexel-.5,f=fract(t);
+    ivec2 i0=ivec2(floor(t)),i1=min(i0+1,textureSize(occlusion,0)-1);
+    i0=max(i0,ivec2(0));
+    vec2 a=texelFetch(occlusion,i0,0).rg,e=texelFetch(occlusion,ivec2(i1.x,i0.y),0).rg;
+    vec2 g=texelFetch(occlusion,ivec2(i0.x,i1.y),0).rg,h=texelFetch(occlusion,i1,0).rg;
     vec4 w=vec4((1.-f.x)*(1.-f.y),f.x*(1.-f.y),(1.-f.x)*f.y,f.x*f.y)/(abs(vec4(a.y,e.y,g.y,h.y)-rz)/rz*60.+.02);
     float ao=dot(w,vec4(a.x,e.x,g.x,h.x))/max(dot(w,vec4(1.)),1e-6);
     c*=mix(1.,ao,occlude*(1.-.7*smoothstep(.25,1.2,luma(c)*exposure)));
@@ -420,16 +456,19 @@ void main(){
   // so the glow makes no light. Smooth enough at half resolution for one
   // filtered tap.
   float bright=max(c.r,max(c.g,c.b))*exposure,soft=clamp(bright-threshold+knee,0.,2.*knee);
-  soft=soft*soft/(4.*knee+1e-4);
-  c=c*(1.-strength*max(soft,bright-threshold)/max(bright,1e-4))+texture2D(bloom,vUv).rgb*glow*strength;
+  soft=soft*soft*kneeScale;
+  c=c*(1.-strength*max(soft,bright-threshold)/max(bright,1e-4))+texture2D(bloom,vUv).rgb*bloomTint;
   // Natural vignetting: light falls off toward the corners as cos^4 of the
   // angle off the axis would, scaled down to a gentle half stop or so. The
-  // eye's adaptation sets the exposure, in EV from the light's base.
-  vec2 d=(vUv-.5)*vec2(aspect,1.)/length(vec2(aspect,1.)*.5);
-  float k=1.+vignette*dot(d,d),ev=texelFetch(eye,ivec2(0),0).r;
-  ev=abs(ev)<8.?ev:0.;
-  c*=balance*trim*exp2(ev)/(k*k);
+  // eye's adaptation sets the exposure, in EV from the light's base, with
+  // the white balance (vExpose).
+  float k=1.+vignette*dot(vCorner,vCorner);
+  c*=vExpose.rgb/(k*k);
+#ifdef POST_CONTRAST
   c=pivot*pow(max(c,0.)/pivot,vec3(contrast));
+#else
+  c=max(c,0.);
+#endif
   float top=max(c.r,max(c.g,c.b)),y=luma(c);
   float muted=1.-(top-min(c.r,min(c.g,c.b)))/max(top,1e-4);
   float sky=polarizer*smoothstep(.18,.5,(c.b-max(c.r,c.g))/max(c.b,1e-4));
@@ -439,7 +478,11 @@ void main(){
   vec3 v=gl_FragColor.rgb;
   float l=luma(v);
   v+=shadows*(1.-smoothstep(0.,.5,l))+highlights*smoothstep(.4,1.,l);
+#ifdef POST_GAMMA
   v=pow(max(gain*(v+lift*(1.-v)),0.),1./gamma);
+#else
+  v=max(v+lift*(1.-v),0.);
+#endif
   // Grain: strongest in the shadows, fading toward white where a sensor's
   // noise is smallest against the signal, and stronger as the exposure opens
   // up in the dark, as a camera's at a higher sensitivity. Two hashes make it
@@ -448,11 +491,11 @@ void main(){
   vec2 q=gl_FragCoord.xy+seed;
   float n=hash(q)+hash(q.yx+17.17)-1.;
   float ign=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-  gl_FragColor=vec4(v+n*grain*exp2(.5*max(ev,0.))*(1.-.65*smoothstep(.45,1.,l))+(ign-.5)/255.,1.);
+  gl_FragColor=vec4(v+n*vExpose.a*(1.-.65*smoothstep(.45,1.,l))+(ign-.5)/255.,1.);
 }`;
-function postPass(fragmentShader, uniforms, defines = {}) {
+function postPass(fragmentShader, uniforms, defines = {}, vertexShader = postVertex) {
   return new T.ShaderMaterial({
-    vertexShader: postVertex,
+    vertexShader,
     fragmentShader,
     uniforms,
     defines,
@@ -572,9 +615,16 @@ function postSetup() {
     knee: s.knee,
     ...scaled,
   };
-  for (const k of [...postScalars, 'strength', 'trim', 'aspect', 'occlude', 'seed']) uniforms[k] = { value: 1 };
-  for (const k of [...postColors, 'shaftTint']) uniforms[k] = { value: new T.Vector3() };
-  postFx.final = postPass(postFinalShader, uniforms);
+  for (const k of [...postScalars, 'strength', 'trim', 'aspect', 'occlude', 'seed', 'kneeScale']) uniforms[k] = { value: 1 };
+  for (const k of [...postColors, 'shaftTint', 'bloomTint']) uniforms[k] = { value: new T.Vector3() };
+  // Two programs of the last pass share these uniforms: one for a view drawn
+  // at full scale, one for a smaller one. Terms that every light leaves at
+  // 1 stay out of both.
+  const defines = {};
+  if (postLooks.some((l) => l.contrast !== 1)) defines.POST_CONTRAST = '';
+  if (postLooks.some((l) => l.gamma.some((v) => v !== 1) || l.gain.some((v) => v !== 1))) defines.POST_GAMMA = '';
+  postFx.final = postPass(postFinalShader, uniforms, { ...defines, VIEW_EXACT: '' }, postFinalVertex);
+  postFx.finalScaled = postPass(postFinalShader, uniforms, defines, postFinalVertex);
   postFx.passes.push(postFx.final);
   const triangle = new T.BufferGeometry();
   triangle.setAttribute('position', new T.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
@@ -672,11 +722,12 @@ function postResize() {
 }
 // Every pass material, for compiling and for dropping freed textures.
 function postEffectPasses() {
-  return postFx.ao ? [postFx.ao, ...postFx.blur, postFx.mask, ...postFx.shaft, postFx.eye, ...postFx.passes] : postFx.passes;
+  return postFx.ao ? [postFx.ao, ...postFx.blur, postFx.mask, ...postFx.shaft, postFx.eye, ...postFx.passes, postFx.finalScaled] : postFx.passes;
 }
 // The passes of one frame in order, each with the target it draws into (null
 // for the canvas). Shafts are drawn only while the sun is in or near the view.
-// The eye adapts after the bloom chain and before the last pass.
+// The eye adapts after the bloom chain and before the last pass, whose
+// program depends on the scale the view was drawn at (all: both).
 function postSteps(all = false) {
   const [occA, occB, shaftA, shaftB] = postFx.extra,
     steps = [
@@ -687,8 +738,13 @@ function postSteps(all = false) {
   if (all || postFx.final.uniforms.shaftTint.value.lengthSq() > 0)
     steps.push([postFx.mask, shaftA], [postFx.shaft[0], shaftB], [postFx.shaft[1], shaftA]);
   const targets = [...postFx.down, ...postFx.up.slice().reverse()];
+  const scaled = postFx.shared.viewScale.value;
   postFx.passes.forEach((pass, i) => {
-    if (pass === postFx.final) steps.push([postFx.eye, postEye.state[1 - postEye.front]]);
+    if (pass === postFx.final) {
+      steps.push([postFx.eye, postEye.state[1 - postEye.front]]);
+      if (all) steps.push([postFx.finalScaled, null]);
+      else if (scaled.x < 1 || scaled.y < 1) pass = postFx.finalScaled;
+    }
     steps.push([pass, targets[i] || null]);
   });
   return steps;
@@ -788,6 +844,8 @@ function postGrade(look) {
   s.knee.value = look.threshold * look.knee;
   s.scatter.value = look.scatter;
   f.strength.value = look.bloom;
+  f.bloomTint.value.fromArray(look.glow).multiplyScalar(look.bloom);
+  f.kneeScale.value = 1 / (4 * s.knee.value + 1e-4);
   f.trim.value = look.exposure;
   f.occlude.value = look.ao;
   const near = camera.near,
