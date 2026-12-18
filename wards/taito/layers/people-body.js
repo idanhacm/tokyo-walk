@@ -2121,7 +2121,7 @@ if (pZ == 0) {
     sclera *= 1. - .55 * smoothstep(.0022, -.0002, eu - ey);
     // The iris: dark brown with lighter streaks round the pupil, a darker
     // ring at its rim; blue, grey, green or hazel in some fair faces.
-    float light = step(.74, vPColA.r) * step(fract(ph * 7.13), .55);
+    float light = step(.7, vPColA.r) * step(fract(ph * 7.13), .55);
     vec3 irisIn = light > .5 ? mix(vec3(.13, .2, .26), vec3(.16, .17, .07), step(.5, fract(ph * 3.1))) : vec3(.085, .045, .022);
     float streak = .75 + .25 * sin(atan(ic.y, ic.x) * 23. + ph * 40.) * detail;
     vec3 irisC = mix(irisIn * 1.6 * streak, irisIn * streak, smoothstep(.0016, .0045, ir));
@@ -2131,9 +2131,10 @@ if (pZ == 0) {
     // The sky in the wet eye, toward the light.
     eyeC = mix(eyeC, vec3(.9), .8 * smoothstep(.0011, .0005, length(ic - vec2(.0016 * sign(r.x), .0017))) * smoothstep(-.0004, .0008, eu - ey) * detail);
     pCol = mix(pCol, mix(pCol * .38, eyeC, detail), eye);
-    // A wet eye, glossy against the skin, and domed (the cornea).
-    pRough = mix(pRough, .1, eye);
-    pSpec = mix(pSpec, 1.2, eye);
+    // A wet eye, glossy against the skin, and domed (the cornea); further
+    // off, where the eye is a pixel or less, its glint would be a white dot.
+    pRough = mix(pRough, .1, eye * detail);
+    pSpec = mix(pSpec, 1.2, eye * detail);
     pBump += eye * .0011 * (1. - min(dot(ic, ic) / (irR * irR * 2.2), 1.)) * pNear;
     // The lash line along the upper lid, thick and darkest toward the outer
     // corner (lined on some women); the lid's skin above it and its fold;
