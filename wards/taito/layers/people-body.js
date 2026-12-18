@@ -1707,18 +1707,18 @@ if (pStand > 0.) {
   // A brief gesture lasts two or three seconds, a hold its whole while.
   pGenv = pGest > .55 && pGest < .73 ? smoothstep(.3, .9, gt) * smoothstep(3.3, 2.6, gt) : smoothstep(.3, 1.2, gt) * smoothstep(gl - .2, gl - 1.1, gt);
 }
-// Before the offertory box: a bow, the hands brought up to clap twice and
-// held together in prayer, a bow again (pBow how far down, pUp the hands up
-// in front, pGap how far apart between the claps). At the incense burner:
+// Before the offertory box: a bow, the hands brought up and held together
+// in prayer, a bow again (pBow how far down, pUp the hands up in front); no
+// claps, as Sensō-ji is a Buddhist temple and clapping belongs at a Shinto
+// shrine. At the incense burner:
 // both hands waft the smoke toward the face, a few strokes at a time, then
 // rest (pWaftK in a bout, pScoop the stroke from out over the bowl to the
 // face).
-float pBow = 0., pUp = 0., pGap = 0., pWaftK = 0., pScoop = 0.;
+float pBow = 0., pUp = 0., pWaftK = 0., pScoop = 0.;
 if (pPray) {
   float t = pParam;
   pBow = smoothstep(1., 1.6, t) * smoothstep(2.8, 2.2, t) + smoothstep(9.3, 9.9, t) * smoothstep(11., 10.4, t);
   pUp = smoothstep(2.7, 3.2, t) * smoothstep(9.2, 8.7, t);
-  pGap = .065 * (smoothstep(3.15, 3.4, t) * smoothstep(3.62, 3.54, t) + smoothstep(3.66, 3.86, t) * smoothstep(4.12, 4.04, t));
   pRest *= .3;
 } else if (pWaft) {
   float b = mod(pParam + 9.5 * fract(pL * 7.3), 9.5);
@@ -1872,9 +1872,9 @@ if (pBone == 13) {
     bool ik = true, ease = standing;
     if (pRite) {
       // At prayer the hands come to the front of the thighs for a bow, up
-      // to the chest to clap and to be held together, palm to palm; at the
+      // to the chest to be held together, palm to palm; at the
       // burner they scoop the smoke from over the bowl toward the face.
-      vec3 thigh = vec3(side * mix(.16, .045, pFem), .73, mix(.05, .13, pFem) + pBulk), chest = Rc * (vec3(side * (.012 + pGap), 1.25, .22 + 1.2 * pBulk) - vec3(0., 1.02, 0.)) + oC;
+      vec3 thigh = vec3(side * mix(.16, .045, pFem), .73, mix(.05, .13, pFem) + pBulk), chest = Rc * (vec3(side * .012, 1.25, .22 + 1.2 * pBulk) - vec3(0., 1.02, 0.)) + oC;
       vec3 waft = Rc * (vec3(side * (.09 + .03 * pScoop), 1.16 + .24 * pScoop, .5 - .25 * pScoop + pBulk) - vec3(0., 1.02, 0.)) + oC;
       float w = pPray ? smoothstep(.4, 1., pParam) * smoothstep(11.8, 11.2, pParam) : pWaftK;
       tgt = mix(oS - Ru[1] * .3 - Rf[1] * .315, pPray ? mix(thigh, chest, pUp) : waft, w);

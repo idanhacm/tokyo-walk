@@ -377,8 +377,9 @@ function crowdQueueUp(rnd) {
 
 // People at prayer at Sensō-ji: round the incense burner in the court,
 // wafting its smoke over themselves, and in a row before the offertory box
-// at the top of the main hall's steps, where each bows, claps twice, prays
-// a while with joined hands, bows again and goes back down into the crowd.
+// at the top of the main hall's steps, where each bows, prays a while with
+// joined hands (no claps at a Buddhist temple), bows again and goes back
+// down into the crowd.
 // The places are data (the burner and the box are the temple's own): the
 // burner's centre and how far round it people stand; the hall's frame
 // (mainHall(8, -453, 0.08)), its podium 1 m high with its front edge 20.5 m

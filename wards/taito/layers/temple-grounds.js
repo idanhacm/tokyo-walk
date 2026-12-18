@@ -535,7 +535,12 @@ function groundsCandles(flames) {
       box(x, 0.877 + h, z, 0.002, 0.012, 0.002, 0x2b2622);
       flames.push(pos(x, 0.877 + h + 0.01, z));
     }
-  luminaire(0, 0.05, 0.3, 1.15);
+  // The flames draw their own glow (groundsSmoke), so the stand only warms
+  // the light field round it: no lamp glow sprite or point light, which
+  // read as a white ball over the candles (a field-only fixture, as
+  // lifeFixture marks them in streets-life.js).
+  const [u, v] = world(0, 0.05);
+  fixtures.set(Math.round(u * 5) + ',' + Math.round(v * 5), [u, v, 0.3, 1.15, 1]);
 }
 
 // The smoke of the burner and the candle flames: one mesh of quads whose
