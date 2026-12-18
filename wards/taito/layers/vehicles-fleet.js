@@ -79,6 +79,20 @@ function vehicleSheet() {
       grime.fillRect(px, py - 40 * rnd(), 1.5, 20 + 40 * rnd());
     }
     dots(alb, x, y, w, h, 9000, 1, 'rgba(0,0,0,0.025)');
+    // Light scratches where hands, bags and doors meet the paint: round the
+    // handles and along the sills, fine strokes that dull the clear coat.
+    for (let i = 0; i < 70; i++) {
+      const px = x + rnd() * w,
+        py = y + h * (rnd() < 0.6 ? 0.4 + rnd() * 0.12 : 0.12 + rnd() * 0.1),
+        a = (rnd() - 0.5) * 0.6,
+        l = 4 + rnd() * 14;
+      grime.strokeStyle = 'rgba(255,255,255,' + (0.1 + 0.15 * rnd()) + ')';
+      grime.lineWidth = 0.6;
+      grime.beginPath();
+      grime.moveTo(px, py);
+      grime.lineTo(px + Math.cos(a) * l, py + Math.sin(a) * l);
+      grime.stroke();
+    }
   }
   // Tinted glass: a dark mirror for the sky and the street.
   cell('glass', '#99a2aa', 0.03, 0.88);
@@ -265,6 +279,35 @@ function vehicleSheet() {
   plate('plateB', '#18191a', '#dcb424', 3104);
   plate('plate', '#e4e5df', '#1d4f30', 3105);
   cell('plateLamp', '#c9ccce', 0.05, 0.3);
+  cell('ledHead', '#e6ecf0', 0.05, 0.15);
+  cell('ledTail', '#d22a1e', 0.06, 0.15);
+  // The vacancy sign: two characters ("vacant car") in red LED dots on black.
+  {
+    const [x, y, w, h] = cell('vacant', '#060606', 0.3, 0);
+    const dw = 32,
+      dh = 16,
+      c = document.createElement('canvas');
+    c.width = dw;
+    c.height = dh;
+    const t = c.getContext('2d');
+    t.fillStyle = '#000';
+    t.fillRect(0, 0, dw, dh);
+    t.fillStyle = '#fff';
+    t.textBaseline = 'middle';
+    t.font = 'bold 15px sans-serif';
+    t.fillText('空車', 1, dh / 2 + 1, 30);
+    const px = t.getImageData(0, 0, dw, dh).data,
+      sx = w / dw,
+      sy = h / dh;
+    for (let j = 0; j < dh; j++)
+      for (let i = 0; i < dw; i++) {
+        const on = px[(j * dw + i) * 4] > 110;
+        alb.fillStyle = on ? '#ff3b26' : '#1a0c0a';
+        alb.beginPath();
+        alb.arc(x + (i + 0.5) * sx, y + (j + 0.5) * sy, Math.min(sx, sy) * (on ? 0.46 : 0.3), 0, 2 * PI);
+        alb.fill();
+      }
+  }
   // Tread: circumferential grooves and sipes.
   {
     const [x, y, w, h] = cell('tread', '#1d1d1f', 0.88, 0);
@@ -356,15 +399,43 @@ function vehicleSheet() {
     grime.fillStyle = g;
     grime.fillRect(x, y, w, h);
   }
-  // Aluminium box panels with vertical ribs.
+  // Aluminium box panels with vertical ribs, joined every metre or so at a
+  // post with a column of rivets, rows of rivets along the top and foot, and
+  // panels of slightly different sheen.
   {
     const [x, y, w, h] = cell('box', '#c7cbcf', 0.36, 0.55);
+    for (let i = 0; i < w; i += 64) {
+      alb.fillStyle = 'rgba(255,255,255,' + (0.03 + 0.05 * rnd()) + ')';
+      alb.fillRect(x + i, y, 64, h);
+    }
     for (let i = 0; i < w; i += 16) {
+      if (i % 64 === 0) continue;
       alb.fillStyle = '#9ea3a8';
       alb.fillRect(x + i, y, 3, h);
       alb.fillStyle = '#e3e6e9';
       alb.fillRect(x + i + 3, y, 2, h);
     }
+    for (let i = 0; i < w; i += 64) {
+      alb.fillStyle = '#8b9095';
+      alb.fillRect(x + i, y, 2, h);
+      alb.fillStyle = '#d9dde0';
+      alb.fillRect(x + i + 2, y, 4, h);
+      alb.fillStyle = '#7d8287';
+      alb.fillRect(x + i + 6, y, 1, h);
+      for (let j = 6; j < h; j += 13) {
+        alb.fillStyle = '#7a7f84';
+        alb.fillRect(x + i + 3, y + j + 1, 2.2, 2.2);
+        alb.fillStyle = '#eef0f2';
+        alb.fillRect(x + i + 3, y + j, 1.6, 1.4);
+      }
+    }
+    for (const j of [5, h - 8])
+      for (let i = 4; i < w; i += 9) {
+        alb.fillStyle = '#7a7f84';
+        alb.fillRect(x + i, y + j + 1, 2.2, 2.2);
+        alb.fillStyle = '#eef0f2';
+        alb.fillRect(x + i, y + j, 1.6, 1.4);
+      }
     const g = grime.createLinearGradient(0, y, 0, y + h * 0.3);
     g.addColorStop(0, 'rgb(150,150,150)');
     g.addColorStop(1, 'rgb(0,0,0)');
@@ -394,18 +465,36 @@ function vehicleSheet() {
     alb.stroke();
     disc(rough, R * rim, grey(name === 'van' ? 0.45 : 0.3));
     disc(metal, R * rim, grey(name === 'van' ? 0.3 : 0.9));
-    // Raised marks round the sidewall (unreadable), the bead line.
-    if (name !== 'spoke')
-      for (let i = 0; i < 40; i++) {
-        const a = (i / 40) * 2 * PI;
-        if (i % 10 > 6) continue;
-        alb.save();
-        alb.translate(cx + Math.cos(a) * R * 0.85, cy + Math.sin(a) * R * 0.85);
-        alb.rotate(a + PI / 2);
-        alb.fillStyle = i % 2 ? '#2f2f31' : '#29292b';
-        alb.fillRect(-R * 0.035, -R * 0.03, R * 0.07, R * 0.06);
-        alb.restore();
+    // Moulded lettering round the sidewall in two arcs, glyphs of strokes
+    // in no alphabet's shapes, so nothing reads; a size band in smaller
+    // marks, and the bead line.
+    if (name !== 'spoke') {
+      const lr = random(4471 + name.length);
+      for (const [a0, a1, hgt, rad] of [[-2.55, -0.6, 0.075, 0.83], [0.75, 2.4, 0.075, 0.83], [-0.45, 0.55, 0.04, 0.86], [2.6, 3.5, 0.04, 0.86]]) {
+        let a = a0;
+        while (a < a1) {
+          const gw = (0.6 + 0.6 * lr()) * hgt * 0.6;
+          alb.save();
+          alb.translate(cx + Math.cos(a) * R * rad, cy + Math.sin(a) * R * rad);
+          alb.rotate(a + PI / 2);
+          alb.fillStyle = lr() < 0.5 ? '#3a3a3d' : '#343437';
+          const W = R * gw,
+            Hh = R * hgt,
+            st = Math.max(1, R * 0.012);
+          alb.fillRect(-W / 2, -Hh / 2, st, Hh);
+          if (lr() < 0.7) alb.fillRect(-W / 2, -Hh / 2 + Hh * Math.floor(lr() * 3) * 0.45, W, st);
+          if (lr() < 0.6) alb.fillRect(W / 2 - st, -Hh / 2, st, Hh * (0.5 + 0.5 * lr()));
+          if (lr() < 0.3) alb.fillRect(-W / 2, Hh / 2 - st, W, st);
+          alb.restore();
+          a += (gw * 1.35) / rad + (lr() < 0.15 ? 0.08 : 0);
+        }
       }
+      alb.strokeStyle = '#2b2b2d';
+      alb.lineWidth = 1.5;
+      alb.beginPath();
+      alb.arc(cx, cy, R * 0.68, 0, 2 * PI);
+      alb.stroke();
+    }
     if (name === 'alloy' || name === 'spoke') {
       disc(alb, R * rim, '#b9bec3');
       disc(alb, R * rim * 0.9, '#2a2c2f');
@@ -569,10 +658,19 @@ function vehicleMaterial(map, surface, far, { near = !far, driver = false, reach
   float vehicleGrime = clamp(texelRoughness.r * vVehicleFinish.y + vehicleDust * (.3 + .7 * vVehicleFinish.y), 0., 1.);
   // The glass cell, sampled at one point (vehicleCells.glass).
   float vehicleGlass = step(abs(vMapUv.x - .5625) + abs(vMapUv.y - .0625), .004);
+  // Lamp lenses (head, tail and the plain lenses): a clear cover that
+  // mirrors the street over what lies behind it.
+  float vehicleLens = step(.625, vMapUv.x) * step(vMapUv.x, .875) * step(.0625, vMapUv.y) * step(vMapUv.y, .125)
+    + step(abs(vMapUv.y - .03125), .004) * (step(abs(vMapUv.x - .84375), .004) + step(abs(vMapUv.x - .90625), .004) + step(abs(vMapUv.x - .96875), .004))
+    + step(abs(vMapUv.y - .78125), .004) * (step(abs(vMapUv.x - .53125), .004) + step(abs(vMapUv.x - .59375), .004));
   diffuseColor.rgb *= mix(vec3(1.), vVehicleTint, vehiclePaint);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.2, .18, .155) * (.7 + .3 * diffuseColor.rgb), vehicleGrime * .85);
   metalnessFactor = mix(metalnessFactor, vVehicleFinish.x, vehiclePaint * (1. - vehicleGrime));
-  roughnessFactor = clamp(roughnessFactor + vehicleGrime * .5, .04, 1.);
+  // The paint's age, from the finish: older paint is duller and a little
+  // faded towards grey.
+  float vehicleAge = fract(vVehicleFinish.y * 7.31 + vVehicleTint.g * 3.7) * vehiclePaint * vehicleLook.w;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.3, .59, .11))) * 1.04, vehicleAge * .14);
+  roughnessFactor = clamp(roughnessFactor + vehicleGrime * .5 + vehicleAge * .1, .04, 1.);
   ${shaded ? 'diffuseColor.rgb *= 1. - vehicleGlass;\n  metalnessFactor *= 1. - vehicleGlass;\n  roughnessFactor = mix(roughnessFactor, .05, vehicleGlass);' : ''}`,
         )
         .replace(

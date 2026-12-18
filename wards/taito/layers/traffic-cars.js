@@ -160,7 +160,16 @@ function trafficMaterial(map, surface, near) {
     inAmber = step(abs(lampUV.x - .84375) + abs(lampUV.y - .03125), .004),
     inStop = step(abs(lampUV.x - .90625) + abs(lampUV.y - .53125), .004),
     inRoof = step(abs(lampUV.x - .96875) + abs(lampUV.y - .53125), .004),
-    inDest = step(.75, lampUV.x) * step(.625, lampUV.y) * step(lampUV.y, .6875) * smoothstep(.25, .6, diffuseColor.r);
+    inDest = step(.75, lampUV.x) * step(.625, lampUV.y) * step(lampUV.y, .6875) * smoothstep(.25, .6, diffuseColor.r),
+    // LED strips: a head lamp's running light, a tail lamp's light guide.
+    inLedHead = step(abs(lampUV.x - .53125) + abs(lampUV.y - .78125), .004),
+    inLedTail = step(abs(lampUV.x - .59375) + abs(lampUV.y - .78125), .004),
+    // A bus's windows (vehicleCells.litGlass): its saloon lit at night,
+    // traced inside on the near version close by, an even glow beyond.
+    inSaloon = step(abs(lampUV.x - .564453) + abs(lampUV.y - .0625), .0008) * trafficNight;
+  inHead += inLedHead;
+  inTail += inLedTail;
+  outgoingLight += vec3(.5, .54, .56) * vColor * inSaloon${near ? ` * smoothstep(${(TRAFFIC_NEAR * 0.58).toFixed(1)}, ${(TRAFFIC_NEAR * 0.97).toFixed(1)}, distance(vVehicleSite, cameraPosition))` : ''};
   // Lamps light through their lenses: brightest at the bulbs and reflectors
   // of a head lamp and the red core of a tail lamp, dimmer round them, and
   // never on the white of a reversing lamp.
