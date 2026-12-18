@@ -9,7 +9,7 @@
 const parkFrame = { x: -1951, z: -692, a: 0.51 },
   // The basin: water inside |x| < 11.5, |z| < 23.5, a kerb 0.75 m wide round it.
   parkBasin = { w: 11.5, d: 23.5, kerb: 0.75, top: 0.445 },
-  parkState = { noise: null, jets: null, frustum: new T.Frustum(), matrix: new T.Matrix4() };
+  parkState = { noise: null, frustum: new T.Frustum(), matrix: new T.Matrix4() };
 // The map draws the pool with rounded ends that stand out past the kerb:
 // the pool is the kerb's rectangle, so the water, the walk, the crowd and the
 // birds keep to the basin (it runs before anything reads the map).
@@ -347,7 +347,9 @@ function parkSquare() {
       }
     }
   });
-  parkFountain();
+  const c = Math.cos(a),
+    s = Math.sin(a);
+  parkFountain(parkJets().map(([u, v, h]) => [x + c * u - s * v, z + s * u + c * v, h]), [x, z, 27], [-s, c]);
 }
 // Whether a point of the square lies on one of the park's paths, as they are
 // drawn (1.6 times their width, src/city.js road()).
@@ -369,19 +371,16 @@ function parkJets() {
   for (const s of [-1, 1]) for (let i = -4; i <= 4; i++) jets.push([s * 5, 4 * i, 1.9 + 0.9 * Math.cos(i)]);
   return jets;
 }
-// The jets: per jet a rising column, the bell of water falling back round
-// it, the spray at its crown, the ring where it lands, a veil of mist and
-// thrown drops, all camera-facing cards placed on the GPU on life time.
-function parkFountain() {
-  const { x, z, a } = parkFrame,
-    c = Math.cos(a),
-    s = Math.sin(a),
-    drops = 6,
+// Jets of a pool ([x, z, height] on the map): per jet a rising column, the
+// bell of water falling back round it, the spray at its crown, the ring
+// where it lands, a veil of mist and thrown drops, all camera-facing cards
+// placed on the GPU on life time. round: [x, z, radius] holding them all;
+// front: the way the pool is mostly seen from, so that the nearer jets draw
+// over the farther.
+function parkFountain(list, round, front) {
+  const drops = 6,
     perJet = 5 + drops,
-    jets = parkJets()
-      .map(([u, v, h]) => [x + c * u - s * v, z + s * u + c * v, h])
-      // Far ends first: seen from the south the nearer jets draw over them.
-      .sort((p, q) => -s * (p[0] - q[0]) + c * (p[1] - q[1])),
+    jets = list.slice().sort((p, q) => (p[0] - q[0]) * front[0] + (p[1] - q[1]) * front[1]),
     count = jets.length * perJet,
     position = new Float32Array(count * 12),
     corner = new Float32Array(count * 8),
@@ -419,7 +418,7 @@ function parkFountain() {
   g.setAttribute('spot', new T.BufferAttribute(spot, 4));
   g.setAttribute('jet', new T.BufferAttribute(shape, 2));
   g.setIndex(new T.BufferAttribute(index, 1));
-  g.boundingSphere = new T.Sphere(new T.Vector3(x, 2.5, z), 27);
+  g.boundingSphere = new T.Sphere(new T.Vector3(round[0], 2.5, round[1]), round[2]);
   const uniforms = {
     jetTime: lifeTime,
     windTime: lifeTime,
@@ -458,13 +457,11 @@ function parkFountain() {
   // In the pool's reflection too.
   mesh.layers.enable(1);
   scene.add(mesh);
-  parkState.jets = mesh;
-  lifeMovers.push({ move: parkJetsSeen });
+  lifeMovers.push({ move: () => parkJetsSeen(mesh) });
 }
 // Whether the jets are near enough and in view to show their motion.
-function parkJetsSeen() {
-  const m = parkState.jets;
-  if (!m || !m.visible) return false;
+function parkJetsSeen(m) {
+  if (!m.visible) return false;
   const sphere = m.geometry.boundingSphere;
   if (sphere.distanceToPoint(camera.position) > 240) return false;
   parkState.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);

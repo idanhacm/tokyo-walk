@@ -653,17 +653,8 @@ async function landmarks() {
     for (let i = 0; i < 9; i++) for (let s of [-1, 1]) tree(-2302 + s * 5, -1497 - i * 8, 7);
   });
   combine(() => {
-    at(-1821, -931, 0.52, () => {
-      box(0, 0, 0, 118, 16, 40, 0xcdb99d);
-      obstacle(0, 0, 118, 40);
-      for (let j = -16; j <= 16; j++) box(j * 3.36, 2, 20.1, 1.85, 11, 0.26, 0x3e4344);
-      roof(16, 122, 49, 7);
-      box(0, 0, 22, 25, 18, 8, 0xc2ac90);
-      for (let j = -2; j <= 2; j++) box(j * 4, 0, 26.2, 2.7, 11, 0.39, 0x37373b);
-      roof(18, 34, 26, 7);
-      museumEntrance();
-      wall(0, 12, 26.3, 17, 3.6, white, 'signmuseum');
-    });
+    // The museum and its forecourt (layers/park-museum.js).
+    parkMuseum();
     // The sand, the granite basin and its jets, and benches at the fountain
     // square (layers/park-square.js).
     parkSquare();
