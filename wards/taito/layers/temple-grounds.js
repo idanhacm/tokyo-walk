@@ -19,9 +19,9 @@ const groundsBurnerAt = [3.1, -412],
   // The main hall's frame (mainHall() in landmarks.js): its porch's front
   // edge is at local z 20.5, its steps run out to 23.4.
   groundsHall = [8, -453, 0.08],
-  groundsBronze = 0x4f4232,
+  groundsBronze = 0x43392d,
   groundsCast = 0x3d3329,
-  groundsRubbed = 0x8e6c44,
+  groundsRubbed = 0x7a5c3c,
   groundsSteel = 0xb8b8b8,
   groundsAsh = 0x6a6a6a,
   groundsWax = 0xf1ede3,
@@ -303,7 +303,8 @@ function groundsBurner() {
       dir = r() * 2 * PI,
       top = [x + Math.sin(dir) * lean * len, 1.505 + len, z + Math.cos(dir) * lean * len];
     groundsTube([[x, 1.48, z], top], [0.016, 0.014], 5, 0x3a3a24);
-    box(top[0], top[1] - 0.012, top[2], 0.03, 0.02, 0.03, cream, 'glow');
+    // The burning end: grey ash over a faint ember (the ash finish).
+    groundsBox(top[0], top[1] - 0.014, top[2], 0.032, 0.024, 0.032, groundsAsh);
   }
   for (let i = 0; i < 9; i++) {
     const a = r() * 2 * PI, d = r() * 0.7;
@@ -512,7 +513,9 @@ function groundsCandles(flames) {
     for (const z of [-0.33, 0.33]) groundsBox(x, 0.875, z, 0.035, 0.95, 0.035, groundsCast);
     groundsBox(x, 1.5, 0, 0.02, 0.02, 0.66, groundsCast);
   }
-  groundsBox(0, 0.875, -0.335, 1.16, 0.85, 0.012, groundsCast);
+  // A low windbreak round the back and sides of the tray.
+  groundsBox(0, 0.875, -0.335, 1.16, 0.24, 0.012, groundsCast);
+  for (const x of [-0.58, 0.58]) groundsBox(x, 0.875, 0, 0.012, 0.16, 0.66, groundsCast);
   for (const s of [-1, 1])
     groundsQuad(pos(-0.68, 1.825, 0), pos(0.68, 1.825, 0), pos(0.68, 1.7, s * 0.46), pos(-0.68, 1.7, s * 0.46), groundsBronze, 0.9, 0.35);
   groundsBox(0, 1.82, 0, 1.4, 0.03, 0.05, groundsCast);
@@ -670,14 +673,14 @@ void main() {
       y = 1.5 + 2.35 * (1. - exp(-ts / 2.1));
       r = mix(.12 + .42 * seed.z, 1.34 + .3 * seed.z, smoothstep(1.95, 2.6, y)) + .12 * max(y - 2.7, 0.);
       size = .17 + .22 * smoothstep(1.5, 2.6, y) + .2 * max(y - 2.6, 0.);
-      alpha = .5 * smoothstep(0., .12, age) * (1. - smoothstep(.55, 1., age));
+      alpha = .36 * smoothstep(0., .12, age) * (1. - smoothstep(.55, 1., age));
     } else {
       // The column: born over the roof's upper slopes, drawn in over the
       // finial, then rising, slowing and widening as it mixes.
       y = 3.05 + .35 * seed.z + 6.2 * (1. - exp(-ts / 7.));
       r = mix(.55 + .5 * seed.z, (.12 + .45 * seed.z) * (.7 + .14 * max(y - 3.6, 0.)), smoothstep(3.2, 4.7, y));
       size = .36 + .17 * max(y - 3.2, 0.);
-      alpha = .3 * exp(-max(y - 3.4, 0.) * .3) * smoothstep(0., .1, age) * (1. - smoothstep(.45, 1., age));
+      alpha = .34 * exp(-max(y - 3.4, 0.) * .3) * smoothstep(0., .1, age) * (1. - smoothstep(.45, 1., age));
     }
     // Round the roof's square plan once out from under it.
     vec2 dir = vec2(cos(a), sin(a));
@@ -759,7 +762,7 @@ void main() {
     float shape = max(0., 1. - r2);
     vec4 nz = texture(templeNoise, vNz.xy + q * vNz.z);
     float billow = nz.g * .6 + nz.a * .4;
-    float dens = shape * smoothstep(.32, .82, billow + .42 * shape - .1);
+    float dens = shape * smoothstep(.24, .9, billow + .42 * shape - .1);
     // Soft where the puff meets the roof or the bowl.
     // The roof is square in plan: its half width at the height of the point.
     float rr = max(abs(vRel.x), abs(vRel.z));

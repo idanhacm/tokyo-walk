@@ -302,8 +302,8 @@ const templeGlsl = `
         tCol = mix(tCol, mix(vec3(.045, .06, .038), vec3(.12, .15, .09), tNz.a), bloom * .8);
         tCol = mix(tCol, tCol * vec3(1.6, 1.3, .95) + vec3(.025, .014, .004), rubbed * .55);
         tCol = mix(tCol, vec3(.26, .25, .23), tTop * .4 * smoothstep(.45, .8, tNz.a) * (1. - rubbed));
-        roughnessFactor = clamp(mix(.58, .26, rubbed) + .3 * bloom, .2, .95);
-        metalnessFactor = mix(.55, .92, rubbed) * (1. - .75 * bloom);
+        roughnessFactor = clamp(mix(.62, .3, rubbed) + .3 * bloom, .2, .95);
+        metalnessFactor = mix(.4, .85, rubbed) * (1. - .75 * bloom);
       }
     }
     diffuseColor.rgb = tCol;
