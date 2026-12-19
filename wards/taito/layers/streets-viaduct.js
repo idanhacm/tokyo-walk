@@ -145,7 +145,7 @@ function viaductOnRoad(u, v, margin) {
 // Ground a column or a bay wall may stand on.
 function viaductGround(u, v, road = 0.8, stop = 10) {
   return (
-    inside(u, v, data.border) &&
+    kerbInWard(u, v) &&
     !stops.some(([, , x, z]) => Math.hypot(u - x, v - z) < stop) &&
     !kerbWet(u, v) &&
     !kerbNearShore(u, v) &&
