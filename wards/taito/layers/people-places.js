@@ -95,23 +95,31 @@ function crowdCross(a, dt) {
       for (const m of a.members) m.pose = 0;
     }
   }
-  const tx = C.go ? C.fx : C.wx,
-    tz = C.go ? C.fz : C.wz,
+  // At its place at the kerb. Off on the green before it got there (it came
+  // up as the light changed), it steps to that place first and only then
+  // over the stripes, so as not to walk out beside them.
+  if (!C.at && Math.hypot(C.wx - a.x, C.wz - a.z) < (C.go ? 0.4 : 0.25)) {
+    C.at = true;
+    if (!C.go && C.phone && a.members.length === 1) a.members[0].pose = 1;
+  }
+  const over = C.go && C.at,
+    tx = over ? C.fx : C.wx,
+    tz = over ? C.fz : C.wz,
     d = Math.hypot(tx - a.x, tz - a.z),
-    blocker = C.go ? crowdRound(a, tx, tz) : null;
+    blocker = over ? crowdRound(a, tx, tz) : null,
+    passing = over && !blocker && crowdPassing(a, tx, tz);
   // A car on the stripes in the way: wait for it to drive on, as people do,
-  // and step round it, off the stripes, only once it has stood there a while
-  // (held in a queue over the zebra).
-  C.held = blocker ? (C.held || 0) + dt : 0;
-  const yielding = !!blocker && C.held < 4,
+  // and step round it, off the stripes, only once it has stood still there a
+  // while (held in a queue over the zebra), not while it still creeps on.
+  // One driving over them across the way: wait for it to go by.
+  C.held = blocker ? (C.held || 0) + (blocker[2].v < 0.3 ? dt : 0) : 0;
+  const yielding = (!!blocker && C.held < 4) || passing,
     round = yielding ? null : blocker,
     dx = (round ? round[0] : tx) - a.x,
     dz = (round ? round[1] : tz) - a.z,
     dm = Math.hypot(dx, dz);
-  if (!C.go && !C.at && d < 0.25) {
-    C.at = true;
-    if (C.phone && a.members.length === 1) a.members[0].pose = 1;
-  }
+  // Seen by the traffic (traffic-cars.js trafficCrossers): standing aside.
+  C.yielding = yielding;
   const waiting = C.at && !C.go,
     vt = yielding ? 0 : C.go ? a.v0 * (light === 0 ? 1.05 : 1.3) : waiting ? 0 : Math.min(a.v0, 0.25 + d * 1.2);
   a.vt = vt;
@@ -137,50 +145,89 @@ function crowdCross(a, dt) {
       // Something in the way: give it a moment, then walk on instead.
       a.v = 0;
       C.stuck += dt;
-      if (C.stuck > 3) crowdCrossEnd(a, C.go ? C.after : 1 - C.after);
+      if (C.stuck > 3) crowdCrossEnd(a, over ? C.after : 1 - C.after);
       return;
     }
     a.x = nx;
     a.z = nz;
   }
-  if (C.go && d < 0.35) crowdCrossEnd(a, C.after);
+  if (over && d < 0.35) crowdCrossEnd(a, C.after);
 }
 // A car stopped on the stripes in the way to the far kerb: where to make for
 // to step round its nearer end, along its side and then across in front of
-// or behind it, or null. Reads the traffic's cars (traffic-cars.js) and
-// changes nothing there; a car waits while someone is in its way.
+// or behind it, and the car; or null. Reads the traffic's cars
+// (traffic-cars.js) and changes nothing there; a car waits while someone is
+// in its way.
 function crowdRound(a, tx, tz) {
   if (typeof traffic !== 'object' || !traffic || !Array.isArray(traffic.cars)) return null;
   for (const c of traffic.cars) {
     if (!(c.v < 0.8) || c.bike || (a.x - c.x) ** 2 + (a.z - c.z) ** 2 > 81) continue;
     const L = c.len / 2 + 0.55,
-      W = c.hw + 0.5,
+      W = c.hw + 0.5 + (a.spread || 0),
       pu = (a.x - c.x) * c.hx + (a.z - c.z) * c.hz,
       pw = (a.z - c.z) * c.hx - (a.x - c.x) * c.hz,
       qu = (tx - c.x) * c.hx + (tz - c.z) * c.hz,
       qw = (tz - c.z) * c.hx - (tx - c.x) * c.hz;
     if (Math.abs(qw) < W) continue;
-    // Does the straight way, within the next 6 m, cross the car's footprint?
+    // Does the straight way, within the next 6 m, cross the car's footprint
+    // (with room to pass)? Already within that room, as just in front of or
+    // behind it, only the car itself counts: on across past its end.
     const du = qu - pu,
       dw = qw - pw,
-      len = Math.hypot(du, dw);
-    let t0 = 0,
-      t1 = Math.min(1, 6 / Math.max(len, 1e-3));
-    for (const [p, q] of [[-du, pu + L], [du, L - pu], [-dw, pw + W], [dw, W - pw]]) {
-      if (Math.abs(p) < 1e-9) {
-        if (q < 0) t0 = 2;
-      } else if (p < 0) t0 = Math.max(t0, q / p);
-      else t1 = Math.min(t1, q / p);
-    }
-    if (t0 > t1) continue;
+      len = Math.hypot(du, dw),
+      reach = Math.min(1, 6 / Math.max(len, 1e-3)),
+      within = Math.abs(pu) < L && Math.abs(pw) < W;
+    if (!crowdCrosses(pu, pw, du, dw, within ? c.len / 2 : L, within ? c.hw + 0.1 : W, reach)) continue;
     // Beside the car, to its nearer corner (or straight out along it); past
     // its end, across.
     const su = pu + 0.3 * du >= 0 ? 1 : -1,
       u = su * (L + 0.15),
       w = Math.abs(pu) >= L ? qw : Math.abs(pw) > W ? Math.sign(pw) * W : pw;
-    return [c.x + c.hx * u - c.hz * w, c.z + c.hz * u + c.hx * w];
+    return [c.x + c.hx * u - c.hz * w, c.z + c.hz * u + c.hx * w, c];
   }
   return null;
+}
+// Whether the way from (pu, pw) by (du, dw), up to t = reach, enters the box
+// |u| < L, |w| < W (in a car's own frame).
+function crowdCrosses(pu, pw, du, dw, L, W, reach) {
+  let t0 = 0,
+    t1 = reach;
+  for (const [p, q] of [[-du, pu + L], [du, L - pu], [-dw, pw + W], [dw, W - pw]]) {
+    if (Math.abs(p) < 1e-9) {
+      if (q < 0) return false;
+    } else if (p < 0) t0 = Math.max(t0, q / p);
+    else t1 = Math.min(t1, q / p);
+  }
+  return t0 <= t1;
+}
+// A vehicle driving over the stripes whose way, a moment ahead, crosses the
+// walker's within the next 2.5 m: true to wait for it to go by (never once
+// already in its way: then on out of it).
+function crowdPassing(a, tx, tz) {
+  if (typeof traffic !== 'object' || !traffic || !Array.isArray(traffic.cars)) return false;
+  for (const c of traffic.cars) {
+    if (c.v < 0.8 || (a.x - c.x) ** 2 + (a.z - c.z) ** 2 > 144) continue;
+    const back = c.len / 2 + 0.6,
+      front = back + c.v * 1.5,
+      W = c.hw + 0.6 + (a.spread || 0),
+      pu = (a.x - c.x) * c.hx + (a.z - c.z) * c.hz,
+      pw = (a.z - c.z) * c.hx - (a.x - c.x) * c.hz,
+      qu = (tx - c.x) * c.hx + (tz - c.z) * c.hz,
+      qw = (tz - c.z) * c.hx - (tx - c.x) * c.hz,
+      du = qu - pu,
+      dw = qw - pw,
+      len = Math.hypot(du, dw);
+    let t0 = 0,
+      t1 = Math.min(1, 2.5 / Math.max(len, 1e-3));
+    for (const [p, q] of [[-du, pu + back], [du, front - pu], [-dw, pw + W], [dw, W - pw]]) {
+      if (Math.abs(p) < 1e-9) {
+        if (q < 0) t0 = 2;
+      } else if (p < 0) t0 = Math.max(t0, q / p);
+      else t1 = Math.min(t1, q / p);
+    }
+    if (t0 > 0 && t0 <= t1) return true;
+  }
+  return false;
 }
 // Back to walking along the crossed street's pavement, toward the junction
 // (after = 1) or away from it.
