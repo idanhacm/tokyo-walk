@@ -24,7 +24,7 @@ const TRAFFIC_CELL = 64;
 // the Ameyoko market lane, open water or outside the ward.
 function trafficDriveable(u, v) {
   return (
-    inside(u, v, data.border) &&
+    kerbInWard(u, v) &&
     !pedestrianStreet(u, v) &&
     !pavedPath(u, v) &&
     !(typeof ameyokoLane === 'function' && ameyokoLane(u, v)) &&

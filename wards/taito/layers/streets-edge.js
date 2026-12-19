@@ -282,7 +282,7 @@ function edgePlan(a, b, c, d, k) {
         if (len < 20) continue;
         const ok = [[-0.9, -0.3], [0.9, -0.3], [-0.9, 0.35], [0.9, 0.35]].every(([p, q]) => {
           const [u, v] = furnitureAt(seg, x + p, s * (z + q));
-          return !kerbBuilt(u, v) && !kerbOnRoad(u, v, -1, 1.5) && !kerbWet(u, v) && inside(u, v, data.border) && !stops.some(([, , X, Z]) => Math.hypot(u - X, v - Z) < 9);
+          return !kerbBuilt(u, v) && !kerbOnRoad(u, v, -1, 1.5) && !kerbWet(u, v) && kerbInWard(u, v) && !stops.some(([, , X, Z]) => Math.hypot(u - X, v - Z) < 9);
         });
         if (ok) add(x, s * z, 'bench', 1, { solid: [1.7, 0.55] });
       }

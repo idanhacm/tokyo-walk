@@ -552,14 +552,67 @@ function kerbCellsAround(u, v, r) {
   for (const id of ids) for (const p of kerbStillIn(id)) found.add(p);
   return found;
 }
+// The bounds (x0, z0, x1, z1) of an outline, a millimetre wider all round:
+// a point outside them is outside the outline (inside() is false there), so
+// a test against them spares inside() for all but the outlines a point is
+// near. Bounds of the snapshot's outlines in a cell, in kerbStillIn's order,
+// are kept with its list.
+function kerbBounds(paths) {
+  const box = [];
+  for (let n = 0; n < paths.length; n++) {
+    const p = paths[n];
+    let x0 = Infinity,
+      z0 = Infinity,
+      x1 = -Infinity,
+      z1 = -Infinity;
+    for (let i = 0; i < p.length; i += 2) {
+      if (p[i] < x0) x0 = p[i];
+      if (p[i] > x1) x1 = p[i];
+      if (p[i + 1] < z0) z0 = p[i + 1];
+      if (p[i + 1] > z1) z1 = p[i + 1];
+    }
+    box.push(x0 - 1e-3, z0 - 1e-3, x1 + 1e-3, z1 + 1e-3);
+  }
+  return box;
+}
+const kerbStillBox = new Map();
+// Whether an outline of the snapshot holds the point, or with r one of the
+// four points r away along the axes, looking in the 16 m cells of the point
+// and of the corners r away (each cell once; an outline in two cells may be
+// tested twice, which gives the same answer).
 function kerbBuilt(u, v, r = 0) {
-  for (const p of kerbCellsAround(u, v, r))
+  const c0 = hash(u, v),
+    c1 = hash(u - r, v - r),
+    c2 = hash(u + r, v - r),
+    c3 = hash(u + r, v + r),
+    c4 = hash(u - r, v + r);
+  return (
+    kerbBuiltIn(c0, u, v, r) ||
+    (c1 !== c0 && kerbBuiltIn(c1, u, v, r)) ||
+    (c2 !== c0 && c2 !== c1 && kerbBuiltIn(c2, u, v, r)) ||
+    (c3 !== c0 && c3 !== c1 && c3 !== c2 && kerbBuiltIn(c3, u, v, r)) ||
+    (c4 !== c0 && c4 !== c1 && c4 !== c2 && c4 !== c3 && kerbBuiltIn(c4, u, v, r))
+  );
+}
+function kerbBuiltIn(id, u, v, r) {
+  const list = kerbStillIn(id);
+  if (!list.length) return false;
+  let box = kerbStillBox.get(id);
+  if (!box || box.length !== list.length * 4) {
+    box = kerbBounds(list);
+    if (kerb.ready) kerbStillBox.set(id, box);
+  }
+  const R = Math.abs(r);
+  for (let n = 0, b = 0; n < list.length; n++, b += 4) {
+    if (u + R < box[b] || u - R > box[b + 2] || v + R < box[b + 1] || v - R > box[b + 3]) continue;
+    const p = list[n];
     if (
       inside(u, v, p) ||
       (r &&
         (inside(u - r, v, p) || inside(u + r, v, p) || inside(u, v - r, p) || inside(u, v + r, p)))
     )
       return true;
+  }
   return false;
 }
 // Water or land, remembered per 8 m cell where no shoreline comes near
@@ -569,9 +622,49 @@ function kerbWet(u, v) {
   const id = hash(u, v, 8);
   let wet = kerbWetCells.get(id);
   if (wet !== undefined) return wet;
-  wet = data.water.some(([outer, ...holes]) => inside(u, v, outer) && !holes.some((h) => inside(u, v, h)));
+  // Only the waters whose outer ring's bounds hold the point can hold it.
+  const box = kerbWaterBox || (kerbWaterBox = kerbBounds(data.water.map((rings) => rings[0])));
+  wet = false;
+  for (let w = 0, b = 0; w < data.water.length && !wet; w++, b += 4) {
+    if (u < box[b] || u > box[b + 2] || v < box[b + 1] || v > box[b + 3]) continue;
+    const rings = data.water[w];
+    if (!inside(u, v, rings[0])) continue;
+    wet = true;
+    for (let i = 1; i < rings.length; i++) if (inside(u, v, rings[i])) wet = false;
+  }
   if (!kerbNearShore(u, v)) kerbWetCells.set(id, wet);
   return wet;
+}
+let kerbWaterBox = null;
+// In the ward or not, remembered as kerbWet is, per 8 m cell where the
+// border comes near neither it nor its neighbours (kerbNearBorder): the
+// border then stays more than 6 m from all of the cell, which is wholly in
+// or out.
+const kerbWardCells = new Map();
+function kerbInWard(u, v) {
+  const id = hash(u, v, 8);
+  let into = kerbWardCells.get(id);
+  if (into !== undefined) return into;
+  into = inside(u, v, data.border);
+  if (!kerbNearBorder(u, v)) kerbWardCells.set(id, into);
+  return into;
+}
+let kerbBorder = null;
+function kerbNearBorder(u, v) {
+  if (!kerbBorder) {
+    kerbBorder = new Set();
+    edges(
+      data.border,
+      (a, b, c, d) => {
+        const n = Math.ceil(Math.hypot(c - a, d - b) / 4) || 1;
+        for (let i = 0; i <= n; i++) kerbBorder.add(hash(a + ((c - a) * i) / n, b + ((d - b) * i) / n, 8));
+      },
+      true,
+    );
+  }
+  for (let i = -1; i <= 1; i++)
+    for (let j = -1; j <= 1; j++) if (kerbBorder.has(hash(u + i * 8, v + j * 8, 8))) return true;
+  return false;
 }
 // 8 m cells crossed by a mapped shoreline. Embankment walks and canal edges
 // keep their open views, so no poles or kerb props stand within a cell of them.
@@ -596,7 +689,7 @@ function kerbNearShore(u, v) {
 }
 function kerbBanned(u, v) {
   return (
-    !inside(u, v, data.border) ||
+    !kerbInWard(u, v) ||
     pedestrianStreet(u, v) ||
     pavedPath(u, v) ||
     reserveSite(u, v) ||
@@ -609,16 +702,30 @@ function kerbBanned(u, v) {
     parks.some(([x, z, a, b]) => ((u - x) / a) ** 2 + ((v - z) / b) ** 2 < 1)
   );
 }
+// The widest radius taken so far: the reach of kerbTaken's look round.
+let kerbTakenReach = 0;
 function kerbTake(u, v, r) {
   const id = hash(u, v, 4);
   if (!kerb.taken.has(id)) kerb.taken.set(id, []);
   kerb.taken.get(id).push([u, v, r]);
+  if (r > kerbTakenReach) kerbTakenReach = r;
 }
+const kerbNone = [];
+// A spot taken within r of (u, v), in the 4 m cells around it. A cell holds
+// the spots of its own square, so one wholly beyond reach of every taken
+// radius is passed over unread.
 function kerbTaken(u, v, r) {
-  for (let i = -1; i <= 1; i++)
-    for (let j = -1; j <= 1; j++)
-      for (const [x, z, R] of kerb.taken.get(hash(u + i * 4, v + j * 4, 4)) || [])
+  const reach = r + kerbTakenReach + 1e-6;
+  for (let i = -1; i <= 1; i++) {
+    const x0 = Math.floor((u + i * 4) / 4) * 4;
+    if (u + reach < x0 || u - reach > x0 + 4) continue;
+    for (let j = -1; j <= 1; j++) {
+      const z0 = Math.floor((v + j * 4) / 4) * 4;
+      if (v + reach < z0 || v - reach > z0 + 4) continue;
+      for (const [x, z, R] of kerb.taken.get(hash(u + i * 4, v + j * 4, 4)) || kerbNone)
         if (Math.hypot(x - u, z - v) < r + R) return true;
+    }
+  }
   return false;
 }
 // The widest road surface that covers this point, other than the given row.
