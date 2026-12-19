@@ -445,11 +445,18 @@ function templeLanterns() {
     // The stalls' lanterns along Nakamise share the plain paper.
     ['lanternPaper', 256 / 11],
     ['lanternCrimson', 256 / 11],
+    // Glowing pictures lit as the blessing lantern is (not as the street)
+    // take its program with the ribs off (0 rings), one program less to
+    // build. sharePrograms() calls this again once all of them exist.
+    ['signteaNoren', 0],
+    ['signteaTag', 0],
+    ['signCredits', 0],
   ]) {
     const m = materials[key];
-    if (!m || m.userData.templeRibs) continue;
+    if (!m || m.userData.templeRibs !== undefined) continue;
+    if (!ribs && (m.userData.lit === 'street' || m.customProgramCacheKey !== T.Material.prototype.customProgramCacheKey)) continue;
     m.userData.templeRibs = ribs;
-    const count = { value: ribs };
+    const count = ribs ? { value: ribs } : templeRibsNone;
     templeRibCounts.set(m, count);
     if (m.userData.lit === 'street') continue;
     const before = m.onBeforeCompile;

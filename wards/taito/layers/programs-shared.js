@@ -105,6 +105,8 @@ function sharedChunks() {
   return true;
 }
 function sharePrograms() {
+  // Signs that take the paper lanterns' program (temple-finish.js).
+  if (typeof templeLanterns === 'function') templeLanterns();
   if (!sharedChunks()) return;
   if (!sharedBlank) {
     sharedBlank = new T.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
