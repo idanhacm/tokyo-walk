@@ -682,7 +682,9 @@ function vehicleMaterial(map, surface, far, { near = !far, driver = false, reach
   vec2 vehicleUV = (vVehicleSite.xz - streetCenter) / 96. + .5;
   vec3 vehicleField = texture2D(streetField, clamp(vehicleUV, 0., 1.)).rgb;
   float vehicleNearField = 1. - smoothstep(24., 35., distance(vVehicleSite.xz, cameraPosition.xz));
-  float vehicleLow = 1. - .32 * exp(-max(vVehicleSite.y, 0.) * 3.2);
+  // Low down the body sees the dark road and the shade under it, the more
+  // so where it turns to face down.
+  float vehicleLow = 1. - (.34 + .16 * clamp(-inverseTransformDirection(normal, viewMatrix).y, 0., 1.)) * exp(-max(vVehicleSite.y, 0.) * 2.9);
   float vehicleAO = mix(vehicleLow, mix(vehicleField.r, 1., .4), (1. - smoothstep(0., .75, vVehicleSite.y)) * vehicleNearField);
   float vehicleLamp = lampPower * .88 * vehicleNearField * vehicleField.g * exp(-abs(vVehicleSite.y - 2.5) * .38);
   outgoingLight = outgoingLight * mix(.26, 1., vehicleAO) + diffuseColor.rgb * (1. - metalnessFactor) * vec3(1., .49, .18) * vehicleLamp;
