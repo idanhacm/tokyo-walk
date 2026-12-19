@@ -427,7 +427,7 @@ function waterShader(shader, head) {
         waterSlope += rainHit.xy * .06 * rainNear;
         rainSplash = rainHit.z * rainNear;
       }
-      waterVar += .0012;
+      waterVar += .0004 * (1. - rainNear);
     }
     #endif
     // The resolved slope tilts the normal; what the pixel cannot hold widens
