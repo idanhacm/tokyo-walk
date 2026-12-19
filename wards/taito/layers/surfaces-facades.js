@@ -137,7 +137,9 @@ function facadeRelief(px, S) {
   }
   const grey = facadeMeans.map((m) => Math.sqrt(0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2])),
     glassy = facadeCells.map(([name]) => name === 'curtain' || name === 'office'),
-    matte = facadeCells.map(([name]) => ['alc', 'stained', 'mortar', 'corridor'].includes(name));
+    // Fair-faced concrete ('stained') is smooth: its painted stains would
+    // sink into pits, and the finish shader draws its joints and tie holes.
+    matte = facadeCells.map(([name]) => ['alc', 'mortar', 'corridor'].includes(name));
   // Height: grout, joints and reveal shadows sink; light sills, slab edges
   // and rails stand proud; the faces of tiles and panels stay flat (no
   // per-tile bumps). Glass sits low in its reveal.
@@ -216,6 +218,12 @@ function facadeMixGlsl() {
     float facadeMirror=step(1.5,facadeFlip[facadeI])*step(.5,fract(facadeBlock*2.));
     float facadeDist=length(vViewPosition);
     vec4 facadeR=facadeRects[facadeI];
+    // A blank side wall (facadeBlankWall in buildings-facades.js): its v
+    // starts at 8192 under the coping and runs down, and it has no windows.
+    // Flag 1 there marks the outline of a house pulled down next door.
+    float facadeBlank=step(8000.,vMapUv.y);
+    float facadeGhost=facadeTop*facadeBlank;
+    if(facadeBlank>.5){facadeR=vec4(-1.);facadeTop=0.;}
     // The building's own random (its tint carries it: facadeJitter) and the
     // wall's frame: outward normal and the direction u runs along it.
     float facadeBld=fract(dot(vColor.rgb,vec3(123.71,371.13,59.37)));
@@ -233,6 +241,12 @@ function facadeMixGlsl() {
     float facadeGlass=1.-smoothstep(.15,.35,facadeTex.a);
     float facadeWall=smoothstep(.65,.85,facadeTex.a);
     if(facadeInReveal>.5){facadeGlass=0.;facadeWall=1.;}
+    float facadeSideWin=0.;
+    if(facadeBlank>.5){
+      facadeSideWin=facadeSideWindow((facadeLocal.x-facadeFlags*16.)*7.2,(vMapUv.y-8192.)*6.4,site.y,facadeBld,length(fwidth(site)));
+      facadeTex=vec4(mix(facadeMeanColour[facadeI],vec3(.5,.52,.52),step(.25,facadeSideWin)),1.);
+      facadeGlass=step(.75,facadeSideWin);facadeWall=1.-step(.25,facadeSideWin);
+    }
     // One random per window across the whole building, one per storey.
     vec2 facadeId=floor(vMapUv*2.);
     float facadeH=fract(sin(dot(facadeId,vec2(41.37,289.13)))*15731.7);
@@ -250,7 +264,7 @@ function facadeMixGlsl() {
       facadeF0=facadeGk<.35?vec3(.1):facadeGk<.72?vec3(.22,.26,.29):vec3(.24,.21,.17);
       facadeTrans=facadeGk<.35?vec3(.6,.66,.64):facadeGk<.72?vec3(.26,.32,.34):vec3(.34,.29,.24);
     }
-    float facadeCover=0.,facadeShine=0.,facadeDirt=0.,facadeScreen=0.,facadeGrille=0.;
+    float facadeCover=0.,facadeShine=0.,facadeDirt=0.,facadeScreen=0.,facadeGrille=0.,facadeOpen=0.;
     vec3 facadeCloth=vec3(.82);
     // Folds, slats and lace fade before they can shimmer; edges are as soft
     // as a pixel.
@@ -258,7 +272,10 @@ function facadeMixGlsl() {
     vec2 facadeAA=fwidth(facadeWin)+1e-4;
     // The cover, shine and dust of a pane: none on the wall and the frames,
     // where every use of them is weighed by facadeGlass.
-    if(facadeGlass>0.){
+    if(facadeBlank>.5&&facadeGlass>0.){
+      // The stair's wired, frosted glass.
+      facadeCover=.88;facadeCloth=vec3(.4,.42,.43);facadeShine=.8;
+    }else if(facadeGlass>0.){
       float k=fract(sin(dot(facadeId,vec2(17.13,91.71)))*24634.63),k2=fract(k*31.7+facadeH*7.3);
       float wx=facadeWin.x,wy=facadeWin.y,fine=facadeFine;
       vec2 aa=facadeAA;
@@ -281,35 +298,69 @@ function facadeMixGlsl() {
         float folds=mix(1.,.8+.2*sin(wx*95.+k*20.),fine);
         float side=.07+.13*fract(k*5.3);
         float drapes=max(1.-smoothstep(side-aa.x,side+aa.x,wx),smoothstep(1.-side-aa.x,1.-side+aa.x,wx));
-        if(k<.4){
+        // Most Tokyo homes keep lace drawn by day; a window here and there
+        // is a store room with boxes against the glass, an old house's paper
+        // screen, film over the lower panes or a sash slid open.
+        if(k<.2){
           // Open, the drapes pulled to the sides.
           facadeCover=drapes*.97;facadeCloth=tone*folds;facadeShine=.22;
-        }else if(k<.68){
+        }else if(k<.5){
           // Lace across, drapes at the sides.
           float lace=mix(.84,.8+.08*sin(wx*170.)*sin(wy*120.),fine)*mix(1.,.93+.07*sin(wx*60.+k*9.),fine);
-          facadeCover=max(drapes*.97,.66);facadeCloth=mix(vec3(.88,.87,.83)*lace,tone*folds,drapes);facadeShine=mix(.62,.22,drapes);
-        }else if(k<.79){
+          facadeCover=max(drapes*.97,.8);facadeCloth=mix(vec3(.9,.89,.85)*lace,tone*folds,drapes);facadeShine=mix(.62,.22,drapes);
+        }else if(k<.57){
           // Drapes drawn, with a gap where they meet.
           float w=.03+.03*k2;
           float gap=1.-smoothstep(w-aa.x,w+aa.x,abs(wx-.35-.3*k2));
           facadeCover=(1.-gap)*.97;facadeCloth=tone*folds;facadeShine=.24;
-        }else if(k<.86){
+        }else if(k<.67){
           // A blind part way down.
           float down=.3+.7*k2;
           facadeCover=smoothstep(1.-down-aa.y,1.-down+aa.y,wy)*.95;
           facadeCloth=mix(vec3(.85,.84,.79),vec3(.7,.63,.5),step(.72,k2))*mix(.88,.74+.26*step(.28,fract(wy*22.)),fine);
           facadeShine=.42;
-        }else if(k<.9){
+        }else if(k<.72){
           // A roll screen right down, a line of light under it.
           facadeCover=smoothstep(.06-aa.y,.06+aa.y,wy)*.96;
           facadeCloth=mix(vec3(.9,.88,.84),tone*1.2,step(.5,k2));facadeShine=.5;
-        }else if(k<.94){
+        }else if(k<.76){
           // Nothing hung: the room as it is.
           facadeCover=0.;
-        }else{
+        }else if(k<.82){
           // Frosted glass of a bathroom or stair.
           facadeCover=.84;facadeCloth=vec3(.74,.76,.76);facadeShine=.78;
           facadeGrille=step(.25,k2);
+        }else if(k<.87){
+          // Cardboard boxes stacked against the glass in three or four
+          // columns of their own heights, a seam between the boxes.
+          float n=3.+step(.5,k2),c=floor(wx*n),cx=fract(wx*n);
+          float hb=facadeHash(vec2(c,k*31.7)),tall=.22+.6*hb,per=tall/(1.+floor(fract(hb*7.3)*3.));
+          float bi=floor(wy/per),fy=fract(wy/per),ex=min(cx,1.-cx)/n,ey=min(fy,1.-fy)*per;
+          float seam=max(1.-smoothstep(.008,.008+aa.x,ex),1.-smoothstep(.01,.01+aa.y,ey));
+          float hc=facadeHash(vec2(c*5.+bi,k*7.));
+          vec3 kraft=hc<.7?vec3(.56,.43,.29)*(.85+.3*fract(hc*9.)):hc<.88?vec3(.82,.8,.76):vec3(.62,.6,.52);
+          float box=1.-smoothstep(tall-aa.y,tall+aa.y,wy);
+          facadeCover=box*.99;facadeCloth=kraft*mix(1.,.5,seam*fine)*(1.-.12*step(.45,abs(fy-.5))*fine);
+          facadeShine=.04;
+        }else if(k<.93){
+          if(k2<.55){
+            // A paper screen behind the glass, its bars making small panes.
+            vec2 g=abs(fract(vec2(wx*mix(4.,6.,fract(k*3.7)),wy*mix(4.,7.,fract(k*9.1))))-.5);
+            float bar=fine*(1.-smoothstep(.43,.47,max(g.x,g.y)));
+            facadeCover=.93;facadeCloth=mix(vec3(.88,.86,.8),vec3(.38,.3,.22),bar);facadeShine=.7;
+          }else{
+            // Frosted film over the lower panes, clear above.
+            float film=1.-smoothstep(.55+.2*k2-aa.y,.55+.2*k2+aa.y,wy);
+            facadeCover=film*.85;facadeCloth=vec3(.78,.8,.8);facadeShine=.75;
+          }
+        }else{
+          // A sash slid open: its pane stands over the other half, and the
+          // open half shows the room through no glass, an insect screen
+          // across it on some.
+          float half_=step(.5,k2)>.5?1.-smoothstep(.5-aa.x,.5+aa.x,wx):smoothstep(.5-aa.x,.5+aa.x,wx);
+          facadeOpen=half_;
+          facadeScreen=half_*step(.4,fract(k2*7.1));
+          facadeCover=drapes*.97;facadeCloth=tone*folds;facadeShine=.22;
         }
       }
       // An aluminium grille of upright bars over the frosted ones, rails at
@@ -435,6 +486,7 @@ function facadeMixHead() {
     `const float facadeFlip[${n}]=float[${n}](` + facadeCells.map(([name]) => (facadeVariety[name] ?? 2).toFixed(1)).join(',') + ');\n' +
     `const float facadeDepths[${n}]=float[${n}](` + facadeCells.map(([name]) => (facadeReveals[name] ?? 0).toFixed(3)).join(',') + ');\n' +
     `const vec3 facadeKinds[${n}]=vec3[${n}](` + facadeCells.map(([name]) => 'vec3(' + (facadeFinishes[name] || [0, 0, 0]).map((v) => v.toFixed(1)).join(',') + ')').join(',') + ');\n' +
+    `const float facadeTrails[${n}]=float[${n}](` + facadeCells.map(([name]) => (facadeTrailKinds[name] || 0).toFixed(1)).join(',') + ');\n' +
     facadeFinishFunctions
   );
 }
@@ -444,6 +496,10 @@ const facadeReveals = {
   mosaic: 0.11, alc: 0.07, beige: 0.12, grey: 0.12, curtain: 0.03, stained: 0.16, brown: 0.08, mortar: 0.06,
   balcony: 0.06, railing: 0.06, corridor: 0.08, office: 0.04, ribbon: 0.07, banded: 0.13, lobby: 0.05,
 };
+// Which walls carry rain trails (facadeTrail): 2 under the sills of their
+// windows and from the coping, 1 from the coping only (the balconies keep the
+// sills' water to themselves; glass walls have no coping to run from).
+const facadeTrailKinds = { mosaic: 2, alc: 2, beige: 1, grey: 2, stained: 2, brown: 2, mortar: 2, balcony: 1, railing: 1, corridor: 1, ribbon: 2, banded: 2 };
 // The finishes a cell's wall may take, for 45 %, 35 % and 20 % of its
 // buildings: 1 mosaic, 2 small tile (45 x 95 mm), 3 brick tile, 4 large
 // tile, 5 fair-faced concrete, 6 ALC panels, 7 mortar.
@@ -552,6 +608,134 @@ vec3 facadeFinishAt(float m,vec2 p,float b,vec3 c,float fw,vec2 bay,vec4 rect,ve
     rough=.9;
   }
   return mul;
+}
+// One rain trail dx m beside a point below m under where the water leaves
+// the wall (a sill end, a drip, the coping), with random h: 0.3 to 2.7 m long,
+// 3 to 11 cm wide and spreading as it runs, wandering a little; darkest at
+// its head. Filtered over the pixel's footprint fw (m), so a trail finer
+// than a pixel fades to its share of the pixel.
+float facadeTrailOne(float dx,float below,float h,float fw){
+  float L=.4+2.6*h*h,w=.05+.11*fract(h*7.7)+.05*below/L;
+  float d=abs(dx-.02*sin(below*7.+h*40.)-.01*sin(below*19.+h*13.));
+  float f=max(fw,.002);
+  float cov=clamp((w*.5-d)/f+.5,0.,1.)*min(1.,1.6*w/f);
+  float run=smoothstep(0.,.04,below)*(1.-smoothstep(L*.15,L,below));
+  // A faint wash either side, where the drips splash and spread.
+  float wash=(1.-smoothstep(0.,w*2.+.1,d))*.35;
+  return max(cov,wash)*run*(.55+.45*fract(h*3.31));
+}
+// Rain trails on a wall: water leaves each sill at its ends (and now and then
+// off its middle) and runs down to the window below, and under the parapet
+// it hangs from the coping in streaks along the top storey. bay and R are in
+// bay space (3.6 by 3.2 m), wid the window's id, fw the pixel's footprint
+// (m), b the building's random, top 1 on the top storey (vy its V), along
+// the metres along the wall, sills 1 where windows have sills of their own.
+float facadeTrail(vec2 bay,vec4 R,vec2 wid,float fw,float b,float top,float vy,float along,float sills){
+  float t=0.;
+  if(sills>.5){
+    // Below the window of this storey, or of the storey above.
+    float below=-1.;
+    vec2 id=wid;
+    if(bay.y<R.y)below=(R.y-bay.y)*3.2-.11;
+    else if(bay.y>R.w+.02){below=(1.-bay.y+R.y)*3.2-.11;id.y+=1.;}
+    if(below>0.){
+      float h1=facadeHash(id+vec2(.13,.71)+b*7.),h2=facadeHash(id+vec2(.57,.29)+b*11.),h3=facadeHash(id*1.7+vec2(3.1,b*5.));
+      if(R.x<.035){
+        // Ribbon windows: drips off the long sill at some mullions.
+        float s=bay.x*4.,k=floor(s);
+        float h=facadeHash(vec2(id.x*4.+k,id.y)+b*3.);
+        if(h<.45)t=facadeTrailOne((fract(s)-.5)*.9,below,fract(h*9.1),fw);
+      }else{
+        float xa=R.x-.039,xb=R.z+.039;
+        if(h1<.8)t=facadeTrailOne((bay.x-xa)*3.6,below,h1*1.25,fw);
+        if(h2<.8)t=max(t,facadeTrailOne((bay.x-xb)*3.6,below,h2*1.25,fw));
+        if(h3<.4)t=max(t,.7*facadeTrailOne((bay.x-mix(xa,xb,.2+.6*fract(h3*13.)))*3.6,below,fract(h3*7.)*.6,fw));
+      }
+    }
+  }
+  if(top>.5){
+    // From the coping down the top storey, every 0.4 to 1.2 m.
+    float s=along/.8,k=floor(s),h=facadeHash(vec2(k,b*23.));
+    float below=(1.-fract(vy*2.))*3.2-.04;
+    if(h<.7)t=max(t,facadeTrailOne((fract(s)-.5-.3*(fract(h*5.3)-.5))*.8,below,fract(h*17.3),fw));
+  }
+  return t;
+}
+// The years on a blank side wall at along m from its end nearer the road,
+// below m under its coping and y m above the ground, on a building of
+// random b: rain runs off the coping in long soft streaks, darkest at their
+// heads, and keeps the top damp; a sign once fixed near the road has left a
+// cleaner patch with its bolt holes; where a house next door was pulled
+// down (ghost) its outline stays, the old party wall inside it patched and
+// greyer, the tar of its roof flashing along the line of the roof.
+vec3 facadeSideWall(float along,float below,float y,float b,float fw,float ghost){
+  float f=max(fw,.002);
+  // Fine streaks every 0.42 m, two in three carrying one; past a few
+  // centimetres a pixel they fade to their mean, before they can shimmer.
+  float s=along/.42,k=floor(s),h=facadeHash(vec2(k,b*37.)),h2=fract(h*13.1),h3=fract(h*71.3);
+  float t=0.,far=smoothstep(.04,.12,f);
+  if(h<.7&&far<1.){
+    float L=1.2+13.*h2*h2,w=.08+.3*h3*h3+.06*below/L;
+    float d=abs((fract(s)-.5)*.42+.05*sin(below*1.1+h*20.)+.02*sin(below*3.7+h*7.));
+    float cov=1.-smoothstep(0.,w*.5+f,d);
+    t=cov*smoothstep(0.,.25,below)*(1.-smoothstep(L*.25,L,below))*(.35+.65*fract(h*5.7));
+  }
+  t=mix(t,.1*(1.-smoothstep(1.,9.,below)),far);
+  // Broad stains under the joints of the coping, every 1.8 m, that read from afar.
+  float s2=along/1.8,g=facadeHash(vec2(floor(s2),b*53.)),g2=fract(g*17.3),g3=fract(g*29.1);
+  float L2=3.+18.*g2*g2,w2=.3+.8*g3,d2=abs((fract(s2)-.5)*1.8+.4*(fract(g*3.3)-.5));
+  t=max(t,(1.-smoothstep(w2*.1,w2*.5,d2))*(1.-smoothstep(L2*.15,L2,below))*smoothstep(0.,.4,below)*(.3+.35*fract(g*7.7))*step(g,.85));
+  float damp=(1.-smoothstep(0.,.5+1.4*fract(b*7.3),below))*(.6+.4*facadeHash(vec2(floor(along/1.7),b)));
+  float dark=max(t,damp*.7);
+  vec3 mul=vec3(1.);
+  // The patch of a sign: cleaner, with a line of dirt round it and its bolts.
+  if(fract(b*3.7)<.35){
+    vec2 lo=vec2(.5+1.5*fract(b*11.3),1.+2.*fract(b*5.9)),sz=vec2(1.4+1.8*fract(b*23.1),3.+5.*fract(b*2.9));
+    vec2 q=vec2(along,below)-lo;
+    if(q.x>-.05&&q.y>-.05&&q.x<sz.x+.05&&q.y<sz.y+.05){
+      vec2 e=min(q,sz-q);
+      float in_=smoothstep(-f,f,min(e.x,e.y));
+      dark*=1.-.8*in_;
+      mul*=mix(1.,1.06,in_);
+      float rim=(1.-smoothstep(0.,.05+f,abs(min(e.x,e.y))));
+      mul*=1.-.18*rim;
+      vec2 bq=vec2(min(e.x,sz.x-e.x),mod(q.y+.25,1.)-.25);
+      float bolt=(1.-smoothstep(.015,.015+f,length(vec2(e.x-.08,bq.y))))*step(.05,e.y);
+      mul*=1.-.6*bolt*(1.-smoothstep(.01,.03,f));
+    }
+  }
+  // The outline of a house pulled down beside the wall.
+  if(ghost>.5){
+    float D=5.5+4.5*fract(b*19.7),E=5.4+.8*fract(b*29.3),p=.5+.15*fract(b*41.1),c=.4+D*.5;
+    float roof=E+(D*.5-abs(along-c))*p;
+    float ins=step(.4,along)*step(along,.4+D);
+    float e=roof-y;
+    if(ins>.5&&e>-.2){
+      float inside=smoothstep(-f,f,e);
+      float panel=facadeHash(floor(vec2(along/.91,y/.61))+b*5.);
+      mul*=mix(vec3(1.),vec3(.84,.83,.81)*(.94+.12*panel),inside);
+      dark*=1.-.75*inside;
+      float tar=1.-smoothstep(.06,.1+f,abs(e-.05));
+      mul*=1.-.55*tar;
+    }
+    // The old house's wall line, where its rendered end met the party wall.
+    float edge=1.-smoothstep(.03,.05+f,abs(along-.4-D));
+    mul*=1.-.3*edge*step(y,roof)*step(.3,y);
+  }
+  // Side walls are seen to less often than the street front.
+  return mul*mix(vec3(.95),vec3(.45,.43,.4),dark);
+}
+// A column of small windows of the stair on some blank side walls, about
+// 3 to 9 m from the end nearer the road, one per storey above the first:
+// 1 on their glass, 0.5 on their frames.
+float facadeSideWindow(float along,float below,float y,float b,float fw){
+  if(fract(b*13.9)>.55||y<3.6)return 0.;
+  float x=abs(along-3.-6.*fract(b*47.3)),hw=.3+.15*fract(b*3.1);
+  float v=mod(below-.9-.6*fract(b*7.9),3.2),hh=.9+.4*fract(b*5.3);
+  float f=max(fw,.002);
+  float frame=(1.-smoothstep(hw+.04,hw+.04+f,x))*(1.-smoothstep(hh+.04,hh+.04+f,abs(v-hh*.5)+hh*.5));
+  float glass=(1.-smoothstep(hw-f,hw,x))*(1.-smoothstep(hh-f,hh,abs(v-hh*.5)+hh*.5));
+  return max(frame*.5,glass);
 }
 `;
 // The photo walls' picture (two storeys of two bays) turned about and
@@ -668,6 +852,15 @@ function facadeAgeGlsl(concrete, atlas = false) {
           under=(1.-smoothstep(0.,.06+.3*sn2,sill))*smoothstep(.4,.75,sn2);
         }
         diffuseColor.rgb*=1.-(soot*.34+under*.22)*facadeWall*age;
+        // A blank side wall: streaks the full height from the coping, the
+        // patch a sign has left, the outline of a house pulled down.
+        if(facadeBlank>.5&&facadeNew>.5)
+          diffuseColor.rgb*=mix(vec3(1.),facadeSideWall((facadeLocal.x-facadeFlags*16.)*7.2,(vMapUv.y-8192.)*6.4,site.y,facadeBld,facadeFw,facadeGhost),facadeWall*min(age,1.));
+        // Rain trails from the sills and the coping, as dark as the years.
+        else if(facadeNew>.5&&ageDist<150.&&facadeTrails[facadeI]>.5){
+          float trail=facadeTrail(facadeBay,facadeR,facadeId,facadeFw,facadeBld,facadeTop,facadeLocal.y,ageAlong,step(1.5,facadeTrails[facadeI]));
+          diffuseColor.rgb*=mix(vec3(1.),vec3(.4,.38,.35),trail*facadeWall*min(age,1.)*(1.-smoothstep(110.,150.,ageDist)));
+        }
       }
     }` : ''}`;
 }
@@ -732,7 +925,7 @@ function facadeSurfaceShader(shader, key) {
       // neither reads the relief.
       vec3 facadeN=facadeInReveal>.5?facadeRevealN:vec3(0.,0.,1.);
       if(facadeInReveal<.5&&facadeGlass<1.){
-        facadeN=textureGrad(normalMap,facadeAtlas,facadeGx,facadeGy).xyz*2.-1.;
+        facadeN=facadeBlank>.5?vec3(0.,0.,1.):textureGrad(normalMap,facadeAtlas,facadeGx,facadeGy).xyz*2.-1.;
         facadeN.x*=1.-2.*facadeMirror;
         facadeN.xy*=normalScale;
         // Glass is flat: the painted relief belongs to the frames and the wall.
