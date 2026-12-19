@@ -1199,7 +1199,7 @@ function crowdDrop(a) {
   a.on = false;
   if (a.seat) a.seat.busy = null;
   a.seat = a.cx = a.zeb = a.zebNext = a.rite = null;
-  for (const m of a.members) (m.on = false), (m.hold = null), (m.talk = false), (m.hy = 0), (m.y = undefined);
+  for (const m of a.members) (m.on = false), (m.hold = null), (m.talk = false), (m.hy = 0), (m.y = undefined), (m.furl = undefined), (m.umbT = 0);
   a.members.length = 0;
   a.lead = 0;
 }
@@ -1554,6 +1554,9 @@ function crowdLists() {
     row.set(m.data, 8);
     row[36] = m.hy;
     crowdHold(m, a, row, dt);
+    // Under a roof an umbrella comes down furled (pExtra.w, a seat's height
+    // on a seat, which holds no umbrella).
+    if (kind !== 3 && m.data[4] & (1 << PEOPLE_ZONES.umbrella)) row[31] = crowdFurl(m, dt);
     for (let i = 0; i < L.length; i++) if (d > bands[i][0] - PEOPLE_MARGIN && d < bands[i][1] + PEOPLE_MARGIN) write(L[i], row);
     // A sitter's shade lies under the seat, behind the feet.
     const back = a.state === 3 ? 0.28 : 0;
@@ -1618,6 +1621,63 @@ function crowdHold(m, a, row, dt) {
   row[37] = m.ht[0];
   row[38] = m.ht[1];
   row[39] = m.ht[2];
+}
+// Umbrellas under cover. People lower and furl them a step under a roof
+// that runs on ahead (the viaduct's deck, a station or temple roof, an
+// arcade, a market's tarps or a stall's eaves), stand under one furled, and
+// put them up again a step or two before they walk out into the rain. The
+// rain's cover map (rain.js: the height at which the rain stops, painted
+// round the walker) is read back once each time it is painted. The furl
+// eases over about a second; a new crowd, or someone first seen with a map,
+// starts as they would be.
+const crowdCover = { at: null, data: null, w: 0, h: 0, x: 0, z: 0, k: 0 };
+function crowdCoverAt(x, z) {
+  const s = typeof rainState === 'object' && rainState ? rainState : null,
+    C = crowdCover;
+  if (!s || !s.coverCanvas || !s.coverAt || !s.coverFrame) return -1;
+  if (C.at !== s.coverAt) {
+    C.at = s.coverAt;
+    const cv = s.coverCanvas,
+      f = s.coverFrame.value;
+    try {
+      C.data = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, cv.width, cv.height).data;
+    } catch {
+      C.data = null;
+    }
+    C.w = cv.width;
+    C.h = cv.height;
+    C.x = f.x;
+    C.z = f.y;
+    C.k = f.z;
+  }
+  if (!C.data) return -1;
+  const u = (x - C.x) * C.k + 0.5,
+    v = (z - C.z) * C.k + 0.5;
+  if (!(u >= 0 && u < 1 && v >= 0 && v < 1)) return -1;
+  return C.data[(Math.floor(v * C.h) * C.w + Math.floor(u * C.w)) * 4] * (32 / 255);
+}
+// Covered at d metres along the walk: over head height there and a step to
+// either side, so walking along a wall or a cover's edge does not count.
+function crowdUnder(m, d) {
+  const fx = Math.sin(m.h),
+    fz = -Math.cos(m.h),
+    x = m.x + fx * d,
+    z = m.z + fz * d,
+    sx = -fz * 0.3,
+    sz = fx * 0.3;
+  return crowdCoverAt(x, z) > 2.05 && crowdCoverAt(x + sx, z + sz) > 2.05 && crowdCoverAt(x - sx, z - sz) > 2.05;
+}
+function crowdFurl(m, dt) {
+  const known = crowdCoverAt(m.x, m.z) >= 0;
+  let t = m.umbT || 0;
+  if (!known) t = 0;
+  else if (!t) t = crowdUnder(m, 0) && crowdUnder(m, -0.4) && crowdUnder(m, 0.9) && crowdUnder(m, 2.5) ? 1 : 0;
+  else if (!crowdUnder(m, 0) || !crowdUnder(m, 1.6)) t = 0;
+  m.umbT = t;
+  if (dt < 0 || m.furl === undefined || (known && !m.furlKnown)) m.furl = t;
+  else if (dt > 0) m.furl = clamp(m.furl + (t ? 1 : -1.35) * dt / (0.9 + 0.5 * ((m.data[11] * 31.7) % 1)), 0, 1);
+  m.furlKnown = known;
+  return m.furl;
 }
 function crowdHoldAt(m, p, gap, out) {
   const parent = m.kind === 'child' ? p : m,

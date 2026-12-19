@@ -1114,7 +1114,7 @@ function peopleBody(level) {
       const x = P[i * 3],
         y = P[i * 3 + 1],
         z = P[i * 3 + 2],
-        k = 0.45 * peopleSmooth(0.0, 0.05, z) * (1 - 0.8 * gs(x, 0, 0.013) * peopleSmooth(1.53, 1.545, y) * peopleSmooth(1.615, 1.6, y)) * (1 - 0.6 * gs(x, 0, 0.02) * gs(y, 1.505, 0.02)),
+        k = 0.18 * peopleSmooth(0.0, 0.05, z) * (1 - 0.8 * gs(x, 0, 0.013) * peopleSmooth(1.53, 1.545, y) * peopleSmooth(1.615, 1.6, y)) * (1 - 0.6 * gs(x, 0, 0.02) * gs(y, 1.505, 0.02)),
         ex = x / 0.074 ** 2,
         ey = (y - 1.585) / 0.118 ** 2,
         ez = (z - 0.004) / 0.094 ** 2,
@@ -1446,6 +1446,12 @@ if ((pZone == 6 && pAux.z > .5 && (((pFlags >> 18u) & 1u) == 1u || pBeanie)) || 
 int pBone = int(pSkin.x + .5);
 float pT = peopleTime + pLook.w * 61.;
 float pKimono = float((pFlags >> 12u) & 1u), pUmb = float((pFlags >> 17u) & 1u);
+// Under a roof an umbrella comes down and is furled (pExtra.w, 0 up to 1
+// furled, from people-crowd.js; a seat's height on a seat): the arm lowers
+// it (pLower) as its ribs fold down along the shaft (pFold) and it tips
+// forward to be carried tip first (pTip); going out, the other way round.
+float pFurl = pUmb > .5 && !pSit ? clamp(pExtra.w, 0., 1.) : 0.;
+float pFold = smoothstep(.05, .6, pFurl), pLower = smoothstep(.05, .85, pFurl), pTip = smoothstep(.15, .9, pFurl);
 // The person's own walk (crowdStrideK in people-crowd.js takes the same
 // stride): its length, the swing of the arms, the bend of the elbows, toes
 // turned out, the width of the step and the lean.
@@ -1714,6 +1720,33 @@ if (pBone == 2) v = vec3(0., 1.5, 0.) + (v - vec3(0., 1.5, 0.)) * pBody.w;
 // others' hands as one). The rest position (vPRest) stays straight, so the
 // nails and creases keep their places.
 vec3 pN0 = normal;
+if (pZone == 17 && pFurl > 0.) {
+  // Furling: each rib turns down about the top notch (.89 along the shaft)
+  // toward the shaft, the cloth between the ribs tucking in further; the
+  // canopy's normals turn with it.
+  vec2 ax = vec2(-.175, .72);
+  if (pAux.y > 0. && pAux.y < 1.5) {
+    vec2 d = v.xy - ax;
+    float rr = length(d), dz = .89 - v.z;
+    vec2 dir = rr > 1e-5 ? d / rr : vec2(1., 0.);
+    float rho = length(vec2(rr, dz)), phiO = atan(rr, max(dz, 1e-4));
+    float phi = mix(phiO, (.045 + .035 * pAux.y) * (1. - .55 * sin(3.14159 * fract(pAux.x))), pFold);
+    v.xy = ax + dir * rho * sin(phi);
+    v.z = .89 - rho * cos(phi);
+    float dl = phi - phiO, nr = dot(pN0.xy, dir), cd = cos(dl), sdl = sin(dl);
+    vec2 nt = pN0.xy - dir * nr;
+    pN0 = vec3(nt + dir * (nr * cd - pN0.z * sdl), nr * sdl + pN0.z * cd);
+  }
+  // Carried furled: held a hand's width down the shaft and swung down from
+  // the hand, so it hangs tip first a little ahead of the arm.
+  if (pTip > 0.) {
+    v.z -= .2 * pTip;
+    float th = 1.45 * pTip, ct = cos(th), st = sin(th);
+    vec2 q = vec2(v.y - ax.y, v.z);
+    v.yz = vec2(ax.y + q.x * ct - q.y * st, q.x * st + q.y * ct);
+    pN0.yz = vec2(pN0.y * ct - pN0.z * st, pN0.y * st + pN0.z * ct);
+  }
+}
 if (pZone == 3 && v.y < .752) {
   float sd = sign(v.x);
   bool grip = pCart || pCycle || (sd < 0. ? pItem != 0u || pUmb > .5 || ((pF3 >> 16u) & 3u) != 0u || pCase || pPhone : ((pFlags >> 15u) & 1u) == 1u);
@@ -1883,7 +1916,7 @@ if (pBone == 13) {
     // Seated: forearms on the thighs, or a phone held up.
     if (pSit) { swing = .46; elbow = .95; abd = .1; twist = .12; if (side < 0. && abs(pParam - 1.) < .5) { swing = .5; elbow = 1.75; abd = .16; twist = 0.; } }
     if (side < 0. && pPhone) { swing = .42; elbow = 1.8; abd = .16; }
-    if (side < 0. && pUmb > .5 && !pSit) { swing = .36; elbow = 1.42; abd = .12; }
+    if (side < 0. && pUmb > .5 && !pSit) { swing = mix(.36, swing, pLower); elbow = mix(1.42, elbow, pLower); abd = mix(.12, abd, pLower); }
     if (side > 0. && pIdle > .5 && !pSit && pParam > 1.5 && pParam < 2.5 && !handBag) { swing = .25; elbow = 1.6; abd = .2; }
     // A shopping bag weighs the arm down and out; a cup is carried in front
     // with the forearm level, hardly swinging.
@@ -2085,7 +2118,7 @@ vec3 pWorld = pMove.xyz + vec3(-pCh * pLocal.x + pSh * pLocal.z, pLocal.y, -pSh 
 // the eye; none in the dry, and none on a seat.
 if (pZone == 17 && pAux.y > 1.5) {
   float per = .7 + .9 * fract(pAux.z * 7.3 + pL * 3.1), t = fract(pT / per + pAux.z) * per;
-  if (peopleWet < .5 || pSit || t > .5) { gl_Position = vec4(0., 0., -2., 1.); return; }
+  if (peopleWet < .5 || pSit || t > .5 || pFurl > .12) { gl_Position = vec4(0., 0., -2., 1.); return; }
   float fall = 4.9 * t * t, len = .006 + .33 * t;
   vec3 side = cross(vec3(0., 1., 0.), cameraPosition - pWorld);
   side = side / max(length(side), 1e-4) * (.0008 + .0004 * distance(cameraPosition, pWorld));
@@ -2099,8 +2132,11 @@ vec3 objectNormal = vec3(-pCh * pNl.x + pSh * pNl.z, pNl.y, -pSh * pNl.x - pCh *
 // above the hem the vertex is, in metres of the body).
 vec3 cSkin = pLin(pColA.x), cHair = pLin(pColA.y), cTop = pLin(pColA.z), cBot = pLin(pColA.w);
 vec3 cShoe = pLin(pColB.x), cBag = pLin(pColB.y), cAcc = pLin(pColB.z), cLeg = pLin(pColB.w);
-// The person's own skin: a little pinker or more olive, lighter or darker.
-cSkin *= mix(vec3(1.035, .985, .96), vec3(.975, 1., 1.03), fract(pL * 5.3)) * (.95 + .1 * fract(pL * 3.7)) * vec3(.92, .91, .93);
+// The person's own skin: a little pinker or more olive, lighter or darker;
+// and darker than its paint as a whole: skin reflects a third of the light
+// or less, where the palette's tones, lit like cloth, made pale masks of
+// faces next to a white shirt.
+cSkin *= mix(vec3(1.035, .985, .96), vec3(.975, 1., 1.03), fract(pL * 5.3)) * (.95 + .1 * fract(pL * 3.7)) * vec3(.75, .735, .745);
 cSkin = mix(vec3(dot(cSkin, vec3(.2126, .7152, .0722))), cSkin, .88);
 vec3 cInner = pLin(pWear.x), cScarf = pLin(pWear.y), cHat = pLin(pWear.z);
 vec3 A = cSkin, Bc = cSkin, C = cBag;
@@ -2147,6 +2183,14 @@ else if (pZone == 33) {
   C = k < .5 || k > .85 ? vec3(.8, .78, .7) : vec3(.4, .04, .03);
   rough = .5;
 }
+// The neckline, across the band between the neck's lowest ring and the
+// top's highest: both rings carry the skin's colour as A and the top's as
+// B, and the hem's split changes sign half way across, where the zone
+// does, so the top's edge is one clean line. (Mixed with the hair's colour
+// and the trousers', the band came out as a broad brown collar of skin
+// with a string of dark beads round its edge.)
+if (pZone == 0 && position.y < 1.445) Bc = cTop;
+if (pZone == 1 && position.y > 1.42) { A = cSkin; split = 1.; }
 vPColA = A;
 vPColB = Bc;
 vPColC = C;
@@ -2155,7 +2199,8 @@ vPInfo = vec4(split, float(pZone), pSkin.w, length(pMove.xz - cameraPosition.xz)
 vPRest = position;
 vPSite = pWorld;
 vPRough = rough;
-vPFlags = float((pFlags >> 20u) * 4u + (pFlags & 3u));
+// (Its fraction carries the person's look, for the rhythm of their blinks.)
+vPFlags = float((pFlags >> 20u) * 4u + (pFlags & 3u)) + .45 * fract(pL);
 // Clothes on the body take the joints' bend where hair takes its strands.
 vPHair = pZone == 1 || pZone == 2 || pZone == 4 ? pBendA : pZone == 10 ? vec2(pAux.x, pAux.y + (pPart ? 2. : 0.)) : pAux.xy;
 vPX = vec4(pExtra.x, pFem, pAux.z, pWear.w);
@@ -2426,9 +2471,9 @@ if (pZ == 0) {
   float age = float((pF2 >> ${PEOPLE_F2.age}u) & 3u), old = step(1.5, age), mid = step(.5, age);
   bool makeup = ((pF2 >> ${PEOPLE_F2.makeup}u) & 1u) == 1u;
   float ax = abs(r.x);
-  // Skin in daylight reads less saturated and a little pinker than its
-  // paint: the sun and the light scattered under the skin warm it already.
-  pCol = mix(vec3(dot(pCol, vec3(.3, .55, .15))), pCol, .86) * vec3(1., .985, 1.04);
+  // Skin in daylight reads less saturated than its paint: the sun and the
+  // light scattered under the skin warm it already.
+  pCol = mix(vec3(dot(pCol, vec3(.3, .55, .15))), pCol, .86);
   // Its sheen: oilier down the forehead, the nose and the chin and over the
   // cheekbones, drier on the cheeks; older skin drier, powder mattes it.
   pOil = .22 + .55 * smoothstep(1.6, 1.64, r.y) * smoothstep(.06, .02, ax)
@@ -2474,7 +2519,7 @@ if (pZ == 0) {
     float noseT = exp(-pow(r.x / .012, 2.) - pow((r.y - 1.55) / .011, 2.));
     float red = (.35 + .4 * cold) * cheek + (.3 + .5 * cold) * noseT;
     red = makeup ? .35 * red + .55 * cheek : red;
-    pCol *= mix(vec3(1.), makeup ? vec3(1.1, .9, .94) : vec3(1.1, .91, .89), min(red, 1.));
+    pCol *= mix(vec3(1.), makeup ? vec3(1.06, .94, .96) : vec3(1.06, .95, .93), min(red, 1.));
     pCol *= mix(vec3(1.), vec3(1.02, 1., .97), smoothstep(1.615, 1.64, r.y));
     float under = exp(-pow((ax - .032) / .015, 2.) - pow((r.y - 1.5835) / .0055, 2.));
     float lidA = exp(-pow((ax - .031) / .015, 2.) - pow((r.y - 1.5985) / .0045, 2.));
@@ -2488,6 +2533,15 @@ if (pZ == 0) {
     // (The lids cover much of the eye: the iris shows as a disc cut off by
     // the upper lid, and a little by the lower.)
     float eu = .0044 * (1. - exn * exn) * (1. - .22 * exn) * (1. - .1 * old), el = .0028 * (1. - exn * exn) * (1. + .15 * exn);
+    // A blink every few seconds, each person in their own rhythm and now
+    // and then two together: the upper lid sweeps down over the eye in some
+    // 80 ms, rests a moment and rises again more slowly, and the lower lid
+    // lifts a little to meet it. (The fold and crease above keep their place.)
+    float pLk = fract(vPFlags) / .45, euO = eu, blP = 2.6 + 3.4 * fract(pLk * 7.31), blT = fract(peopleTime / blP + fract(pLk * 3.17)) * blP;
+    float blink = smoothstep(0., .075, blT) * (1. - smoothstep(.13, .32, blT));
+    if (fract(pLk * 11.3) < .25) blink = max(blink, smoothstep(.42, .495, blT) * (1. - smoothstep(.55, .74, blT)));
+    eu = mix(eu, -el - .0003, blink);
+    el *= 1. - .3 * blink;
     float eye = smoothstep(-aa, aa, eu - ey) * smoothstep(-aa, aa, ey + el) * smoothstep(ew + aa, ew - aa, abs(ex)) * smoothstep(.07, .082, r.z);
     vec2 ic = vec2(ex + .0005, ey + .0004);
     float ir = length(ic), irR = .0057;
@@ -2526,7 +2580,7 @@ if (pZ == 0) {
     // outward and longest at the outer corner, merging into a soft fringe
     // where they are finer than a pixel.
     float hU = ey - eu, lidSpan = smoothstep(ew + .001, ew * .4, abs(ex));
-    pBump += (.00055 * smoothstep(-.0003, .0011, hU) * smoothstep(.006, .0016, hU) - .0003 * exp(-pow((hU - .0045 + .0012 * float((pF2 >> ${PEOPLE_F2.lid}u) & 1u)) / .0012, 2.))) * lidSpan * pNear;
+    pBump += (.00055 * smoothstep(-.0003, .0011, hU) * smoothstep(.006, .0016, hU) - .0003 * exp(-pow((ey - euO - .0045 + .0012 * float((pF2 >> ${PEOPLE_F2.lid}u) & 1u)) / .0012, 2.))) * lidSpan * pNear;
     pCol *= 1. + .09 * exp(-pow((hU - .0012) / .0005, 2.)) * lidSpan * detail;
     if (detail > 0. && hU > 0. && hU < .0024 && abs(ex) < ew + .0025) {
       float oc = clamp(exn, -1., 1.), len = mix(.0009, .0017, smoothstep(-.3, .9, oc)) * (.85 + .3 * pFem) * liner;
@@ -2536,7 +2590,7 @@ if (pZ == 0) {
       pCol *= 1. - .7 * lashes * detail;
     }
     pCol *= 1. - .14 * exp(-pow((ey - eu - .0024) / .0022, 2.)) * step(abs(ex), ew + .001);
-    if (((pF2 >> ${PEOPLE_F2.lid}u) & 1u) == 1u) pCol *= 1. - .28 * smoothstep(.0008 + aa * .5, 0., abs(ey - eu - .0031 - .0004 * exn)) * smoothstep(ew, ew * .55, abs(ex));
+    if (((pF2 >> ${PEOPLE_F2.lid}u) & 1u) == 1u) pCol *= 1. - .28 * smoothstep(.0008 + aa * .5, 0., abs(ey - euO - .0031 - .0004 * exn)) * smoothstep(ew, ew * .55, abs(ex));
     pCol = mix(pCol, pCol * vec3(1.05, .9, .9), .5 * smoothstep(.0007 + aa * .4, 0., abs(ey + el + .0003)) * step(abs(ex), ew * .9));
     pCol *= 1. - .12 * smoothstep(.0024, 0., abs(ey + el + .0018)) * step(abs(ex), ew);
     // The lower lid's wet rim along the eye, catching the light, and its
@@ -2546,12 +2600,12 @@ if (pZ == 0) {
     pSpec = mix(pSpec, 1.1, rimL);
     pCol *= 1. - .22 * smoothstep(.0006 + aa * .4, 0., abs(ey + el + .001)) * smoothstep(ew, ew * .3, abs(ex - .003)) * detail;
     // Eye shadow on some women.
-    if (makeup) pCol *= mix(vec3(1.), vec3(.86, .78, .76), exp(-pow((ey - eu - .0035) / .003, 2.)) * smoothstep(ew + .002, ew * .4, abs(ex)) * step(0., ey - eu));
+    if (makeup) pCol *= mix(vec3(1.), vec3(.86, .78, .76), exp(-pow((ey - euO - .0035) / .003, 2.)) * smoothstep(ew + .002, ew * .4, abs(ex)) * step(0., ey - eu));
     // Brows: hairs that rise from the inner end and lie along the arch to
     // the tail, thinning outward, a feathered edge where single hairs stray;
     // heavier and lower on men, thinner on the old.
     float bt = clamp((ax - .011) / .045, 0., 1.), bc = 1.6118 + .0038 * sin(bt * 2.6) - .0014 * bt - .0012 * (1. - pFem);
-    float bw = mix(.0026, .0009, bt * bt) * (1. + .4 * (1. - pFem)) * (1. - .25 * old) * (.85 + .3 * fract(ph * 5.3));
+    float bw = mix(.0034, .0011, bt * bt) * (1. + .35 * (1. - pFem)) * (1. - .25 * old) * (.85 + .3 * fract(ph * 5.3));
     float bdy = r.y - bc, ang = mix(1.25, .3, smoothstep(.0, .35, bt));
     vec2 bh = vec2(ax * cos(ang) - bdy * sin(ang), ax * sin(ang) + bdy * cos(ang));
     // (Single hairs only within a metre or so; further off they cost
@@ -2563,7 +2617,7 @@ if (pZ == 0) {
     }
     float edge = bw * (1. + .7 * jag * pRes(.0018));
     float brow = smoothstep(edge + aa * 1.2, edge - aa * .6, abs(bdy)) * step(.0105, ax) * smoothstep(.06, .053, ax);
-    brow *= mix(.66, .42, bt) * (1. + .5 * jag * pRes(.0018) + .8 * hairs * pRes(.0008)) * (1. - .5 * old * step(.5, pFem));
+    brow *= mix(.8, .5, bt) * (1. + .5 * jag * pRes(.0018) + .8 * hairs * pRes(.0008)) * (1. - .5 * old * step(.5, pFem));
     pCol = mix(pCol, vPColB * .62, brow);
     // The nose: its nostrils, the crease round each wing, a shinier tip.
     pCol *= 1. - .6 * smoothstep(.003, .0012, length(vec2((ax - .0074) * .9, (r.y - 1.5404) * 1.7)));
@@ -2653,7 +2707,7 @@ if (pZ == 0) {
         vec3 nA = vec3(0., 1.598, .092), nB = vec3(0., 1.551, .105);
         float d0 = length(ro - mix(nA, nB, clamp(dot(ro - nA, nB - nA) / dot(nB - nA, nB - nA), 0., 1.)));
         if (d0 > .0125) pSelf = min(pSelf, .3 + .7 * pCap(ro, L, nA, nB, .0085));
-        pSelf = min(pSelf, .68 + .32 * pCap(ro, L, vec3(sign(r.x) * .013, 1.6122, .0935), vec3(sign(r.x) * .048, 1.6085, .0805), .0034 + .0008 * (1. - pFem)));
+        pSelf = min(pSelf, .5 + .5 * pCap(ro, L, vec3(sign(r.x) * .013, 1.6122, .0935), vec3(sign(r.x) * .048, 1.6085, .0805), .0034 + .0008 * (1. - pFem)));
         pSelf = mix(1., pSelf, selfK);
       }
     }
@@ -2676,15 +2730,17 @@ if (pZ == 0) {
     }
   }
   // Ears: warmer, as the light comes through them; the bowl darker, the
-  // rim and the lobe catching the light, the lobe pinker.
-  if (ax > .062 && r.y > 1.535 && r.y < 1.62 && abs(r.z + .012) < .036) {
+  // rim and the lobe catching the light, the lobe pinker. All of it within
+  // the ear's own outline, fading at its edge: the box round the ear once
+  // tinted the side of the face in front of it, a pink square by the cheek.
+  if (ax > .058 && r.y > 1.53 && r.y < 1.625 && abs(r.z + .012) < .04) {
     vec2 eq = vec2((r.y - 1.5755) / .031, (r.z + .0118) / .0165);
-    float er = length(eq);
-    pCol *= vec3(1.1, .93, .9);
+    float er = length(eq), earW = smoothstep(1.12, .9, er) * smoothstep(.06, .066, ax);
+    pCol *= mix(vec3(1.), vec3(1.1, .93, .9), earW);
     pCav *= 1. - .35 * smoothstep(.75, .25, er) * step(ax, .085);
-    pCol *= 1. + .08 * smoothstep(.65, .9, er) - .1 * smoothstep(.45, .1, er);
-    pCol *= mix(vec3(1.), vec3(1.08, .92, .92), smoothstep(-.4, -.85, eq.x));
-    pTrans = 1.;
+    pCol *= 1. + (.08 * smoothstep(.65, .9, er) - .1 * smoothstep(.45, .1, er)) * earW;
+    pCol *= mix(vec3(1.), vec3(1.08, .92, .92), smoothstep(-.4, -.85, eq.x) * earW);
+    pTrans = max(pTrans, earW);
   }
   // The neck: the shadow of the jaw and the head on the throat in the sun,
   // the throat's shade under the chin, the muscles either side.
@@ -3638,7 +3694,7 @@ const peopleLights = () =>
 	if ( pSkinW > 0. ) {
 		// Light scattered under the skin: red light reaches round past the
 		// terminator, which glows warm, while the lit side keeps its shape.
-		vec3 pWrap = clamp( ( vec3( pNL ) + vec3( .33, .14, .08 ) ) / vec3( 1.33, 1.14, 1.08 ), 0., 1. );
+		vec3 pWrap = clamp( ( vec3( pNL ) + vec3( .2, .085, .05 ) ) / vec3( 1.2, 1.085, 1.05 ), 0., 1. );
 		pWrap += vec3( .07, .012, .004 ) * smoothstep( -.3, .05, pNL ) * smoothstep( .5, .05, pNL );
 		// Where the face shades itself, light scattered in from the sunlit
 		// skin nearby keeps the shadow warm rather than grey.
@@ -3731,8 +3787,8 @@ if (pHairW > 0.) {
   radiance += getHemisphereLightIrradiance(hemisphereLights[0], pRd) * RECIPROCAL_PI;
 }
 #endif
-// The face's hollows see less of the sky.
-irradiance *= pCav;
+// The face's hollows see less of the sky (and of the light bounced round
+// them: after the canyon's, below).
 radiance *= pCav;
 `;
 // The figure's levels of detail, near to far: [name, the program's level].
@@ -3810,6 +3866,10 @@ function peopleMaterial(level = 2) {
         .replace('#include <lights_physical_pars_fragment>', peopleBranches(peopleLights()))
         .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= pSpec;\nmaterial.specularF90 = pF90;')
         .replace('#include <lights_fragment_end>', peopleSkyGlint + '#include <lights_fragment_end>')
+        // The face's hollows see less of the light from round about: the
+        // sky's and what the canyon bounces off the walls and the floor
+        // (canyonShader puts that in before this include).
+        .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= pCav;')
         .replace('#include <opaque_fragment>', peopleFragmentLight + '#include <opaque_fragment>');
     if (typeof canyonShader === 'function') canyonShader(shader, 'vPSite');
   };
