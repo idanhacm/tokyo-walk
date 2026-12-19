@@ -224,7 +224,7 @@ float parkPrint(vec2 p, float cell, float seed, float turn, out float rim) {
     sDamp *= 1. - sDrain;
     float sWet = max(parkWet, sDamp * .55);
     sand *= mix(1., .62, sWet);
-    float sPuddle = parkWet * smoothstep(.62, .72, sWide.b * .7 + sMid.g * .4 - sPrint * .2) * (1. - sDrain);
+    float sPuddle = parkWet * smoothstep(.7, .8, sWide.b * .7 + sMid.g * .4 - sPrint * .2) * (1. - sDrain);
     sand *= 1. - .45 * sPuddle;
     diffuseColor.rgb *= sand;
     float sHeight = (grit - .5) * .0016 * sNear + sPeb.a * .004 * sNear - sPrint * .007 + sRim * .002 + sBars * .006;`,
@@ -234,7 +234,7 @@ float parkPrint(vec2 p, float cell, float seed, float turn, out float rim) {
         `#include <roughnessmap_fragment>
     roughnessFactor = mix(.97 - .06 * sPrint, .75, sWet * .6);
     roughnessFactor = mix(roughnessFactor, .55, sDrain);
-    roughnessFactor = mix(roughnessFactor, .06, sPuddle);`,
+    roughnessFactor = mix(roughnessFactor, .16, sPuddle);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
