@@ -103,7 +103,8 @@ function reflectWard(steady = false) {
   const turnRate = dt ? (yaw - r.seen.yaw) / dt : 0;
   r.rate = (r.rate || 0) * 0.6 + turnRate * 0.4;
   r.seen = { t: now, yaw };
-  r.strength.value = mode === 0 && !(nearWater(x, z) && reflectionWaterInView()) ? 0 : 1;
+  // By day the capture runs near open water, and while the streets are wet (weather.js).
+  r.strength.value = mode === 0 && !(typeof surfaceWet === 'object' && surfaceWet.value > 0.05) && !(nearWater(x, z) && reflectionWaterInView()) ? 0 : 1;
   // Dry streets without lamplight add nothing from the capture (daylight).
   const wet = typeof surfaceWet === 'object' && surfaceWet.value > 0,
     lit = typeof localLighting === 'object' && localLighting.amount.value > 0;
@@ -289,7 +290,8 @@ const streetMirrorGlsl = `
     vec3 imageR=mix(imageO*validO,imageN*validN,mirrorBlend)/max(.001,mix(validO,validN,mirrorBlend));
     float fresnel=.02+.98*pow(1.-max(dot(normalize(vViewPosition),normal),0.),5.);
     float sheen=.074+.08*clamp(bumps.y+.4,0.,1.);
-    float night=min(1.,lampPower);
+    // Lamplight, or by day the grey sky in a wet street (weather.js).
+    float night=max(min(1.,lampPower),.75*wetness);
     outgoingLight+=imageR*valid*night*((.08+glint)*sheen*(1.-wetAmount)+wetAmount*(.04+.42*fresnel));
     outgoingLight=mix(outgoingLight,imageR,valid*puddleMask*(.28+.64*fresnel));
     outgoingLight+=bounce*wetAmount*(.03+.5*fresnel)*(1.+puddleMask);

@@ -1,5 +1,6 @@
-// Rain. The streets are wet at night (surfaceWet in surfaces-ground.js) and
-// the crowd walks under umbrellas: a light, steady Tokyo night rain falls.
+// Rain. It falls when the day's weather brings it (weather.js): a steady
+// rain or a drizzle, by day or by night, and the streets stay wet after it
+// (surfaceWet in surfaces-ground.js) while the crowd walks under umbrellas.
 //
 // The drops are one instanced draw around the eye: thin streaks, each the
 // path of a drop over a 1/30 s exposure, in three boxes of different sizes
@@ -10,18 +11,24 @@
 // lamps and shop fronts, where rain shows most. A drop shows only by the light it scatters,
 // mostly forward: invisible against the dark sky, bright in the cone under a
 // street lamp, in front of a lit shop and in a car's head lamps, glinting
-// when it falls between the eye and a light. The drops lean and gust with the
+// when it falls between the eye and a light. By day a drop shows the grey
+// sky's light in place of what lies behind it, so the streaks stand out
+// against dark doorways, trees and shade and are all but lost against the
+// sky. A drizzle's drops are fine and fall slowly. The drops lean and gust with the
 // wind (windGust in wind.js) and stop under cover: a map around the walker
 // (rainCover) holds the height at which the rain stops, the roofs of the
 // buildings and, as in light-canyon.js, the viaduct's deck, the temple's
 // eaves and the market stalls' roofs and awnings. From the edges of those
 // covers near the walker drops gather and fall (drips), and the ground under
-// them is wetter (surfaces-ground.js reads the map's green).
+// them is wetter (surfaces-ground.js reads the map's green); after the rain
+// the ground under cover dries first.
 //
 // The rain runs on life time: with life asleep or "Moving people and traffic"
-// off it stands as it was. By day and at golden hour nothing is drawn.
-// Other layers may read rainState.amount (0 dry, 1 raining) or share its
-// uniform rainState.on, e.g. to wet umbrellas or start wipers.
+// off it stands as it was. When nothing falls nothing is drawn, and in dry
+// weather the mesh is hidden altogether.
+// Other layers may read rainState.amount (0 dry, 1 raining, a drizzle
+// between) or share its uniform rainState.on, e.g. to wet umbrellas or start
+// wipers; rainState.weather holds the light's whole weather (weather.js).
 const RAIN_COVER_SIZE = 96,
   RAIN_COVER_RES = 384,
   RAIN_LIGHTS = 16,
@@ -37,19 +44,30 @@ const rainBoxes = [
   [24, 15, 17, 2600],
 ];
 const rainState = {
+  // The light's weather (weatherAt in weather.js), dry until it is set.
+  weather: { name: 'fair', rain: 0, fine: 0, mist: 0, wet: 0, cover: 0 },
   get amount() {
-    return mode === 2 ? 1 : 0;
+    return rainState.weather.rain;
   },
   // The same as a uniform, for any shader; ground: the rain on the ground
-  // and the water (surfaces-ground.js, reflections.js, surfaces-water.js).
+  // and the water (surfaces-ground.js, reflections.js, surfaces-water.js),
+  // which thins the rings in a drizzle.
   on: {
     get value() {
-      return mode === 2 ? 1 : 0;
+      return rainState.weather.rain;
     },
   },
   ground: {
     get value() {
-      return mode === 2 && rainState.show.ground ? 1 : 0;
+      return rainState.show.ground ? rainState.weather.rain : 0;
+    },
+  },
+  // 1 while the cover map stands for the ground (in the rain and while the
+  // ground is wet after it): what lies under cover stays drier.
+  covered: {
+    get value() {
+      const w = rainState.weather;
+      return rainState.show.ground && rainState.coverAt && (w.rain > 0 || w.wet > 0) ? 1 : 0;
     },
   },
   // Life time, wrapped every 2048 s so the drops keep their precision.
@@ -72,6 +90,13 @@ const rainState = {
   cones: Array.from({ length: RAIN_CONES }, () => new T.Vector4()),
   coneLamps: new Array(RAIN_CONES).fill(null),
   ahead: { value: new T.Vector2(0, -1) },
+  // The sky's light a drop shows by day (0 at night), how brightly the lamps
+  // light the drops (0 by day), how fine the drops are (1 in a drizzle) and
+  // whether a drop hides what lies behind it (by day and at golden hour).
+  sky: { value: new T.Color(0, 0, 0) },
+  lamps: { value: 1 },
+  fine: { value: 0 },
+  over: { value: 0 },
   screen: { value: new T.Vector3(640, 360, 1) },
   // The cover map: its centre (x, z) and 1 / its size.
   coverFrame: { value: new T.Vector3(0, 0, 1 / RAIN_COVER_SIZE) },
@@ -431,7 +456,7 @@ function rainRippleTexture() {
 const rainGroundGlsl = `
 #define RAIN_GROUND
 uniform sampler2D rainRipples, rainCover;
-uniform float rainGround, rainClock;
+uniform float rainGround, rainClock, rainCovered;
 uniform vec3 rainCoverFrame;
 // The cover map at p: the height at which the rain stops (m) and the wet
 // band where the drips from a cover's edge land.
@@ -443,7 +468,8 @@ vec2 rainCoverAt(vec2 p) {
 // The rings spreading where drops land on standing water, from two layers
 // of the ripple sheet: the tilt of the surface (xy, up to about 1) and the
 // splash of a drop as it lands (z). foot: the pixel's footprint in metres;
-// the rings fade as they grow too fine for it.
+// the rings fade as they grow too fine for it. In a drizzle (rainGround
+// below 1) fewer drops land each round.
 vec3 rainRipple(vec2 p, float foot) {
   vec3 sum = vec3(0.);
   float keep = 1. - smoothstep(.012, .045, foot);
@@ -451,8 +477,9 @@ vec3 rainRipple(vec2 p, float foot) {
   for (int i = 0; i < 2; i++) {
     vec2 q = i == 0 ? p * 1.13 : mat2(.8, .6, -.6, .8) * p * 1.41 + .37;
     vec4 r = textureLod(rainRipples, q, 0.);
-    float age = fract(r.a + rainClock * 1.25 + float(i) * .5);
+    float cycle = r.a + rainClock * 1.25 + float(i) * .5, age = fract(cycle);
     float wave = sin(clamp((r.r - 1. + age) * 9., 0., 3.) * 3.14159) * r.r * max(0., 1. - age * 1.3);
+    wave *= step(fract(sin(floor(cycle) * 12.9898 + r.a * 78.233) * 43758.5453), rainGround);
     sum.xy += (r.gb * 2. - 1.) * wave;
     sum.z += smoothstep(.8, .96, r.r) * (1. - smoothstep(0., .08, age));
   }
@@ -467,6 +494,7 @@ function rainGroundShader(shader) {
     rainCover: rainState.cover,
     rainCoverFrame: rainState.coverFrame,
     rainGround: rainState.ground,
+    rainCovered: rainState.covered,
     rainClock: rainState.time,
   });
   return rainGroundGlsl;
@@ -474,7 +502,8 @@ function rainGroundShader(shader) {
 // The GLSL of the falling drops and the drips.
 function rainVertexShader() {
   return `
-uniform float rainTime, rainOn, rainLightCount, rainBeamCount, rainDripCount;
+uniform float rainTime, rainOn, rainLightCount, rainBeamCount, rainDripCount, rainLamps, rainFine;
+uniform vec3 rainSky;
 uniform vec4 rainLights[${RAIN_LIGHTS}];
 uniform vec4 rainBeams[${RAIN_BEAMS}];
 uniform vec4 rainCones[${RAIN_CONES}];
@@ -487,6 +516,7 @@ uniform sampler2D streetField;
 attribute vec4 drop;
 varying vec3 vLight;
 varying vec3 vStreak;
+varying float vCover;
 /* rain wind */
 // Light scattered toward the eye by a drop at P, over the light falling on
 // it: a lobe forward (the light behind the drop) and a little every way.
@@ -514,7 +544,7 @@ vec3 rainLit(vec3 P, vec3 toEye, float cone) {
       if (float(i) >= rainLightCount) break;
       lit.r += rainLamp(P, toEye, rainLights[i]);
     }
-  lit = lit.r * vec3(1., .8, .55);
+  lit = lit.r * rainLamps * vec3(1., .8, .55);
   for (int i = 0; i < ${RAIN_BEAMS}; i++) {
     if (float(i) >= rainBeamCount) break;
     vec4 B = rainBeams[i];
@@ -548,7 +578,7 @@ void main() {
     cone = floor(drop.x * ${RAIN_CONES}.);
     vec4 L = rainCones[int(cone)];
     if (L.w == 0.) { gl_Position = vec4(0., 0., 2., 1.); return; }
-    float lamp = step(L.w, 0.), top = mix(max(3.4, L.y + 1.2), L.y + .3, lamp), H = top, speed = 4. + 3. * seed;
+    float lamp = step(L.w, 0.), top = mix(max(3.4, L.y + 1.2), L.y + .3, lamp), H = top, speed = mix(4. + 3. * seed, 1.3 + 1.1 * seed, rainFine);
     float fall = drop.y * H + speed * rainTime, cycle = floor(fall / H), age = fall - cycle * H;
     vec2 h = fract(vec2(fract(drop.x * ${RAIN_CONES}.), drop.z) + cycle * vec2(.7548777, .5698403));
     vec2 base = L.xz + mix(2.6, L.y * .85, lamp) * h.x * vec2(cos(6.2832 * h.y), sin(6.2832 * h.y));
@@ -559,12 +589,13 @@ void main() {
     vel = vec3(drift.x, -speed, drift.y);
     // Near the eye the drops of the boxes are enough.
     fade *= (1. - smoothstep(top - .8, top, P.y)) * (1. - smoothstep(25., 35., distance(L.xz, cameraPosition.xz))) * smoothstep(3., 6., distance(P, cameraPosition));
-    width = .0012 + .0012 * seed;
+    width = mix(.0012 + .0012 * seed, .0005 + .0004 * seed, rainFine);
   } else if (kind < 2.5) {
     vec3 box = kind < .5 ? vec3(${rainBoxes[0].slice(0, 3).map((v) => v.toFixed(1)).join(', ')}) : kind < 1.5 ? vec3(${rainBoxes[1].slice(0, 3).map((v) => v.toFixed(1)).join(', ')}) : vec3(${rainBoxes[2].slice(0, 3).map((v) => v.toFixed(1)).join(', ')});
     float R = box.x, top = box.y, H = top + .6;
-    // Drops of 0.5 to 2 mm fall at 4 to 7 m/s.
-    float speed = 4. + 3. * seed;
+    // Drops of 0.5 to 2 mm fall at 4 to 7 m/s; a drizzle's, 0.2 to 0.5 mm,
+    // at 1.3 to 2.4 m/s.
+    float speed = mix(4. + 3. * seed, 1.3 + 1.1 * seed, rainFine);
     float fall = drop.y * H + speed * rainTime, cycle = floor(fall / H), age = fall - cycle * H;
     vec2 base = fract(drop.xz + cycle * vec2(.7548777, .5698403)) * 2. * R;
     vec2 C = cameraPosition.xz + rainAhead * box.z;
@@ -577,7 +608,7 @@ void main() {
     vel = vec3(drift.x, -speed, drift.y);
     vec2 rel = abs(xz - C) / R;
     fade *= (1. - smoothstep(.7, 1., max(rel.x, rel.y))) * (1. - smoothstep(top - 2., top, P.y));
-    width = .0012 + .0012 * seed;
+    width = mix(.0012 + .0012 * seed, .0005 + .0004 * seed, rainFine);
   } else {
     // A drip: a drop gathers at the edge of a cover, hangs and falls.
     float i = floor(drop.x * ${RAIN_DRIP_SPOTS}.);
@@ -623,8 +654,12 @@ void main() {
   // and the eye's own blur would, a little more than in proportion.)
   float strength = pow(min(1., px / wpx), .6) * fade / (1. + 4. * blur / (width + blur));
   // The drops in a lamp's light stand for the many more that fall there; a
-  // drip, a big drop beside the bulbs, glints as it hangs and falls.
-  vLight = lit * strength * (cone >= 0. ? 6. : kind > 2.5 ? 12. : 3.);
+  // drip, a big drop beside the bulbs, glints as it hangs and falls. By day
+  // a drop shows the sky's light where it covers what lies behind it
+  // (vCover), the finer drops of a drizzle as many more.
+  float cover = strength * (1. + 1.5 * rainFine) * (kind > 2.5 && kind < 3.5 ? 2. : 1.);
+  vLight = lit * strength * (cone >= 0. ? 6. : kind > 2.5 ? 12. : 3.) * (1. + 1.5 * rainFine) + rainSky * cover;
+  vCover = cover;
   vec2 corner = position.xy;
   vec4 clip = corner.y < .5 ? h : t;
   vec2 across = vec2(-dir.y, dir.x) * corner.x * wpx * .5;
@@ -638,15 +673,22 @@ void main() {
 }`;
 }
 const rainFragmentShader = `
-uniform float rainGain;
+uniform float rainGain, rainOver;
 varying vec3 vLight;
 varying vec3 vStreak;
+varying float vCover;
 void main() {
   float across = 1. - vStreak.x * vStreak.x;
   float along = smoothstep(-vStreak.z, vStreak.z, vStreak.y) * (1. - smoothstep(1. - vStreak.z, 1. + vStreak.z, vStreak.y));
-  gl_FragColor = vec4(vLight * rainGain * across * across * along, 1.);
+  float shape = across * across * along;
+  // By day (rainOver) a drop hides what it covers and shows its own light
+  // there instead (premultiplied over: the light, then its share); at night
+  // it only adds the light it scatters.
+  if (rainOver > .5) gl_FragColor = vec4(vLight / max(vCover, 1e-4), clamp(vCover * shape * rainGain, 0., 1.));
+  else gl_FragColor = vec4(vLight * rainGain * shape, 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  if (rainOver > .5) gl_FragColor.rgb *= gl_FragColor.a;
 }`;
 // Builds the drops' mesh on first use (wind.js, whose GLSL it shares, comes
 // later in the build).
@@ -686,6 +728,10 @@ function rainSetup() {
     rainDrips: rainState.drips,
     rainDripCount: rainState.dripCount,
     rainGain: { value: 1 },
+    rainOver: rainState.over,
+    rainSky: rainState.sky,
+    rainLamps: rainState.lamps,
+    rainFine: rainState.fine,
     lampPower: localLighting.amount,
     streetCenter: localLighting.center,
     streetField: localLighting.field,
@@ -711,6 +757,8 @@ function rainSetup() {
   mesh.name = 'rain';
   mesh.frustumCulled = false;
   mesh.renderOrder = 4;
+  // Shown by rainWeather() while it rains or the ground is wet.
+  mesh.visible = false;
   rainState.drops = total;
   mesh.onBeforeRender = (r, s, cam) => rainFrame(r, cam);
   scene.add(mesh);
@@ -718,33 +766,22 @@ function rainSetup() {
   return mesh;
 }
 const rainScratch = { v: new T.Vector3(), size: new T.Vector2() };
-// Before each draw of the view: whether it rains, and the uniforms.
+// Before each draw of the view while the rain falls or the ground is wet
+// after it: whether drops fall, and the uniforms; the cover map in either.
 function rainFrame(r, cam) {
   const s = rainState,
-    g = s.mesh.geometry;
-  if (mode !== 2 || cam !== camera || !s.show.drops) {
+    g = s.mesh.geometry,
+    w = s.weather;
+  if (cam !== camera) {
     g.instanceCount = 0;
     return;
   }
-  g.instanceCount = s.drops;
+  const falling = w.rain > 0 && s.show.drops;
+  g.instanceCount = falling ? s.drops : 0;
   const { x, z } = cam.position;
-  cam.getWorldDirection(rainScratch.v);
-  const l = Math.hypot(rainScratch.v.x, rainScratch.v.z);
-  if (l > 1e-3) s.ahead.value.set(rainScratch.v.x / l, rainScratch.v.z / l);
-  // The drawing buffer's half size and its focal length, in pixels.
-  const target = r.getRenderTarget(),
-    size = target ? rainScratch.size.set(target.width, target.height) : r.getDrawingBufferSize(rainScratch.size);
-  s.screen.value.set(size.x / 2, size.y / 2, size.y / 2 / Math.tan((cam.fov * PI) / 360));
-  // Drawn straight to the screen (Rich effects off), the drops add to colours
-  // already through the tone curve, where a little light shows far more over
-  // a bright shop front than it does added before the curve: there they are
-  // screened over what lies behind them instead.
-  const material = s.mesh.material;
-  material.blending = target ? T.AdditiveBlending : T.CustomBlending;
-  material.uniforms.rainGain.value = target ? 1 : 0.85;
-  // Painted at once where there is none to hand (night falls, a journey),
-  // else while the page is idle, every 12 m walked and as the shops' lights
-  // stream in: the map reaches 48 m, the drops 41 m.
+  // Painted at once where there is none to hand (the light changes, a
+  // journey), else while the page is idle, every 12 m walked and as the
+  // shops' lights stream in: the map reaches 48 m, the drops 41 m.
   const now = performance.now(),
     moved = s.coverAt ? Math.hypot(x - s.coverAt[0], z - s.coverAt[1]) : Infinity;
   if (s.coverMode !== mode || moved > 30) {
@@ -756,18 +793,73 @@ function rainFrame(r, cam) {
     (window.requestIdleCallback || setTimeout)(
       () => {
         s.coverPending = false;
-        if (mode === 2) rainCoverPaint(camera.position.x, camera.position.z);
+        if (s.mesh.visible) rainCoverPaint(camera.position.x, camera.position.z);
       },
       { timeout: 300 },
     );
   }
-  rainLightsNear(x, z);
-  rainBeamsNear(x, z);
+  if (!falling) return;
+  cam.getWorldDirection(rainScratch.v);
+  const l = Math.hypot(rainScratch.v.x, rainScratch.v.z);
+  if (l > 1e-3) s.ahead.value.set(rainScratch.v.x / l, rainScratch.v.z / l);
+  // The drawing buffer's half size and its focal length, in pixels.
+  const target = r.getRenderTarget(),
+    size = target ? rainScratch.size.set(target.width, target.height) : r.getDrawingBufferSize(rainScratch.size);
+  s.screen.value.set(size.x / 2, size.y / 2, size.y / 2 / Math.tan((cam.fov * PI) / 360));
+  // Drawn straight to the screen (Rich effects off), the drops add to colours
+  // already through the tone curve, where a little light shows far more over
+  // a bright shop front than it does added before the curve: there they are
+  // screened over what lies behind them instead. By day and at golden hour
+  // a drop covers what lies behind it (premultiplied over).
+  const material = s.mesh.material,
+    over = mode !== 2;
+  s.over.value = over ? 1 : 0;
+  if (over) {
+    material.blending = T.CustomBlending;
+    material.blendSrc = T.OneFactor;
+    material.blendDst = T.OneMinusSrcAlphaFactor;
+  } else {
+    material.blending = target ? T.AdditiveBlending : T.CustomBlending;
+    material.blendSrc = T.OneMinusDstColorFactor;
+    material.blendDst = T.OneFactor;
+  }
+  // By day a fine streak covers little of a pixel and shows mostly against
+  // dark doorways, trees and shade.
+  material.uniforms.rainGain.value = over ? 0.42 : target ? 1 : 0.85;
+  // The lamps light the drops when they are lit; by day only the sky.
+  if (s.lamps.value > 0) rainLightsNear(x, z);
+  else {
+    s.lightCount.value = 0;
+    for (const c of s.cones) c.set(0, 0, 0, 0);
+    s.coneLamps.fill(null);
+  }
+  if (mode !== 0) rainBeamsNear(x, z);
+  else s.beamCount.value = 0;
+}
+// The light's weather has been set (weatherLight in weather.js): show the
+// mesh while the rain falls or the ground is wet after it (for the cover
+// map), and light the drops for the light.
+function rainWeather() {
+  const s = rainState,
+    w = s.weather;
+  if (!s.mesh) return;
+  s.mesh.visible = w.rain > 0 || w.wet > 0;
+  if (!s.mesh.visible) s.mesh.geometry.instanceCount = 0;
+  s.fine.value = w.fine;
+  s.lamps.value = typeof localLighting === 'object' ? Math.min(1, localLighting.amount.value / 1.55) : mode === 2 ? 1 : 0;
+  // By day a drop shows the grey sky round it, a little less than the sky
+  // itself (it sees the buildings too); late in the afternoon a darker sky.
+  const grey = typeof weather === 'object' ? weather.grey[mode].away : [0.3, 0.3, 0.32],
+    k = mode === 0 ? 0.85 : mode === 1 ? 0.7 : 0;
+  s.sky.value.setRGB(grey[0] * k, grey[1] * k, grey[2] * k);
+  s.over.value = mode !== 2 ? 1 : 0;
+  // A new light wants a new cover map.
+  s.coverMode = -1;
 }
 // The rain moves while it falls and life is awake.
 lifeMovers.push({
   move() {
-    return mode === 2 && !!rainState.mesh;
+    return rainState.weather.rain > 0 && !!rainState.mesh && rainState.mesh.visible && rainState.show.drops;
   },
 });
 rainSetup();

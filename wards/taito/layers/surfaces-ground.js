@@ -1,10 +1,21 @@
 // Ground detail painted at load: world-space tone, cracks, repairs, stains and a
-// puddle field shared by the roads, pavements, lawns and bare ground. Night
-// streets are wet after rain; daylight stays dry and golden hour slightly damp.
+// puddle field shared by the roads, pavements, lawns and bare ground. The
+// streets are as wet as the day's weather leaves them (weather.js): soaked
+// in the rain, drying for hours after it (the crowns of the roads and the
+// ground under cover first, the gutters, ruts and hollows last), dry on a
+// dry day or night.
 const surfaceTextures = {};
 const surfaceWet = {
   get value() {
-    return [0, 0.3, 1][mode];
+    return typeof rainState === 'object' && rainState ? rainState.weather.wet : 0;
+  },
+};
+// How much a film of water smooths the asphalt: by day only the sky lights
+// its sheen, so the film is glossier there than in lamplight, where the
+// mirrored street adds its own (reflections.js).
+const surfaceGloss = {
+  get value() {
+    return mode === 2 ? 0.5 : 0.3;
   },
 };
 // Keys whose shaders differ from the shared street program.
@@ -291,9 +302,10 @@ function surfaceShader(shader, key) {
   if (!surfaceKeys.has(key)) return;
   shader.uniforms.groundDetail = { value: surfaceTextures.detail };
   shader.uniforms.wetness = surfaceWet;
+  shader.uniforms.wetGloss = surfaceGloss;
   // The rain falling at night (rain.js) rings the puddles and the water.
   const rain = (key === 'worn_asphalt' || key === 'paving' || key === 'water') && typeof rainGroundShader === 'function' ? rainGroundShader(shader) : '';
-  shader.fragmentShader = 'uniform sampler2D groundDetail;uniform float wetness;\n' + rain + shader.fragmentShader;
+  shader.fragmentShader = 'uniform sampler2D groundDetail;uniform float wetness, wetGloss;\n' + rain + shader.fragmentShader;
   // Every street, pavement and water shader can read these after the colour
   // pass; rainShelter is 1 under a cover, rainDrip 1 where its drips land.
   const head = 'float wetAmount = 0., puddleMask = 0., rainShelter = 0., rainDrip = 0.;\n';
@@ -303,7 +315,8 @@ function surfaceShader(shader, key) {
       '#include <color_fragment>',
       `#include <color_fragment>
     ${head}${groundSamples}
-    wetAmount = wetness * .8;
+    // Drying after the rain, the slabs go pale in patches first.
+    wetAmount = .8 * clamp(wetness * 1.5 - (1. - wetness) * (.9 * gFine.r + .4 * gWide.r - .45), 0., 1.);
     ${groundRainGlsl}
     wetAmount = max(wetAmount * (1. - .6 * rainShelter), .9 * wetness * rainDrip);`,
     );
@@ -315,14 +328,16 @@ function surfaceShader(shader, key) {
 }
 // While it rains (rain.js), the ground under a cover (the viaduct, eaves,
 // stall roofs and awnings) stays drier and the band where the drips from
-// its edge land wetter, within 32 m of the eye (the cover map's reach).
+// its edge land wetter, within 32 m of the eye (the cover map's reach);
+// after the rain the ground under cover is the first to dry.
 const groundRainGlsl = `
     #ifdef RAIN_GROUND
-    if (rainGround > 0.) {
+    if (rainCovered > 0.) {
       vec2 rainAt = rainCoverAt(site.xz);
       float rainNear = 1. - smoothstep(24., 32., length(vViewPosition));
       rainShelter = smoothstep(site.y + .2, site.y + .8, rainAt.x) * rainNear;
-      rainDrip = rainAt.y * (1. - rainShelter) * rainNear;
+      rainDrip = rainAt.y * (1. - rainShelter) * rainNear * (rainGround > 0. ? 1. : wetness);
+      rainShelter = min(1., rainShelter * (rainGround > 0. ? 1. : 1.3 - .4 * wetness));
     }
     #endif`;
 // Integer hashes for the road shaders, the same on every GPU (a sine hash
@@ -483,7 +498,11 @@ function asphaltShader(shader, head) {
     freshFlat = max(fresh * .25 * dense, .3 * inPatch * patchNew);
     // Water stands in the ruts of old roads, against the kerb and in sunken
     // patches; porous asphalt drains it away and holds only a thin sheen.
-    wetAmount = wetness * mix(.72, 1., dense);
+    // As the road dries after the rain its crown pales first, then the
+    // middle of each lane; the gutters and the ruts stay dark longest.
+    float crown = rank < 1.5 ? 1. - smoothstep(.2, .85, abs(across) / halfW) : 1. - smoothstep(.1, .6, abs(across) / halfW);
+    float wetHere = clamp(wetness * 1.45 - (1. - wetness) * (.75 * crown + .35 * centre - .55 * kerbZone - .3 * trackMask * ageC + .25 * (gFine.r - .5)), 0., 1.);
+    wetAmount = wetHere * mix(.72, 1., dense);
     ${groundRainGlsl}
     wetAmount = max(wetAmount * (1. - .55 * rainShelter), wetness * rainDrip);
     float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerbZone + .22 * trackMask * ageC * dense - .08 * crack + .12 * inPatch * (1. - patchNew) - .2 * (1. - dense) + .25 * rainDrip - .5 * rainShelter;
@@ -531,7 +550,7 @@ function asphaltShader(shader, head) {
     }
     puddleMask *= (1. - coverMask) * (1. - lidMask);
     // Rain darkens the open texture, less under a cover, more under its drips.
-    c = mix(c, c * .36, wetness * .95 * (1. - .4 * rainShelter)) * (1. - .2 * rainDrip);
+    c = mix(c, c * .36, wetHere * .95 * (1. - .4 * rainShelter)) * (1. - .2 * rainDrip);
     diffuseColor.rgb = mix(c, c * .35, puddleMask);
     }`,
     )
@@ -541,7 +560,7 @@ function asphaltShader(shader, head) {
     // Old open-textured surfaces are rough, fresh binder less so; tyres
     // polish the wheel paths, and the tar fills are glossy. Drainage asphalt
     // stays matte even wet.
-    roughnessFactor = mix(.76, .93, ageC) * (1. - .22 * polish) * mix(1., .5, wetAmount) * (1. - .35 * drip) * (1. - .1 * freshFlat);
+    roughnessFactor = mix(.76, .93, ageC) * (1. - .22 * polish) * mix(1., wetGloss, wetAmount) * (1. - .35 * drip) * (1. - .1 * freshFlat);
     roughnessFactor = mix(roughnessFactor, .95, 1. - dense);
     roughnessFactor = mix(roughnessFactor, mix(.36, .12, wetAmount), tar);
     roughnessFactor = mix(roughnessFactor, .04, puddleMask);
