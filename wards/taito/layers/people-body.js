@@ -1446,6 +1446,12 @@ if ((pZone == 6 && pAux.z > .5 && (((pFlags >> 18u) & 1u) == 1u || pBeanie)) || 
 int pBone = int(pSkin.x + .5);
 float pT = peopleTime + pLook.w * 61.;
 float pKimono = float((pFlags >> 12u) & 1u), pUmb = float((pFlags >> 17u) & 1u);
+// Under a roof an umbrella comes down and is furled (pExtra.w, 0 up to 1
+// furled, from people-crowd.js; a seat's height on a seat): the arm lowers
+// it (pLower) as its ribs fold down along the shaft (pFold) and it tips
+// forward to be carried tip first (pTip); going out, the other way round.
+float pFurl = pUmb > .5 && !pSit ? clamp(pExtra.w, 0., 1.) : 0.;
+float pFold = smoothstep(.05, .6, pFurl), pLower = smoothstep(.05, .85, pFurl), pTip = smoothstep(.15, .9, pFurl);
 // The person's own walk (crowdStrideK in people-crowd.js takes the same
 // stride): its length, the swing of the arms, the bend of the elbows, toes
 // turned out, the width of the step and the lean.
@@ -1714,6 +1720,33 @@ if (pBone == 2) v = vec3(0., 1.5, 0.) + (v - vec3(0., 1.5, 0.)) * pBody.w;
 // others' hands as one). The rest position (vPRest) stays straight, so the
 // nails and creases keep their places.
 vec3 pN0 = normal;
+if (pZone == 17 && pFurl > 0.) {
+  // Furling: each rib turns down about the top notch (.89 along the shaft)
+  // toward the shaft, the cloth between the ribs tucking in further; the
+  // canopy's normals turn with it.
+  vec2 ax = vec2(-.175, .72);
+  if (pAux.y > 0. && pAux.y < 1.5) {
+    vec2 d = v.xy - ax;
+    float rr = length(d), dz = .89 - v.z;
+    vec2 dir = rr > 1e-5 ? d / rr : vec2(1., 0.);
+    float rho = length(vec2(rr, dz)), phiO = atan(rr, max(dz, 1e-4));
+    float phi = mix(phiO, (.045 + .035 * pAux.y) * (1. - .55 * sin(3.14159 * fract(pAux.x))), pFold);
+    v.xy = ax + dir * rho * sin(phi);
+    v.z = .89 - rho * cos(phi);
+    float dl = phi - phiO, nr = dot(pN0.xy, dir), cd = cos(dl), sdl = sin(dl);
+    vec2 nt = pN0.xy - dir * nr;
+    pN0 = vec3(nt + dir * (nr * cd - pN0.z * sdl), nr * sdl + pN0.z * cd);
+  }
+  // Carried furled: held a hand's width down the shaft and swung down from
+  // the hand, so it hangs tip first a little ahead of the arm.
+  if (pTip > 0.) {
+    v.z -= .2 * pTip;
+    float th = 1.45 * pTip, ct = cos(th), st = sin(th);
+    vec2 q = vec2(v.y - ax.y, v.z);
+    v.yz = vec2(ax.y + q.x * ct - q.y * st, q.x * st + q.y * ct);
+    pN0.yz = vec2(pN0.y * ct - pN0.z * st, pN0.y * st + pN0.z * ct);
+  }
+}
 if (pZone == 3 && v.y < .752) {
   float sd = sign(v.x);
   bool grip = pCart || pCycle || (sd < 0. ? pItem != 0u || pUmb > .5 || ((pF3 >> 16u) & 3u) != 0u || pCase || pPhone : ((pFlags >> 15u) & 1u) == 1u);
@@ -1883,7 +1916,7 @@ if (pBone == 13) {
     // Seated: forearms on the thighs, or a phone held up.
     if (pSit) { swing = .46; elbow = .95; abd = .1; twist = .12; if (side < 0. && abs(pParam - 1.) < .5) { swing = .5; elbow = 1.75; abd = .16; twist = 0.; } }
     if (side < 0. && pPhone) { swing = .42; elbow = 1.8; abd = .16; }
-    if (side < 0. && pUmb > .5 && !pSit) { swing = .36; elbow = 1.42; abd = .12; }
+    if (side < 0. && pUmb > .5 && !pSit) { swing = mix(.36, swing, pLower); elbow = mix(1.42, elbow, pLower); abd = mix(.12, abd, pLower); }
     if (side > 0. && pIdle > .5 && !pSit && pParam > 1.5 && pParam < 2.5 && !handBag) { swing = .25; elbow = 1.6; abd = .2; }
     // A shopping bag weighs the arm down and out; a cup is carried in front
     // with the forearm level, hardly swinging.
@@ -2085,7 +2118,7 @@ vec3 pWorld = pMove.xyz + vec3(-pCh * pLocal.x + pSh * pLocal.z, pLocal.y, -pSh 
 // the eye; none in the dry, and none on a seat.
 if (pZone == 17 && pAux.y > 1.5) {
   float per = .7 + .9 * fract(pAux.z * 7.3 + pL * 3.1), t = fract(pT / per + pAux.z) * per;
-  if (peopleWet < .5 || pSit || t > .5) { gl_Position = vec4(0., 0., -2., 1.); return; }
+  if (peopleWet < .5 || pSit || t > .5 || pFurl > .12) { gl_Position = vec4(0., 0., -2., 1.); return; }
   float fall = 4.9 * t * t, len = .006 + .33 * t;
   vec3 side = cross(vec3(0., 1., 0.), cameraPosition - pWorld);
   side = side / max(length(side), 1e-4) * (.0008 + .0004 * distance(cameraPosition, pWorld));
