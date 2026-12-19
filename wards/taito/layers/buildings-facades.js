@@ -748,13 +748,15 @@ function facadeWindowGlsl() {
     ${roomInterior()}
     if(facadeGlass>.002){
       float NdV=clamp(dot(normal,normalize(vViewPosition)),0.,1.);
-      vec3 F=facadeF0+(1.-facadeF0)*pow(1.-NdV,5.);
+      // The open half of a slid sash has no glass; the other half has two panes.
+      vec3 F=(facadeF0+(1.-facadeF0)*pow(1.-NdV,5.))*(1.-facadeOpen);
       float shade=mix(.26,1.,ao);
       vec3 glow=lit*roomHome.y*tone*facadeShine*.8;
-      // Cloth behind the glass sees only the sky through the window, so it
-      // stays darker than the wall outside and windows read from afar.
-      vec3 behind=mix(inside,totalDiffuse*shade*.5+glow*facadeCloth,facadeCover)*facadeTrans*(1.-facadeDirt*.35);
-      vec3 glass=behind*(1.-F)+totalSpecular*shade*(1.-facadeDirt*.3);
+      // Cloth hung against the glass is lit by the daylight through it, a
+      // little less than the wall outside, so lace and blinds read pale from
+      // afar as they do in a photograph, and the room behind stays dark.
+      vec3 behind=mix(inside,totalDiffuse*shade*.78+glow*facadeCloth,facadeCover)*mix(facadeTrans,vec3(1.),facadeOpen)*(1.-facadeDirt*.35);
+      vec3 glass=behind*(1.-F)+totalSpecular*shade*(1.-facadeDirt*.3)*(1.-facadeOpen);
       glass+=facadeDirt*vec3(.36,.34,.3)*(irradiance+iblIrradiance)*RECIPROCAL_PI*.45;
       // An insect screen: a fine grey mesh that takes a third of the room and
       // of the reflection and scatters a little daylight back.
