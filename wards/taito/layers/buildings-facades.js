@@ -537,10 +537,9 @@ function facadeNearestRoad(x, z) {
 // (its normal along the nearest road) is a party wall: most are blank, and
 // show above lower neighbours with the stains of the years. Back walls keep
 // their windows. Returns null, or the end nearer the road (dir 1 the left,
-// -1 the right) and whether the lot beside it stands open where a house
-// was pulled down (ghost). Decided from the frame and the fixed outlines
-// only, so the city layer (facadeFace) and the detail layer (wallClutter)
-// agree.
+// -1 the right) and whether it keeps the outline of a house pulled down
+// beside it (ghost). Decided from the frame and the roads only, so the city
+// layer (facadeFace) and the detail layer (wallClutter) agree.
 function facadeBlankWall(look, w, h, floors, shop) {
   const s = look && look.blank;
   if (!s || shop || floors < 2 || w < 2 || w > (look.tower ? 30 : 60) || look.cut) return null;
@@ -554,12 +553,10 @@ function facadeBlankWall(look, w, h, floors, shop) {
   const [lu, lv] = world(-w / 2, 0),
     [ru, rv] = world(w / 2, 0),
     dir = Math.hypot(lu - road[2], lv - road[3]) < Math.hypot(ru - road[2], rv - road[3]) ? 1 : -1;
-  let ghost = floors >= 3 && h > 9.5 && r() < 0.5;
+  // A lower neighbour hides the lower part of the outline, a taller one all of it.
+  let ghost = floors >= 3 && h > 9.5 && w > 5 && r() < 0.14;
   if (ghost)
-    for (const x of [-w / 3, 0, w / 3]) {
-      const [a, c] = world(x, 1.5);
-      for (const path of solids.get(hash(a, c)) || []) if (fixedSolids.has(path) && inside(a, c, path)) ghost = false;
-    }
+    for (const x of [-w / 3, 0, w / 3]) if (nearRoad(...world(x, 2))) ghost = false;
   return { dir, ghost };
 }
 // The side walls of a building: the share of them left blank and the cell
