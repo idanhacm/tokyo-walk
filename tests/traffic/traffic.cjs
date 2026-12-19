@@ -125,10 +125,13 @@ function drive([steps, label]) {
       for (const s of segs) inside = Math.min(inside, across(s, c.x, c.z)[0] - s.w);
       if (inside > (c.path.turn ? 0.6 : 0)) bad(`${where} is ${f1(inside)} m off the carriageway`);
       if (!c.path.turn) {
-        // The road it drives along: lined up with it, and the most central.
+        // The road it drives along: of its lane's kind (a lane never changes
+        // kind, trafficBreak in traffic-roads.js, and at a junction a narrow
+        // lane crossing a main road can pass nearer a car turning there than
+        // the main road's centre line), lined up with it, the most central.
         let best = null, off = 0, bestD = Infinity;
         for (const s of segs) {
-          if (Math.abs(s.dx * c.hx + s.dz * c.hz) < 0.85) continue;
+          if (s.k !== c.path.k || Math.abs(s.dx * c.hx + s.dz * c.hz) < 0.85) continue;
           const [d, tt] = across(s, c.x, c.z);
           if (d > s.w + 0.5 || d >= bestD) continue;
           // Signed offset, positive to the left of the vehicle's heading.
