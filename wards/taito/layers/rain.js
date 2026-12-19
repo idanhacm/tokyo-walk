@@ -80,6 +80,7 @@ const rainState = {
   coverMode: -1,
   coverFixtures: -1,
   coverTime: 0,
+  coverPending: false,
   coverCanvas: null,
   drips: { value: null },
   dripCount: { value: 0 },
@@ -278,7 +279,9 @@ function rainDripSpots(x, z, covers, tarps, c) {
       return i >= 0 && j >= 0 && i < S && j < S && px[(j * S + i) * 4] === 0;
     },
     spots = [],
-    rnd = random(Math.round(x * 31 + z * 17) >>> 0),
+    // A spot's seed comes from where it is, so that it drips in the same
+    // rhythm whichever list it is in.
+    rnd = (u, v) => (((Math.round(u * 20) * 73856093) ^ (Math.round(v * 20) * 19349663)) >>> 0) / 4294967296,
     edge = (ring, under, out) => {
       for (let i = 0; i < ring.length; i += 2) {
         const a = ring[i],
@@ -298,7 +301,7 @@ function rainDripSpots(x, z, covers, tarps, c) {
             const ou = u + nx * side * out,
               ov = v + nz * side * out;
             if (open(ou, ov)) {
-              spots.push([Math.hypot(u - x, v - z), u + nx * side * (out - 0.12), v + nz * side * (out - 0.12), under, rnd()]);
+              spots.push([Math.hypot(u - x, v - z), u + nx * side * (out - 0.12), v + nz * side * (out - 0.12), under, rnd(u, v)]);
               break;
             }
           }
@@ -311,7 +314,7 @@ function rainDripSpots(x, z, covers, tarps, c) {
       const u = px0 + tx * s + nx * (out + 0.03),
         v = pz0 + tz * s + nz * (out + 0.03);
       if (Math.hypot(u - x, v - z) > 26 || !open(u + nx * 0.3, v + nz * 0.3)) continue;
-      spots.push([Math.hypot(u - x, v - z), u, v, low - 0.2, rnd()]);
+      spots.push([Math.hypot(u - x, v - z), u, v, low - 0.2, rnd(u, v)]);
     }
   spots.sort((p, q) => p[0] - q[0]);
   const data = rainState.dripData,
@@ -580,7 +583,7 @@ void main() {
     float i = floor(drop.x * ${RAIN_DRIP_SPOTS}.);
     if (i >= rainDripCount) { gl_Position = vec4(0., 0., 2., 1.); return; }
     vec4 spot = texelFetch(rainDrips, ivec2(int(i), 0), 0);
-    float rate = .8 + 1.2 * fract(spot.w * 7.3 + drop.y * 3.1);
+    float rate = .8 + 1.2 * fract(spot.w * 7.3 + drop.y * 1.3);
     float phase = fract(rainTime * rate + spot.w + drop.y * .5);
     float drop2 = sqrt(2. * spot.z / 9.8), falling = drop2 * rate;
     float t = phase / rate;
@@ -658,7 +661,7 @@ function rainSetup() {
   counts.forEach((count, kind) => {
     for (let i = 0; i < count; i++, n++) seeds.set([rnd(), rnd(), rnd(), kind + Math.min(0.999, rnd())], n * 4);
   });
-  for (let i = 0; i < drips; i++, n++) seeds.set([(Math.floor(i / 2) + 0.5) / RAIN_DRIP_SPOTS, (i % 2) * 0.5 + rnd() * 0.1, 0, 3 + rnd() * 0.999], n * 4);
+  for (let i = 0; i < drips; i++, n++) seeds.set([(Math.floor(i / 2) + 0.5) / RAIN_DRIP_SPOTS, (i % 2) * 0.5, 0, 3 + rnd() * 0.999], n * 4);
   for (let i = 0; i < cones; i++, n++) seeds.set([(Math.floor(i / RAIN_CONE_DROPS) + Math.min(0.999, rnd())) / RAIN_CONES, rnd(), rnd(), 4 + Math.min(0.999, rnd())], n * 4);
   const g = new T.InstancedBufferGeometry();
   g.setAttribute('position', new T.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3));
@@ -728,11 +731,24 @@ function rainFrame(r, cam) {
   const target = r.getRenderTarget(),
     size = target ? rainScratch.size.set(target.width, target.height) : r.getDrawingBufferSize(rainScratch.size);
   s.screen.value.set(size.x / 2, size.y / 2, size.y / 2 / Math.tan((cam.fov * PI) / 360));
-  // Repainted every 16 m walked, and as the shops' lights stream in.
-  const now = performance.now();
-  if (!s.coverAt || s.coverMode !== mode || Math.hypot(x - s.coverAt[0], z - s.coverAt[1]) > 16 || (s.coverFixtures !== fixtures.size && now - s.coverTime > 2000)) {
+  // Painted at once where there is none to hand (night falls, a journey),
+  // else while the page is idle, every 12 m walked and as the shops' lights
+  // stream in: the map reaches 48 m, the drops 41 m.
+  const now = performance.now(),
+    moved = s.coverAt ? Math.hypot(x - s.coverAt[0], z - s.coverAt[1]) : Infinity;
+  if (s.coverMode !== mode || moved > 30) {
     s.coverTime = now;
     rainCoverPaint(x, z);
+  } else if (!s.coverPending && (moved > 12 || (s.coverFixtures !== fixtures.size && now - s.coverTime > 2000))) {
+    s.coverPending = true;
+    s.coverTime = now;
+    (window.requestIdleCallback || setTimeout)(
+      () => {
+        s.coverPending = false;
+        if (mode === 2) rainCoverPaint(camera.position.x, camera.position.z);
+      },
+      { timeout: 300 },
+    );
   }
   rainLightsNear(x, z);
   rainBeamsNear(x, z);
