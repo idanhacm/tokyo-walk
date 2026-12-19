@@ -1081,9 +1081,10 @@ function trafficDraw() {
     D[k * 4] = c.steer;
     D[k * 4 + 1] = on && signal < 0 ? 1 : 0;
     D[k * 4 + 2] = on && signal > 0 ? 1 : 0;
-    // In the rain the wipers run, each car at its own phase (> 1 = on).
+    // In the rain the wipers run, each car at its own phase (> 1 = on);
+    // within 20 m their sweep is worth drawing for.
     D[k * 4 + 3] = wet && !e.bike ? 1 + (Math.abs(c.phase) * 7.31) % 1.9 : 0;
-    if (wet && near && !e.bike) busy = true;
+    if (wet && d2 < 400 && !e.bike) busy = true;
     if (shade && d2 < 8100 && shaded < shade.instanceMatrix.count) vehicleShadowSet(shade, shaded++, M, o, c.len, c.wid, e.high, 1);
   }
   models.forEach((e, i) => {
