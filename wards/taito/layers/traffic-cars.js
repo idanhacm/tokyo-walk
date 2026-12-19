@@ -64,7 +64,7 @@ function trafficStart() {
     if (!model) continue;
     const bike = !!model.spec.bike,
       hubs = model.high.userData.wheels,
-      first = hubs ? hubs.findIndex((v, i) => i % 4 === 3 && v > 0) : -1,
+      first = hubs ? hubs.findIndex((v, i) => i % 4 === 3 && v > 0.5 && v < 1.5) : -1,
       entry = {
         name, len: model.len, wid: model.wid, bike,
         big: name === 'bus' || name === 'boxTruck',
@@ -125,24 +125,42 @@ function trafficMaterial(map, surface, near) {
   m.onBeforeCompile = (shader, r) => {
     base(shader, r);
     shader.uniforms.trafficNight = traffic.night;
+    shader.uniforms.trafficTime = lifeTime;
     shader.vertexShader =
-      'attribute vec4 vehicleLamps;\nattribute vec4 vehicleWheel;\nattribute vec4 vehicleDrive;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\n' +
+      'uniform float trafficTime;\nattribute vec4 vehicleLamps;\nattribute vec4 vehicleWheel;\nattribute vec4 vehicleDrive;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\n' +
       shader.vertexShader
         .replace(
           '#include <beginnormal_vertex>',
           `#include <beginnormal_vertex>
-  float wheelA = -vehicleLamps.w * vehicleWheel.w;
+  float onWheel = step(.5, vehicleWheel.w) * step(vehicleWheel.w, 1.5);
+  float wheelA = -vehicleLamps.w * onWheel;
   mat2 wheelTurn = mat2(cos(wheelA), sin(wheelA), -sin(wheelA), cos(wheelA));
-  float steerA = vehicleDrive.x * vehicleWheel.w * step(0., vehicleWheel.x);
+  float steerA = vehicleDrive.x * onWheel * step(0., vehicleWheel.x);
   mat2 steerTurn = mat2(cos(steerA), sin(steerA), -sin(steerA), cos(steerA));
   objectNormal.xy = wheelTurn * objectNormal.xy;
-  objectNormal.xz = steerTurn * objectNormal.xz;`,
+  objectNormal.xz = steerTurn * objectNormal.xz;
+  // Wipers (w = 2 + the angle of the screen's slope): while it rains they
+  // sweep up the screen about their pivots and back, 1.1 s in every 1.9.
+  float wipeA = 0.;
+  vec2 wipeU = vec2(0., 1.);
+  if (vehicleWheel.w > 1.5 && vehicleDrive.w > .5) {
+    wipeU = vec2(cos(vehicleWheel.w - 2.), sin(vehicleWheel.w - 2.));
+    wipeA = .86 * (1. - cos(6.2832 * min(mod(trafficTime + vehicleDrive.w, 1.9) / 1.1, 1.)));
+  }
+  mat2 wipeTurn = mat2(cos(wipeA), sin(wipeA), -sin(wipeA), cos(wipeA));
+  vec2 wipeN = vec2(wipeU.y, -wipeU.x), wipeNz = wipeTurn * vec2(dot(objectNormal.xy, wipeU), objectNormal.z);
+  objectNormal = vec3(wipeU * wipeNz.x + wipeN * dot(objectNormal.xy, wipeN), wipeNz.y);`,
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
   transformed.xy = vehicleWheel.xy + wheelTurn * (transformed.xy - vehicleWheel.xy);
   transformed.xz = vehicleWheel.xz + steerTurn * (transformed.xz - vehicleWheel.xz);
+  if (wipeA > 0.) {
+    vec3 wipeQ = transformed - vehicleWheel.xyz;
+    vec2 wipeQz = wipeTurn * vec2(dot(wipeQ.xy, wipeU), wipeQ.z);
+    transformed = vehicleWheel.xyz + vec3(wipeU * wipeQz.x + wipeN * dot(wipeQ.xy, wipeN), wipeQz.y);
+  }
   vTrafficLamps = vehicleLamps.xyz;
   vTrafficBlink = position.z > 0. ? vehicleDrive.z : vehicleDrive.y;
   vTrafficRear = step(position.x, 0.);
@@ -1008,7 +1026,8 @@ function trafficDraw() {
     night = mode === 2 ? 1 : mode === 1 ? 0.45 : 0,
     lamps = mode > 0 ? 1 : 0,
     t = lifeTime.value,
-    shade = traffic.shadow;
+    shade = traffic.shadow,
+    wet = typeof vehicleRain === 'object' && vehicleRain.value > 0;
   traffic.night.value = night;
   if (typeof vehicleStreetReady === 'function') vehicleStreetReady();
   let busy = false,
@@ -1062,7 +1081,10 @@ function trafficDraw() {
     D[k * 4] = c.steer;
     D[k * 4 + 1] = on && signal < 0 ? 1 : 0;
     D[k * 4 + 2] = on && signal > 0 ? 1 : 0;
-    D[k * 4 + 3] = 0;
+    // In the rain the wipers run, each car at its own phase (> 1 = on);
+    // within 20 m their sweep is worth drawing for.
+    D[k * 4 + 3] = wet && !e.bike ? 1 + (Math.abs(c.phase) * 7.31) % 1.9 : 0;
+    if (wet && d2 < 400 && !e.bike) busy = true;
     if (shade && d2 < 8100 && shaded < shade.instanceMatrix.count) vehicleShadowSet(shade, shaded++, M, o, c.len, c.wid, e.high, 1);
   }
   models.forEach((e, i) => {

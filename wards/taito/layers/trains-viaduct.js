@@ -407,13 +407,15 @@ function trainSheet() {
   }
   return [albedo, mask];
 }
+// vTrainInfo is flat: interpolated, its seed differed in the last bits from
+// pixel to pixel, which the passengers' hash turned into stripes up close.
 function trainMaterial(map, mask) {
   const m = new T.MeshStandardMaterial({ map, roughness: 0.36, metalness: 0.62, vertexColors: true, side: T.DoubleSide });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.trainMask = { value: mask };
     shader.uniforms.trainLit = trains.lit;
     shader.vertexShader =
-      'attribute vec3 trainBand;\nattribute vec4 trainInfo;\nvarying vec3 vTrainBand;\nvarying vec4 vTrainInfo;\nvarying vec3 vTrainLocal;\nvarying vec3 vTrainEye;\n' +
+      'attribute vec3 trainBand;\nattribute vec4 trainInfo;\nvarying vec3 vTrainBand;\nflat varying vec4 vTrainInfo;\nvarying vec3 vTrainLocal;\nvarying vec3 vTrainEye;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -424,7 +426,7 @@ function trainMaterial(map, mask) {
   vTrainEye = transpose(mat3(trainW)) * (cameraPosition - trainW[3].xyz);`,
       );
     shader.fragmentShader =
-      'uniform sampler2D trainMask;\nuniform float trainLit;\nvarying vec3 vTrainBand;\nvarying vec4 vTrainInfo;\nvarying vec3 vTrainLocal;\nvarying vec3 vTrainEye;\n' +
+      'uniform sampler2D trainMask;\nuniform float trainLit;\nvarying vec3 vTrainBand;\nflat varying vec4 vTrainInfo;\nvarying vec3 vTrainLocal;\nvarying vec3 vTrainEye;\n' +
       shader.fragmentShader
         .replace('void main() {', vehicleShadingHead(false) + trainInsideGlsl + '\nvoid main() {')
         .replace(

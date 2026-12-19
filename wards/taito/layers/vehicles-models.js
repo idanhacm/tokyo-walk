@@ -1291,15 +1291,19 @@ function vehicleEnds(g, body, s) {
   }
   return lamps;
 }
-// Wipers lying at the foot of the screen.
+// Wipers lying at the foot of the screen, each from its pivot (z1) towards
+// -z (vehicleWiperPivots); moving vehicles sweep them in the rain.
 function vehicleWipers(g, body, s) {
   const x = s.xc - 0.07,
     y = body.line(s.top, x) + 0.014;
   for (const [z0, z1] of [
     [-0.62, -0.05],
     [0.02, 0.56],
-  ])
+  ]) {
+    const first = g.p.length / 3;
     vehicleBox(g, x - 0.012, y, z0, x + 0.012, y + 0.014, z1, 'trim');
+    (g.wipers || (g.wipers = [])).push([first, x, y + 0.007, z1, g.p.length / 3]);
+  }
 }
 // Side dressing: door shut lines, handles, a repeater on the front wing,
 // the fuel flap, the sliding door's rail and the mirrors.
@@ -2028,6 +2032,9 @@ function vehicleGeometry(g) {
   const hubs = new Float32Array((p.length / 3) * 4);
   for (const [first, x, R, zc, last] of g.wheels || [])
     for (let i = first; i < last; i++) hubs.set([x, R, zc, 1], remap[i] * 4);
+  // Wiper pivots (x, y, z, 2; vehicleKindOf adds the screen's slope).
+  for (const [first, x, y, z, last] of g.wipers || [])
+    for (let i = first; i < last; i++) hubs.set([x, y, z, 2], remap[i] * 4);
   const geo = new T.BufferGeometry();
   geo.userData.wheels = hubs;
   geo.setAttribute('position', new T.Float32BufferAttribute(p, 3));
