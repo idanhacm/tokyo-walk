@@ -702,17 +702,30 @@ function kerbBanned(u, v) {
     parks.some(([x, z, a, b]) => ((u - x) / a) ** 2 + ((v - z) / b) ** 2 < 1)
   );
 }
+// The widest radius taken so far: the reach of kerbTaken's look round.
+let kerbTakenReach = 0;
 function kerbTake(u, v, r) {
   const id = hash(u, v, 4);
   if (!kerb.taken.has(id)) kerb.taken.set(id, []);
   kerb.taken.get(id).push([u, v, r]);
+  if (r > kerbTakenReach) kerbTakenReach = r;
 }
 const kerbNone = [];
+// A spot taken within r of (u, v), in the 4 m cells around it. A cell holds
+// the spots of its own square, so one wholly beyond reach of every taken
+// radius is passed over unread.
 function kerbTaken(u, v, r) {
-  for (let i = -1; i <= 1; i++)
-    for (let j = -1; j <= 1; j++)
+  const reach = r + kerbTakenReach + 1e-6;
+  for (let i = -1; i <= 1; i++) {
+    const x0 = Math.floor((u + i * 4) / 4) * 4;
+    if (u + reach < x0 || u - reach > x0 + 4) continue;
+    for (let j = -1; j <= 1; j++) {
+      const z0 = Math.floor((v + j * 4) / 4) * 4;
+      if (v + reach < z0 || v - reach > z0 + 4) continue;
       for (const [x, z, R] of kerb.taken.get(hash(u + i * 4, v + j * 4, 4)) || kerbNone)
         if (Math.hypot(x - u, z - v) < r + R) return true;
+    }
+  }
   return false;
 }
 // The widest road surface that covers this point, other than the given row.
