@@ -291,16 +291,21 @@ function surfaceShader(shader, key) {
   if (!surfaceKeys.has(key)) return;
   shader.uniforms.groundDetail = { value: surfaceTextures.detail };
   shader.uniforms.wetness = surfaceWet;
-  shader.fragmentShader = 'uniform sampler2D groundDetail;uniform float wetness;\n' + shader.fragmentShader;
-  // Every street, pavement and water shader can read these after the colour pass.
-  const head = 'float wetAmount = 0., puddleMask = 0.;\n';
+  // The rain falling at night (rain.js) rings the puddles and the water.
+  const rain = (key === 'worn_asphalt' || key === 'paving' || key === 'water') && typeof rainGroundShader === 'function' ? rainGroundShader(shader) : '';
+  shader.fragmentShader = 'uniform sampler2D groundDetail;uniform float wetness;\n' + rain + shader.fragmentShader;
+  // Every street, pavement and water shader can read these after the colour
+  // pass; rainShelter is 1 under a cover, rainDrip 1 where its drips land.
+  const head = 'float wetAmount = 0., puddleMask = 0., rainShelter = 0., rainDrip = 0.;\n';
   if (key === 'worn_asphalt') asphaltShader(shader, head);
   else if (key === 'paving')
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
     ${head}${groundSamples}
-    wetAmount = wetness * .8;`,
+    wetAmount = wetness * .8;
+    ${groundRainGlsl}
+    wetAmount = max(wetAmount * (1. - .6 * rainShelter), .9 * wetness * rainDrip);`,
     );
   else if (key === 'water' && typeof waterShader === 'function') waterShader(shader, head);
   else if (key === 'lane') laneShader(shader);
@@ -308,6 +313,18 @@ function surfaceShader(shader, key) {
   else if (key === 'dirty_concrete') bareGroundShader(shader);
   else if (key === 'tactile') tactileShader(shader);
 }
+// While it rains (rain.js), the ground under a cover (the viaduct, eaves,
+// stall roofs and awnings) stays drier and the band where the drips from
+// its edge land wetter, within 32 m of the eye (the cover map's reach).
+const groundRainGlsl = `
+    #ifdef RAIN_GROUND
+    if (rainGround > 0.) {
+      vec2 rainAt = rainCoverAt(site.xz);
+      float rainNear = 1. - smoothstep(24., 32., length(vViewPosition));
+      rainShelter = smoothstep(site.y + .2, site.y + .8, rainAt.x) * rainNear;
+      rainDrip = rainAt.y * (1. - rainShelter) * rainNear;
+    }
+    #endif`;
 // Integer hashes for the road shaders, the same on every GPU (a sine hash
 // drifts with the precision of sin()). Arguments are whole numbers.
 const roadsHashGLSL = `
@@ -467,7 +484,9 @@ function asphaltShader(shader, head) {
     // Water stands in the ruts of old roads, against the kerb and in sunken
     // patches; porous asphalt drains it away and holds only a thin sheen.
     wetAmount = wetness * mix(.72, 1., dense);
-    float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerbZone + .22 * trackMask * ageC * dense - .08 * crack + .12 * inPatch * (1. - patchNew) - .2 * (1. - dense);
+    ${groundRainGlsl}
+    wetAmount = max(wetAmount * (1. - .55 * rainShelter), wetness * rainDrip);
+    float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerbZone + .22 * trackMask * ageC * dense - .08 * crack + .12 * inPatch * (1. - patchNew) - .2 * (1. - dense) + .25 * rainDrip - .5 * rainShelter;
     float level = mix(1.5, .73, wetness);
     puddleMask = smoothstep(level, level + .035, field);
     float detail = 1. - smoothstep(.008, .03, fw);
@@ -511,8 +530,8 @@ function asphaltShader(shader, head) {
       metalRough = mix(metalRough, .45, lidMask);
     }
     puddleMask *= (1. - coverMask) * (1. - lidMask);
-    // Rain darkens the open texture.
-    c = mix(c, c * .36, wetness * .95);
+    // Rain darkens the open texture, less under a cover, more under its drips.
+    c = mix(c, c * .36, wetness * .95 * (1. - .4 * rainShelter)) * (1. - .2 * rainDrip);
     diffuseColor.rgb = mix(c, c * .35, puddleMask);
     }`,
     )
