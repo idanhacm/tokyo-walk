@@ -105,6 +105,7 @@ const weather = {
     { zenith: [0.024, 0.018, 0.014], away: [0.1, 0.072, 0.05], lit: [0.006, 0.006, 0.008], shade: [0.006, 0.006, 0.008], below: [0.07, 0.05, 0.034], env: 0.75 },
   ],
   halos: null,
+  haloAt: null,
 };
 // The weather of light n.
 function weatherAt(n) {
@@ -188,40 +189,36 @@ if (typeof peopleWetUniform === 'function')
   });
 
 // Halos. In mist or drizzle at night (and fainter in the rain) the droplets
-// in the air scatter the light of the lamps and shop fronts near the walker
-// into a soft glow round each: one instanced draw of a billboard at each of
-// the nearest lights (rainState.lights, from rain.js), its glow a tight core
-// and a wide faint skirt, dimmer in the haze with distance. Nothing is drawn
-// in dry air or by day.
-const WEATHER_HALOS = 16;
+// in the air scatter the light of the lamps and shop fronts into a soft glow
+// round each: one instanced draw of a billboard at each of the street lamps
+// within 120 m and the shop lights within 45 m (WEATHER_HALOS at most, chosen
+// again every 8 m walked or as fixtures stream in), its glow a tight core and
+// a wide faint skirt, dimmer in the haze with distance. Nothing is drawn in
+// dry air or by day.
+const WEATHER_HALOS = 64;
 function weatherHalos() {
   if (weather.halos) return weather.halos;
   const g = new T.InstancedBufferGeometry();
   g.setAttribute('position', new T.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
   g.setIndex([0, 1, 2, 0, 2, 3]);
-  g.setAttribute('slot', new T.InstancedBufferAttribute(new Float32Array(Array.from({ length: WEATHER_HALOS }, (_, i) => i)), 1));
-  g.instanceCount = WEATHER_HALOS;
+  const lights = new T.InstancedBufferAttribute(new Float32Array(WEATHER_HALOS * 4), 4);
+  lights.setUsage(T.DynamicDrawUsage);
+  g.setAttribute('light', lights);
+  g.instanceCount = 0;
   const material = new T.ShaderMaterial({
     name: 'Halos',
-    uniforms: {
-      haloLights: { value: rainState.lights },
-      haloCount: rainState.lightCount,
-      haloLook: { value: new T.Vector4() },
-    },
+    uniforms: { haloLook: { value: new T.Vector4() } },
     vertexShader: `
-uniform vec4 haloLights[${WEATHER_HALOS}];
-uniform float haloCount;
 // x: the glow's strength, y: its reach (m), z: the haze per metre.
 uniform vec4 haloLook;
-attribute float slot;
+// The light: where it is, and its power (negative for a street lamp).
+attribute vec4 light;
 varying vec2 vAt;
 varying float vGlow;
 void main() {
-  if (slot >= haloCount) { gl_Position = vec4(0., 0., 2., 1.); return; }
-  vec4 L = haloLights[int(slot)];
   // A street lamp's bulb hangs under its head; a shop's light fills its front.
-  float lamp = step(L.w, 0.), power = abs(L.w), reach = haloLook.y * (.75 + .5 * min(power, 1.5)) * mix(1.25, 1., lamp);
-  vec4 view = viewMatrix * vec4(L.xyz - vec3(0., .15 * lamp, 0.), 1.);
+  float lamp = step(light.w, 0.), power = abs(light.w), reach = haloLook.y * (.75 + .5 * min(power, 1.5)) * mix(1.25, 1., lamp);
+  vec4 view = viewMatrix * vec4(light.xyz - vec3(0., .15 * lamp, 0.), 1.);
   float dist = length(view.xyz);
   // In front of the eye only, and never closer than the glow's own reach.
   if (view.z > -reach - .3) { gl_Position = vec4(0., 0., 2., 1.); return; }
@@ -254,12 +251,34 @@ void main() {
   mesh.renderOrder = 4;
   mesh.visible = false;
   mesh.onBeforeRender = (r, s, cam) => {
-    if (cam !== camera) return;
-    if (typeof rainLightsNear === 'function') rainLightsNear(cam.position.x, cam.position.z);
+    if (cam === camera) weatherHaloLights(cam.position.x, cam.position.z);
   };
   scene.add(mesh);
   weather.halos = mesh;
   return mesh;
+}
+// The lights the halos stand at, nearest first (a street lamp counting as
+// nearer), with the field-only lights of streets-life.js left out.
+function weatherHaloLights(x, z) {
+  const at = weather.haloAt;
+  if (at && Math.hypot(x - at[0], z - at[1]) < 8 && at[2] === fixtures.size) return;
+  weather.haloAt = [x, z, fixtures.size];
+  const near = [];
+  for (const f of fixtures.values()) {
+    const [u, v, p, h] = f,
+      lamp = h >= 3.4,
+      d = Math.hypot(u - x, v - z);
+    if (!f[4] && p >= 0.45 && d < (lamp ? 120 : 45)) near.push([lamp ? d / 1.5 : d, u, v, p, h]);
+  }
+  near.sort((a, b) => a[0] - b[0]);
+  const g = weather.halos.geometry,
+    lights = g.attributes.light;
+  g.instanceCount = Math.min(WEATHER_HALOS, near.length);
+  for (let i = 0; i < g.instanceCount; i++) {
+    const [, u, v, p, h] = near[i];
+    lights.setXYZW(i, u, h - 0.2, v, h >= 3.4 ? -p : p);
+  }
+  lights.needsUpdate = true;
 }
 // Shows the halos for the light's weather: brighter and wider in mist than
 // in a drizzle or the rain, and only where the lamps are lit.
@@ -270,5 +289,5 @@ function weatherHaloFrame() {
   if (strength < 0.05 && !weather.halos) return;
   const mesh = weatherHalos();
   mesh.visible = strength >= 0.05;
-  mesh.material.uniforms.haloLook.value.set(0.16 * strength, 1.1 + 1.4 * w.mist, typeof scene === 'object' && scene.fog ? scene.fog.density * 1.5 : 0.002, 0);
+  mesh.material.uniforms.haloLook.value.set(0.8 * strength, 1.1 + 1.4 * w.mist, typeof scene === 'object' && scene.fog ? scene.fog.density * 1.5 : 0.002, 0);
 }
