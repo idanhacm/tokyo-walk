@@ -2187,7 +2187,9 @@ vPInner = cInner;
 vPInfo = vec4(split, float(pZone), pSkin.w, length(pMove.xz - cameraPosition.xz));
 vPRest = position;
 vPSite = pWorld;
-vPRough = rough;
+// (Skin sets its own roughness: its slot carries the person's look, for
+// their blinks.)
+vPRough = pZone == 0 ? 10. + pL : rough;
 vPFlags = float((pFlags >> 20u) * 4u + (pFlags & 3u));
 // Clothes on the body take the joints' bend where hair takes its strands.
 vPHair = pZone == 1 || pZone == 2 || pZone == 4 ? pBendA : pZone == 10 ? vec2(pAux.x, pAux.y + (pPart ? 2. : 0.)) : pAux.xy;
@@ -2459,9 +2461,9 @@ if (pZ == 0) {
   float age = float((pF2 >> ${PEOPLE_F2.age}u) & 3u), old = step(1.5, age), mid = step(.5, age);
   bool makeup = ((pF2 >> ${PEOPLE_F2.makeup}u) & 1u) == 1u;
   float ax = abs(r.x);
-  // Skin in daylight reads less saturated and a little pinker than its
-  // paint: the sun and the light scattered under the skin warm it already.
-  pCol = mix(vec3(dot(pCol, vec3(.3, .55, .15))), pCol, .86) * vec3(1., .985, 1.04);
+  // Skin in daylight reads less saturated than its paint: the sun and the
+  // light scattered under the skin warm it already.
+  pCol = mix(vec3(dot(pCol, vec3(.3, .55, .15))), pCol, .86);
   // Its sheen: oilier down the forehead, the nose and the chin and over the
   // cheekbones, drier on the cheeks; older skin drier, powder mattes it.
   pOil = .22 + .55 * smoothstep(1.6, 1.64, r.y) * smoothstep(.06, .02, ax)
@@ -2507,7 +2509,7 @@ if (pZ == 0) {
     float noseT = exp(-pow(r.x / .012, 2.) - pow((r.y - 1.55) / .011, 2.));
     float red = (.35 + .4 * cold) * cheek + (.3 + .5 * cold) * noseT;
     red = makeup ? .35 * red + .55 * cheek : red;
-    pCol *= mix(vec3(1.), makeup ? vec3(1.1, .9, .94) : vec3(1.1, .91, .89), min(red, 1.));
+    pCol *= mix(vec3(1.), makeup ? vec3(1.06, .94, .96) : vec3(1.06, .95, .93), min(red, 1.));
     pCol *= mix(vec3(1.), vec3(1.02, 1., .97), smoothstep(1.615, 1.64, r.y));
     float under = exp(-pow((ax - .032) / .015, 2.) - pow((r.y - 1.5835) / .0055, 2.));
     float lidA = exp(-pow((ax - .031) / .015, 2.) - pow((r.y - 1.5985) / .0045, 2.));
@@ -2521,6 +2523,15 @@ if (pZ == 0) {
     // (The lids cover much of the eye: the iris shows as a disc cut off by
     // the upper lid, and a little by the lower.)
     float eu = .0044 * (1. - exn * exn) * (1. - .22 * exn) * (1. - .1 * old), el = .0028 * (1. - exn * exn) * (1. + .15 * exn);
+    // A blink every few seconds, each person in their own rhythm and now
+    // and then two together: the upper lid sweeps down over the eye in some
+    // 80 ms, rests a moment and rises again more slowly, and the lower lid
+    // lifts a little to meet it. (The fold and crease above keep their place.)
+    float euO = eu, blP = 2.6 + 3.4 * fract(vPRough * 7.31), blT = fract(peopleTime / blP + fract(vPRough * 3.17)) * blP;
+    float blink = smoothstep(0., .075, blT) * (1. - smoothstep(.13, .32, blT));
+    if (fract(vPRough * 11.3) < .25) blink = max(blink, smoothstep(.42, .495, blT) * (1. - smoothstep(.55, .74, blT)));
+    eu = mix(eu, -el - .0003, blink);
+    el *= 1. - .3 * blink;
     float eye = smoothstep(-aa, aa, eu - ey) * smoothstep(-aa, aa, ey + el) * smoothstep(ew + aa, ew - aa, abs(ex)) * smoothstep(.07, .082, r.z);
     vec2 ic = vec2(ex + .0005, ey + .0004);
     float ir = length(ic), irR = .0057;
@@ -2559,7 +2570,7 @@ if (pZ == 0) {
     // outward and longest at the outer corner, merging into a soft fringe
     // where they are finer than a pixel.
     float hU = ey - eu, lidSpan = smoothstep(ew + .001, ew * .4, abs(ex));
-    pBump += (.00055 * smoothstep(-.0003, .0011, hU) * smoothstep(.006, .0016, hU) - .0003 * exp(-pow((hU - .0045 + .0012 * float((pF2 >> ${PEOPLE_F2.lid}u) & 1u)) / .0012, 2.))) * lidSpan * pNear;
+    pBump += (.00055 * smoothstep(-.0003, .0011, hU) * smoothstep(.006, .0016, hU) - .0003 * exp(-pow((ey - euO - .0045 + .0012 * float((pF2 >> ${PEOPLE_F2.lid}u) & 1u)) / .0012, 2.))) * lidSpan * pNear;
     pCol *= 1. + .09 * exp(-pow((hU - .0012) / .0005, 2.)) * lidSpan * detail;
     if (detail > 0. && hU > 0. && hU < .0024 && abs(ex) < ew + .0025) {
       float oc = clamp(exn, -1., 1.), len = mix(.0009, .0017, smoothstep(-.3, .9, oc)) * (.85 + .3 * pFem) * liner;
@@ -2569,7 +2580,7 @@ if (pZ == 0) {
       pCol *= 1. - .7 * lashes * detail;
     }
     pCol *= 1. - .14 * exp(-pow((ey - eu - .0024) / .0022, 2.)) * step(abs(ex), ew + .001);
-    if (((pF2 >> ${PEOPLE_F2.lid}u) & 1u) == 1u) pCol *= 1. - .28 * smoothstep(.0008 + aa * .5, 0., abs(ey - eu - .0031 - .0004 * exn)) * smoothstep(ew, ew * .55, abs(ex));
+    if (((pF2 >> ${PEOPLE_F2.lid}u) & 1u) == 1u) pCol *= 1. - .28 * smoothstep(.0008 + aa * .5, 0., abs(ey - euO - .0031 - .0004 * exn)) * smoothstep(ew, ew * .55, abs(ex));
     pCol = mix(pCol, pCol * vec3(1.05, .9, .9), .5 * smoothstep(.0007 + aa * .4, 0., abs(ey + el + .0003)) * step(abs(ex), ew * .9));
     pCol *= 1. - .12 * smoothstep(.0024, 0., abs(ey + el + .0018)) * step(abs(ex), ew);
     // The lower lid's wet rim along the eye, catching the light, and its
@@ -2579,7 +2590,7 @@ if (pZ == 0) {
     pSpec = mix(pSpec, 1.1, rimL);
     pCol *= 1. - .22 * smoothstep(.0006 + aa * .4, 0., abs(ey + el + .001)) * smoothstep(ew, ew * .3, abs(ex - .003)) * detail;
     // Eye shadow on some women.
-    if (makeup) pCol *= mix(vec3(1.), vec3(.86, .78, .76), exp(-pow((ey - eu - .0035) / .003, 2.)) * smoothstep(ew + .002, ew * .4, abs(ex)) * step(0., ey - eu));
+    if (makeup) pCol *= mix(vec3(1.), vec3(.86, .78, .76), exp(-pow((ey - euO - .0035) / .003, 2.)) * smoothstep(ew + .002, ew * .4, abs(ex)) * step(0., ey - eu));
     // Brows: hairs that rise from the inner end and lie along the arch to
     // the tail, thinning outward, a feathered edge where single hairs stray;
     // heavier and lower on men, thinner on the old.
@@ -3671,7 +3682,7 @@ const peopleLights = () =>
 	if ( pSkinW > 0. ) {
 		// Light scattered under the skin: red light reaches round past the
 		// terminator, which glows warm, while the lit side keeps its shape.
-		vec3 pWrap = clamp( ( vec3( pNL ) + vec3( .33, .14, .08 ) ) / vec3( 1.33, 1.14, 1.08 ), 0., 1. );
+		vec3 pWrap = clamp( ( vec3( pNL ) + vec3( .2, .085, .05 ) ) / vec3( 1.2, 1.085, 1.05 ), 0., 1. );
 		pWrap += vec3( .07, .012, .004 ) * smoothstep( -.3, .05, pNL ) * smoothstep( .5, .05, pNL );
 		// Where the face shades itself, light scattered in from the sunlit
 		// skin nearby keeps the shadow warm rather than grey.
@@ -3764,8 +3775,8 @@ if (pHairW > 0.) {
   radiance += getHemisphereLightIrradiance(hemisphereLights[0], pRd) * RECIPROCAL_PI;
 }
 #endif
-// The face's hollows see less of the sky.
-irradiance *= pCav;
+// The face's hollows see less of the sky (and of the light bounced round
+// them: after the canyon's, below).
 radiance *= pCav;
 `;
 // The figure's levels of detail, near to far: [name, the program's level].
@@ -3843,6 +3854,10 @@ function peopleMaterial(level = 2) {
         .replace('#include <lights_physical_pars_fragment>', peopleBranches(peopleLights()))
         .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= pSpec;\nmaterial.specularF90 = pF90;')
         .replace('#include <lights_fragment_end>', peopleSkyGlint + '#include <lights_fragment_end>')
+        // The face's hollows see less of the light from round about: the
+        // sky's and what the canyon bounces off the walls and the floor
+        // (canyonShader puts that in before this include).
+        .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= pCav;')
         .replace('#include <opaque_fragment>', peopleFragmentLight + '#include <opaque_fragment>');
     if (typeof canyonShader === 'function') canyonShader(shader, 'vPSite');
   };
