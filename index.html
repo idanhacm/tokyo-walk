@@ -44025,21 +44025,18 @@ function trafficFill(path, fresh) {
   }
   let s = path.len - (red ? Math.max(0, path.len - path.stop) + 1 : 6 + rnd() * 30);
   const placed = [];
-  // Off the zebra at the lane's start (a queue at the red ends short of it),
-  // and clear of the room kept for cars already in the junction box behind,
-  // bound for the lane (trafficMayEnter): none nearer its start than that
-  // room and the zebra there, and no more than leave the room free once all
-  // have closed up behind the stop line.
+  // Off the zebra at the lane's start: a queue at the red ends short of it,
+  // and no more cars than leave it clear once all have closed up behind the
+  // stop line (one driving over it goes on). Clear too of the room kept for
+  // cars already in the junction box behind, bound for the lane
+  // (trafficMayEnter): none nearer its start than that room and the zebra.
   const zebra = trafficZebraEnd(path);
   let keep = zebra && zebra + 0.5,
-    bound = 0,
-    spare = Infinity;
+    bound = 0;
   for (const o of path.startNode.box) if (o.boxTurn.to === path && o.path !== path) bound += o.len + 2.5;
-  if (bound) {
-    keep = bound + 3 + zebra;
-    spare = path.stop - keep;
-    for (const o of traffic.cars) if (o.path === path) spare -= o.len + 2.5;
-  }
+  if (bound) keep = bound + 3 + zebra;
+  let spare = keep ? path.stop - keep : Infinity;
+  if (keep) for (const o of traffic.cars) if (o.path === path) spare -= o.len + 2.5;
   while (s > r0) {
     if (s < r1) {
       const car = trafficCar(path, 0, Math.floor(rnd() * 1e9)),
@@ -44054,7 +44051,7 @@ function trafficFill(path, fresh) {
         dz = q[1] - player.z,
         clash = traffic.cars.some((o) => o.path === path && Math.abs(o.s - mid) < (o.len + car.len) / 2 + 3) || placed.some((o) => Math.abs(o.s - mid) < (o.len + car.len) / 2 + 3);
       const seen = !fresh && (dx * dx + dz * dz < 140 * 140 && trafficInView(q[0], q[1], 4));
-      if (!clash && !seen && (keep ? mid - car.len / 2 > keep : mid > 0) && !trafficInNarrow(path, mid, car.hw) && (spare -= car.len + 2.5) >= 0) {
+      if (!clash && !seen && (keep && (bound || !car.v) ? mid - car.len / 2 > keep : mid > 0) && !trafficInNarrow(path, mid, car.hw) && (spare -= car.len + 2.5) >= 0) {
         placed.push(car);
         traffic.cars.push(car);
         if (path.k <= 1) return;
@@ -44105,18 +44102,20 @@ function trafficSpawn(dt) {
       if (Q && Q.cars.length) continue;
     } else if (n >= (r1 - r0) * trafficDensity[P.k]) continue;
     // Join where the lane enters reach, out of sight, off the zebra at its
-    // start even if long, with room to stop short of the junction at its end,
-    // and not while anyone in the junction box behind is bound for it (its
-    // room kept).
+    // start even if long, wholly short of the stop line at its end, and not
+    // while anyone in the junction box behind is bound for it (its room
+    // kept).
     const s = Math.max(r0 > 0.5 ? r0 + 3 : 9, trafficZebraEnd(P) + 6.5),
-      q = traffic.q;
-    if (s > P.len - 4 || (P.endNode.arms.length > 2 && P.stop - s < 13) || P.startNode.box.some((o) => o.boxTurn.to === P) || trafficInNarrow(P, s, 1)) continue;
+      q = traffic.q,
+      junction = P.endNode.arms.length > 2;
+    if (s > P.len - 4 || (junction && P.stop - s < 4.5) || P.startNode.box.some((o) => o.boxTurn.to === P) || trafficInNarrow(P, s, 1)) continue;
     trafficAt(P, s, q);
     const d = Math.hypot(q[0] - x, q[1] - z);
     if ((d < 130 && trafficInView(q[0], q[1], 5)) || d < 30) continue;
     const rear = trafficRear(P);
     if (rear && rear.s - rear.len / 2 < s + 9) continue;
     const car = trafficCar(P, s, Math.floor(traffic.rnd() * 1e9));
+    if (junction && P.stop - s - car.len / 2 < 2.5) continue;
     car.s = s;
     // Joining short of a junction (its light may not be green, nor its box
     // clear), or close behind the last car, it comes in slow enough to stop.
