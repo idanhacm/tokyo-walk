@@ -439,6 +439,20 @@ function facadeFace(w, h, first, floors, shop, look) {
     edge = cut ? massingEdge(cut) : -1,
     top = edge >= 0 ? cut.hs : h,
     below = edge >= 0 ? cut.floors : floors;
+  // A blank side wall (facadeBlankWall): one quad from the pavement to the
+  // coping in its own cell and tint. Its u runs in metres / 7.2 from the end
+  // nearer the road; its v starts at 8192 at the coping and runs down, which
+  // tells the shader to draw no windows (surfaces-facades.js). Flag 1 there
+  // marks the outline of a house pulled down next door.
+  const blank = look.blank && facadeBlankWall(look, w, h, floors, shop);
+  if (blank) {
+    const s = look.blank,
+      bu = w / 7.2,
+      vh = (h + 0.08) / 6.4,
+      bx = s.cell * 64 + (look.siding ? 32 : 0) + (blank.ghost ? 16 : 0) + (blank.dir > 0 ? 0 : bu);
+    closing(() => quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, h, 0), pos(-w / 2, h, 0), s.tint, 'facadeMix', blank.dir > 0 ? bu : -bu, -vh, bx, 8192 + vh));
+    return;
+  }
   // n storeys of the cell from y0 up to y1 over the wall from x0 to x1 at
   // depth z, from V v0, with the U of the whole wall so windows line up.
   // The wall itself closes the building (closing() in src/engine.js); the
@@ -494,6 +508,77 @@ function facadeFace(w, h, first, floors, shop, look) {
       quad(pos(-w / 2, -0.08, 0), pos(w / 2, -0.08, 0), pos(w / 2, first, 0), pos(-w / 2, first, 0), foot || tint, key, ground, 0.5, foot ? facadeCell.lobby * 64 : ox + side, oy + 2),
     );
   if (tower && !front && look.core && cell === look.back && typeof towerCore === 'function') towerCore(look, w, h, first, floors);
+}
+// The road nearest a world point within 40 m: its unit direction and the
+// point on it nearest, or null.
+function facadeNearestRoad(x, z) {
+  let best = 1600,
+    out = null;
+  for (let i = -1; i <= 1; i++)
+    for (let j = -1; j <= 1; j++)
+      for (const [a, b, c, d] of sectors.get(hash(x + i * size, z + j * size, size))?.roads || []) {
+        const dx = c - a,
+          dz = d - b,
+          l2 = dx * dx + dz * dz || 1,
+          t = clamp(((x - a) * dx + (z - b) * dz) / l2, 0, 1),
+          ex = a + t * dx - x,
+          ez = b + t * dz - z,
+          d2 = ex * ex + ez * ez;
+        if (d2 < best) {
+          best = d2;
+          const l = Math.sqrt(l2);
+          out = [dx / l, dz / l, a + t * dx, b + t * dz];
+        }
+      }
+  return out;
+}
+// Whether the wall of the current frame stands blank. Tokyo buildings stand
+// to their lot lines, so a wall that faces no street and runs back from one
+// (its normal along the nearest road) is a party wall: most are blank, and
+// show above lower neighbours with the stains of the years. Back walls keep
+// their windows. Returns null, or the end nearer the road (dir 1 the left,
+// -1 the right) and whether the lot beside it stands open where a house
+// was pulled down (ghost). Decided from the frame and the fixed outlines
+// only, so the city layer (facadeFace) and the detail layer (wallClutter)
+// agree.
+function facadeBlankWall(look, w, h, floors, shop) {
+  const s = look && look.blank;
+  if (!s || shop || floors < 2 || w < 2 || w > (look.tower ? 30 : 60) || look.cut) return null;
+  if (typeof streetFacing === 'function' && streetFacing()) return null;
+  const [u, v] = world(0, 0),
+    [nu, nv] = world(0, 1),
+    road = facadeNearestRoad(u, v);
+  if (!road || Math.abs((nu - u) * road[0] + (nv - v) * road[1]) < 0.6) return null;
+  const r = random((Math.imul(Math.round(u * 5), 73856093) ^ Math.imul(Math.round(v * 5), 19349663) ^ s.seed) >>> 0);
+  if (r() > s.share) return null;
+  const [lu, lv] = world(-w / 2, 0),
+    [ru, rv] = world(w / 2, 0),
+    dir = Math.hypot(lu - road[2], lv - road[3]) < Math.hypot(ru - road[2], rv - road[3]) ? 1 : -1;
+  let ghost = floors >= 3 && h > 9.5 && r() < 0.5;
+  if (ghost)
+    for (const x of [-w / 3, 0, w / 3]) {
+      const [a, c] = world(x, 1.5);
+      for (const path of solids.get(hash(a, c)) || []) if (fixedSolids.has(path) && inside(a, c, path)) ghost = false;
+    }
+  return { dir, ghost };
+}
+// The side walls of a building: the share of them left blank and the cell
+// and tint they wear. A tiled or photo front often turns the corner into
+// ALC panels or concrete, bare or painted; corrugated steel wraps round.
+// Photo fronts with balconies on every wall (buildingDetail) keep windows.
+// Mansions show windows on more of their gable ends than offices do.
+function facadeSideLook(b, kind, photo, tint, siding, tower) {
+  const r = random((b.seed ^ 0x3c6ef372) >>> 0),
+    seed = (r() * 1e9) | 0;
+  if ((photo && (kind === 1 || kind === 3)) || r() < 0.15) return null;
+  const plain = ['alc', 'stained', 'mortar', 'alc'],
+    walls = ['mosaic', 'alc', 'grey', 'stained', 'mortar', 'brown', 'banded'],
+    share = tower && !tower.office ? 0.55 : 0.9;
+  if (siding || (!photo && walls.includes(kind) && r() < 0.55)) return { share, seed, cell: facadeCell[kind], tint };
+  let k = photo ? ['mosaic', 'brown', 'grey', 'stained'][kind] : walls.includes(kind) ? kind : tower ? ['alc', 'grey', 'mosaic', 'stained'][Math.floor(r() * 4)] : plain[Math.floor(r() * 4)];
+  if (r() < 0.6) k = plain[Math.floor(r() * 4)];
+  const tones = facadeTones[k];
+  return { share, seed, cell: facadeCell[k], tint: facadeJitter(tones[Math.floor(r() * tones.length)], b) };
 }
 // Paints of corrugated steel cladding (sRGB): faded grey-green, oxide brown,
 // blue-grey, cream, oxide red, green, galvanised grey and slate.
@@ -640,7 +725,8 @@ function facadeLook(b, f) {
     const shade = (v) => Math.round(((tint >> v) & 255) * 0.86) << v;
     wall = shade(16) | shade(8) | shade(0);
   }
-  const pitched = b.k === 0 && n <= 3 && b.p.length === 8 && area < 260 && r() < 0.75;
+  const pitched = b.k === 0 && n <= 3 && b.p.length === 8 && area < 260 && r() < 0.75,
+    blank = typeof facadeTones === 'object' && materials.facadeMix?.normalMap ? facadeSideLook(b, kind, photo, tint, siding, tower) : null;
   return (b.look = {
     key: photo ? 'facade' + kind : 'facadeMix',
     // The house and street layers know the first nine cells: a tower system
@@ -658,6 +744,7 @@ function facadeLook(b, f) {
     busy,
     pitched,
     siding,
+    blank,
     parapet: pitched ? 0 : n <= 2 ? 0.28 + r() * 0.3 : 0.55 + r() * 0.55,
     coping: pick([0xb3b5b3, 0x9d9a93, 0xc4c2bc, 0x8d8f91]),
     roof: pick([0x8b8882, 0x7d8a80, 0x9b9a94, 0x6f7a76, 0x87817a]),

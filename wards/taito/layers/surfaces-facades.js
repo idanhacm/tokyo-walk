@@ -218,6 +218,12 @@ function facadeMixGlsl() {
     float facadeMirror=step(1.5,facadeFlip[facadeI])*step(.5,fract(facadeBlock*2.));
     float facadeDist=length(vViewPosition);
     vec4 facadeR=facadeRects[facadeI];
+    // A blank side wall (facadeBlankWall in buildings-facades.js): its v
+    // starts at 8192 under the coping and runs down, and it has no windows.
+    // Flag 1 there marks the outline of a house pulled down next door.
+    float facadeBlank=step(8000.,vMapUv.y);
+    float facadeGhost=facadeTop*facadeBlank;
+    if(facadeBlank>.5){facadeR=vec4(-1.);facadeTop=0.;}
     // The building's own random (its tint carries it: facadeJitter) and the
     // wall's frame: outward normal and the direction u runs along it.
     float facadeBld=fract(dot(vColor.rgb,vec3(123.71,371.13,59.37)));
@@ -235,6 +241,12 @@ function facadeMixGlsl() {
     float facadeGlass=1.-smoothstep(.15,.35,facadeTex.a);
     float facadeWall=smoothstep(.65,.85,facadeTex.a);
     if(facadeInReveal>.5){facadeGlass=0.;facadeWall=1.;}
+    float facadeSideWin=0.;
+    if(facadeBlank>.5){
+      facadeSideWin=facadeSideWindow((facadeLocal.x-facadeFlags*16.)*7.2,(vMapUv.y-8192.)*6.4,site.y,facadeBld,length(fwidth(site)));
+      facadeTex=vec4(mix(facadeMeanColour[facadeI],vec3(.5,.52,.52),step(.25,facadeSideWin)),1.);
+      facadeGlass=step(.75,facadeSideWin);facadeWall=1.-step(.25,facadeSideWin);
+    }
     // One random per window across the whole building, one per storey.
     vec2 facadeId=floor(vMapUv*2.);
     float facadeH=fract(sin(dot(facadeId,vec2(41.37,289.13)))*15731.7);
@@ -260,7 +272,10 @@ function facadeMixGlsl() {
     vec2 facadeAA=fwidth(facadeWin)+1e-4;
     // The cover, shine and dust of a pane: none on the wall and the frames,
     // where every use of them is weighed by facadeGlass.
-    if(facadeGlass>0.){
+    if(facadeBlank>.5&&facadeGlass>0.){
+      // The stair's wired, frosted glass.
+      facadeCover=.88;facadeCloth=vec3(.4,.42,.43);facadeShine=.8;
+    }else if(facadeGlass>0.){
       float k=fract(sin(dot(facadeId,vec2(17.13,91.71)))*24634.63),k2=fract(k*31.7+facadeH*7.3);
       float wx=facadeWin.x,wy=facadeWin.y,fine=facadeFine;
       vec2 aa=facadeAA;
@@ -646,6 +661,82 @@ float facadeTrail(vec2 bay,vec4 R,vec2 wid,float fw,float b,float top,float vy,f
   }
   return t;
 }
+// The years on a blank side wall at along m from its end nearer the road,
+// below m under its coping and y m above the ground, on a building of
+// random b: rain runs off the coping in long soft streaks, darkest at their
+// heads, and keeps the top damp; a sign once fixed near the road has left a
+// cleaner patch with its bolt holes; where a house next door was pulled
+// down (ghost) its outline stays, the old party wall inside it patched and
+// greyer, the tar of its roof flashing along the line of the roof.
+vec3 facadeSideWall(float along,float below,float y,float b,float fw,float ghost){
+  float f=max(fw,.002);
+  // Fine streaks every 0.42 m, two in three carrying one; past a few
+  // centimetres a pixel they fade to their mean, before they can shimmer.
+  float s=along/.42,k=floor(s),h=facadeHash(vec2(k,b*37.)),h2=fract(h*13.1),h3=fract(h*71.3);
+  float t=0.,far=smoothstep(.04,.12,f);
+  if(h<.7&&far<1.){
+    float L=1.2+13.*h2*h2,w=.08+.3*h3*h3+.06*below/L;
+    float d=abs((fract(s)-.5)*.42+.05*sin(below*1.1+h*20.)+.02*sin(below*3.7+h*7.));
+    float cov=1.-smoothstep(0.,w*.5+f,d);
+    t=cov*smoothstep(0.,.25,below)*(1.-smoothstep(L*.25,L,below))*(.35+.65*fract(h*5.7));
+  }
+  t=mix(t,.1*(1.-smoothstep(1.,9.,below)),far);
+  // Broad stains under the joints of the coping, every 1.8 m, that read from afar.
+  float s2=along/1.8,g=facadeHash(vec2(floor(s2),b*53.)),g2=fract(g*17.3),g3=fract(g*29.1);
+  float L2=3.+18.*g2*g2,w2=.3+.8*g3,d2=abs((fract(s2)-.5)*1.8+.4*(fract(g*3.3)-.5));
+  t=max(t,(1.-smoothstep(w2*.1,w2*.5,d2))*(1.-smoothstep(L2*.15,L2,below))*smoothstep(0.,.4,below)*(.3+.35*fract(g*7.7))*step(g,.85));
+  float damp=(1.-smoothstep(0.,.5+1.4*fract(b*7.3),below))*(.6+.4*facadeHash(vec2(floor(along/1.7),b)));
+  float dark=max(t,damp*.7);
+  vec3 mul=vec3(1.);
+  // The patch of a sign: cleaner, with a line of dirt round it and its bolts.
+  if(fract(b*3.7)<.35){
+    vec2 lo=vec2(.5+1.5*fract(b*11.3),1.+2.*fract(b*5.9)),sz=vec2(1.4+1.8*fract(b*23.1),3.+5.*fract(b*2.9));
+    vec2 q=vec2(along,below)-lo;
+    if(q.x>-.05&&q.y>-.05&&q.x<sz.x+.05&&q.y<sz.y+.05){
+      vec2 e=min(q,sz-q);
+      float in_=smoothstep(-f,f,min(e.x,e.y));
+      dark*=1.-.8*in_;
+      mul*=mix(1.,1.06,in_);
+      float rim=(1.-smoothstep(0.,.05+f,abs(min(e.x,e.y))));
+      mul*=1.-.18*rim;
+      vec2 bq=vec2(min(e.x,sz.x-e.x),mod(q.y+.25,1.)-.25);
+      float bolt=(1.-smoothstep(.015,.015+f,length(vec2(e.x-.08,bq.y))))*step(.05,e.y);
+      mul*=1.-.6*bolt*(1.-smoothstep(.01,.03,f));
+    }
+  }
+  // The outline of a house pulled down beside the wall.
+  if(ghost>.5){
+    float D=5.5+4.5*fract(b*19.7),E=5.4+.8*fract(b*29.3),p=.5+.15*fract(b*41.1),c=.4+D*.5;
+    float roof=E+(D*.5-abs(along-c))*p;
+    float ins=step(.4,along)*step(along,.4+D);
+    float e=roof-y;
+    if(ins>.5&&e>-.2){
+      float inside=smoothstep(-f,f,e);
+      float panel=facadeHash(floor(vec2(along/.91,y/.61))+b*5.);
+      mul*=mix(vec3(1.),vec3(.84,.83,.81)*(.94+.12*panel),inside);
+      dark*=1.-.75*inside;
+      float tar=1.-smoothstep(.06,.1+f,abs(e-.05));
+      mul*=1.-.55*tar;
+    }
+    // The old house's wall line, where its rendered end met the party wall.
+    float edge=1.-smoothstep(.03,.05+f,abs(along-.4-D));
+    mul*=1.-.3*edge*step(y,roof)*step(.3,y);
+  }
+  // Side walls are seen to less often than the street front.
+  return mul*mix(vec3(.95),vec3(.45,.43,.4),dark);
+}
+// A column of small windows of the stair on some blank side walls, about
+// 3 to 9 m from the end nearer the road, one per storey above the first:
+// 1 on their glass, 0.5 on their frames.
+float facadeSideWindow(float along,float below,float y,float b,float fw){
+  if(fract(b*13.9)>.55||y<3.6)return 0.;
+  float x=abs(along-3.-6.*fract(b*47.3)),hw=.3+.15*fract(b*3.1);
+  float v=mod(below-.9-.6*fract(b*7.9),3.2),hh=.9+.4*fract(b*5.3);
+  float f=max(fw,.002);
+  float frame=(1.-smoothstep(hw+.04,hw+.04+f,x))*(1.-smoothstep(hh+.04,hh+.04+f,abs(v-hh*.5)+hh*.5));
+  float glass=(1.-smoothstep(hw-f,hw,x))*(1.-smoothstep(hh-f,hh,abs(v-hh*.5)+hh*.5));
+  return max(frame*.5,glass);
+}
 `;
 // The photo walls' picture (two storeys of two bays) turned about and
 // started a storey up block by block, each building its own way, so that it
@@ -761,8 +852,12 @@ function facadeAgeGlsl(concrete, atlas = false) {
           under=(1.-smoothstep(0.,.06+.3*sn2,sill))*smoothstep(.4,.75,sn2);
         }
         diffuseColor.rgb*=1.-(soot*.34+under*.22)*facadeWall*age;
+        // A blank side wall: streaks the full height from the coping, the
+        // patch a sign has left, the outline of a house pulled down.
+        if(facadeBlank>.5&&facadeNew>.5)
+          diffuseColor.rgb*=mix(vec3(1.),facadeSideWall((facadeLocal.x-facadeFlags*16.)*7.2,(vMapUv.y-8192.)*6.4,site.y,facadeBld,facadeFw,facadeGhost),facadeWall*min(age,1.));
         // Rain trails from the sills and the coping, as dark as the years.
-        if(facadeNew>.5&&ageDist<150.&&facadeTrails[facadeI]>.5){
+        else if(facadeNew>.5&&ageDist<150.&&facadeTrails[facadeI]>.5){
           float trail=facadeTrail(facadeBay,facadeR,facadeId,facadeFw,facadeBld,facadeTop,facadeLocal.y,ageAlong,step(1.5,facadeTrails[facadeI]));
           diffuseColor.rgb*=mix(vec3(1.),vec3(.4,.38,.35),trail*facadeWall*min(age,1.)*(1.-smoothstep(110.,150.,ageDist)));
         }
@@ -830,7 +925,7 @@ function facadeSurfaceShader(shader, key) {
       // neither reads the relief.
       vec3 facadeN=facadeInReveal>.5?facadeRevealN:vec3(0.,0.,1.);
       if(facadeInReveal<.5&&facadeGlass<1.){
-        facadeN=textureGrad(normalMap,facadeAtlas,facadeGx,facadeGy).xyz*2.-1.;
+        facadeN=facadeBlank>.5?vec3(0.,0.,1.):textureGrad(normalMap,facadeAtlas,facadeGx,facadeGy).xyz*2.-1.;
         facadeN.x*=1.-2.*facadeMirror;
         facadeN.xy*=normalScale;
         // Glass is flat: the painted relief belongs to the frames and the wall.

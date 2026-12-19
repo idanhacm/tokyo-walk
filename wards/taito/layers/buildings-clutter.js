@@ -21,7 +21,11 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
     fc = tower && tower.tower && tower.cell >= 0 ? 6 + towerFaceCell(tower, w, front) : f,
     cell = fc >= 6 ? fc - 6 : -1,
     storey = floors > 1 ? (h - first) / (floors - 1) : h,
-    balconies = ([1, 3, 5].includes(fc) || cell === facadeCell.beige) && w > 5,
+    // A blank side wall (facadeBlankWall) has no windows to dress or balconies
+    // to hang things from.
+    blankOf = typeof facadeBlankWall === 'function' && typeof reliefBuilding === 'function' ? reliefBuilding(seed)?.look : null,
+    blank = !!(blankOf && blankOf.blank && facadeBlankWall(blankOf, w, h, floors, shop)),
+    balconies = ([1, 3, 5].includes(fc) || cell === facadeCell.beige) && w > 5 && !blank,
     homes = cell < 0 ? fc !== 2 : ![facadeCell.curtain, facadeCell.brown, facadeCell.balcony, facadeCell.railing, facadeCell.corridor, facadeCell.office, facadeCell.ribbon, facadeCell.lobby].includes(cell),
     bays = Math.max(1, Math.round(w / 3.6)),
     bw = w / bays,
@@ -58,13 +62,13 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
       if (pipe && x1 > w / 2 - 0.3) return false;
       return open(x0, x1, y0, z);
     };
-    columns = reliefWindows(w, h, first, floors, fc, front, clear, look ? look.wall : 0xd0ccc3, !!(look && look.base && front && look.tower), seed);
+    if (!blank) columns = reliefWindows(w, h, first, floors, fc, front, clear, look ? look.wall : 0xd0ccc3, !!(look && look.base && front && look.tower), seed);
     if (signs) tenantGlassSigns(w, b.height, first, b.floors, look, seed, (i) => reliefRect(fc, i));
     if (pipe) reliefPipe(w, h, -0.04, seed % 2 ? 0x918b82 : 0xbab9b1);
     reliefRoofOnce(seed);
   }
   const green = random(seed ^ Math.round(w * 733) ^ 0x2545f491);
-  if (cell === facadeCell.beige && w > 5) {
+  if (cell === facadeCell.beige && w > 5 && !blank) {
     // Each building's own balustrade (towerBalconyLook in towers-relief.js):
     // a solid parapet with its coping, steel bars, or ribbed or punched steel
     // sheet, over a slab with a drip along its edge.
