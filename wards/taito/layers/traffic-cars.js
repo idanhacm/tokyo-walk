@@ -3,7 +3,8 @@
 // (the intelligent driver model: smooth starts, gaps that grow with speed,
 // firm but not sudden braking), slow for the turn ahead and take it on a
 // curve, stop at red lights and at the stop markings of minor roads, give
-// way across a junction box to whoever is in it, ease out round parked cars,
+// way across a junction box to whoever is in it (and go into one only with
+// room past the zebra beyond it), ease out round parked cars,
 // wait short of a zebra while people crossing on it are in or coming into
 // their way (people-places.js), and wait for anyone standing in their path. Main roads within TRAFFIC_R m
 // of the walker carry steady traffic, lanes within TRAFFIC_LANE m now and
@@ -372,11 +373,17 @@ function trafficRear(P) {
   return P.cars.length ? P.cars[0] : null;
 }
 // Whether the car may drive into the junction box at the end of its lane.
+// A car whose front is already over the box's edge goes before any that came
+// in after it: two arriving together would otherwise each wait for the other
+// for good, nose to nose at the edge (and on the stripes there).
 function trafficMayEnter(c, time) {
   const turn = c.turn;
   if (!turn) return false;
   const node = turn.node,
-    ex = c.exit;
+    ex = c.exit,
+    box = node.box,
+    mine = c.boxNode === node ? box.indexOf(c) : -1,
+    before = mine >= 0 ? mine : box.length;
   // A lane carries one vehicle at a time.
   if (ex.k <= 1) {
     for (const j of [0])
@@ -384,22 +391,84 @@ function trafficMayEnter(c, time) {
         const Q = trafficNet.paths.get(ex.link.id * 8 + (d > 0 ? 4 : 0) + j);
         if (Q && Q.cars.length) return false;
       }
-    for (const o of node.box) if (o !== c && o.boxTurn.to.link === ex.link) return false;
+    for (let i = 0; i < before; i++) if (box[i] !== c && box[i].boxTurn.to.link === ex.link) return false;
   }
-  // Room on the exit lane past the box.
-  const rear = trafficRear(ex);
-  let need = c.len + 3;
-  for (const o of node.box) if (o !== c && o.boxTurn.to === ex && o.path !== ex) need += o.len + 2.5;
-  if (rear && rear.s - rear.len / 2 < need) return false;
-  if (turn.cars.length && turn.cars[0].s - turn.cars[0].len / 2 < c.len + 2) return false;
-  for (const o of node.box) if (o !== c && trafficConflict(o.boxTurn, turn)) return false;
+  // Room on the exit lane past the box, and past the zebra just beyond it,
+  // as the lane will stand once everyone on it, and everyone in the box
+  // before this car bound for it, has closed up behind its stop line: no car
+  // goes in that would have to stop in the box or on the stripes. Short of
+  // the box, the last car on the lane must also be far enough along already
+  // and the turn clear of the car ahead on it; once in, it just follows them.
+  const need = c.len + 3 + trafficZebraEnd(ex);
+  let used = 0,
+    bound = 0;
+  for (const o of ex.cars) used += o.len + 2.5;
+  for (let i = 0; i < before; i++) {
+    const o = box[i];
+    if (o !== c && o.boxTurn.to === ex && (o.path !== ex || ex.cars.indexOf(o) < 0)) bound += o.len + 2.5;
+  }
+  // Those ahead of it in its lane, not in yet, bound the same way: they go
+  // first.
+  const lane = c.path.cars;
+  if (!c.path.turn)
+    for (let i = lane.indexOf(c) + 1; i > 0 && i < lane.length; i++) {
+      const o = lane[i];
+      if (o.exit === ex && o.boxNode !== node) bound += o.len + 2.5;
+    }
+  if ((used || bound) && ex.stop - used - bound < need) return false;
+  // Two junctions close together (trafficRoute): room past the second too,
+  // and no one in its box in the way, or the car would stand between them.
+  const A = c.after;
+  if (A && A.from === ex) {
+    const E = A.exit,
+      far = A.turn.node;
+    let used2 = 0;
+    for (const o of E.cars) used2 += o.len + 2.5;
+    for (const o of far.box) {
+      if (o.boxTurn.to === E && (o.path !== E || E.cars.indexOf(o) < 0)) used2 += o.len + 2.5;
+      if (trafficConflict(o.boxTurn, A.turn)) return false;
+    }
+    for (const o of ex.cars) if (o.exit === E && o.boxNode !== far) used2 += o.len + 2.5;
+    for (let i = 0; i < before; i++) {
+      const o = box[i];
+      if (o !== c && o.path !== ex && o.after && o.after.exit === E) used2 += o.len + 2.5;
+    }
+    if (used2 && E.stop - used2 < c.len + 3 + trafficZebraEnd(E)) return false;
+  }
+  if (mine < 0) {
+    const rear = trafficRear(ex);
+    if (rear && rear.s - rear.len / 2 < need + bound) return false;
+    if (turn.cars.length && turn.cars[0].s - turn.cars[0].len / 2 < c.len + 2) return false;
+  }
+  for (let i = 0; i < before; i++) if (box[i] !== c && trafficConflict(box[i].boxTurn, turn)) return false;
   // At a junction without signals a minor road gives way to cars coming on
-  // the main road.
-  if (!trafficSignalPlan(node) && c.path.k < node.major) {
+  // the main road (not once in the box: they wait for it).
+  if (mine < 0 && !trafficSignalPlan(node) && c.path.k < node.major) {
     for (const o of node.near)
       if (o !== c && o.path.k >= node.major && o.eta < 4.5 && trafficConflict(o.turn || turn, turn)) return false;
   }
   return true;
+}
+// Whether the car may go on into the box at the end of its lane P: room and
+// no conflict there, no red just past it (with margin s of green to spare;
+// not asked once the car is in the box), and no parked cars beyond to wait
+// for oncoming traffic round.
+function trafficMayGo(c, P, front, time, margin) {
+  return (
+    trafficMayEnter(c, time) &&
+    (c.boxNode === c.turn.node || !trafficRedAhead(c, P, front, time, margin)) &&
+    !(c.exit && trafficYield(c, c.exit, front - P.len - c.turn.len) < Infinity) &&
+    !(c.after && trafficYield(c, c.after.exit, front - P.len - c.turn.len - c.exit.len - c.after.turn.len) < Infinity)
+  );
+}
+// How far along a lane from its start the zebra there reaches (0 without
+// one): the stripes over the arm it leaves the junction by.
+function trafficZebraEnd(P) {
+  if (P.zebraEnd === undefined) {
+    const A = P.startNode.arms.length > 2 ? trafficPlanArm(P.startNode, P.startArm) : null;
+    P.zebraEnd = A && A.cross ? clamp(A.cross[1] - P.box0, 0, P.len) : 0;
+  }
+  return P.zebraEnd;
 }
 function trafficNodePrep(node) {
   if (node.major === undefined) node.major = Math.max(0, ...node.arms.filter((A) => A.link.drive).map((A) => A.k));
@@ -463,6 +532,8 @@ function trafficCrossers() {
     p.uz = uz / len;
     p.len = len;
     p.half = Math.max(1.5, (C.z?.wide || 4) / 2);
+    // Standing aside for a car on the stripes (people-places.js crowdCross).
+    p.yield = !!C.yielding;
     out.push(p);
   }
   return out;
@@ -470,7 +541,9 @@ function trafficCrossers() {
 // How far ahead (from the front bumper) the car must stop for people on a
 // zebra in its way: short of the stripes while anyone on them is in the
 // car's way or will walk into it before the car is across. Already on the
-// stripes, it waits only for someone right in its way, else drives clear.
+// stripes, it drives clear: on over the way of anyone whose line it has
+// reached (they wait for it to go by) and past anyone standing aside for it,
+// waiting only for someone right in front of it.
 function trafficCrossing(c, ahead, list) {
   const near = traffic.crossNear || (traffic.crossNear = []);
   near.length = 0;
@@ -493,8 +566,20 @@ function trafficCrossing(c, ahead, list) {
         // How far the person is short of (negative) or past the car's line.
         const rel = (p.x - p.wx) * p.ux + (p.z - p.wz) * p.uz - u,
           clear = c.hw + 0.9 + p.r;
+        // Is the person's line still ahead of the car's front?
+        const ahead = d > 0 || off * (q[2] * p.uz - q[3] * p.ux) < 0;
+        if (p.yield) {
+          // Standing aside (for this car or another): only someone right in
+          // its way stops it.
+          if (ahead && Math.abs(rel) < c.hw + p.r) return d;
+          continue;
+        }
+        if (d === 0) {
+          if (ahead && Math.abs(rel) < clear) return d;
+          continue;
+        }
         if (Math.abs(rel) < clear) return d;
-        if (d > 0 && rel < 0 && (-rel - clear) / 1.5 < (d + 2 * p.half + 2 * c.hw + c.len) / Math.max(c.v, 2) + 1) return d;
+        if (rel < 0 && (-rel - clear) / 1.5 < (d + 2 * p.half + 2 * c.hw + c.len) / Math.max(c.v, 2) + 1) return d;
       }
     }
     s -= P.len;
@@ -540,7 +625,7 @@ function trafficNarrow(P, hw) {
 // too short to stop on after the turn, and its light is not green or will
 // not stay green until the car is through. Too close to stop firmly, the
 // car goes on.
-function trafficRedAhead(c, P, front, time) {
+function trafficRedAhead(c, P, front, time, margin = 0) {
   const toEnd = P.len - front;
   if (!c.exit || toEnd < (c.v * c.v) / 12) return false;
   const vt = Math.min(c.v0, c.turn.vmax || c.v0);
@@ -550,7 +635,7 @@ function trafficRedAhead(c, P, front, time) {
     const sig = trafficSignalPlan(E.endNode);
     if (sig && sig.group.has(E.endArm) && before - toEnd + E.stop < c.len + 2 + (vt * vt) / 5) {
       const [state, left] = trafficLight(sig, sig.group.get(E.endArm), time);
-      if (state !== 0 || left < (before + E.stop + c.len) / Math.max(c.v, 3) + 1.5) return true;
+      if (state !== 0 || left < (before + E.stop + c.len) / Math.max(c.v, 3) + 1.5 + margin) return true;
     }
     if (!T2) break;
     before += E.len + T2.len;
@@ -641,8 +726,9 @@ function trafficStep(dt, time) {
     lim.v0 = c.v0;
     lim.acc = Infinity;
     // The car ahead: on this path, else on the way on.
-    const i = P.cars.indexOf(c);
-    let lead = i >= 0 && i + 1 < P.cars.length ? P.cars[i + 1] : null,
+    const i = P.cars.indexOf(c),
+      inLane = i >= 0 && i + 1 < P.cars.length ? P.cars[i + 1] : null;
+    let lead = inLane,
       gap = lead ? lead.s - lead.len / 2 - front : Infinity;
     if (!lead) {
       const next = P.turn ? c.exit : c.turn;
@@ -712,21 +798,31 @@ function trafficStep(dt, time) {
       }
       // Into the box only with the way on clear, also past parked cars just
       // beyond it that take the way on over the centre line. Where a zebra
-      // lies between the stop line and the box, short of the line it waits
-      // there, off the zebra; over the line, at the edge of the box.
+      // lies between the stop line and the box, it waits short of the line,
+      // off the stripes; once it means to go it counts as in the box (ahead
+      // of any that come after, with its room on the way out kept), so it
+      // never stands long on the stripes, waiting at the box's edge.
       if (P.zebra === undefined) P.zebra = !!(sig && node.arms.length > 2 && trafficPlanArm(node, P.endArm)?.cross);
+      // It means to go only with green enough ahead to be through with time
+      // to spare; once in, a red coming up ahead no longer holds it.
       const atLine = P.zebra && toLine > Math.max(0.3, (c.v * c.v) / 10),
         to = atLine ? toLine : toEnd;
       if (!c.turn) trafficLimit(Math.max(toEnd, 0.05), 0);
-      else if (
-        !hold &&
-        to < Math.max(6, (c.v * c.v) / 3 + 3) &&
-        (!trafficMayEnter(c, time) ||
-          trafficRedAhead(c, P, front, time) ||
-          (c.exit && trafficYield(c, c.exit, front - P.len - c.turn.len) < Infinity) ||
-          (c.after && trafficYield(c, c.after.exit, front - P.len - c.turn.len - c.exit.len - c.after.turn.len) < Infinity))
-      )
-        trafficLimit(Math.max(to, 0.05), 0);
+      else if (P.zebra && c.boxNode === c.turn.node) {
+        // In already: held by the light short of the line, it gives its
+        // place up; else it waits only for those in before it (short of the
+        // line, giving its place up, while it still can stop there).
+        if (hold && toLine > 0) trafficLeave(c);
+        else if (!trafficMayGo(c, P, front, time, 0)) {
+          if (atLine) trafficLeave(c);
+          trafficLimit(Math.max(to, 0.05), 0);
+        }
+      } else if (!hold && (to < Math.max(6, (c.v * c.v) / 3 + 3) || (P.zebra && !atLine))) {
+        if (!trafficMayGo(c, P, front, time, atLine ? 1 : 0)) trafficLimit(Math.max(to, 0.05), 0);
+        // Going: in the box from here, behind the car ahead in its lane if
+        // that is in (not while its rear is still in the box behind).
+        else if (P.zebra && !c.boxNode && (!inLane || inLane.boxNode === node)) trafficEnter(c);
+      }
       // Parked cars: wait for the other way to clear before easing out.
       const y = trafficYield(c, P, front);
       if (y < Infinity) trafficLimit(Math.max(y, 0.05), 0);
@@ -899,6 +995,21 @@ function trafficFill(path, fresh) {
   }
   let s = path.len - (red ? Math.max(0, path.len - path.stop) + 1 : 6 + rnd() * 30);
   const placed = [];
+  // Off the zebra at the lane's start (a queue at the red ends short of it),
+  // and clear of the room kept for cars already in the junction box behind,
+  // bound for the lane (trafficMayEnter): none nearer its start than that
+  // room and the zebra there, and no more than leave the room free once all
+  // have closed up behind the stop line.
+  const zebra = trafficZebraEnd(path);
+  let keep = zebra && zebra + 0.5,
+    bound = 0,
+    spare = Infinity;
+  for (const o of path.startNode.box) if (o.boxTurn.to === path && o.path !== path) bound += o.len + 2.5;
+  if (bound) {
+    keep = bound + 3 + zebra;
+    spare = path.stop - keep;
+    for (const o of traffic.cars) if (o.path === path) spare -= o.len + 2.5;
+  }
   while (s > r0) {
     if (s < r1) {
       const car = trafficCar(path, 0, Math.floor(rnd() * 1e9)),
@@ -913,7 +1024,7 @@ function trafficFill(path, fresh) {
         dz = q[1] - player.z,
         clash = traffic.cars.some((o) => o.path === path && Math.abs(o.s - mid) < (o.len + car.len) / 2 + 3) || placed.some((o) => Math.abs(o.s - mid) < (o.len + car.len) / 2 + 3);
       const seen = !fresh && (dx * dx + dz * dz < 140 * 140 && trafficInView(q[0], q[1], 4));
-      if (!clash && !seen && mid > 0 && !trafficInNarrow(path, mid, car.hw)) {
+      if (!clash && !seen && (keep ? mid - car.len / 2 > keep : mid > 0) && !trafficInNarrow(path, mid, car.hw) && (spare -= car.len + 2.5) >= 0) {
         placed.push(car);
         traffic.cars.push(car);
         if (path.k <= 1) return;
@@ -963,11 +1074,13 @@ function trafficSpawn(dt) {
       const Q = trafficNet.paths.get(P.link.id * 8 + (P.dir > 0 ? 0 : 4));
       if (Q && Q.cars.length) continue;
     } else if (n >= (r1 - r0) * trafficDensity[P.k]) continue;
-    // Join where the lane enters reach, out of sight, clear of anyone
-    // coming out of the junction box onto it.
-    const s = r0 > 0.5 ? r0 + 3 : 9,
+    // Join where the lane enters reach, out of sight, off the zebra at its
+    // start even if long, with room to stop short of the junction at its end,
+    // and not while anyone in the junction box behind is bound for it (its
+    // room kept).
+    const s = Math.max(r0 > 0.5 ? r0 + 3 : 9, trafficZebraEnd(P) + 6.5),
       q = traffic.q;
-    if (s > P.len - 4 || (r0 <= 0.5 && P.startNode.box.some((o) => o.boxTurn.to === P)) || trafficInNarrow(P, s, 1)) continue;
+    if (s > P.len - 4 || (P.endNode.arms.length > 2 && P.stop - s < 13) || P.startNode.box.some((o) => o.boxTurn.to === P) || trafficInNarrow(P, s, 1)) continue;
     trafficAt(P, s, q);
     const d = Math.hypot(q[0] - x, q[1] - z);
     if ((d < 130 && trafficInView(q[0], q[1], 5)) || d < 30) continue;
@@ -975,11 +1088,9 @@ function trafficSpawn(dt) {
     if (rear && rear.s - rear.len / 2 < s + 9) continue;
     const car = trafficCar(P, s, Math.floor(traffic.rnd() * 1e9));
     car.s = s;
-    // Joining just short of a light that is not green, or close behind the
-    // last car, it comes in slow enough to stop.
-    const sig = trafficSignalPlan(P.endNode);
-    if (sig && sig.group.has(P.endArm) && trafficLight(sig, sig.group.get(P.endArm), lifeTime.value)[0] !== 0)
-      car.v = Math.min(car.v, Math.sqrt(6 * Math.max(0, P.stop - s - car.len / 2 - 1)));
+    // Joining short of a junction (its light may not be green, nor its box
+    // clear), or close behind the last car, it comes in slow enough to stop.
+    if (P.endNode.arms.length > 2) car.v = Math.min(car.v, Math.sqrt(6 * Math.max(0, P.stop - s - car.len / 2 - 1)));
     if (rear) car.v = Math.min(car.v, rear.v + Math.sqrt(8 * Math.max(0, rear.s - rear.len / 2 - s - car.len / 2 - 2)));
     car.lat = trafficSwerve(car, P, s);
     trafficPlace(car);
