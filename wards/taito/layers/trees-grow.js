@@ -118,8 +118,11 @@ function treeKit(R, barkColor, tintColor) {
   }
   // A leaf card folded along its twig, from base along dir. shade(q) gives
   // the normal and brightness at each corner. Cards are mirrored at random.
-  function card(base, dir, across, size, width, cell, shade) {
-    const fold = 0.42,
+  // A pine's tufts fold less: seen edge on, each half of a card thins out
+  // by its own angle (foliageShader), and a sharp fold would show as a
+  // straight edge through the tufts.
+  function card(base, dir, across, size, width, cell, shade, fold = 0.42) {
+    const
       m = cross(dir, across),
       // Cells 8 to 15 lie on the twig sheet, one sheet to the right.
       cx = (cell % 4) + (cell >= 8 ? 4 : 0),
@@ -698,7 +701,7 @@ function growTree(x, z, h, detail = 1, planted = true, shape = null) {
 // Clipped black pine: an S-bent trunk with branches ending in cloud pads, each
 // pad a ring of needle cards round a flattened dome, dark beneath.
 function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, lobe, sway, tint }, treeHue, treeTone, D) {
-  const { norm } = treeMath,
+  const { norm, cross } = treeMath,
     lean = [Math.cos(phase), 0, Math.sin(phase)],
     bend = (y) => {
       const t = y / H;
@@ -760,14 +763,71 @@ function pineTree(X, Z, H, girth, R, detail, phase, { tube, card, lobe, sway, ti
           k = treeTone * (0.5 + 0.5 * Math.min(1, Math.max(0, e[1] * 0.6 + 0.55)));
         return [n, [tint.r * k * treeHue[0] * 0.9, tint.g * k * treeHue[1] * 0.9, tint.b * k * treeHue[2] * 0.9]];
       };
-      lobe([c[0], c[1] - b0 * 0.35, c[2]], a0 * 0.55, b0 * 0.62, detail ? 6 : 5, seed, padShade, () => sway.free1, [0.05, 0.2, 0.69, 0.81]);
-      for (let i = 0; i < cards; i++) {
-        const a = az + (i * 2 * PI) / cards + D() * 0.5,
-          out = [Math.cos(a), 0, Math.sin(a)],
-          lean = 0.3 + 0.3 * D(),
-          dir = norm([out[0] * lean, 1, out[2] * lean]),
-          len = s0 * (detail ? 0.95 : 1.15);
-        card([c[0] - out[0] * a0 * 0.25, c[1] - b0 * 1.1, c[2] - out[2] * a0 * 0.25], dir, [-out[2], 0, out[0]], len, a0 * 2 * (0.9 + 0.2 * D()), leafCells.pine, shade(1));
+      if (!detail) {
+        // From afar a pad is a lumpy dome under two crossed cards of tufts.
+        lobe([c[0], c[1] - b0 * 0.35, c[2]], a0 * 0.55, b0 * 0.62, 5, seed, padShade, () => sway.free1, [0.05, 0.2, 0.69, 0.81]);
+        for (let i = 0; i < cards; i++) {
+          const a = az + (i * 2 * PI) / cards + D() * 0.5,
+            out = [Math.cos(a), 0, Math.sin(a)],
+            lean = 0.3 + 0.3 * D(),
+            dir = norm([out[0] * lean, 1, out[2] * lean]);
+          card([c[0] - out[0] * a0 * 0.25, c[1] - b0 * 1.1, c[2] - out[2] * a0 * 0.25], dir, [-out[2], 0, out[0]], s0 * 1.15, a0 * 2 * (0.9 + 0.2 * D()), leafCells.pine, shade(1));
+        }
+        continue;
+      }
+      // Near by, a pad is built of tufts: branchlets fan out level beneath
+      // it from where its branch ends, and cards of tufted shoots stand up
+      // and out all
+      // over its dome and round its rim, with a few reaching out level
+      // beneath, so its outline is ragged with sky between the tufts and
+      // from below it shows the branchlets and the dark undersides of the
+      // tufts rather than a lid.
+      const main = cards > 3,
+        spin = D() * 2 * PI,
+        foot = [c[0], c[1] - b0 * 0.55, c[2]];
+      for (let j = 0, n = main ? 4 : 3; j < n; j++) {
+        const a = spin + (j * 2 * PI) / n + (D() - 0.5) * 0.8,
+          r = a0 * (0.6 + 0.25 * D());
+        tube(
+          [
+            [...foot, girth * 0.08],
+            [foot[0] + Math.cos(a) * r * 0.5, foot[1] + b0 * 0.12, foot[2] + Math.sin(a) * r * 0.5, girth * 0.05],
+            [foot[0] + Math.cos(a) * r, foot[1] + b0 * 0.3, foot[2] + Math.sin(a) * r, girth * 0.025],
+          ],
+          3,
+        );
+      }
+      const over = main ? 18 : 10,
+        under = main ? 6 : 3;
+      for (let i = 0; i < over + under; i++) {
+        const low = i >= over,
+          t = low ? (i - over + 0.5) / under : (i + 0.5) / over,
+          y = low ? -0.35 - 0.3 * D() : 0.95 - 1.15 * t + (D() - 0.5) * 0.12,
+          ring = Math.sqrt(Math.max(0.05, 1 - y * y)),
+          a = spin + i * 2.39996 + (D() - 0.5) * 0.5,
+          u = [Math.cos(a) * ring, y, Math.sin(a) * ring],
+          P = [c[0] + u[0] * a0 * 0.78, c[1] + u[1] * b0 * 0.55, c[2] + u[2] * a0 * 0.78],
+          up = norm([u[0] / a0, u[1] / b0, u[2] / a0]),
+          // Tufts stand up out of the pad, leaning out towards its rim;
+          // beneath it they reach out level.
+          dir = low
+            ? norm([u[0], 0.05 + 0.25 * D(), u[2]])
+            : norm([up[0] * 0.45 + (D() - 0.5) * 0.3, 1, up[2] * 0.45 + (D() - 0.5) * 0.3]),
+          tangent = norm([-Math.sin(a), 0, Math.cos(a)]),
+          lift = cross(dir, tangent),
+          roll = (D() - 0.5) * 1.1,
+          across = norm(tangent.map((v, k) => v * Math.cos(roll) + lift[k] * Math.sin(roll))),
+          len = s0 * (main ? 0.56 : 0.6) * (0.85 + 0.3 * D());
+        card(
+          [P[0] - dir[0] * len * 0.4, P[1] - dir[1] * len * 0.4, P[2] - dir[2] * len * 0.4],
+          dir,
+          across,
+          len,
+          len * (0.95 + 0.2 * D()),
+          leafCells.pine,
+          crownShade(c, a0, b0, P, len * 0.5, treeTone * (low ? 0.62 : 0.86 + 0.22 * Math.max(0, y)), treeHue),
+          0.1,
+        );
       }
     }
   }

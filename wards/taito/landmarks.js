@@ -653,36 +653,18 @@ async function landmarks() {
     for (let i = 0; i < 9; i++) for (let s of [-1, 1]) tree(-2302 + s * 5, -1497 - i * 8, 7);
   });
   combine(() => {
-    at(-1821, -931, 0.52, () => {
-      box(0, 0, 0, 118, 16, 40, 0xcdb99d);
-      obstacle(0, 0, 118, 40);
-      for (let j = -16; j <= 16; j++) box(j * 3.36, 2, 20.1, 1.85, 11, 0.26, 0x3e4344);
-      roof(16, 122, 49, 7);
-      box(0, 0, 22, 25, 18, 8, 0xc2ac90);
-      for (let j = -2; j <= 2; j++) box(j * 4, 0, 26.2, 2.7, 11, 0.39, 0x37373b);
-      roof(18, 34, 26, 7);
-      museumEntrance();
-      wall(0, 12, 26.3, 17, 3.6, white, 'signmuseum');
-    });
-    // Stone rim, water jets and benches at the fountain square.
-    at(-1951, -692, 0.51, () => {
-      for (let s of [-1, 1]) {
-        box(s * 12, 0.03, 0, 0.57, 0.42, 49, 0xbfb29e);
-        box(0, 0.03, s * 24, 24, 0.42, 0.57, 0xbfb29e);
-        for (let i = -4; i <= 4; i++) {
-          jet(s * 5, 4 * i, 1.9 + 0.9 * Math.cos(i));
-          pole(s * 5, 0, 4 * i, 0.84, 0.09, 0xa1ddfa, 10, 0.5);
-        }
-      }
-      for (let j = -2; j <= 2; j++) jet(0, 4 * j, 4.4 - j * j * 0.46);
-    });
+    // The museum and its forecourt (layers/park-museum.js).
+    parkMuseum();
+    // The sand, the granite basin and its jets, and benches at the fountain
+    // square (layers/park-square.js).
+    parkSquare();
     for (let i = 0; i < 8; i++)
       for (let s of [-1, 1])
         at(-1973 + i * 4 + s * 19, -655 - i * 6.95 + s * 11, 0.51, () => {
           if (i % 2 === 0) {
             lamp(0, 0, true);
-            box(0, 0.48, 2.6, 0.68, 0.16, 2.1, wood);
-            box(0, 0, 2.6, 0.42, 0.5, 1.67, dark);
+            parkBench(0, 2.6);
+            if (i % 4 === 2) parkBin(0.1, 4.35);
           } else tree(0, 0, 8);
         });
     for (let i = 0; i < 7; i++)
