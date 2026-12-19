@@ -543,11 +543,12 @@ function facadeNearestRoad(x, z) {
 function facadeBlankWall(look, w, h, floors, shop) {
   const s = look && look.blank;
   if (!s || shop || floors < 2 || w < 2 || w > (look.tower ? 30 : 60) || look.cut) return null;
-  if (typeof streetFacing === 'function' && streetFacing()) return null;
+  // The cheaper test first: whether the wall runs back from the road.
   const [u, v] = world(0, 0),
     [nu, nv] = world(0, 1),
     road = facadeNearestRoad(u, v);
   if (!road || Math.abs((nu - u) * road[0] + (nv - v) * road[1]) < 0.6) return null;
+  if (typeof streetFacing === 'function' && streetFacing()) return null;
   const r = random((Math.imul(Math.round(u * 5), 73856093) ^ Math.imul(Math.round(v * 5), 19349663) ^ s.seed) >>> 0);
   if (r() > s.share) return null;
   const [lu, lv] = world(-w / 2, 0),
