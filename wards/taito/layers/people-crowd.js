@@ -587,15 +587,17 @@ function crowdLook(rnd, kind, place, n, out, at) {
   const darkShoes = ((shoes >> 16) & 255) < 60;
   if (kind === 'commuter' || f3 & (1 << F3.boots) || (darkShoes && rnd() < (kind === 'student' ? 0.8 : kind === 'elder' ? 0.6 : 0.4))) f2 |= 1 << F.leather;
   if (legwear === skin) f2 |= 1 << F.bare;
-  // At night the streets are wet: many walk under umbrellas (a clear one
-  // from a convenience store, often), some carry one furled.
-  const busy = f3 & ((1 << (Z.walker - 8)) | (1 << (Z.suitcase - 8)) | (1 << (Z.stick - 8)));
+  // At night it rains (rain.js): most walk under umbrellas (a clear one from
+  // a convenience store, often), a few carry one furled. Without the rain
+  // the streets are only wet, and fewer do.
+  const busy = f3 & ((1 << (Z.walker - 8)) | (1 << (Z.suitcase - 8)) | (1 << (Z.stick - 8))),
+    rainy = typeof rainState === 'object' && !!rainState;
   if (n === 2 && kind !== 'rider' && kind !== 'child' && kind !== 'jogger' && !busy && !(flags & Z_BIT(Z.obi))) {
     const ru = rnd();
-    if (ru < 0.32) {
+    if (ru < (rainy ? 0.78 : 0.32)) {
       flags |= Z_BIT(Z.umbrella);
       f2 |= (1 + crowdPickIndex(rnd, PEOPLE_UMBRELLAS)) << F.umbrella;
-    } else if (ru < 0.42) wear(Z.folded), (accent = crowdPick(rnd, [['#151517', 4], ['#23283a', 2], ['#5a1f2a', 1], ['#3a3c40', 2]]));
+    } else if (ru < (rainy ? 0.86 : 0.42)) wear(Z.folded), (accent = crowdPick(rnd, [['#151517', 4], ['#23283a', 2], ['#5a1f2a', 1], ['#3a3c40', 2]]));
   } else if (n !== 2 && kind !== 'rider' && kind !== 'child' && kind !== 'jogger' && !busy && rnd() < 0.04) wear(Z.folded), (accent = crowdPick(rnd, [['#151517', 4], ['#23283a', 2], ['#5a1f2a', 1], ['#3a3c40', 2]]));
   if (flags & Z_BIT(Z.umbrella)) f3 &= ~(1 << F3.pockets);
   // A scarf wound up high leaves no room for a turned-up collar.
