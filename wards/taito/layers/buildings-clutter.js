@@ -23,7 +23,7 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
     storey = floors > 1 ? (h - first) / (floors - 1) : h,
     // A blank side wall (facadeBlankWall) has no windows to dress or balconies
     // to hang things from.
-    blankOf = typeof facadeBlankWall === 'function' && typeof reliefBuilding === 'function' ? reliefBuilding(seed)?.look : null,
+    blankOf = typeof facadeBlankWall === 'function' && typeof reliefBuilding === 'function' && reliefBuilding(seed) ? facadeLook(reliefBuilding(seed)) : null,
     blank = !!(blankOf && blankOf.blank && facadeBlankWall(blankOf, w, h, floors, shop)),
     balconies = ([1, 3, 5].includes(fc) || cell === facadeCell.beige) && w > 5 && !blank,
     homes = cell < 0 ? fc !== 2 : ![facadeCell.curtain, facadeCell.brown, facadeCell.balcony, facadeCell.railing, facadeCell.corridor, facadeCell.office, facadeCell.ribbon, facadeCell.lobby].includes(cell),
@@ -137,7 +137,7 @@ function wallClutter(w, h, first, floors, f, seed, shop) {
         wall(x - 0.1, y + 0.05, 0.345, 0.5, 0.48, white, 'compressor');
       }
       if (front && bw > 1.6) reliefBalcony(w, y, storey, bays, busy, green);
-    } else if (homes)
+    } else if (homes || blank)
       for (let j = 0; j < bays && units < 8; j++)
         if (r() < 0.2) {
           // Outdoor unit on a wall bracket beside a window, its pipe cover
