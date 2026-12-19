@@ -61,7 +61,7 @@ Near trees fill their crowns with their own leaves, lighter inside where the lig
 
 At night a light rain falls, seen where it crosses the light of lamps, shop fronts and head lamps; it stops under the viaduct, the stall roofs and the market's tarps and drips from their edges, rings the puddles, the river and the pond, and most people walk under umbrellas that shed drops from their rib tips. Hair catches the light in bands across its strands, with a parting, stray hairs and greying temples, skin has a fine sheen broken by pores and the shadow of stubble, and through the windows of the nearest cars you see their seats, dashboards and drivers, with lace covers in the taxis, while rain beads on their glass and the wipers sweep. Ueno Park's fountain square is laid in pale granite sand round a kerbed basin whose jets play in the sun, with benches, bins and low hoop fences by the hedges, the black pines grow their needles in tufts, and the museum beyond is a long tiled hall under a hipped roof.
 
-![Night walk among other visitors between the Nakamise market stalls](docs/nakamise.jpg)
+![Night walk in the rain among other visitors, many under umbrellas, between the Nakamise market stalls](docs/nakamise.jpg)
 
 Full photorealism remains a goal. The terrain is flat, buildings repeat a small set of painted and photographed façades, the skyline beyond the streets is simple massing, and homes and offices stay closed: only shops open onto rooms you can walk into. Landmarks and shops are artistic interpretations. AI residents, general object interaction and seamless travel across wards are planned. The current game is unsuitable for navigation.
 
