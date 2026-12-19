@@ -532,7 +532,8 @@ function vehicleShadingBody(near, driver, reach = 48) {
     #endif
     float vehNear=${near ? `1.-smoothstep(${(reach * 0.58).toFixed(1)},${(reach * 0.97).toFixed(1)},distance(vVehicleSite,cameraPosition))` : '0.'};
     vec3 vehRN=vehN;
-    float vehRim=0.,vehWetK=0.,vehDust=0.,vehSpark=0.;
+    float vehRim=0.,vehWetK=0.,vehDust=0.,vehSpark=0.,vehBeadIn=0.,vehHaze=0.;
+    vec2 vehBeadD=vec2(0.);
     ${
       near
         ? `// The model frame, and the pixel's footprint on the body in metres.
@@ -580,7 +581,43 @@ function vehicleShadingBody(near, driver, reach = 48) {
       // wipers have cleared in their arcs.
       vehDust=(1.-vehSwept)*mix(.55,.25,clamp(u/.6,0.,1.))*${driver ? '.6' : '1.'}*(1.-vehicleRainOn);
     }
-    if(vehicleRainOn>0.&&vehNear>0.){
+    if(vehicleRainOn>0.&&vehNear>0.&&vehicleGlass>.5){
+      // Water on the glass. Drops run down the side windows, each leaving
+      // a clear trail through the beads (filtered to the pixel).
+      float vehTrail=0.,vehDrop=0.;
+      vec2 dd=vec2(0.);
+      if(abs(vehLN.z)>.6){
+        float w=.032,cx=floor(vVehicleLocal.x/w),hc=vehicleHash(vec2(cx,7.7)),fp=max(vehFoot*.7,1e-4);
+        float sp=mix(.05,.16,fract(hc*5.3)),y0=vehScr.w-mod(vehicleTime*sp+hc*9.,1.2);
+        float xo=vVehicleLocal.x-(cx+.5)*w-sin(vVehicleLocal.y*23.+hc*6.)*.004;
+        dd=vec2(xo/.0024,(vVehicleLocal.y-y0)/.0036);
+        vehDrop=step(.45,hc)*(1.-smoothstep(1.-min(fp/.0024,.5),1.,length(dd)));
+        vehTrail=step(.45,hc)*clamp((.0019-abs(xo))/fp+.5,0.,1.)*min(1.,.0038/fp)*step(0.,dd.y)*(1.-smoothstep(10.,60.,dd.y));
+      }
+      // Beads of three sizes, a few large over many small. One that spans
+      // a few pixels is drawn as a small lens (vehBeadIn, vehBeadD across
+      // it); smaller ones mist the glass by the share they cover (vehHaze).
+      float sw=(1.-vehTrail)*(1.-vehDrop)${driver ? '*(1.-vehSwept)' : ''};
+      for(int i=0;i<3;i++){
+        float cell=i==0?.015:i==1?.0068:.0031;
+        vec2 g=vehUV/cell+float(i)*31.7,id=floor(g),f=fract(g)-.5;
+        float h=vehicleHash(id),on=step(vehicleHash(id+17.31),i==0?.4:.8)*sw,r=mix(.18,.32,fract(h*3.71));
+        vec2 d=(f-(vec2(h,fract(h*7.13))-.5)*.36)/r;
+        float px=cell*r*2./max(vehFoot,1e-5),sharp=smoothstep(1.5,3.2,px);
+        float inside=on*sharp*(1.-smoothstep(1.-min(1./px,.5),1.,length(d)));
+        vehHaze+=on*3.14*r*r*(1.-sharp);
+        if(inside>vehBeadIn){vehBeadIn=inside;vehBeadD=d;}
+      }
+      vehHaze=min(vehHaze,.6)*vehicleRainOn*vehNear;
+      vehBeadIn*=vehicleRainOn*vehNear;
+      vehDrop*=vehicleRainOn*vehNear;
+      vehRN=normalize(vehRN+(vehTu*vehBeadD.x+vehTv*vehBeadD.y)*1.1*vehBeadIn+(vehAx*dd.x+vec3(0.,1.,0.)*dd.y)*.5*vehDrop);
+      vehRim=smoothstep(.7,1.,length(vehBeadD))*vehBeadIn;
+      // The glint of a lamp above in each bead and running drop.
+      vec3 lr=reflect(vehV,vehRN);
+      vehSpark=max(pow(max(lr.y,0.),60.)*vehBeadIn*(1.-vehRim),vehDrop*.8);
+      vehWetK=vehDrop;
+    }else if(vehicleRainOn>0.&&vehNear>0.){
       vec2 g=vehUV/vehCell,id=floor(g),f=fract(g)-.5;
       float h=vehicleHash(id),h2=vehicleHash(id+17.31);
       vec2 o=(vec2(h,fract(h*7.13))-.5)*.44;
@@ -593,16 +630,6 @@ function vehicleShadingBody(near, driver, reach = 48) {
       // The glint of a lamp above in each bead.
       vec3 lr=reflect(vehV,vehRN);
       vehSpark=pow(max(lr.y,0.),60.)*vis*(1.-vehRim)*step(.55,fract(h*11.3));
-      // Drops running down the side windows, each leaving a wet trail.
-      if(vehicleGlass>.5&&abs(vehLN.z)>.6){
-        float w=.032,cx=floor(vVehicleLocal.x/w),hc=vehicleHash(vec2(cx,7.7));
-        float sp=mix(.05,.16,fract(hc*5.3)),y0=vehScr.w-mod(vehicleTime*sp+hc*9.,1.2);
-        vec2 dd=vec2((vVehicleLocal.x-(cx+.5)*w-sin(vVehicleLocal.y*23.+hc*6.)*.004)/.0024,(vVehicleLocal.y-y0)/.0036);
-        float drop=step(.45,hc)*step(dot(dd,dd),1.),trail=step(.45,hc)*step(abs(dd.x),.4)*step(0.,dd.y)*(1.-smoothstep(10.,60.,dd.y));
-        vehRN=normalize(vehRN+vehAx*dd.x*.5*drop+vec3(0.,1.,0.)*dd.y*.5*drop);
-        vehSpark=max(vehSpark,drop*.8);
-        vehWetK=max(trail*.5,drop);
-      }
     }
     // Metallic flake: in the sun close by, single flakes under the coat glint.
     if(vehicleGlass<.5&&vVehicleFinish.x>.25&&vehClose>0.){
@@ -652,6 +679,22 @@ function vehicleShadingBody(near, driver, reach = 48) {
         // Privacy glass in the rear side windows and the back screen.
         float vehBack=max(step(.5,abs(vehLN.z))*step(vVehicleLocal.x,vehicleCab[int(vVehicleKind+.5)].y-.05),step(vehLN.x,-.5));
         vehIn*=mix(1.,vehiclePrivacy[int(vVehicleKind+.5)],vehBack*vehNear);
+      }` : ''}
+      ${near ? `// Water on the glass: each bead a small lens whose body shows the
+      // light it gathers, much of it from the sky above, brightest in a
+      // crescent at its foot and dark round its rim, where it mirrors as
+      // water does at a glancing angle. Too small to draw, beads mist it.
+      if(vehicleRainOn>0.){
+        float vehBr=length(vehBeadD);
+        vec3 vehGather=vehAmb;
+        #ifdef VEHICLE_LIT
+          vehGather+=vec3(1.,.82,.6)*lampPower*.25*(.3+texture2D(streetField,clamp((vVehicleSite.xz-streetCenter)/96.+.5,0.,1.)).g);
+        #endif
+        float vehCrescent=smoothstep(.1,.8,-vehBeadD.y/max(vehBr,1e-3))*smoothstep(.3,.75,vehBr)*(1.-smoothstep(.8,.95,vehBr));
+        vec3 vehBead=(vehIn*.4+vehGather*(.1+.5*vehCrescent))*(1.-.75*smoothstep(.78,1.,vehBr));
+        vehIn=mix(mix(vehIn,vehIn*.6+vehGather*.13,vehHaze),vehBead,vehBeadIn);
+        vehM=mix(vehM,vehicleAround(vehR,vehAmb,vehSunC,vehSunD,.5),vehHaze*.6);
+        vehF=mix(vehF+vehHaze*.03,.02+.98*pow(1.-clamp(-dot(vehV,vehRN),0.,1.),5.),vehBeadIn);
       }` : ''}
       // Dust on the screen greys the view in and blurs the mirror.
       vehIn=mix(vehIn,vehAmb*.2,vehDust*.5);
