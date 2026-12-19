@@ -625,7 +625,10 @@ function peopleBody(level) {
   // above the ears and low at the nape (a fringe is brought down over the
   // forehead in the shader); near figures add a loose outer layer.
   const hairline = (a) => peopleHairline(Math.sin(a));
-  for (const layer of lod ? [0] : [0, 1]) {
+  // The close figure adds a third, sparse layer further out: the stray
+  // hairs that stand off a head of hair and break its outline, bright
+  // against the light (the strand sheet's blue).
+  for (const layer of lod ? [0] : lite ? [0, 1] : [0, 1, 2]) {
     const n = n3(24, 12, 6),
       us = lite ? [1, 0.955, 0.82, 0.61, 0.37, 0.14, 0.05] : [[1, 0.955, 0.9, 0.82, 0.72, 0.61, 0.49, 0.37, 0.25, 0.14, 0.05], [1, 0.85, 0.6, 0.3], [1, 0.5]][lod],
       reps = n3(7, 4, 2),
@@ -666,20 +669,25 @@ function peopleBody(level) {
         { arc, flip: !!inner },
       );
   }
-  // Long hair down the back, with an inner face.
+  // Long hair down the back, with an inner face. Near by it starts up
+  // under the cap, closer to the skull as it rises, so the cap runs on into
+  // it with no ledge between them (the cap does not end in locks at the
+  // back over long hair: the vertex shader).
   {
     const n = n3(11, 6, 4),
-      ys = lite ? [1.22, 1.33, 1.45, 1.55, 1.58] : [[1.22, 1.27, 1.33, 1.39, 1.45, 1.51, 1.55, 1.58], [1.22, 1.38, 1.53, 1.58], [1.22, 1.45, 1.58]][lod],
+      ys = lite ? [1.22, 1.33, 1.45, 1.55, 1.58, 1.63] : [[1.22, 1.27, 1.33, 1.39, 1.45, 1.51, 1.55, 1.58, 1.61, 1.64], [1.22, 1.38, 1.53, 1.58, 1.63], [1.22, 1.45, 1.58]][lod],
       arc = [(3 * PI) / 2 - 1.2, (3 * PI) / 2 + 1.2],
       reps = n3(4, 2, 1);
     for (const inner of lod === 2 ? [0] : [0, 1])
       loft(
         ys.map((y) => {
-          const back = (y > 1.47 ? -peopleHeadAt(Math.max(y, 1.52), -PI / 2, 0)[2] + 0.02 : 0.118 + 0.02 * (1.47 - y) - 0.06 * clamp((1.3 - y) / 0.1, 0, 1)) - inner * 0.006;
-          return [y, 0.09 + 0.04 * clamp((1.5 - y) / 0.2, 0, 1) - 0.035 * clamp((1.3 - y) / 0.08, 0, 1) - inner * 0.005, 0.06, back, 0, 0];
+          const t = clamp((y - 1.58) / 0.06, 0, 1),
+            back = (y > 1.47 ? -peopleHeadAt(Math.max(y, 1.52), -PI / 2, 0)[2] + 0.02 - 0.012 * t : 0.118 + 0.02 * (1.47 - y) - 0.06 * clamp((1.3 - y) / 0.1, 0, 1)) - inner * 0.006,
+            side = y > 1.58 ? peopleHeadAt(y, 0, 0.016 - 0.01 * t)[0] : 0.09 + 0.04 * clamp((1.5 - y) / 0.2, 0, 1) - 0.035 * clamp((1.3 - y) / 0.08, 0, 1);
+          return [y, side - inner * 0.005, 0.06, back, 0, 0];
         }),
         n,
-        (y, x, z, a) => [B.head, y >= 1.5 ? 0 : y > 1.4 ? 0.7 * (1.5 - y) * 10 : 0.95, Z.long, (y < 1.3 ? 0.85 : 1) * (inner ? 0.7 : 1), ((a - arc[0]) / (arc[1] - arc[0])) * reps, (1.58 - y) / 0.36],
+        (y, x, z, a) => [B.head, y >= 1.5 ? 0 : y > 1.4 ? 0.7 * (1.5 - y) * 10 : 0.95, Z.long, (y < 1.3 ? 0.85 : 1) * (inner ? 0.7 : 1), ((a - arc[0]) / (arc[1] - arc[0])) * reps, (1.64 - y) / 0.42],
         { arc, flip: !!inner },
       );
   }
@@ -868,6 +876,16 @@ function peopleBody(level) {
         }
       }
     }
+    // In the rain, drops gather at the ribs' tips and fall: a quad at each
+    // tip that the vertex shader drops and stretches into a streak (strand
+    // slot: across, 2 + along, the drop's own phase); close and near only.
+    if (lod === 0)
+      for (let k = 0; k < ribs; k++) {
+        const p = at(1, (k / ribs) * 2 * PI, 0),
+          q = P.length / 3;
+        for (const [cx, cy] of [[-1, 0], [1, 0], [-1, 1], [1, 1]]) vert(p[0] + 0.0005 * cx, p[1], p[2] - 0.004 - 0.001 * cy, B.foreR, 0, Z.umbrella, 1, cx, 2 + cy, (k * 0.618) % 1);
+        I.push(q, q + 2, q + 1, q + 1, q + 2, q + 3);
+      }
   }
   // Winter things. A box with its own axes (u, v, w right-handed) and half
   // sizes, and the chest's front at height y, for parts that lie on it.
@@ -1177,6 +1195,29 @@ function peopleStrandTexture() {
     if (!px[i * 4 + 1]) px[i * 4 + 1] = 110;
     px[i * 4 + 3] = 255;
   }
+  // Blue: stray hairs alone, for the close figure's outermost layer: a
+  // few long, fine ones that wander and curl at their ends, wispier
+  // toward the tips.
+  for (let k = 0; k < 15; k++) {
+    const x0 = r() * W,
+      v0 = 0.05 + 0.3 * r(),
+      len = 0.45 + 0.5 * r(),
+      drift = (r() - 0.5) * 22,
+      curlA = 2 + 4 * r(),
+      ph = r() * 6.28;
+    for (let y = Math.floor(v0 * H); y < Math.min(H, (v0 + len) * H); y++) {
+      const t = (y / H - v0) / len,
+        cx = x0 + drift * t * t + Math.sin(t * curlA + ph) * 2.2 * t,
+        a = 0.85 * (1 - peopleSmooth(0.7, 1, t)) * peopleSmooth(0, 0.12, t);
+      for (let dx = -1; dx <= 1; dx++) {
+        const p = Math.floor(cx) + dx,
+          cover = clamp(0.62 - Math.abs(p + 0.5 - cx), 0, 1) * a;
+        if (cover <= 0) continue;
+        const i = ((((p % W) + W) % W) + y * W) * 4 + 2;
+        px[i] = Math.max(px[i], Math.round(cover * 255));
+      }
+    }
+  }
   const tex = new T.DataTexture(px, W, H, T.RGBAFormat);
   tex.wrapS = T.RepeatWrapping;
   tex.wrapT = T.ClampToEdgeWrapping;
@@ -1338,6 +1379,7 @@ function peopleBikeBody(lod) {
 // own edges in metres.
 const peopleGlsl = `
 uniform float peopleTime;
+uniform float peopleWet;
 uniform vec4 peopleLod;
 vec3 pLin(float c) {
   uint u = uint(c);
@@ -1458,8 +1500,12 @@ if (pBone <= 1 && pZone != 13 && pZone != 14) {
 uint pF2v = uint(pExtra.x + .5);
 float pAge = float((pF2v >> ${PEOPLE_F2.age}u) & 3u);
 if (pBone == 2 && pZone == 0) {
-  v.z += pExtra.y * pAux.z - pFem * pAux.x;
+  v.z += 1.3 * pExtra.y * pAux.z - pFem * pAux.x;
   v.x += pExtra.z * pAux.w;
+  // Each face's own fullness of the cheeks and length of the lower face.
+  float pFr = smoothstep(.02, .06, v.z);
+  v.x *= 1. + .08 * (fract(pL * 17.31) - .5) * pFr * exp(-pow((v.y - 1.545) / .035, 2.));
+  v.y -= .009 * (fract(pL * 23.17) - .5) * pFr * smoothstep(1.54, 1.48, v.y);
   // A neck: thicker on a man, slimmer on a woman's figure, fuller with
   // the build; the throat and the muscles from behind the ears to the
   // breastbone stand out a little at the front.
@@ -1498,6 +1544,10 @@ if (pZone == 6 && ((pFlags >> 2u) & 1u) == 1u && pAux.w > 0.) {
 // the ends at different lengths, so the outline is broken; most men keep
 // the back and sides short, close to the head below the top's volume. (Too
 // small to see on the far figure.)
+// Over long hair the cap's layers do not follow the skull in to the nape
+// at the back: the hair hangs from the back of the head straight down, its
+// ends lying over the long hair that starts under it.
+if (pZone == 6 && ((pFlags >> 8u) & 1u) == 1u) v.z = mix(v.z, min(v.z, -.119 - .004 * pAux.z), smoothstep(1.64, 1.58, v.y) * smoothstep(-.02, -.07, v.z) * smoothstep(.085, .045, abs(v.x)));
 #ifndef PEOPLE_FAR
 if (pZone == 6 || pZone == 7 || pZone == 8) {
   vec3 hd = v - vec3(0., 1.585, -.005);
@@ -2018,7 +2068,32 @@ float pCh = cos(pMove.w), pSh = sin(pMove.w);
 // face and the neck (no person draws into the shadow map).
 // (Only the skin shades itself.)
 vPSun = pZone != 0 ? vec3(0.) : transpose(Rb) * vec3(-pCh * peopleSun.x - pSh * peopleSun.z, peopleSun.y, pSh * peopleSun.x - pCh * peopleSun.z);
+// Hair has no use for the sun there: the slot carries the strands' way in
+// the world, root to tip, for the highlights that run across them. Hair
+// falls away from its parting over the head's surface (to either side on
+// top, down the sides and the back, forward into a fringe) and hangs.
+if ((pZone >= 6 && pZone <= 9) || pZone == 19) {
+  float px = ((pF2v >> ${PEOPLE_F2.partMiddle}u) & 1u) == 1u ? 0. : ((pF2v >> ${PEOPLE_F2.partRight}u) & 1u) == 1u ? -.021 : .021;
+  vec3 d = position - vec3(px, 1.712, position.z * .6 - .02), t0 = d - pN0 * dot(pN0, d);
+  t0 = dot(t0, t0) > 1e-8 ? normalize(t0) : vec3(0., 0., -1.);
+  vec3 tl = mix(Rb * t0, Rq * t0, pW);
+  vPSun = vec3(-pCh * tl.x + pSh * tl.z, tl.y, -pSh * tl.x - pCh * tl.z);
+}
 vec3 pWorld = pMove.xyz + vec3(-pCh * pLocal.x + pSh * pLocal.z, pLocal.y, -pSh * pLocal.x - pCh * pLocal.z) * pHs;
+// A drop from a wet umbrella's rib tip: it swells there, lets go and falls,
+// a streak as long as it moves in a thirtieth of a second, turned to face
+// the eye; none in the dry, and none on a seat.
+if (pZone == 17 && pAux.y > 1.5) {
+  float per = .7 + .9 * fract(pAux.z * 7.3 + pL * 3.1), t = fract(pT / per + pAux.z) * per;
+  if (peopleWet < .5 || pSit || t > .5) { gl_Position = vec4(0., 0., -2., 1.); return; }
+  float fall = 4.9 * t * t, len = .006 + .33 * t;
+  vec3 side = cross(vec3(0., 1., 0.), cameraPosition - pWorld);
+  side = side / max(length(side), 1e-4) * (.0008 + .0004 * distance(cameraPosition, pWorld));
+  pWorld += side * pAux.x - vec3(0., fall + len * (pAux.y - 2.), 0.);
+  // Turned to the eye (and a little up, to the lamps), in the body's frame.
+  vec3 nw = normalize(normalize(cameraPosition - pWorld) + vec3(0., .5, 0.));
+  pNl = vec3(-pCh * nw.x - pSh * nw.z, nw.y, pSh * nw.x - pCh * nw.z);
+}
 vec3 objectNormal = vec3(-pCh * pNl.x + pSh * pNl.z, pNl.y, -pSh * pNl.x - pCh * pNl.z);
 // Colours either side of a hem: A below, B above (vPInfo.x is how far
 // above the hem the vertex is, in metres of the body).
@@ -2213,13 +2288,22 @@ varying vec3 vPSun;
 uniform vec3 peopleSun;
 const float pFloor = 0.;
 float pSkinW = 0., pHairW = 0., pHairS = 1., pHairThin = 0., pSheen = 0., pSpec = 1., pF90 = 1.;
+// The hair's strand direction (view space), each strand's own shift of its
+// highlights, the strength and sharpness of the white band.
 vec3 pHairT = vec3(0., 1., 0.);
+float pHairShift = 0., pHairR = .085, pHairE = 80.;
 // The sun as the head's own forms let it through (pSelf, from the shadows
 // the nose, the brows and the jaw cast in the head's frame), the sky as the
 // face's hollows let it in (pCav), light through the ears (pTrans), and the
 // sun's direction in the view, to know it among the lights.
 float pSelf = 1., pCav = 1., pTrans = 0.;
 vec3 pSunV = vec3(0., 1., 0.);
+// Rain (at night): 1 while it falls; and the time, for the drops.
+uniform float peopleWet;
+uniform float peopleTime;
+// Skin's oily sheen, a second, sharper lobe over its own (forehead, nose,
+// cheekbones and chin most), broken by its pores.
+float pOil = 0.;
 // How much light passes a capsule from a to b of radius rad on its way
 // from ro along rd (1 when ro lies on it).
 float pCap(vec3 ro, vec3 rd, vec3 a, vec3 b, float rad) {
@@ -2321,6 +2405,9 @@ uint pF2 = uint(vPX.x + .5), pF3 = uint(vPX.w + .5);
 uint pOuter = pF3 & 3u, pFront = (pF3 >> 2u) & 3u;
 float pFem = vPX.y;
 float pBump = 0., pAlpha = 1., pOpen = 0.;
+// How wet the rain makes a person's things: under an umbrella they stay
+// dry.
+float pWetK = peopleWet * (((pF2 >> ${PEOPLE_F2.umbrella}u) & 7u) != 0u ? 0. : 1.);
 float pNear = 1. - smoothstep(4., 11., vPInfo.w);
 vec2 pHst0 = dFdx(vPHair), pHst1 = dFdy(vPHair);
 pSunV = normalize(mat3(viewMatrix) * peopleSun);
@@ -2339,6 +2426,16 @@ if (pZ == 0) {
   float age = float((pF2 >> ${PEOPLE_F2.age}u) & 3u), old = step(1.5, age), mid = step(.5, age);
   bool makeup = ((pF2 >> ${PEOPLE_F2.makeup}u) & 1u) == 1u;
   float ax = abs(r.x);
+  // Skin in daylight reads less saturated and a little pinker than its
+  // paint: the sun and the light scattered under the skin warm it already.
+  pCol = mix(vec3(dot(pCol, vec3(.3, .55, .15))), pCol, .86) * vec3(1., .985, 1.04);
+  // Its sheen: oilier down the forehead, the nose and the chin and over the
+  // cheekbones, drier on the cheeks; older skin drier, powder mattes it.
+  pOil = .22 + .55 * smoothstep(1.6, 1.64, r.y) * smoothstep(.06, .02, ax)
+    + .6 * exp(-pow(r.x / .011, 2.)) * smoothstep(1.53, 1.545, r.y) * smoothstep(1.615, 1.59, r.y)
+    + .35 * exp(-pow((ax - .042) / .013, 2.) - pow((r.y - 1.572) / .009, 2.))
+    + .25 * exp(-pow(r.x / .014, 2.) - pow((r.y - 1.478) / .01, 2.));
+  pOil *= (1. - .3 * old) * (makeup ? .5 : 1.) * step(.0, r.z) * smoothstep(1.455, 1.47, r.y);
   // The person's own hash, from their skin and hair tones.
   float ph = fract(vPColA.r * 97.31 + vPColB.g * 53.7);
   if (r.y > 1.5) {
@@ -2388,14 +2485,16 @@ if (pZ == 0) {
     // Eyes. The opening: an almond tilted up at its outer corner, the upper
     // lid's fold over the inner corner; a crease above on some.
     float ew = .0134, ex = ax - .0313, ey = r.y - 1.5918 - .0016 * ex / ew, exn = clamp(ex / ew, -1., 1.);
-    float eu = .0049 * (1. - exn * exn) * (1. - .22 * exn) * (1. - .08 * old), el = .003 * (1. - exn * exn) * (1. + .15 * exn);
+    // (The lids cover much of the eye: the iris shows as a disc cut off by
+    // the upper lid, and a little by the lower.)
+    float eu = .0044 * (1. - exn * exn) * (1. - .22 * exn) * (1. - .1 * old), el = .0028 * (1. - exn * exn) * (1. + .15 * exn);
     float eye = smoothstep(-aa, aa, eu - ey) * smoothstep(-aa, aa, ey + el) * smoothstep(ew + aa, ew - aa, abs(ex)) * smoothstep(.07, .082, r.z);
     vec2 ic = vec2(ex + .0005, ey + .0004);
     float ir = length(ic), irR = .0057;
     // The white is never white: greyish, pinker toward the corners, in the
     // shadow of the upper lid and its lashes along the top.
-    vec3 sclera = mix(pCol, vec3(.62, .58, .55), .62) * (.7 + .3 * smoothstep(ew, .004, abs(ex)));
-    sclera *= 1. - .55 * smoothstep(.0022, -.0002, eu - ey);
+    vec3 sclera = mix(pCol, vec3(.56, .53, .5), .5) * (.64 + .3 * smoothstep(ew, .004, abs(ex)));
+    sclera *= 1. - .6 * smoothstep(.0032, -.0002, eu - ey);
     // The iris: dark brown with lighter streaks round the pupil, a darker
     // ring at its rim; blue, grey, green or hazel in some fair faces.
     float light = step(.7, vPColA.r) * step(fract(ph * 7.13), .55);
@@ -2470,6 +2569,8 @@ if (pZ == 0) {
     pCol *= 1. - .6 * smoothstep(.003, .0012, length(vec2((ax - .0074) * .9, (r.y - 1.5404) * 1.7)));
     float alar = abs(length(vec2(ax - .0128, (r.y - 1.5435) * 1.15)) - .0068);
     pCol *= 1. - .1 * smoothstep(.0016 + aa * .5, 0., alar) * step(1.539, r.y) * step(.008, ax);
+    // The nose's wings are thin: with the light behind them they glow red.
+    pTrans = max(pTrans, .5 * smoothstep(.009, .003, length(vec2(ax - .0128, (r.y - 1.5435) * 1.15))));
     pRough -= .16 * noseT + .1 * smoothstep(1.62, 1.66, r.y) + .06 * exp(-pow(r.x / .014, 2.) - pow((r.y - 1.48) / .01, 2.));
     // The philtrum: a groove between two ridges from the nose to the lip.
     float phx = ax / .0045;
@@ -2498,7 +2599,15 @@ if (pZ == 0) {
     pCol *= 1. - .16 * exp(-pow((ax - .0238) / .0026, 2.) - pow((r.y - 1.5183) / .0022, 2.));
     // Fine vertical lines across the lips, near by.
     pBump -= lip * .00004 * (.5 + .5 * sin(ax * 2400. + ph * 9.)) * pRes(.0026) * pNear;
-    pCol *= mix(vec3(1.), vec3(.84, .86, .92), beardA * (1. - lip) * (((pF2 >> ${PEOPLE_F2.stubble}u) & 1u) == 1u ? .5 : .2 * mid * (1. - pFem)));
+    bool stub = ((pF2 >> ${PEOPLE_F2.stubble}u) & 1u) == 1u;
+    pCol *= mix(vec3(1.), vec3(.8, .82, .88), beardA * (1. - lip) * (stub ? .6 : .2 * mid * (1. - pFem)));
+    // Close by, the stubble is dots: each hair's cut end, dark, and a
+    // matt skin between them.
+    if (stub && pPx < .0015) {
+      float fol = smoothstep(.62, .8, pNoise(r * 3600. + ph * 7.)) * pRes(.0007);
+      pCol *= 1. - .45 * fol * beardA * (1. - lip);
+      pOil *= 1. - .6 * beardA;
+    }
     // The folds and lines of a face, deepening with age: from each nose
     // wing round the mouth, at the outer corners of the eyes, under the
     // eyes, across the forehead, from the mouth's corners down.
@@ -2603,7 +2712,10 @@ if (pZ == 0) {
     if (pPx < .003) {
       float pore = pNoise(r * 2300. + ph * 31.);
       pBump -= .000025 * smoothstep(.55, .85, pore) * pRes(.0012) * (1. - .5 * pFem);
-      pBump += .00004 * (pNoise(r * 900. + 5.) - .5) * pRes(.0028);
+      pBump += .00006 * (pNoise(r * 900. + 5.) - .5) * pRes(.0028);
+      // The pores break the oily sheen into a fine stipple, and where they
+      // are too fine to see they still dull it a little.
+      pOil *= 1. - mix(.25, .8 * smoothstep(.5, .8, pore), pRes(.0012));
       pRough += .06 * (pore - .5) * (1. - pRes(.0012)) * smoothstep(1.53, 1.56, r.y) * smoothstep(.003, .0015, pPx);
     }
   }
@@ -2648,25 +2760,40 @@ if (pZ == 0) {
 #endif
   }
 } else if (pZ == 6 || (pZ >= 7 && pZ <= 9) || pZ == 19) {
-  pSpec = 1.; pF90 = 1.; pSheen = 0.;
+  // Hair's shine is its own bands (peopleLights) more than a surface's.
+  pSpec = .3; pF90 = .35; pSheen = 0.;
   // Hair: strands with their own shades, roots a little darker; near ones
-  // break into strands at the ends and in the loose outer layer.
+  // break into strands at the ends and in the loose outer layer. Its
+  // highlights run across the strands at every level, from their way in
+  // the world (the vertex shader's).
+  pHairW = 1.;
+  pHairT = normalize(mat3(viewMatrix) * vPSun);
   float hv = vPHair.y;
 #ifdef PEOPLE_NEAR
-  pHairW = 1.;
   float outer = step(.5, vPX.z);
   // Permed hair (older women): short curls in place of long locks.
   bool curl = pZ == 6 && ((pF2 >> ${PEOPLE_F2.curl}u) & 1u) == 1u;
-  vec2 sk = curl ? vec2(2.6, 1.8) : vec2(1. + .7 * outer, 1.);
+  // The close figure's outermost layer: stray hairs alone (the sheet's
+  // blue), standing off the head.
+  float halo = step(1.5, vPX.z);
+  vec2 sk = curl ? vec2(2.6, 1.8) : vec2((1. + .7 * outer - .4 * halo) * (1. - .45 * pWetK), 1.);
   vec2 hst = vPHair + (curl ? vec2(.05 * sin(hv * 46. + vPHair.x * 9.), 0.) : vec2(0.));
   vec4 st = textureGrad(peopleStrands, hst * sk + vec2(.37 * outer, 0.), pHst0 * sk, pHst1 * sk);
-  float cover = outer > .5 ? st.r * smoothstep(.5, .6, st.g) : st.r;
+  float cover = halo > .5 ? st.b : outer > .5 ? st.r * smoothstep(.5, .6, st.g) : st.r;
   // The fringe and the hair's edges over the ears and the nape break up
   // into strands, the skin showing between them.
-  float need = outer > .5 ? .45 + .5 * smoothstep(.1, 1., hv) : pZ == 9 ? -1. : pZ == 6 ? smoothstep(r.z > .03 ? .5 : .56, 1., hv) * .97 : smoothstep(.78, 1., hv) * .92;
-  // Bob and long hair thin out toward their open edges.
+  float need = halo > .5 ? .06 : outer > .5 ? .45 + .5 * smoothstep(.1, 1., hv) : pZ == 9 ? -1. : pZ == 6 ? smoothstep(r.z > .03 ? .5 : .56, 1., hv) * .97 : smoothstep(.78, 1., hv) * .92;
+  // No strand of the loose layers lies across the parting, so its line of
+  // scalp shows between the hair falling away to either side.
+  if (pZ == 6 && outer > .5) {
+    float px = ((pF2 >> ${PEOPLE_F2.partMiddle}u) & 1u) == 1u ? 0. : ((pF2 >> ${PEOPLE_F2.partRight}u) & 1u) == 1u ? -.021 : .021;
+    need = max(need, 1.2 * smoothstep(.0035, .001, abs(r.x - px)) * smoothstep(.0, .035, r.z) * smoothstep(.088, .065, r.z) * smoothstep(1.655, 1.68, r.y));
+  }
+  // Bob and long hair thin out toward their open edges; long hair's top,
+  // up under the cap, comes out from under it in strands.
   float eu = pZ == 7 ? min(vPHair.x, 6. - vPHair.x) : pZ == 8 ? min(vPHair.x, 4. - vPHair.x) : 9.;
   need = max(need, .85 - .85 * smoothstep(0., .5, eu));
+  if (pZ == 8) need = max(need, smoothstep(.07, .0, hv));
   // Grey hair thins on the crown of some men, the scalp showing through.
   float thin = pZ == 6 ? (1. - step(.5, pFem)) * smoothstep(.1, .2, vPColA.g) * step(fract(vPX.x * .618), .6) : 0.;
   need = max(need, thin * smoothstep(.55, .05, hv) * (outer > .5 ? .62 : .5));
@@ -2677,15 +2804,18 @@ if (pZ == 0) {
   // too: where the hair turns away from the eye, whose ray there passes
   // through hair alone, clear of the head under it (the cap stands off the
   // skull most over the crown, least at the hairline).
-  if (peopleLevel < .5 && pZ != 9) {
-    float nv = abs(dot(normalize(vNormal), normalize(vViewPosition)));
-    need = max(need, .92 * smoothstep(pZ == 6 ? .06 + .36 * sqrt(max(1. - hv, 0.)) : .3, 0., nv));
+  // A few metres off (the near figure) the outline still thins into
+  // locks, over a narrower edge.
+  if (pZ != 9 && halo < .5) {
+    float nv = abs(dot(normalize(vNormal), normalize(vViewPosition))), cl = step(peopleLevel, .5);
+    need = max(need, mix(.75, .92, cl) * smoothstep((pZ == 6 ? .06 + .36 * sqrt(max(1. - hv, 0.)) : .3) * mix(.55, 1., cl), 0., nv));
   }
   // Hair shows where its strands' coverage beats what this place needs,
   // with an edge a pixel wide: locks end in points and part in gaps
-  // instead of fading into a dithered band.
+  // instead of fading into a dithered band. Stray hairs, finer than a
+  // pixel, cover as much of it as they do (alpha to coverage).
   float cn = cover - need;
-  pAlpha = clamp(cn / max(fwidth(cn) * 1.2, .02) + .5, 0., 1.);
+  pAlpha = halo > .5 ? clamp(cn * 1.8, 0., 1.) : clamp(cn / max(fwidth(cn) * 1.2, .02) + .5, 0., 1.);
   // Grey hair is salt and pepper, a little yellowed: its strands differ
   // more, some still dark.
   float grey = smoothstep(.12, .25, pCol.g) * (1. - smoothstep(.14, .3, (pCol.r - pCol.b) / max(pCol.r, .001)));
@@ -2695,21 +2825,56 @@ if (pZ == 0) {
   if (curl) pCol *= .7 + .45 * pNoise(vec3(vPHair.x * 14., hv * 30., 3.)) * pRes(.006);
   // Dark hair shows its strands mostly by their sheen: lighter ones catch
   // a little more of the light, the gaps between locks stay dark.
-  pCol += vec3(.012, .011, .011) * smoothstep(.55, 1., st.g) * (1. - grey) * smoothstep(.2, .02, dot(pCol, vec3(.333)));
+  pCol += vec3(.006, .0047, .0037) * smoothstep(.55, 1., st.g) * (1. - grey) * smoothstep(.2, .02, dot(pCol, vec3(.333)));
   pHairS = .25 + .9 * st.g * st.g;
+  // Each strand lies at its own small tilt, so the bands break into
+  // strands and locks instead of running round as one smooth stripe; a
+  // lock rounds over its middle, a little relief that catches the light.
+  pHairShift = (pZ == 8 ? .05 : .1) * (st.g - .65);
+  // Hanging hair is never quite straight: its locks wave a little, each a
+  // little out of step with the next, so the light catches them in patches
+  // down their length. Long hair's locks wave more, and its band is
+  // narrower, so that its straight fall, with the sun behind the eye, does
+  // not light up as one grey sheet but in a glint here and there.
+  float lock = floor(vPHair.x * 5.);
+  if (pZ == 7) pHairShift += .06 * sin(hv * 9. + vPHair.x * 2.1 + 1.7 * sin(lock * 1.37));
+  if (pZ == 8) {
+    pHairShift += .3 * sin(hv * 8. + vPHair.x * 1.1 + 2.4 * sin(lock * 1.37)) + .05 * sin(hv * 23. + lock * 2.9);
+    pHairE = 120.; pHairR = .065;
+  }
+  pBump += .0004 * (st.g - .65) * pNear * (1. - halo);
   // How thin the hair is here, for the light through it: its ends, the
   // loose outer layer, a fringe, where it breaks into strands.
   pHairThin = clamp(smoothstep(.35, .95, hv) * (pZ == 9 ? 0. : 1.) + .6 * outer + .5 * (1. - pAlpha), 0., 1.);
 #else
   pCol *= .92 + .08 * sin(vPHair.x * 37.7 + hv * 5.);
+  // Further off the outline still breaks: where the hair turns away from
+  // the eye, its locks thin out softly, each at its own place along the
+  // edge (alpha to coverage, no hard rim).
+  if (pZ != 9) {
+    float nv = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+    float lk = .5 + .5 * sin(vPHair.x * 25.13 + hv * 4.) * sin(vPHair.x * 11.3 - 1.7);
+    pAlpha = smoothstep(.02, .24, nv - .09 * lk);
+  }
 #endif
+  // Greying at the temples first, on some middle-aged men: salt and
+  // pepper over the ears and up the sides.
+  if (pZ == 6 && pFem < .5 && ((pF2 >> ${PEOPLE_F2.age}u) & 3u) == 1u && fract(vPX.x * .0013) < .4) {
+    float tg = smoothstep(.045, .068, abs(r.x)) * smoothstep(1.67, 1.6, r.y) * smoothstep(.06, -.02, r.z);
+    pCol = mix(pCol, vec3(.2, .195, .185) * (.55 + .7 * fract(hv * 23. + vPHair.x * 7.3)), .55 * tg);
+  }
   pCol *= mix(.82, 1., smoothstep(0., .25, hv));
   pRough = .52;
+  // Rain-wet hair: darker, gathered into fewer locks, its strands smooth
+  // under the water and their band sharper and brighter.
+  pCol *= 1. - .4 * pWetK;
+  pHairE = mix(pHairE, 170., pWetK);
+  pHairR = mix(pHairR, .13, pWetK);
   // The parting on top: a line of scalp.
   if (pZ == 6 && vPX.z < .5) {
     float px = ((pF2 >> ${PEOPLE_F2.partMiddle}u) & 1u) == 1u ? 0. : ((pF2 >> ${PEOPLE_F2.partRight}u) & 1u) == 1u ? -.021 : .021;
-    float part = smoothstep(.0026, .0007, abs(r.x - px)) * smoothstep(.0, .035, r.z) * smoothstep(1.662, 1.682, r.y);
-    pCol = mix(pCol, vPColC * .8, part * .75);
+    float part = smoothstep(.0015, .0004, abs(r.x - px)) * smoothstep(.0, .035, r.z) * smoothstep(.088, .065, r.z) * smoothstep(1.662, 1.682, r.y);
+    pCol = mix(pCol, vPColC * .6, part * .6);
   }
 } else if (pZ == 2) {
   pSkinW = 1. - pUp;
@@ -2761,11 +2926,28 @@ if ((pZ == 1 || pZ == 2 || pZ == 10 || pZ == 29 || pZ == 30) && pUp > .5 && pOut
   } else if (pOuter == 1u) { pRough = .93; pSpec = .35; pF90 = .3; pSheen = .6; }
 }
 #endif
+// Out in the rain without an umbrella: the shoulders, the top of the
+// back, a hood or a hat darker where the water has soaked in, and
+// glossy; the face wet.
+if (pWetK > 0.) {
+  if (pZ == 0) pOil += .5 * pWetK;
+  else if (pZ != 17 && pHairW < .5 && pSkinW < .5) {
+    float w = pWetK * smoothstep(.95, 1.3, r.y) * (.3 + .7 * smoothstep(-.1, .6, dot(normalize(vNormal), mat3(viewMatrix) * vec3(0., 1., 0.))));
+#ifndef PEOPLE_FAR
+    w *= .7 + .6 * pNoise(r * 55.);
+#endif
+    w = min(w, 1.);
+    pCol *= 1. - .4 * w;
+    pRough = mix(pRough, .36, w);
+    pSpec = mix(pSpec, .95, w); pF90 = mix(pF90, .95, w);
+    pSheen *= 1. - w;
+  }
+}
 diffuseColor.rgb *= pCol;
 #ifdef PEOPLE_NEAR
 if (pAlpha < .02) discard;
-diffuseColor.a = pAlpha;
 #endif
+diffuseColor.a = pAlpha;
 `;
 // Winter wear in the fragment shader, at every level: the front of a coat
 // or jacket (lapels open in a V over a shirt and tie, an unbuttoned coat
@@ -2933,6 +3115,29 @@ if (pZ == 17 && pUp > .5) {
   } else {
     pCol *= 1. - .25 * rl - .15 * hem;
     pRough = .45; pSpec = .8; pF90 = .8; pSheen = .1;
+  }
+  if (vPHair.y > 1.5) {
+    // A falling drop: clear water, its streak brightest down its middle.
+    pCol = vec3(.85);
+    pRough = .25; pSpec = 1.6; pF90 = 1.; pSheen = 0.;
+    pAlpha = .65 * (1. - vPHair.x * vPHair.x) * smoothstep(2., 2.15, vPHair.y);
+  } else if (peopleWet > 0.) {
+    // In the rain the canopy is wet through: a little darker, glossy with
+    // its film of water; close by, beads stand on it and drops run down to
+    // the rim between the ribs.
+    pCol *= 1. - .22 * peopleWet * step(dot(vPColB, vec3(.333)), .7);
+    pRough = mix(pRough, .16, peopleWet); pSpec = mix(pSpec, 1.3, peopleWet); pF90 = 1.;
+#ifdef PEOPLE_NEAR
+    float uu = vPHair.x * .39 * max(vPHair.y, .05), vv = vPHair.y * .52;
+    float bead = smoothstep(.7, .82, pNoise(vec3(uu * 240., vv * 240., 4.))) * pRes(.004);
+    float ci = floor(uu / .02), h = fract(sin(ci * 78.233 + 1.3) * 43758.5453);
+    vec2 dd = vec2((fract(uu / .02) - .5) * .02, vv - fract(peopleTime * (.05 + .07 * h) + h) * .56);
+    float run = smoothstep(.0028, .0012, length(vec2(dd.x, dd.y * (dd.y < 0. ? .3 : 1.)))) * step(.45, fract(h * 7.3)) * pRes(.006);
+    float wd = max(bead, run) * peopleWet;
+    pRough = mix(pRough, .05, wd); pSpec = mix(pSpec, 2., wd);
+    pCol *= 1. - .3 * wd;
+    pBump += .0008 * wd * pNear;
+#endif
   }
 }
 #ifndef PEOPLE_FAR
@@ -3412,10 +3617,6 @@ const peopleFragmentNormal = `
 {
   vec2 pdH = vec2(dFdx(pBump), dFdy(pBump)) + pBumpG;
   normal = pPerturb(-vViewPosition, normal, pdH, faceDirection);
-  // The strand's direction, root to end, for the hair's highlight.
-  vec3 pq0 = dFdx(-vViewPosition), pq1 = dFdy(-vViewPosition);
-  vec3 pB = cross(pq1, normal) * pHst0.y + cross(normal, pq0) * pHst1.y;
-  pHairT = pB / max(length(pB), 1e-7);
 }
 #endif
 `;
@@ -3444,21 +3645,37 @@ const peopleLights = () =>
 		pIrr = mix( pIrr, pWrap * directLight.color * ( pSunK + ( 1. - pSunK ) * vec3( .16, .05, .025 ) ), pSkinW );
 		// Light through the ears with the light behind them.
 		if ( pTrans > 0. ) reflectedLight.directDiffuse += directLight.color * pSunK * pTrans * pow( saturate( dot( - geometryViewDir, directLight.direction ) ), 2. ) * material.diffuseColor * vec3( .55, .12, .06 );
+#ifndef PEOPLE_FAR
+		// The oily film's own, sharper sheen over the skin's.
+		if ( pOil > 0. ) {
+			PhysicalMaterial pM = material;
+			pM.roughness = .3;
+			reflectedLight.directSpecular += irradiance * pOil * pSkinW * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, pM );
+		}
+#endif
 	}
-#ifdef PEOPLE_NEAR
 	if ( pHairW > 0. ) {
+		// Hair, after Kajiya and Kay with Marschner's two lobes: light glances
+		// off the strands' scales in a white band a little toward the roots,
+		// and comes back out through them in a broader band toward the tips,
+		// tinted by the hair; both run across the strands, so a head of
+		// straight hair wears a ring of light. Each strand's own tilt breaks
+		// the bands into locks near by (pHairShift); a wet strand is smoother
+		// and its band sharper (pHairE).
 		vec3 pH = normalize( directLight.direction + geometryViewDir );
-		vec3 pT1 = normalize( pHairT + geometryNormal * .14 ), pT2 = normalize( pHairT - geometryNormal * .12 );
+		vec3 pT1 = normalize( pHairT + geometryNormal * ( .1 + pHairShift ) ), pT2 = normalize( pHairT - geometryNormal * ( .12 - pHairShift ) );
 		float pa = dot( pT1, pH ), pb = dot( pT2, pH );
-		float pS1 = pow( max( 1. - pa * pa, 0. ), 80. ), pS2 = pow( max( 1. - pb * pb, 0. ), 24. );
-		reflectedLight.directSpecular += directLight.color * pSunK * pHairW * pHairS * smoothstep( -.2, .4, pNL ) * ( .085 * pS1 * ( 1. - .6 * pHairThin ) + .22 * pS2 * ( material.diffuseColor * 1.6 + .012 ) );
-		pIrr = mix( pIrr, directLight.color * clamp( pNL * .62 + .38, 0., 1. ) * smoothstep( -.4, .1, pNL ), pHairW * .55 );
+		float pS1 = pow( max( 1. - pa * pa, 0. ), pHairE ), pS2 = pow( max( 1. - pb * pb, 0. ), 20. );
+		reflectedLight.directSpecular += directLight.color * pSunK * pHairS * smoothstep( -.2, .4, pNL ) * ( pHairR * pS1 * ( 1. - .6 * pHairThin ) + .45 * pS2 * ( material.diffuseColor * 1.3 + .003 ) );
+		pIrr = mix( pIrr, directLight.color * clamp( pNL * .62 + .38, 0., 1. ) * smoothstep( -.4, .1, pNL ), .55 );
+		// Hair is a loose mass that light crosses strand to strand: the side
+		// turned from the light (the inside of a bob by the cheek) keeps some.
+		pIrr += directLight.color * pSunK * .2 * smoothstep( .1, -.6, pNL );
 		// Light through thin hair with the light behind it: a warm glow
 		// tinted by the hair, strongest straight into the light.
 		float pTr = pow( saturate( dot( - geometryViewDir, directLight.direction ) ), 3. ) * pHairThin;
-		reflectedLight.directDiffuse += directLight.color * pHairW * pTr * ( material.diffuseColor * 2.2 + vec3( .02, .011, .005 ) );
+		reflectedLight.directDiffuse += directLight.color * pTr * ( material.diffuseColor * 2.2 + vec3( .02, .011, .005 ) );
 	}
-#endif
 #ifndef PEOPLE_FAR
 	if ( pSheen > 0. ) {
 		// Cloth's fibres light up toward its edges, round past the light's
@@ -3499,7 +3716,17 @@ outgoingLight *= pLight;
 // a clear umbrella show it; matte cloth hardly does (pSpec, pF90).
 const peopleSkyGlint = `
 #if NUM_HEMI_LIGHTS > 0
-{
+if (pHairW > 0.) {
+  // Hair mirrors the sky as it does the sun, along its strands: a soft
+  // band across them where they face up toward it (the ring a head of
+  // straight dark hair wears in the shade), none on hair turned to the
+  // ground; no gloss of a smooth surface.
+  vec3 pUp = hemisphereLights[0].direction;
+  vec3 pHs = normalize(pUp + geometryViewDir);
+  float ps = dot(normalize(pHairT + geometryNormal * (.1 + pHairShift)), pHs);
+  float pSky = pow(max(1. - ps * ps, 0.), pHairE * .14) * smoothstep(-.2, .6, dot(geometryNormal, pUp));
+  reflectedLight.indirectSpecular += hemisphereLights[0].skyColor * pSky * pHairS * pHairR * .25 * pCav;
+} else {
   vec3 pRd = normalize(mix(reflect(-geometryViewDir, geometryNormal), geometryNormal, material.roughness * material.roughness));
   radiance += getHemisphereLightIrradiance(hemisphereLights[0], pRd) * RECIPROCAL_PI;
 }
@@ -3552,6 +3779,7 @@ function peopleMaterial(level = 2) {
     shader.uniforms.peopleLevel = m.userData.level;
     shader.uniforms.peopleStrands = { value: peopleStrandTexture() };
     shader.uniforms.peopleSun = peopleSunUniform();
+    shader.uniforms.peopleWet = peopleWetUniform();
     if (lit) {
       shader.uniforms.streetCenter = localLighting.center;
       shader.uniforms.lampPower = localLighting.amount;
@@ -3684,6 +3912,10 @@ void main() {
 // The direction toward the sun, shared by the figures (the shadows their
 // heads cast on their own faces and necks) and the shadows they lay on the
 // ground; people-crowd.js sets it before each view.
+// Whether it rains on the crowd (at night: people-crowd.js crowdLists).
+function peopleWetUniform() {
+  return peopleWetUniform.u || (peopleWetUniform.u = { value: 0 });
+}
 function peopleSunUniform() {
   return peopleSunUniform.u || (peopleSunUniform.u = { value: new T.Vector3(-60, 62, 85).normalize() });
 }
