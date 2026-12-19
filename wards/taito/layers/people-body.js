@@ -2833,8 +2833,15 @@ if (pZ == 0) {
   pHairShift = (pZ == 8 ? .05 : .1) * (st.g - .65);
   // Hanging hair is never quite straight: its locks wave a little, each a
   // little out of step with the next, so the light catches them in patches
-  // down their length.
-  if (pZ == 7 || pZ == 8) pHairShift += .06 * sin(hv * (pZ == 8 ? 15. : 9.) + vPHair.x * 2.1 + 1.7 * sin(floor(vPHair.x * 5.) * 1.37));
+  // down their length. Long hair's locks wave more, and its band is
+  // narrower, so that its straight fall, with the sun behind the eye, does
+  // not light up as one grey sheet but in a glint here and there.
+  float lock = floor(vPHair.x * 5.);
+  if (pZ == 7) pHairShift += .06 * sin(hv * 9. + vPHair.x * 2.1 + 1.7 * sin(lock * 1.37));
+  if (pZ == 8) {
+    pHairShift += .3 * sin(hv * 8. + vPHair.x * 1.1 + 2.4 * sin(lock * 1.37)) + .05 * sin(hv * 23. + lock * 2.9);
+    pHairE = 120.; pHairR = .065;
+  }
   pBump += .0004 * (st.g - .65) * pNear * (1. - halo);
   // How thin the hair is here, for the light through it: its ends, the
   // loose outer layer, a fringe, where it breaks into strands.
