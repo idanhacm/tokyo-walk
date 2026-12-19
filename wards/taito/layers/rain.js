@@ -638,12 +638,13 @@ void main() {
 }`;
 }
 const rainFragmentShader = `
+uniform float rainGain;
 varying vec3 vLight;
 varying vec3 vStreak;
 void main() {
   float across = 1. - vStreak.x * vStreak.x;
   float along = smoothstep(-vStreak.z, vStreak.z, vStreak.y) * (1. - smoothstep(1. - vStreak.z, 1. + vStreak.z, vStreak.y));
-  gl_FragColor = vec4(vLight * across * across * along, 1.);
+  gl_FragColor = vec4(vLight * rainGain * across * across * along, 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -684,6 +685,7 @@ function rainSetup() {
     rainCoverFrame: rainState.coverFrame,
     rainDrips: rainState.drips,
     rainDripCount: rainState.dripCount,
+    rainGain: { value: 1 },
     lampPower: localLighting.amount,
     streetCenter: localLighting.center,
     streetField: localLighting.field,
@@ -696,6 +698,8 @@ function rainSetup() {
     transparent: true,
     depthWrite: false,
     blending: T.AdditiveBlending,
+    blendSrc: T.OneMinusDstColorFactor,
+    blendDst: T.OneFactor,
     fog: false,
   });
   // The wind's GLSL, once wind.js has run.
@@ -731,6 +735,13 @@ function rainFrame(r, cam) {
   const target = r.getRenderTarget(),
     size = target ? rainScratch.size.set(target.width, target.height) : r.getDrawingBufferSize(rainScratch.size);
   s.screen.value.set(size.x / 2, size.y / 2, size.y / 2 / Math.tan((cam.fov * PI) / 360));
+  // Drawn straight to the screen (Rich effects off), the drops add to colours
+  // already through the tone curve, where a little light shows far more over
+  // a bright shop front than it does added before the curve: there they are
+  // screened over what lies behind them instead.
+  const material = s.mesh.material;
+  material.blending = target ? T.AdditiveBlending : T.CustomBlending;
+  material.uniforms.rainGain.value = target ? 1 : 0.85;
   // Painted at once where there is none to hand (night falls, a journey),
   // else while the page is idle, every 12 m walked and as the shops' lights
   // stream in: the map reaches 48 m, the drops 41 m.
