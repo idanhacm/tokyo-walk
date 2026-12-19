@@ -351,7 +351,8 @@ function skyProfile(tau, up) {
   return (1 - Math.exp(-tau / (up + SKY_AIR))) / (1 - Math.exp(-tau / SKY_AIR));
 }
 function skyUniformsFor(n, forEnvironment = false) {
-  const s = skyModes[n],
+  // The day's weather greys the sky and thickens the haze (weather.js).
+  const s = typeof weatherSky === 'function' ? weatherSky(n, skyModes[n]) : skyModes[n],
     u = skyUniforms,
     d = new T.Vector3(...s.sun).normalize();
   Object.assign(skyHaze.sun, { x: d.x, y: d.y, z: d.z, w: s.forward });
@@ -418,7 +419,7 @@ function skyUniformsFor(n, forEnvironment = false) {
 // Called by setLight() after the ward has set its own lighting.
 function skyLight(n) {
   if (!skyDome) return;
-  const s = skyModes[n];
+  const s = typeof weatherSky === 'function' ? weatherSky(n, skyModes[n]) : skyModes[n];
   skyUniformsFor(n);
   cloudReset();
   scene.background = null;
@@ -429,6 +430,8 @@ function skyLight(n) {
   farUniforms.farWindows.value.set([0, 0.55, 1][n], [0, 0.55, 1][n], 1, [0, 0.3, 1][n]);
   farUniforms.farBeacon.value.set([0, 0.5, 1][n], s.density, 0, 0);
   farUniforms.farGlow.value = [0, 0.12, 1][n];
+  // The weather's light, rain and wet ground (weather.js).
+  if (typeof weatherLight === 'function') weatherLight(n);
 }
 
 // ---------------------------------------------------------------------------

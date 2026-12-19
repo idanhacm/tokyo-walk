@@ -560,6 +560,11 @@ const CLOUD_DAYS = [
     cirrus: { groups: 4, kinds: [0.4, 0.3, 0.1, 0.05, 0.15] }, dome: 0.5 },
   { name: 'cirrus', share: 0.15, cover: 0.025, r0: 5.5, r1: 16, slope: 1.6, sheet: 0, alto: 0.7,
     cirrus: { groups: 24, kinds: [0.34, 0.22, 0.1, 0.08, 0.26] }, dome: 1 },
+  // A grey sheet over the whole sky, its rolls and thinner patches only
+  // shading it: never drawn by lot, only for the weather's grey, drizzly,
+  // misty and rainy days (weatherPlan in weather.js).
+  { name: 'overcast', share: 0, cover: 0.015, r0: 5.5, r1: 14, slope: 1.6, sheet: 5, alto: 0.95,
+    cirrus: { groups: 2, kinds: [0.4, 0.2, 0.1, 0.1, 0.2] }, dome: 0.35 },
 ];
 // Today's sky: the day number (in Tokyo), its kind and the seed of its
 // weather map. ?sky=<day number or kind> in the address picks another day,
@@ -584,8 +589,13 @@ const cloudDay = (() => {
     now = new Date(Date.now() + 9 * 3600000),
     month = date ? +date[1] - 1 : now.getUTCMonth(),
     dom = date ? +date[2] : now.getUTCDate(),
-    doy = (Date.UTC(2001, month, dom) - Date.UTC(2001, 0, 1)) / 86400000;
-  return { day, kind, seed: h, warm: 0.5 - 0.5 * Math.cos((2 * Math.PI * (doy - 22)) / 365) };
+    doy = (Date.UTC(2001, month, dom) - Date.UTC(2001, 0, 1)) / 86400000,
+    warm = 0.5 - 0.5 * Math.cos((2 * Math.PI * (doy - 22)) / 365);
+  // The day's weather (weatherPlan in weather.js, or ?weather=): its grey,
+  // drizzly, misty and rainy days hide the sky under a sheet of cloud.
+  const weather = typeof weatherPlan === 'function' ? weatherPlan(day, warm, typeof location === 'object' ? location.search : '') : null;
+  if (weather && weather.overcast) kind = CLOUD_DAYS.find((k) => k.name === 'overcast');
+  return { day, kind, seed: h, warm, weather };
 })();
 
 // The weather map, made once at load: one tile of 512 texels, 20 km on a side.
