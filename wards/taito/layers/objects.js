@@ -109,6 +109,7 @@ function streetReach(fx,fz,distance) {
   return true;
 }
 function streetTarget() {
+  if (typeof sprint !== 'undefined' && sprint.active) return null;
   const { seat, drink, doors, benches, machines } = streetObjects;
   if (!overlay.hidden) return null;
   if (typeof market!=='undefined' && market.talking) return residentTarget();

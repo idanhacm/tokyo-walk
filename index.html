@@ -165,6 +165,23 @@ dt{text-align:right}dd{margin:0}
 .larger kbd{font-size:15px}
 @media(max-width:510px){.larger dl{grid-template-columns:1fr;gap:10px}.larger dt{text-align:left;margin-top:9px}.larger #streetActions button{white-space:normal;max-width:94vw}}
 @media(max-height:520px){#soundCaption{top:auto;bottom:12px;max-width:48vw}}
+#rideShortcut{display:flex;align-items:center;gap:6px;background:none;font-weight:600;color:var(--gold);padding:0}
+#rideKeys[hidden]+dd{display:none}
+#hud:has(#rideHud:not([hidden])) :is(#location,#guide,#compass,#reticle,#streetActions,#teaButton,#inspectBtn){display:none}
+#rideHud{position:absolute;top:22px;left:24px;width:min(calc(100vw - 48px),356px);padding:14px 16px 11px;border-radius:18px;line-height:1.35;font-size:14px;background:#0c1c29ec;font-variant-numeric:tabular-nums}
+#rideTitle{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#rideTitle b{font-size:12px;letter-spacing:.09em;color:var(--gold)}
+#rideTime{font-size:21px;letter-spacing:-.04em}
+#ridePace{position:absolute;top:0;width:4px;height:100%;background:white;transform:translateX(-2px);box-shadow:0 0 0 1px #08161f}
+#rideBar{position:relative;height:6px;border-radius:4px;background:#ffffff36;margin:6px 0 10px;overflow:hidden}
+#rideTrack{background:#ffbe62;height:100%}
+#rideNote{font-weight:650;min-height:22px}
+#rideInfo{margin:6px 0;color:#e0edf2}
+#rideButtons{display:flex;gap:6px;margin-top:4px}
+#rideButtons button{font-weight:600;background:#ffffff20;border-radius:10px;min-height:36px;padding:6px 12px;font-size:13px}
+#rideButtons #rideRetry{background:#ffbd55;color:#102839}
+@media(max-width:730px){#rideHud{top:65px;left:12px;width:min(356px,calc(100vw - 24px));padding:9px 12px;font-size:13px}#rideTime{font-size:17px}}
+@media(max-height:520px){#rideHud{top:8px;left:10px;padding:7px 11px;width:min(315px,48vw);font-size:12px}#rideBar{margin:3px 0 5px}#rideTime{font-size:16px}#rideTitle b{font-size:10px}#rideNote{min-height:16px}#rideButtons button{min-height:32px}#hud:has(#rideHud:not([hidden])) :is(#street,#minimap){display:none}}
 </style>
 </head>
 <body>
@@ -181,6 +198,12 @@ dt{text-align:right}dd{margin:0}
   <button id="photoBtn" class="glass icon" title="Save a photo (P)" aria-label="Save a photo"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></button>
   <button id="helpBtn" class="glass icon" title="Controls (?)" aria-label="Controls"><svg viewBox="0 0 24 24"><path d="M7.8 8a4.2 4.2 0 1 1 6.6 3.7c-1.7 1.1-2.4 1.5-2.4 3.1m0 4.5h.01" stroke-width="2.4"/></svg></button>
  </nav>
+ <section id="rideHud" class="glass" aria-label="Sumida Sprint" hidden>
+  <div id="rideTitle"><b>SUMIDA SPRINT</b><strong id="rideTime"></strong><span id="rideSpeed"></span></div>
+  <div id="rideBar"><div id="rideTrack"></div><i id="ridePace" hidden></i></div>
+  <div id="rideNote"></div><div id="rideInfo"></div>
+  <div id="rideButtons"><button id="rideRetry" hidden>Race again</button><button id="rideExit">Dismount</button></div>
+ </section>
  <button id="teaButton" class="glass" aria-haspopup="dialog" hidden><kbd>T</kbd><span>Tea delivery</span></button>
  <div id="soundCaption" role="status" hidden></div>
  <div id="conversation" class="glass" role="status" aria-live="polite" hidden><span id="speaker"></span><span id="speech"></span></div>
@@ -194,6 +217,7 @@ dt{text-align:right}dd{margin:0}
  <button id="minimap" aria-label="Open ward map" title="Map (M)"><canvas id="mini" width="360" height="360"></canvas></button>
  <div id="street">Tokyo</div>
  <div id="guide" class="glass">
+  <button id="rideShortcut" hidden title="Ride the Sumida Sprint"><kbd>B</kbd> Ride</button>
   <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><b>Walk</b></span>
   <span><kbd>Shift</kbd> Run</span><span><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg><span id="look">Drag to look</span></span><span><kbd>M</kbd> Map</span>
  </div>
@@ -213,7 +237,7 @@ dt{text-align:right}dd{margin:0}
   <div id="mapLayout">
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
    <div id="destinations"><p>Select a stop or tap any street on the map.</p><label id="guideRow"><input type="checkbox" id="guideMe"> Guide me there on foot</label><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
-   <p id="share"><button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
+   <p id="share"><button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
   <div id="together" hidden>
@@ -225,6 +249,7 @@ dt{text-align:right}dd{margin:0}
   </div>
   <div id="help" hidden>
    <p>Choose a route on the map or turn around at the starting point to find the Hall of Fame. On touchscreens use the left stick to move and swipe to turn.</p>
+   <button class="back" id="rideHelp" hidden>Ride the Sumida Sprint</button>
    <div id="reflectionStops" hidden>
     <strong>Shops and windows</strong>
     <button id="browseShop">Browse a shop</button>
@@ -258,6 +283,7 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>X</kbd> or RB</dt><dd>Drop a can or the small carton beside the Kaminarimon machines. Look down and use the action to pick it up.</dd>
     <dt>Shop samples</dt><dd>Tap a cup, caddy or vase on a wooden stand, or aim at it and press E or gamepad A. Drag, use the arrow keys or move the right stick to turn it. Use again to put it back.</dd>
     <dt>Talk</dt><dd>Look at a shopkeeper in Nakamise and choose Talk or press A on a gamepad. Say goodbye or walk away to leave.</dd>
+    <dt id="rideKeys" hidden><kbd>B</kbd> Bike</dt><dd>Start or retry with <kbd>B</kbd> or D-pad down. Pedal forward and steer sideways through the flags. Brake by pulling back. A miss costs 1.5 seconds. Clear all 12 gates under 27 seconds for gold. Esc or gamepad B dismounts.</dd>
     <dt><kbd>T</kbd> Tea delivery</dt><dd>Visit Nami under the navy curtains in Nakamise. Use D-pad up or Tea delivery on the map. Choose a route with arrows and Enter or D-pad and A. Look down by the cups to take the tin. Pause to free your hands or resume from the same menu. Return tea, Esc or B sends the tin back.</dd>
     <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Sip on a bench, then recycle the can in a blue-banded bin. Esc or B puts a drink away or gets you up.</dd>
     <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back or right</dd>
@@ -13377,6 +13403,7 @@ function teaJournalPrompt() {
   }
 }
 function teaJournal() {
+  if (typeof sprintEnd === 'function') sprintEnd();
   const d=teaTrip.item;
   if(!d || d.transfer) return;
   const j=teaTrip.job, stage=j.stage;
@@ -23090,6 +23117,7 @@ function streetReach(fx,fz,distance) {
   return true;
 }
 function streetTarget() {
+  if (typeof sprint !== 'undefined' && sprint.active) return null;
   const { seat, drink, doors, benches, machines } = streetObjects;
   if (!overlay.hidden) return null;
   if (typeof market!=='undefined' && market.talking) return residentTarget();
@@ -29662,6 +29690,7 @@ function crowdWet(x, z) {
 // Buildings, stalls, walls and street furniture at the walker's test points
 // round a spot (and at a second radius r2, if given).
 function crowdSolid(x, z, r = 0.21, r2 = 0) {
+  if (typeof sprintReserved==='function' && sprintReserved(x,z,Math.max(r,r2))) return true;
   if (typeof freightBlocks==='function' && freightBlocks(x,z,Math.max(r,r2))) return true;
   if (typeof doorBlocks==='function' && z>-335 && z<-30 && Math.abs(x-axis(z))<16 && doorBlocks(x,z,r)) return true;
   const list = solids.get(hash(x, z));
@@ -32798,6 +32827,348 @@ function marketEntrance(x,z,margin=.76) {
 function clearOfStaff(x,z,r) {
   for(const m of market.people) if(m.on && Math.abs(m.x-x)<r && (m.x-x)**2+(m.z-z)**2<r*r) return m;
   return null;
+}
+
+// Sumida Sprint. Coordinates follow the 3.5 m east, 5 m north paving
+// modules in waterfront(). Positive lane offsets are toward the river.
+const sprint = {
+  heading: Math.atan2(3.5, 5), length: 248, width: 1.75,
+  gates: [[19,0],[43,1.22],[67,-1.04],[87,-1.26],[110,.6],[131,1.22],
+		  [149,-1.25],[169,.18],[192,1.22],[210,-1.19],[230,.86],[248,0]],
+  key: 'tokyo-walk:sumida-sprint:1', active: false, kit: null, run: null, best: null,
+};
+function sprintPoint(m, lane) {
+  lane+=.76; // Keep clear of the bench ends and litter bins to the west.
+  const s=Math.sin(sprint.heading), c=Math.cos(sprint.heading);
+  return {x:187+s*m+c*lane, z:-22-c*m+s*lane};
+}
+// Treat the cordoned section as a temporary obstacle in the pedestrian
+// planner, including the initial population during fast travel.
+function sprintReserved(x,z,r) {
+  if(!(sprint.active || sprint.arriving) || x<179 || x>340) return false;
+  const s=Math.sin(sprint.heading), c=Math.cos(sprint.heading);
+  const along=(x-187)*s-(z+22)*c;
+  const across=(x-187)*c+(z+22)*s-.76;
+  return along>-3 && along<sprint.length+4 && Math.abs(across)<sprint.width+.38+r;
+}
+function sprintNew() {
+  return {m:0, lane:0, lateral:0, speed:0, elapsed:0, penalty:0, boost:0, hits:0, chain:0,
+	splits:[], started:false, finished:false, look:0, note:'', until:0};
+}
+function sprintRecord() {
+  try {
+	const a=JSON.parse(localStorage.getItem(sprint.key));
+	if(Array.isArray(a) && a.length===sprint.gates.length &&
+		a.every((t,i)=>Number.isFinite(t) && t>(i?a[i-1]:0) && t>=sprint.gates[i][0]/12)) return a;
+  } catch {}
+  return null;
+}
+function sprintMedal(r) {
+  const t=r.elapsed+r.penalty;
+  if(r.hits===sprint.gates.length && t<27) return 'Gold';
+  return r.hits>=10 && t<32 ? 'Silver' : r.hits>=7 && t<38 ? 'Bronze' : 'Finished';
+}
+// Cap each integration step at a 120th of a second, even on slow displays.
+// The game clock stops in menus. The first pedal starts the stopwatch.
+function sprintMove(r, dt, pedal, steer, pass) {
+  if(r.finished || (!r.started && pedal<=.08)) return;
+  r.started=true;
+  const n=Math.ceil(dt*120), h=dt/n;
+  pedal=clamp(pedal,-1,1);
+  steer=clamp(steer,-1,1);
+  for(let i=0;i<n && !r.finished;i++) {
+	const push=pedal>0 ? 4.4*pedal : pedal*8-.52;
+	r.speed=clamp(r.speed+(push-.057*r.speed*r.speed+(r.boost>0?4.2:0))*h,0,11.8);
+	r.boost=Math.max(0,r.boost-h);
+	const old=r.lane;
+	r.lateral+=(steer*Math.min(3.4,.43*r.speed)-r.lateral)*(1-Math.exp(-h*10));
+	r.lane=clamp(old+r.lateral*h,-sprint.width,sprint.width);
+	if(Math.abs(r.lane)>=sprint.width || !r.speed) r.lateral=0;
+	const [mark,center]=sprint.gates[r.splits.length];
+	const travel=r.speed*h;
+	if(r.m+travel>=mark) {
+	  const f=(mark-r.m)/travel;
+	  const error=Math.abs(old+(r.lane-old)*f-center);
+	  const clean=error<=.38, hit=error<=.84;
+	  if(hit) {
+		r.hits++;
+		r.chain++;
+		r.boost=clean?1.72:1.02;
+	  } else {
+		r.penalty+=1.5;
+		r.chain=r.boost=0;
+	  }
+	  r.splits.push(r.elapsed+h*f+r.penalty);
+	  r.finished=mark===sprint.length;
+	  r.note=hit?(clean?'Perfect':'Through')+' ×'+r.chain+'  ·  Boost':'Miss  +1.50 s';
+	  r.until=r.elapsed+1.3;
+	  if(r.finished) {
+		r.m=mark;
+		r.elapsed+=h*f;
+		r.speed=r.lateral=r.boost=0;
+		r.lane=old+(r.lane-old)*f;
+		pass(hit);
+		break;
+	  }
+	  pass(hit);
+	}
+	r.m+=travel;
+	r.elapsed+=h;
+  }
+}
+// The ridden city bike has labelled parts. Keep a single vertex buffer
+// and rotate the two spoked wheels and the crank about their true axles.
+function sprintBike() {
+  const geo=bicycleRidden(0), parts=geo.getAttribute('pBike'), ids=geo.index.array;
+  const colors=[], palette=[0xe24e29,0xdce3e1,0x242526,0x6d7779,0x482c25,0xffebac].map(x=>new T.Color(x));
+  for(let i=0;i<parts.count;i++) palette[parts.getY(i)].toArray(colors,i*3);
+  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  const byPart=[[],[],[],[]];
+  for(let i=0;i<ids.length;i+=3) byPart[parts.getX(ids[i])].push(ids[i],ids[i+1],ids[i+2]);
+  const mat=new T.MeshStandardMaterial({vertexColors:true,roughness:.4,metalness:.46,side:T.DoubleSide});
+  const bike=new T.Group(), axles=[];
+  for(const [k,y,z] of [[0,0,0],[1,.33,.55],[2,.33,-.55],[3,.28,.02]]) {
+	const g=new T.BufferGeometry();
+	for(const attr of ['position','normal','color']) g.setAttribute(attr,geo.getAttribute(attr));
+	g.setIndex(byPart[k]);
+	const mesh=new T.Mesh(g,mat), pivot=new T.Group();
+	mesh.position.set(0,-y,-z);
+	mesh.receiveShadow=true;
+	pivot.position.set(0,y,z);
+	pivot.add(mesh);
+	bike.add(pivot);
+	axles.push(pivot);
+  }
+  sprintGloves(bike);
+  return {bike,axles};
+}
+// Fit a pair of the walker's leather gloves to the bar ends. Bake the
+// fixed finger joints together by material so the seams add no draw calls.
+function sprintGloves(bike) {
+  const {hand,sleeve,upper}=drinkGrip();
+  scene.remove(hand,sleeve,upper);
+  const grip=new T.Group();
+  const sets=new Map();
+  for(const part of [hand,sleeve]) {
+	if(part===hand) {
+	  part.scale.set(.68,1,.75);
+	  part.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(
+		new T.Vector3(0,1,0),new T.Vector3(.47,0,.883),new T.Vector3(.883,0,-.47)));
+	  part.position.set(-.249,1.003,.209);
+	} else {
+	  part.position.set(-.253,1.034,.161);
+	  part.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),new T.Vector3(-.18,-.08,-1).normalize());
+	}
+	part.updateMatrixWorld(true);
+	for(const m of part.children) {
+	  if(!sets.has(m.material)) sets.set(m.material,{points:[],normals:[],ids:[]});
+	  const {points,normals,ids}=sets.get(m.material);
+	  const g=m.geometry.applyMatrix4(m.matrixWorld), first=points.length/3;
+	  for(const index of g.index.array) ids.push(first+index);
+	  points.push(...g.attributes.position.array);
+	  normals.push(...g.attributes.normal.array);
+	  g.dispose();
+	}
+  }
+  for(const [mat,{points,normals,ids}] of sets) {
+	const g=new T.BufferGeometry();
+	g.setAttribute('position',new T.Float32BufferAttribute(points,3));
+	g.setAttribute('normal',new T.Float32BufferAttribute(normals,3));
+	g.setIndex(ids);
+	const mesh=new T.Mesh(g,mat);
+	mesh.receiveShadow=true;
+	grip.add(mesh);
+  }
+  const left=grip.clone();
+  left.scale.x=-1;
+  bike.add(grip,left);
+}
+// One small shared printed panel for both pennants, with an open centre.
+// Only nearby gates are drawn. Nothing is built or updated on foot.
+function sprintGate(finish) {
+  const map=paint(512,512,(c,w,h)=>{
+	const gold='#ffbd43', ink='#0a2333', white='#fffbed', red='#dc4a25';
+	for(const direction of [1,-1]) {
+	  c.save();
+	  if(direction===-1){c.translate(w,0); c.scale(-1,1)}
+	  c.fillStyle=ink;c.fillRect(12,6,8,506);c.fillRect(0,496,39,16);
+	  c.fillStyle=gold;c.fillRect(7,2,18,13);
+	  c.beginPath();c.moveTo(12,18);c.lineTo(85,18);c.lineTo(85,295);c.lineTo(12,345);c.closePath();
+	  c.fillStyle=finish?ink:red;c.fill();c.clip();
+	  c.fillStyle=gold;c.fillRect(12,18,9,335);
+	  for(let y=25;y<110;y+=17) for(let x=21;x<85;x+=17){
+		c.fillStyle=(((y-25+x-21)/17)%2)?ink:white;c.fillRect(x,y,17,17);
+	  }
+	  for(const y of [136,196,256]) {
+		c.beginPath();c.moveTo(32,y);c.lineTo(70,y+26);c.lineTo(32,y+52);
+		c.lineWidth=13;c.strokeStyle=white;c.stroke();
+	  }
+	  c.restore();
+	}
+	if(finish) {
+	  c.fillStyle=ink;c.fillRect(15,2,482,84);
+	  c.fillStyle=white;c.font='bold 52px sans-serif';c.textAlign='center';c.fillText('FINISH',256,63);
+	}
+  });
+  map.colorSpace=T.SRGBColorSpace;
+  const marking=paint(256,128,c=>{
+	if(finish) {
+	  for(let x=0;x<16;x++) for(let y=0;y<4;y++) {
+		c.fillStyle=(x+y)%2?'#102536':'#fff9df';
+		c.fillRect(x*16,y*16+32,16,16);
+	  }
+	} else {
+	  for(const [color,width] of [['#0b293b',28],['#ffc44a',17]]) {
+		c.strokeStyle=color;c.lineWidth=width;
+		for(const y of [20,72]) {
+		  c.beginPath();c.moveTo(58,y+38);c.lineTo(128,y);c.lineTo(198,y+38);c.stroke();
+		}
+	  }
+	}
+  });
+  marking.colorSpace=T.SRGBColorSpace;
+  const group=new T.Group();
+  for(const [tex,y,high] of [[map,1.28,true],[marking,.048,false]]) {
+	const m=new T.Mesh(new T.PlaneGeometry(2.12,high?2.54:1.1),
+	  new T.MeshBasicMaterial({map:tex,alphaTest:.45,side:T.DoubleSide,toneMapped:false}));
+	if(!high) m.rotation.x=-Math.PI/2;
+	m.position.set(0,y,high?0:.55);
+	group.add(m);
+  }
+  return group;
+}
+function sprintKit() {
+  const {bike,axles}=sprintBike(), base=sprintGate(false), root=new T.Group();
+  root.add(bike);
+  const gates=sprint.gates.map(([m,lane])=>{
+	const g=m===sprint.length?sprintGate(true):base.clone(), p=sprintPoint(m,lane);
+	g.position.set(p.x,0,p.z);
+	g.rotation.y=-sprint.heading;
+	root.add(g);
+	return g;
+  });
+  scene.add(root);
+  return {root,bike,axles,gates};
+}
+function sprintPose() {
+  const r=sprint.run, {bike,axles,gates}=sprint.kit;
+  const turn=Math.atan2(r.lateral,Math.max(4,r.speed));
+  const p=sprintPoint(r.m+.42,r.lane);
+  bike.position.set(p.x,.026,p.z);
+  bike.rotation.set(0,Math.PI-sprint.heading-turn*.65,reduced?0:turn*.35,'YXZ');
+  axles[1].rotation.x=axles[2].rotation.x=r.m/.33;
+  axles[3].rotation.x=r.m/1.32;
+  for(let i=0;i<gates.length;i++) {
+	const d=sprint.gates[i][0]-r.m;
+	gates[i].visible=d>=-1 && d<65 && !r.finished;
+  }
+}
+function sprintCamera() {
+  const r=sprint.run;
+  camera.position.y=1.407;
+  if(!reduced) camera.rotation.z=-r.lateral*.009;
+}
+function sprintPace(best,t) {
+  const i=best.findIndex(s=>s>t);
+  if(i<0) return 100;
+  const from=i?sprint.gates[i-1][0]:0, then=i?best[i-1]:0;
+  return 100*(from+(sprint.gates[i][0]-from)*(t-then)/(best[i]-then))/sprint.length;
+}
+function sprintHud(force=false) {
+  const r=sprint.run, n=r.splits.length, total=sprint.gates.length;
+  const stamp=Math.floor(r.elapsed*20);
+  if(!force && r.stamp===stamp && r.last===n) return;
+  r.stamp=stamp;
+  r.last=n;
+  const best=sprint.best, time=r.elapsed+r.penalty;
+  const next=sprint.gates[n], record=best?.[total-1];
+  const diff=best && n ? r.splits[n-1]-best[n-1] : null;
+  const split=diff===null?'':(diff>0?'  +':'  ')+diff.toFixed(2)+' s';
+  $('rideTime').textContent=time.toFixed(2)+' s';
+  $('rideSpeed').textContent=r.finished?r.hits+'/'+total+' gates':Math.round(r.speed*3.6)+' km/h';
+  $('rideTrack').style.width=100*r.m/sprint.length+'%';
+  // Interpolate the saved split times for a pace marker, never an
+  // invented trajectory. Finish comparisons use exact checkpoint times.
+  const pace=$('ridePace');
+  pace.hidden=!best;
+  if(best) pace.style.left=sprintPace(best,time)+'%';
+  const line=r.finished?sprintMedal(r)+(r.record?'  ·  Personal best':'')+split:
+	!r.started?'248 m  ·  12 gates  ·  '+(record?'Best '+record.toFixed(2)+' s':'Gold under 27 s'):
+	r.until>r.elapsed?r.note+split:'Gate '+(n+1)+' / '+total+'   ·   '+Math.ceil(next[0]-r.m)+' m   '+(Math.abs(next[1]-r.lane)<.38?'◆':next[1]<r.lane?'◀':'▶');
+  if($('rideNote').textContent!==line) $('rideNote').textContent=line;
+  const info=$('rideInfo');
+  info.hidden=r.started && !r.finished;
+  if(!info.hidden) info.textContent=r.finished?
+	'Gates missed  '+(total-r.hits)+'   ·   Penalty  '+r.penalty.toFixed(1)+' s'+(r.unsaved?'  ·  Best for this session only':''):
+	(record?'The white mark tracks your best pace. ':'')+'Pedal to start. Ride between flags for a boost. '+(matchMedia('(pointer: coarse)').matches?'Slide the stick up and steer sideways.':
+	(look.bindings?.W||'W')+' pedals, '+(look.bindings?.A||'A')+' and '+(look.bindings?.D||'D')+' steer, '+(look.bindings?.S||'S')+' brakes. You can also use the left stick.');
+}
+function sprintStep(dt,forward,side) {
+  const r=sprint.run;
+  if(r.finished || (!r.started && forward<=.08)) return;
+  const before=r.m, facing=r.look;
+  if(r.hold>0) r.hold-=dt;
+  else if(!reduced && r.look) r.look=Math.abs(r.look)<.001?0:r.look*Math.exp(-dt*4);
+  sprintMove(r,dt,forward,side,hit=>{
+	soundAt('bell',player,hit ? .59 : .34,r.finished?1.5:hit?1+r.chain*.034:.64);
+  });
+  if(r.finished) {
+	if(!sprint.best || r.splits.at(-1)<sprint.best.at(-1)) {
+	  r.record=true;
+	  try { localStorage.setItem(sprint.key,JSON.stringify(r.splits)); }
+	  catch { r.unsaved=true; }
+	}
+	$('rideRetry').hidden=false;
+	if(locked()) document.exitPointerLock();
+  }
+  Object.assign(player,sprintPoint(r.m,r.lane));
+  player.yaw=sprint.heading+r.look;
+  if(r.m!==before || r.look!==facing || r.finished) {
+	sprintPose();
+	dirty=true;
+  }
+  sprintHud(r.finished);
+}
+function sprintEnd() {
+  if(!sprint.active) return;
+  if(sprint.run.record) sprint.best=sprint.run.splits.slice();
+  sprint.active=false;
+  sprint.kit.root.visible=false;
+  $('rideHud').hidden=true;
+  player.pitch=0;
+  reset();
+  dirty=true;
+}
+function sprintStart() {
+  if(streetObjects.drink || streetObjects.seat || samples.held || teaTrip.item?.owner==='held' ||
+	 teaTrip.item?.transfer || market.talking) {
+	menu();
+	hint('Stand up and free your hands before riding.');
+	return;
+  }
+  const p=sprintPoint(0,0);
+  sprint.arriving=true;
+  try { travel(['Sumida Sprint','Sumida',p.x,p.z,sprint.heading,-.265]); }
+  finally { sprint.arriving=false; }
+  if(Math.hypot(player.x-p.x,player.z-p.z)>.1) return hint('The start line is blocked.');
+  sprint.kit??=sprintKit();
+  sprint.run=sprintNew();
+  const best=sprintRecord();
+  if(best && (!sprint.best || best.at(-1)<sprint.best.at(-1))) sprint.best=best;
+  sprint.active=sprint.kit.root.visible=true;
+  $('rideRetry').hidden=true;
+  $('hud').hidden=$('rideHud').hidden=false;
+  sprintPose();
+  sprintHud(true);
+  dirty=true;
+}
+function bindSprint() {
+  for(const id of ['rideHelp','rideMap','rideShortcut','rideRetry']) {
+	$(id).onclick=sprintStart;
+	$(id).hidden=id==='rideRetry';
+  }
+  $('rideKeys').hidden=false;
+  $('rideExit').onclick=()=>{sprintEnd();view.focus()};
 }
 
 // Mapped roads toward Sumida River crossings run on over open water to the
@@ -60839,7 +61210,8 @@ function placeCamera() {
   const { x, z, yaw, pitch } = player;
   camera.position.set(x, 1.664 + bob, z);
   camera.rotation.set(pitch, -yaw, 0, 'YXZ');
-  if (typeof streetCamera === 'function') streetCamera();
+  if (typeof sprint !== 'undefined' && sprint.active) sprintCamera();
+  else if (typeof streetCamera === 'function') streetCamera();
 }
 // Save the current view as a PNG named after the ward, the nearest stop and
 // the local time. The frame is rendered and read in the same task, so the
@@ -60913,6 +61285,7 @@ function promptInspect(target) {
   if (target) $('inspectBtn').lastChild.textContent = 'Inspect ' + target.label;
 }
 function inspect() {
+  if (typeof sprint !== 'undefined' && sprint.active) return;
   if (overlay.hidden && typeof useStreet === 'function' && useStreet()) return;
   if (!inspectTarget) return;
   const target = inspectTarget;
@@ -60982,6 +61355,7 @@ function safe(x, z, limit = 50) {
 // Guide mode marks a stop on the compass and counts down the distance
 // instead of jumping there. Choosing the same stop again, or R, clears it.
 function setGuide(s) {
+  if (typeof sprintEnd === 'function') sprintEnd();
   guide = guide === s ? null : s;
   menu();
   hint(guide ? 'Walk to ' + (stops.includes(s) ? s[0] : 'the map pin') + '. Follow the orange mark on the compass' : 'Guide cleared');
@@ -60992,6 +61366,7 @@ function travel(stop) {
 // travel() in pieces. The loader pauses at each yield while it builds the
 // first city around the starting spot.
 function* journey([name, area, x, z, yaw, pitch], snapshot) {
+  if (typeof sprintEnd === 'function') sprintEnd();
   if(snapshot && typeof restoreDoors==='function') restoreDoors(snapshot);
   const p = safe(x, z);
   if (!p) return;
@@ -61009,12 +61384,17 @@ function* journey([name, area, x, z, yaw, pitch], snapshot) {
   dirty = true;
 }
 // Look preferences apply to mouse, touch, arrow keys and gamepad alike.
-const remappable = { W: 'Forward', A: 'Left', S: 'Back', D: 'Right', E: 'Use', Q: 'Inspect item', X: 'Drop', T: 'Delivery' };
+const remappable = { W: 'Forward', A: 'Left', S: 'Back', D: 'Right', E: 'Use', Q: 'Inspect item', X: 'Drop', T: 'Delivery',
+  ...(typeof sprintStart === 'function' ? { B: 'Bike' } : {}) };
 const letterKeys = 'ABDEIKLOQSTUVWXYZ';
 function validKeys(input) {
   const map = {};
   for (const action of Object.keys(remappable)) {
-	const letter = input?.[action];
+	// Preserve older custom mappings, including players who already used B.
+	const letter = action==='B' && !input?.B
+	  ? [...letterKeys].find(k=>k==='B' && !Object.values(map).includes(k)) ||
+		[...letterKeys].find(k=>!Object.values(map).includes(k))
+	  : input?.[action];
 	if (typeof letter !== 'string' || letter.length !== 1 || !letterKeys.includes(letter) ||
 		Object.values(map).includes(letter)) return {};
 	map[action] = letter;
@@ -61022,7 +61402,7 @@ function validKeys(input) {
   return map;
 }
 function walkKey(code) {
-  if (!code.startsWith('Key') || !look.bindings) return code;
+  if (!code.startsWith('Key') || !look.bindings?.W) return code;
   for (const action in look.bindings) if (look.bindings[action] === code.slice(3)) return 'Key' + action;
   return remappable[code.slice(3)] ? '' : code;
 }
@@ -61209,7 +61589,11 @@ function turn(dx, dy, speed) {
 	return;
   }
   if (look.invert) dy = -dy;
-  player.yaw += dx * speed;
+  if (typeof sprint !== 'undefined' && sprint.active) {
+	sprint.run.hold=.55;
+	sprint.run.look=clamp(sprint.run.look+dx*speed,-1.24,1.24);
+	player.yaw=sprint.heading+sprint.run.look;
+  } else player.yaw += dx * speed;
   player.pitch = clamp(player.pitch - dy * speed, -1.45, 1.46);
   dirty = true;
 }
@@ -61224,6 +61608,7 @@ function light() {
   hint(['Daylight', 'Golden hour', 'Night'][mode] + (following ? '. Light no longer follows your clock' : ''));
 }
 function bind() {
+  if (typeof bindSprint === 'function') bindSprint();
   if (typeof bindTea === 'function') bindTea();
   if (typeof weatherAt === 'function') {
 	const pick = $('weatherPick'), apply = $('weatherApply');
@@ -61387,6 +61772,10 @@ function bind() {
 	  return teaMenuMove(k==='ArrowUp' || k==='ArrowLeft' ? -1 : 1);
 	}
 	if (!e.repeat) {
+	  if (overlay.hidden && typeof sprint !== 'undefined') {
+		if (k==='KeyB') return sprintStart();
+		if (sprint.active && k==='Escape') return sprintEnd();
+	  }
 	  if (k==='KeyT' && typeof teaJournal==='function') return overlay.hidden ? teaJournal() : menu();
 	  if (overlay.hidden && k === 'Escape' && typeof cancelStreet === 'function') cancelStreet();
 	  if (k === 'Escape' && !overlay.hidden) return menu();
@@ -61534,6 +61923,8 @@ function gamepad(t) {
   if (pressed(9)) menu(overlay.hidden || $('mapLayout').hidden ? 'map' : null);
   else if (pressed(8)) menu(overlay.hidden || $('help').hidden ? 'help' : null);
   else if (pressed(1) && !overlay.hidden) menu();
+  else if (pressed(1) && typeof sprint !== 'undefined' && sprint.active) sprintEnd();
+  else if (pressed(13) && overlay.hidden && typeof sprintStart==='function') sprintStart();
   else if (pressed(1) && typeof cancelStreet === 'function') cancelStreet();
   else if (pressed(4) && overlay.hidden && typeof examineDrink === 'function') examineDrink();
   else if (pressed(5) && overlay.hidden && typeof dropCarried === 'function') dropCarried();
@@ -61560,6 +61951,7 @@ function step(t) {
   const forward = key('KeyW') - key('KeyS') + stick[1] + pad.move[1],
 	side = key('KeyD') - key('KeyA') + stick[0] + pad.move[0],
 	len = Math.hypot(forward, side);
+  if (typeof sprint !== 'undefined' && sprint.active) return sprintStep(t,forward,side);
   if (typeof samples === 'object' && samples.held && len > .12) sampleReset();
   if (typeof streetObjects !== 'undefined' && streetObjects.drink?.inspect && len > .12) examineDrink();
   if (typeof teaTrip !== 'undefined' && teaTrip.item?.inspect && len > .12) examineTea();

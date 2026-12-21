@@ -165,6 +165,23 @@ dt{text-align:right}dd{margin:0}
 .larger kbd{font-size:15px}
 @media(max-width:510px){.larger dl{grid-template-columns:1fr;gap:10px}.larger dt{text-align:left;margin-top:9px}.larger #streetActions button{white-space:normal;max-width:94vw}}
 @media(max-height:520px){#soundCaption{top:auto;bottom:12px;max-width:48vw}}
+#rideShortcut{display:flex;align-items:center;gap:6px;background:none;font-weight:600;color:var(--gold);padding:0}
+#rideKeys[hidden]+dd{display:none}
+#hud:has(#rideHud:not([hidden])) :is(#location,#guide,#compass,#reticle,#streetActions,#teaButton,#inspectBtn){display:none}
+#rideHud{position:absolute;top:22px;left:24px;width:min(calc(100vw - 48px),356px);padding:14px 16px 11px;border-radius:18px;line-height:1.35;font-size:14px;background:#0c1c29ec;font-variant-numeric:tabular-nums}
+#rideTitle{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#rideTitle b{font-size:12px;letter-spacing:.09em;color:var(--gold)}
+#rideTime{font-size:21px;letter-spacing:-.04em}
+#ridePace{position:absolute;top:0;width:4px;height:100%;background:white;transform:translateX(-2px);box-shadow:0 0 0 1px #08161f}
+#rideBar{position:relative;height:6px;border-radius:4px;background:#ffffff36;margin:6px 0 10px;overflow:hidden}
+#rideTrack{background:#ffbe62;height:100%}
+#rideNote{font-weight:650;min-height:22px}
+#rideInfo{margin:6px 0;color:#e0edf2}
+#rideButtons{display:flex;gap:6px;margin-top:4px}
+#rideButtons button{font-weight:600;background:#ffffff20;border-radius:10px;min-height:36px;padding:6px 12px;font-size:13px}
+#rideButtons #rideRetry{background:#ffbd55;color:#102839}
+@media(max-width:730px){#rideHud{top:65px;left:12px;width:min(356px,calc(100vw - 24px));padding:9px 12px;font-size:13px}#rideTime{font-size:17px}}
+@media(max-height:520px){#rideHud{top:8px;left:10px;padding:7px 11px;width:min(315px,48vw);font-size:12px}#rideBar{margin:3px 0 5px}#rideTime{font-size:16px}#rideTitle b{font-size:10px}#rideNote{min-height:16px}#rideButtons button{min-height:32px}#hud:has(#rideHud:not([hidden])) :is(#street,#minimap){display:none}}
 </style>
 </head>
 <body>
@@ -181,6 +198,12 @@ dt{text-align:right}dd{margin:0}
   <button id="photoBtn" class="glass icon" title="Save a photo (P)" aria-label="Save a photo"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></button>
   <button id="helpBtn" class="glass icon" title="Controls (?)" aria-label="Controls"><svg viewBox="0 0 24 24"><path d="M7.8 8a4.2 4.2 0 1 1 6.6 3.7c-1.7 1.1-2.4 1.5-2.4 3.1m0 4.5h.01" stroke-width="2.4"/></svg></button>
  </nav>
+ <section id="rideHud" class="glass" aria-label="Sumida Sprint" hidden>
+  <div id="rideTitle"><b>SUMIDA SPRINT</b><strong id="rideTime"></strong><span id="rideSpeed"></span></div>
+  <div id="rideBar"><div id="rideTrack"></div><i id="ridePace" hidden></i></div>
+  <div id="rideNote"></div><div id="rideInfo"></div>
+  <div id="rideButtons"><button id="rideRetry" hidden>Race again</button><button id="rideExit">Dismount</button></div>
+ </section>
  <button id="teaButton" class="glass" aria-haspopup="dialog" hidden><kbd>T</kbd><span>Tea delivery</span></button>
  <div id="soundCaption" role="status" hidden></div>
  <div id="conversation" class="glass" role="status" aria-live="polite" hidden><span id="speaker"></span><span id="speech"></span></div>
@@ -194,6 +217,7 @@ dt{text-align:right}dd{margin:0}
  <button id="minimap" aria-label="Open ward map" title="Map (M)"><canvas id="mini" width="360" height="360"></canvas></button>
  <div id="street">Tokyo</div>
  <div id="guide" class="glass">
+  <button id="rideShortcut" hidden title="Ride the Sumida Sprint"><kbd>B</kbd> Ride</button>
   <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><b>Walk</b></span>
   <span><kbd>Shift</kbd> Run</span><span><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg><span id="look">Drag to look</span></span><span><kbd>M</kbd> Map</span>
  </div>
@@ -213,7 +237,7 @@ dt{text-align:right}dd{margin:0}
   <div id="mapLayout">
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
    <div id="destinations"><p>Select a stop or tap any street on the map.</p><label id="guideRow"><input type="checkbox" id="guideMe"> Guide me there on foot</label><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
-   <p id="share"><button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
+   <p id="share"><button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
   <div id="together" hidden>
@@ -225,6 +249,7 @@ dt{text-align:right}dd{margin:0}
   </div>
   <div id="help" hidden>
    <p>Choose a route on the map or turn around at the starting point to find the Hall of Fame. On touchscreens use the left stick to move and swipe to turn.</p>
+   <button class="back" id="rideHelp" hidden>Ride the Sumida Sprint</button>
    <div id="reflectionStops" hidden>
     <strong>Shops and windows</strong>
     <button id="browseShop">Browse a shop</button>
@@ -258,6 +283,7 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>X</kbd> or RB</dt><dd>Drop a can or the small carton beside the Kaminarimon machines. Look down and use the action to pick it up.</dd>
     <dt>Shop samples</dt><dd>Tap a cup, caddy or vase on a wooden stand, or aim at it and press E or gamepad A. Drag, use the arrow keys or move the right stick to turn it. Use again to put it back.</dd>
     <dt>Talk</dt><dd>Look at a shopkeeper in Nakamise and choose Talk or press A on a gamepad. Say goodbye or walk away to leave.</dd>
+    <dt id="rideKeys" hidden><kbd>B</kbd> Bike</dt><dd>Start or retry with <kbd>B</kbd> or D-pad down. Pedal forward and steer sideways through the flags. Brake by pulling back. A miss costs 1.5 seconds. Clear all 12 gates under 27 seconds for gold. Esc or gamepad B dismounts.</dd>
     <dt><kbd>T</kbd> Tea delivery</dt><dd>Visit Nami under the navy curtains in Nakamise. Use D-pad up or Tea delivery on the map. Choose a route with arrows and Enter or D-pad and A. Look down by the cups to take the tin. Pause to free your hands or resume from the same menu. Return tea, Esc or B sends the tin back.</dd>
     <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Sip on a bench, then recycle the can in a blue-banded bin. Esc or B puts a drink away or gets you up.</dd>
     <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back or right</dd>

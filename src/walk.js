@@ -276,7 +276,8 @@ function placeCamera() {
   const { x, z, yaw, pitch } = player;
   camera.position.set(x, 1.664 + bob, z);
   camera.rotation.set(pitch, -yaw, 0, 'YXZ');
-  if (typeof streetCamera === 'function') streetCamera();
+  if (typeof sprint !== 'undefined' && sprint.active) sprintCamera();
+  else if (typeof streetCamera === 'function') streetCamera();
 }
 // Save the current view as a PNG named after the ward, the nearest stop and
 // the local time. The frame is rendered and read in the same task, so the
@@ -350,6 +351,7 @@ function promptInspect(target) {
   if (target) $('inspectBtn').lastChild.textContent = 'Inspect ' + target.label;
 }
 function inspect() {
+  if (typeof sprint !== 'undefined' && sprint.active) return;
   if (overlay.hidden && typeof useStreet === 'function' && useStreet()) return;
   if (!inspectTarget) return;
   const target = inspectTarget;
@@ -419,6 +421,7 @@ function safe(x, z, limit = 50) {
 // Guide mode marks a stop on the compass and counts down the distance
 // instead of jumping there. Choosing the same stop again, or R, clears it.
 function setGuide(s) {
+  if (typeof sprintEnd === 'function') sprintEnd();
   guide = guide === s ? null : s;
   menu();
   hint(guide ? 'Walk to ' + (stops.includes(s) ? s[0] : 'the map pin') + '. Follow the orange mark on the compass' : 'Guide cleared');
@@ -429,6 +432,7 @@ function travel(stop) {
 // travel() in pieces. The loader pauses at each yield while it builds the
 // first city around the starting spot.
 function* journey([name, area, x, z, yaw, pitch], snapshot) {
+  if (typeof sprintEnd === 'function') sprintEnd();
   if(snapshot && typeof restoreDoors==='function') restoreDoors(snapshot);
   const p = safe(x, z);
   if (!p) return;
@@ -446,12 +450,17 @@ function* journey([name, area, x, z, yaw, pitch], snapshot) {
   dirty = true;
 }
 // Look preferences apply to mouse, touch, arrow keys and gamepad alike.
-const remappable = { W: 'Forward', A: 'Left', S: 'Back', D: 'Right', E: 'Use', Q: 'Inspect item', X: 'Drop', T: 'Delivery' };
+const remappable = { W: 'Forward', A: 'Left', S: 'Back', D: 'Right', E: 'Use', Q: 'Inspect item', X: 'Drop', T: 'Delivery',
+  ...(typeof sprintStart === 'function' ? { B: 'Bike' } : {}) };
 const letterKeys = 'ABDEIKLOQSTUVWXYZ';
 function validKeys(input) {
   const map = {};
   for (const action of Object.keys(remappable)) {
-    const letter = input?.[action];
+    // Preserve older custom mappings, including players who already used B.
+    const letter = action==='B' && !input?.B
+      ? [...letterKeys].find(k=>k==='B' && !Object.values(map).includes(k)) ||
+        [...letterKeys].find(k=>!Object.values(map).includes(k))
+      : input?.[action];
     if (typeof letter !== 'string' || letter.length !== 1 || !letterKeys.includes(letter) ||
         Object.values(map).includes(letter)) return {};
     map[action] = letter;
@@ -459,7 +468,7 @@ function validKeys(input) {
   return map;
 }
 function walkKey(code) {
-  if (!code.startsWith('Key') || !look.bindings) return code;
+  if (!code.startsWith('Key') || !look.bindings?.W) return code;
   for (const action in look.bindings) if (look.bindings[action] === code.slice(3)) return 'Key' + action;
   return remappable[code.slice(3)] ? '' : code;
 }
@@ -646,7 +655,11 @@ function turn(dx, dy, speed) {
     return;
   }
   if (look.invert) dy = -dy;
-  player.yaw += dx * speed;
+  if (typeof sprint !== 'undefined' && sprint.active) {
+    sprint.run.hold=.55;
+    sprint.run.look=clamp(sprint.run.look+dx*speed,-1.24,1.24);
+    player.yaw=sprint.heading+sprint.run.look;
+  } else player.yaw += dx * speed;
   player.pitch = clamp(player.pitch - dy * speed, -1.45, 1.46);
   dirty = true;
 }
@@ -661,6 +674,7 @@ function light() {
   hint(['Daylight', 'Golden hour', 'Night'][mode] + (following ? '. Light no longer follows your clock' : ''));
 }
 function bind() {
+  if (typeof bindSprint === 'function') bindSprint();
   if (typeof bindTea === 'function') bindTea();
   if (typeof weatherAt === 'function') {
     const pick = $('weatherPick'), apply = $('weatherApply');
@@ -824,6 +838,10 @@ function bind() {
       return teaMenuMove(k==='ArrowUp' || k==='ArrowLeft' ? -1 : 1);
     }
     if (!e.repeat) {
+      if (overlay.hidden && typeof sprint !== 'undefined') {
+        if (k==='KeyB') return sprintStart();
+        if (sprint.active && k==='Escape') return sprintEnd();
+      }
       if (k==='KeyT' && typeof teaJournal==='function') return overlay.hidden ? teaJournal() : menu();
       if (overlay.hidden && k === 'Escape' && typeof cancelStreet === 'function') cancelStreet();
       if (k === 'Escape' && !overlay.hidden) return menu();
@@ -971,6 +989,8 @@ function gamepad(t) {
   if (pressed(9)) menu(overlay.hidden || $('mapLayout').hidden ? 'map' : null);
   else if (pressed(8)) menu(overlay.hidden || $('help').hidden ? 'help' : null);
   else if (pressed(1) && !overlay.hidden) menu();
+  else if (pressed(1) && typeof sprint !== 'undefined' && sprint.active) sprintEnd();
+  else if (pressed(13) && overlay.hidden && typeof sprintStart==='function') sprintStart();
   else if (pressed(1) && typeof cancelStreet === 'function') cancelStreet();
   else if (pressed(4) && overlay.hidden && typeof examineDrink === 'function') examineDrink();
   else if (pressed(5) && overlay.hidden && typeof dropCarried === 'function') dropCarried();
@@ -997,6 +1017,7 @@ function step(t) {
   const forward = key('KeyW') - key('KeyS') + stick[1] + pad.move[1],
     side = key('KeyD') - key('KeyA') + stick[0] + pad.move[0],
     len = Math.hypot(forward, side);
+  if (typeof sprint !== 'undefined' && sprint.active) return sprintStep(t,forward,side);
   if (typeof samples === 'object' && samples.held && len > .12) sampleReset();
   if (typeof streetObjects !== 'undefined' && streetObjects.drink?.inspect && len > .12) examineDrink();
   if (typeof teaTrip !== 'undefined' && teaTrip.item?.inspect && len > .12) examineTea();

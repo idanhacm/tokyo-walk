@@ -24,6 +24,7 @@ function teaJournalPrompt() {
   }
 }
 function teaJournal() {
+  if (typeof sprintEnd === 'function') sprintEnd();
   const d=teaTrip.item;
   if(!d || d.transfer) return;
   const j=teaTrip.job, stage=j.stage;

@@ -1,12 +1,18 @@
 # Tokyo Walk
 
-**[Play Tokyo Walk in your browser](https://tokyo-walk.idanhacm.chatgpt.site/)** · No download or sign-in required.
+**[Play Tokyo Walk in your browser](https://idanhacm.github.io/tokyo-walk/)** · No download or sign-in required.
 
 Walk through Tokyo’s 23 special wards in first person. The first playable ward is **Taitō**. Start under the lantern at Kaminarimon, explore the stalls along Nakamise, then walk through Hōzōmon to Sensō-ji. Open the map for Ueno Park, Yanaka and the Sumida riverfront.
 
 [Download for offline play](https://github.com/idanhacm/tokyo-walk/raw/refs/heads/main/index.html) · [Tasks ready to claim](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+is%3Aopen+in%3Atitle+Task+label%3A%22help+wanted%22) · [23 ward trackers](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+in%3Atitle+%2223%22+sort%3Acreated-asc) · [Contribute](CONTRIBUTING.md) · [Agent skill](.agents/skills/tokyo-ward/SKILL.md)
 
 ![The first-person view of Kaminarimon, with visitors walking through the gate, in the playable Taitō prototype](docs/taito.jpg)
+
+## Sumida Sprint
+
+Press **B** or choose **Sumida Sprint** on the map to ride a city bike along the river. The clock starts when you pedal. Use **W** to pedal, **A/D** to steer across the path and **S** to brake. On a phone or controller, push the left stick forward and steer sideways. D-pad down starts or restarts the event. Choose **Dismount**, press **Esc** or use gamepad **B** to continue on foot.
+
+The 248-metre course has 12 gates. Ride through the centre for a longer boost. Missing a gate costs 1.5 seconds. Clear every gate in under 27 seconds for gold. Silver requires 10 in under 32 seconds and bronze requires seven in under 38 seconds. Your best splits are stored on this device. The white mark estimates your previous pace between gates.
 
 ## Try the window reflections
 
@@ -20,6 +26,7 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 
 | Action | Control |
 | --- | --- |
+| Start or restart Sumida Sprint | B, D-pad down or the map |
 | Walk or run | W A S D, hold Shift to run |
 | Open or close a sliding door, use a machine, sit or stand | Face it at arm’s length and press E, gamepad A or the on-screen action |
 | Put away a can or get up | Esc or gamepad B |

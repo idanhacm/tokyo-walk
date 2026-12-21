@@ -1110,6 +1110,7 @@ function crowdWet(x, z) {
 // Buildings, stalls, walls and street furniture at the walker's test points
 // round a spot (and at a second radius r2, if given).
 function crowdSolid(x, z, r = 0.21, r2 = 0) {
+  if (typeof sprintReserved==='function' && sprintReserved(x,z,Math.max(r,r2))) return true;
   if (typeof freightBlocks==='function' && freightBlocks(x,z,Math.max(r,r2))) return true;
   if (typeof doorBlocks==='function' && z>-335 && z<-30 && Math.abs(x-axis(z))<16 && doorBlocks(x,z,r)) return true;
   const list = solids.get(hash(x, z));
