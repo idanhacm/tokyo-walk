@@ -4,6 +4,24 @@ const { track, points, pose } = require('./route.cjs');
 
 function mount(route, sample) {
   const advance = step, stats = showFrameStats;
+  // A bin can be reachable even when its mouth is obstructed. Compare
+  // fixture centres after all the nested landmark transforms have run.
+  const buildLandmarks = landmarks;
+  landmarks = async function () {
+    const poles = [], placeLamp = lamp;
+    lamp = (x,z,...rest) => {
+      poles.push(world(x,z));
+      return placeLamp(x,z,...rest);
+    };
+    try {
+      await buildLandmarks();
+    } finally {
+      lamp = placeLamp;
+    }
+    for (const bin of streetObjects.bins)
+      if (poles.some(([x,z]) => Math.hypot(x-bin.x,z-bin.z)<.48))
+        throw Error('Lamp obstructs recycling bin at ' + bin.x + ', ' + bin.z);
+  };
   let run = null, frames = 0, last = 0, installed = false;
   const counters = () => ({
     calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,

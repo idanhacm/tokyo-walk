@@ -1,7 +1,7 @@
 // Actions in the street. The targets stay in world metres, including at a
 // rotated stall. Sector fixtures register once, just like their solid outlines.
 const streetObjects = {
-  doors: [], benches: [], machines: new Map(), seat: null, drink: null,
+  doors: [], benches: [], bins: [], machines: new Map(), seat: null, drink: null,
 };
 function streetObject(x, z, angle = 0) {
   const [u, v] = world(x, z), a = Math.atan2(frame[3], frame[2]) + angle;
@@ -58,6 +58,7 @@ function doorBlocks(x, z, radius) {
 }
 function doorStep(o, t) {
   if (o.open === o.goal) return false;
+  if (doorPull?.door === o && doorPull.t < .16) return true;
   const [u, v] = relativeTo(o, player.x, player.z);
   if (!o.goal) {
     const carrying = !!streetObjects.drink?.grip || (typeof teaTrip !== 'undefined' && !!teaTrip.item?.grip);
@@ -106,9 +107,18 @@ function streetTarget() {
   const sip = drink?.state === 'held', empty = drink?.state === 'empty';
   const carry = parcel?.owner === 'held';
   if (parcel?.inspect) return teaTarget();
-  if (drink?.inspect) return { kind:'drink', action:'Lower can' };
+  if (drink?.inspect) return { kind:'drink', action:drink.box ? 'Lower carton' : 'Lower can' };
   if (drink && !sip && !empty && drink.state !== 'tray') return null;
+  if (drink?.box) return { kind:'drop',action:'Drop carton' };
   if (seat) return sip ? { kind:'drink', action:'Open & drink' } : { action:'Stand up' };
+  if (empty) {
+    const bin=recycleTarget();
+    if(bin) return bin;
+  }
+  if (!drink && !carry) {
+    const pickup=looseTarget();
+    if (pickup) return pickup;
+  }
   if (!drink && parcel) {
     const target = teaTarget();
     if (target) return target;
@@ -129,6 +139,7 @@ function streetTarget() {
       action = o.goal ? 'Close door' : 'Slide door open';
     } else if (kind === 'bench') {
       if (Math.abs(aim) > o.length / 2 || Math.abs(u) > o.length / 2 + .18 || y > 1.92 || y < -.4) return;
+      if (!benchFree(o,benchSpot(o,aim))) return;
       action = 'Sit down';
     } else {
       if (!nearMachine(o) || Math.abs(aim) > .53 || y > 2.12 || y < -.08) return;
@@ -160,6 +171,7 @@ function promptStreet() {
   const examine = $('examineDrink');
   const item = streetObjects.drink || (typeof teaTrip === 'undefined' ? null : teaTrip.item);
   examine.hidden = !target || !(item?.state === 'held' || item?.owner === 'held') || item.inspect;
+  $('dropItem').hidden = !droppingAllowed() || !!item?.box;
   $('cancelCarry').hidden = !target || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
@@ -168,15 +180,17 @@ function useStreet() {
   const target = streetTarget();
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
+  endPull();
+  if (kind === 'recycle') { recycleCan(o); dirty=true; return true; }
+  if (kind === 'pickup') { recoverItem(target.d); dirty=true; return true; }
+  if (kind === 'drop') return dropCarried();
   if (kind === 'tea') { useTea(target); dirty = true; return true; }
   if (kind === 'door') {
+    takePull(o,target.u,v);
     o.goal = 1 - o.goal;
     if (!reduced) streetSound('track');
   } else if (kind === 'bench') {
-    const u = clamp(aim, -.76, .76), side = Math.sign(v);
-    streetObjects.seat = { amount: 0, goal: 1, y: o.top + .76,
-      x: o.x + o.c * u - o.s * side * .09, z: o.z + o.s * u + o.c * side * .09,
-      yaw: Math.atan2(-o.s * side, -o.c * side), fromYaw: player.yaw, fromPitch: player.pitch };
+    sitAt(o,benchSpot(o,aim),Math.sign(v));
   } else if (kind === 'machine') dispense(o, flavor, aim);
   else if (kind !== 'drink' && streetObjects.seat) streetObjects.seat.goal = 0;
   else if (streetObjects.drink?.inspect) examineDrink();
@@ -184,7 +198,8 @@ function useStreet() {
   dirty = true;
   return true;
 }
-function cancelStreet(travel = false) {
+function cancelStreet(travel = false, carry = false) {
+  endPull();
   const a = streetObjects;
   if (a.seat) {
     if (travel) a.seat = null;
@@ -197,7 +212,16 @@ function cancelStreet(travel = false) {
     else if (!a.seat) { settleTea('home'); hint('Tea returned to the tasting counter.'); }
   }
   if (a.seat && !travel) { dirty = true; return; }
-  if (a.drink?.inspect && !travel) examineDrink();
+  if (carry && a.drink && !a.drink.box && saveStreet().can) {
+    const d=a.drink;
+    d.state=saveStreet().can[1] ? 'empty' : 'held';
+    d.t=d.close=d.angle=0;
+    d.inspect=false;
+    if (!d.grip) d.grip=drinkGrip();
+  } else if (a.drink?.state==='recycle' && !travel) {
+    a.drink.state='empty';
+    if(!a.drink.grip) a.drink.grip=drinkGrip();
+  } else if (a.drink?.inspect && !travel) examineDrink();
   else if (a.drink) removeDrink();
   if (travel) for (const o of a.doors) {
     o.goal = 0;
@@ -207,6 +231,8 @@ function cancelStreet(travel = false) {
   dirty = true;
 }
 function streetStep(t) {
+  pullStep(t);
+  looseStep(t);
   const a = streetObjects, seat = a.seat;
   for (const o of a.doors) if (doorStep(o, t)) {
     dirty = true;
@@ -226,6 +252,7 @@ function streetStep(t) {
   if (typeof teaStep === 'function') teaStep(t);
 }
 function streetCamera() {
+  positionPull();
   const seat = streetObjects.seat;
   if (seat) {
     const k = seat.amount ** 2 * (3 - 2 * seat.amount);

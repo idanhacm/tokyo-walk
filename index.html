@@ -150,6 +150,7 @@ dt{text-align:right}dd{margin:0}
  <div id="streetActions" hidden>
   <button class="glass" id="useObject" hidden><kbd>E</kbd><span>Use</span></button>
   <button class="glass" id="examineDrink" hidden><kbd>Q</kbd><span>Look closer</span></button>
+  <button class="glass" id="dropItem" hidden><kbd>X</kbd><span>Drop can</span></button>
   <button class="glass" id="cancelCarry" aria-label="Return tea to the counter" hidden><kbd>Esc</kbd><span>Return tea</span></button>
  </div>
  <div id="reticle"></div>
@@ -194,8 +195,9 @@ dt{text-align:right}dd{margin:0}
    <label><input id="streetSound" type="checkbox"> Footsteps, doors and drink sounds</label>
    <dl>
     <dt><kbd>Q</kbd> or LB</dt><dd>Look closer at a drink. Drag sideways or use the look controls to turn it. Press E to lower it.</dd>
+    <dt><kbd>X</kbd> or RB</dt><dd>Drop a can or the small carton beside the Kaminarimon machines. Look down and use the action to pick it up.</dd>
     <dt>Tea delivery</dt><dd>At Nakamise, look down at the tin beside the tasting cups. Take it north to the red tray at the fan stall. Tap Return tea or press Esc or B to return it to the tea shop.</dd>
-    <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Esc or B puts a drink away or gets you up.</dd>
+    <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Sip on a bench, then recycle the can in a blue-banded bin. Esc or B puts a drink away or gets you up.</dd>
     <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back or right</dd>
     <dt>Mouse</dt><dd>Click the street to look freely, or drag to turn</dd>
     <dt><kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd></dt><dd>Look around with the keyboard</dd>
@@ -7299,6 +7301,7 @@ async function landmarks() {
         if (i % 3 === 0) {
           tree(-4, 0, 6);
           lamp(-2, 0, true);
+          if (i % 12 === 0) parkBin(-1.88,-3.72);
           benchSeat(-1.88, -1.9, 2.25, .60);
           box(-1.88, 0.44, -1.9, 0.62, 0.16, 2.25, wood);
           box(-1.88, 0, -1.9, 0.32, 0.46, 1.89, dark);
@@ -12706,6 +12709,8 @@ function plazaMachines() {
       drinksMachine(s < 0 ? 1 : 0);
       registerMachine(0, .36);
     });
+    parkBin(-1.47,0);
+    parcelBox(-1.47,.62);
     glassFront(2.12, 1.86, .348);
     luminaire(0, .65, .36, 1.45);
   })));
@@ -12740,7 +12745,7 @@ function makeDrink(flavor) {
   hole.scale.x = 1.22;
   hole.visible = false;
   scene.add(can);
-  return { can, tab, hole, metal };
+  return { can, tab, hole, metal, flavor };
 }
 function dispense(machine, flavor, aim) {
   const d = streetObjects.drink = { ...makeDrink(flavor), machine, state: 'drop', t: 0, aim };
@@ -12751,16 +12756,31 @@ function dispense(machine, flavor, aim) {
   placeAt(machine, d.button, (column - 3.5) * machine.width / 8, .895, .005);
   positionDrink(d);
 }
-function removeDrink() {
-  const d = streetObjects.drink;
+function removeDrink(d=streetObjects.drink) {
+  if (d.box) {
+    if (d.grip) releaseDrink(d.grip);
+    d.grip=null;
+    d.inspect=false;
+    d.close=0;
+    d.can.position.copy(d.home);
+    d.can.quaternion.identity();
+    restShade(d);
+    looseItems.push(d);
+    streetObjects.drink=null;
+    return;
+  }
   if (d.grip) releaseDrink(d.grip);
-  scene.remove(d.can, d.button);
-  d.button.geometry.dispose();
-  d.button.material.dispose();
+  scene.remove(d.can);
+  if (d.button) {
+    scene.remove(d.button);
+    d.button.geometry.dispose();
+    d.button.material.dispose();
+  }
+  d.shade?.removeFromParent();
   d.can.children.forEach((m) => m.geometry.dispose());
   d.metal.dispose();
   d.hole.material.dispose();
-  streetObjects.drink = null;
+  if (streetObjects.drink===d) streetObjects.drink = null;
 }
 function advanceDrink() {
   const d = streetObjects.drink;
@@ -12796,9 +12816,14 @@ function drinkStep(t) {
   if (d.state === 'drop' && prev < .41 && d.t >= .41) streetSound('tray');
   if (d.state === 'sip' && prev < .16 && d.t >= .16) streetSound('tab');
   if (d.state === 'drop' && d.t >= .62) d.state = 'tray';
-  if (d.state === 'raise' && d.t >= .56) d.state = 'held';
+  if (d.state === 'raise' && d.t >= .56) d.state = d.resume || 'held';
   if (d.state === 'sip' && d.t >= 1.62) d.state = 'empty';
   if (d.state === 'return' && d.t >= .42) removeDrink();
+  if (d.state === 'recycle' && d.t >= .72) {
+    streetSound('emptyTile');
+    removeDrink();
+    hint('Can recycled.');
+  }
   dirty = true;
 }
 function carryPosition(can, sipping = false) {
@@ -12814,7 +12839,8 @@ function carryPosition(can, sipping = false) {
 }
 function positionDrink(d) {
   const { t, can, state } = d;
-  d.button.visible = state === 'drop' && t < .3;
+  if (state === 'recycle') return recyclingPose(d);
+  if (d.button) d.button.visible = state === 'drop' && t < .3;
   if (state === 'drop' || state === 'tray') {
     const f = clamp(t - .25, 0, .37), b = clamp(f - .16, 0, .105);
     const h = Math.max(0, .125 - 4.905 * f * f) + Math.max(0, .515 * b - 4.905 * b * b);
@@ -12828,8 +12854,8 @@ function positionDrink(d) {
   const lift = state === 'raise' ? T.MathUtils.smoothstep(t,.09,.56) : 1;
   const sip = state === 'sip' ? T.MathUtils.smoothstep(t,.25,.83) * (1-T.MathUtils.smoothstep(t,1.09,1.62)) : 0;
   const down = state === 'return' ? T.MathUtils.smoothstep(t,0,.42) : 0;
-  d.hole.visible = state === 'empty' || state === 'return' || state === 'sip' && t > .16;
-  d.tab.rotation.x = -PI/2 + (state === 'sip' ? .8 * Math.sin(PI * clamp(t / .3,0,1)) : 0);
+  if (d.hole) d.hole.visible = state === 'empty' || d.resume === 'empty' || state === 'return' || state === 'sip' && t > .16;
+  if (d.tab) d.tab.rotation.x = -PI/2 + (state === 'sip' ? .8 * Math.sin(PI * clamp(t / .3,0,1)) : 0);
   const close = T.MathUtils.smoothstep(d.close,0,1);
   const sway = typeof bob === 'number' && !reduced ? bob * (1-close) * (1-sip) : 0;
   const side = Math.min(.112, camera.aspect * .088);
@@ -14992,7 +15018,7 @@ function hallLanternPaper() {
 // the eye. A separate wrist joint keeps the cuff on the forearm while
 // the can tilts. Coordinates in the grip are millimetres.
 function drinkGrip() {
-  const hand = new T.Group(), sleeve = new T.Group();
+  const hand = new T.Group(), sleeve = new T.Group(), upper = new T.Group();
   const leather = new T.MeshStandardMaterial({ color: 0x332b29, roughness: .53 });
   const welt = new T.MeshStandardMaterial({ color: 0x564941, roughness: .69 });
   const coat = new T.MeshStandardMaterial({ color: 0x273443, roughness: .8 });
@@ -15059,36 +15085,107 @@ function drinkGrip() {
   arc([[54,-27,39,.65],[47,-14,47,.62],[37,3,47,.62],[32,15,45,.62],
     [25,25,47,.55],[21,30,48,.48],[16,33,46,.1]],welt,8);
   // Ribbed cuff and a gathered coat sleeve. Local +Y runs toward the elbow.
-  function turn(profile,mat) {
-    mesh(sleeve,new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r*.001,y*.001)),48),mat);
+  function turn(profile,mat,group=sleeve) {
+    mesh(group,new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r*.001,y*.001)),48),mat);
   }
   turn([[2,-29],[23,-25],[33,-14],[34,0],[35,23],[36,33]],leather);
   turn([[32,0],[37,2],[38,6],[36,9],[37,12],[38,29],[34,36]],knit);
   turn([[35,21],[45,22],[49,29],[48,36],[52,48],[50,58],[57,64],[61,88],
-    [58,93],[64,111],[66,160],[75,310],[80,520]],coat);
+    [58,93],[64,111],[66,160],[69,224],[73,258],[66,287],[38,303],[2,305]],coat);
   turn([[48,31],[49,32],[49,33],[48,34]],welt);
-  hand.visible = sleeve.visible = false;
-  scene.add(hand,sleeve);
-  return { hand,sleeve,materials:[leather,welt,coat,knit] };
+  turn([[2,-66],[46,-52],[65,-26],[73,0],[73,42],[77,48],[75,64],
+    [80,133],[90,295],[80,344],[2,366]],coat,upper);
+  hand.visible = sleeve.visible = upper.visible = false;
+  scene.add(hand,sleeve,upper);
+  return { hand,sleeve,upper,materials:[leather,welt,coat,knit] };
+}
+// Solve the two-bone arm from the wrist back to the shoulder. Use the
+// player's horizontal heading so looking down does not roll the elbow.
+// Beyond full reach, lean the shoulder forward instead of stretching bones.
+function armPose(grip) {
+  const {hand,sleeve,upper} = grip;
+  hand.visible = sleeve.visible = upper.visible = true;
+  const c=Math.cos(player.yaw), s=Math.sin(player.yaw);
+  const shoulder = new T.Vector3(.195*c-.045*s,-.24,.195*s+.045*c).add(camera.position);
+  const origin=shoulder.clone();
+  const wrist = sleeve.position.set(.061*hand.scale.x,-.041,.035*hand.scale.z)
+    .applyQuaternion(hand.quaternion).add(hand.position);
+  const axis = wrist.clone().sub(shoulder);
+  const upperLength=.326, lowerLength=.28;
+  const distance=clamp(axis.length(),.065,upperLength+lowerLength-.003);
+  if(axis.lengthSq()<1e-10) axis.set(s,0,-c);
+  axis.normalize();
+  shoulder.copy(wrist).addScaledVector(axis,-distance);
+  const along=(distance*distance+upperLength*upperLength-lowerLength*lowerLength)/(2*distance);
+  const pole=new T.Vector3(c*.72,-1,s*.72);
+  pole.addScaledVector(axis,-pole.dot(axis));
+  if(pole.lengthSq()<1e-7) pole.set(-s,0,c).addScaledVector(axis,-pole.dot(axis));
+  const elbow=upper.position.copy(shoulder).addScaledVector(axis,along)
+    .addScaledVector(pole.normalize(),Math.sqrt(Math.max(0,upperLength*upperLength-along*along)));
+  const y=new T.Vector3(0,1,0);
+  sleeve.quaternion.setFromUnitVectors(y,elbow.clone().sub(wrist).normalize());
+  // Keep the rear of the coat off-screen during a long reach. The
+  // elbow stays on its solved arc, and the cuff stays on the wrist.
+  const toBody=origin.sub(elbow);
+  upper.scale.y=Math.max(1,toBody.length()/upperLength);
+  upper.quaternion.setFromUnitVectors(y,toBody.normalize());
 }
 function holdDrink(d, lift) {
-  const { can, grip } = d, { hand, sleeve } = grip;
-  hand.visible = sleeve.visible = true;
-  // Enter from the right of the tray and close around the can.
+  const { can, grip } = d, { hand } = grip;
+  // Close the fingers before the object rises. An inspection turns the
+  // label inside the grip without turning the elbow through the wrist.
   const reach = 1 - T.MathUtils.smoothstep(lift, 0, .22);
-  hand.position.set(.10*reach, -.04*reach, .07*reach).applyQuaternion(can.quaternion).add(can.position);
   hand.quaternion.copy(can.quaternion);
-  sleeve.position.set(.061,-.041,.035).applyQuaternion(hand.quaternion).add(hand.position);
-  const axis = new T.Vector3(.28,-.29,-.085).applyQuaternion(camera.quaternion)
-    .add(camera.position).sub(sleeve.position).normalize();
-  sleeve.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),axis);
+  if (d.close) hand.rotateY(-((d.angle || 0)+(d.state ? .11 : 0))*T.MathUtils.smoothstep(d.close,0,1));
+  hand.position.set(.10*reach, -.04*reach, .07*reach).applyQuaternion(hand.quaternion).add(can.position);
+  armPose(grip);
 }
 function releaseDrink(grip) {
-  for (const obj of [grip.hand, grip.sleeve]) {
+  for (const obj of [grip.hand, grip.sleeve, grip.upper]) {
     scene.remove(obj);
     for (const m of obj.children) m.geometry.dispose();
   }
   for (const m of grip.materials) m.dispose();
+}
+
+// At arm's length the hand meets the moving pull. Outside that radius
+// the existing automatic door is still usable, including with full hands.
+let doorPull = null;
+function endPull() {
+  if (!doorPull) return;
+  releaseDrink(doorPull.grip);
+  doorPull = null;
+  dirty = true;
+}
+function takePull(door, u, v) {
+  endPull();
+  if (reduced || streetObjects.drink?.grip || (typeof teaTrip !== 'undefined' && teaTrip.item?.grip)) return;
+  const side = u === 0 ? Math.sign(v) : Math.sign(u);
+  const face = Math.sign(v);
+  const dz = face>0 ? .107 : -.033;
+  if (Math.hypot(v-dz,u-side*(.082+door.open*.91)) > .72) return;
+  const grip=drinkGrip();
+  grip.hand.scale.set(.59,1,.59);
+  doorPull = {door,side,face,dz,grip,t:0};
+}
+function pullStep(dt) {
+  if (!doorPull) return;
+  const p=doorPull;
+  p.t+=dt;
+  if (p.t>=.64 || Math.hypot(player.x-p.door.x,player.z-p.door.z)>1.9) endPull();
+  dirty=true;
+}
+function positionPull() {
+  if (!doorPull) return;
+  const {door,side,face,dz,t,grip}=doorPull;
+  const hand=grip.hand;
+  placeAt(door,hand,side*(.082+door.open*.91),1.115,dz);
+  if (face<0) hand.rotateY(PI);
+  const offset=new T.Vector3(.18,-.39,-.22).applyQuaternion(camera.quaternion).add(camera.position);
+  const contact=T.MathUtils.smoothstep(t,0,.16)*(1-T.MathUtils.smoothstep(t,.42,.64));
+  hand.position.lerp(offset,1-contact);
+  hand.quaternion.slerp(camera.quaternion,1-contact);
+  armPose(grip);
 }
 
 // House, apartment and office fronts (detail layer). Street walls get one
@@ -17503,6 +17600,172 @@ function canyonLight(n) {
   v.z = [1.3, 1.45, 1][n];
   if (n === 2) canyon.night.value.set(9, 5.4, 2.7, 1);
   else canyon.night.value.set(0, 0, 0, 0);
+}
+
+// Small things that move independently of the player. Quantities use
+// metres, kilograms and seconds. Spin a can about its axis once it lands.
+const looseItems = [];
+const itemPhysics = {
+  full:  {mass:.359, bounce:.24, drag:.065, friction:.31, roll:.065, half:.0332, radius:.07},
+  empty: {mass:.014, bounce:.46, drag:.018, friction:.24, roll:.036, half:.0332, radius:.07},
+  box:   {mass:.085, bounce:.12, drag:.021, friction:.52, roll:0, half:.066, radius:.055},
+};
+function parcelBox(x,z) {
+  const can = new T.Group();
+  const kraft = new T.MeshStandardMaterial({color:0xb7783f, roughness:.96});
+  const tape = new T.MeshStandardMaterial({color:0xc8955c, roughness:.48});
+  const print = new T.MeshStandardMaterial({color:0x21403e, roughness:.83});
+  function strip(w,h,d,m,u=0,v=0,t=0) {
+    const part = new T.Mesh(new T.BoxGeometry(w,h,d),m);
+    part.position.set(u,v,t);
+    part.receiveShadow = true;
+    can.add(part);
+  }
+  strip(.059,.13,.059,kraft);
+  strip(.014,.131,.060,tape);
+  strip(.060,.022,.061,print,0,.022);
+  for (let j=-5;j<=5;j++) strip(j%2?.001:.002,.011,.001,kraft,j*.003,.022,.0306);
+  const [u,v] = world(x,z);
+  can.position.set(u,.068,v);
+  scene.add(can);
+  const d={can,home:can.position.clone(),box:true,grip:null,inspect:false,t:0,close:0};
+  looseItems.push(d);
+  restShade(d);
+}
+const contactPlane = new T.PlaneGeometry(1,1);
+const contactInk = new T.ShaderMaterial({
+  transparent:true, depthWrite:false,
+  vertexShader:`varying vec2 spot;
+  void main() {
+    spot = uv - .5;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+  }`,
+  fragmentShader:`varying vec2 spot;
+  void main() {
+    gl_FragColor = vec4(.018,.012,.009,.53*(1.-smoothstep(.13,.50,length(spot))));
+  }`,
+});
+function restShade(d) {
+  // Localise the ground plane so it follows neither can roll nor label
+  // orientation. Remove it again before the player's hand starts to lift.
+  const shadow=d.shade ||= new T.Mesh(contactPlane,contactInk);
+  const inverse=d.can.quaternion.clone().invert();
+  shadow.position.set(0,d.box?-.064:-.0315,0).applyQuaternion(inverse);
+  shadow.quaternion.copy(inverse);
+  shadow.rotateX(-PI/2);
+  shadow.scale.set(d.box?.132:.215,.121,1);
+  d.can.add(shadow);
+}
+// Sample the actual paving, lane or road at release and at rest. The
+// expensive mesh query stays out of the simulation's internal substeps.
+function dropFloor(x,z) {
+  const ground = new Set(groundKeys.map(k=>materials[k]).filter(Boolean));
+  const meshes=[];
+  scene.traverseVisible(m=>{ if(m.isMesh && ground.has(m.material)) meshes.push(m); });
+  const ray=new T.Raycaster(new T.Vector3(x,.22,z),new T.Vector3(0,-1,0),0,.34);
+  const hit=ray.intersectObjects(meshes,false)[0];
+  return { y:hit ? hit.point.y+.001 : .002, asphalt:!!hit && hit.object.material===materials.worn_asphalt };
+}
+function droppingAllowed() {
+  const d=streetObjects.drink;
+  return overlay.hidden && !streetObjects.seat && !d?.inspect && (d?.state==='held'||d?.state==='empty');
+}
+function dropCarried() {
+  if (!droppingAllowed()) return false;
+  const d=streetObjects.drink, kind=d.box?'box':d.state==='empty'?'empty':'full';
+  const p=itemPhysics[kind], sx=Math.sin(player.yaw), sz=-Math.cos(player.yaw);
+  if(!streetReach(sx,sz,.64) || !clear(player.x+.54*sx,player.z+.54*sz,p.radius)) {
+    hint('Face a clear patch of pavement.');
+    return true;
+  }
+  positionDrink(d);
+  const pos=d.can.position;
+  const floor=dropFloor(pos.x,pos.z);
+  releaseDrink(d.grip);
+  d.grip=null;
+  d.resume=d.state;
+  d.state='loose';
+  d.motion={kind, sx, sz, floor, vy:0, age:0, spin:0, impacts:0,
+    speed:.78, start:d.can.quaternion.clone(),
+    flat:new T.Quaternion().setFromEuler(new T.Euler(0,-player.yaw,d.box?0:PI/2,'YXZ'))};
+  streetObjects.drink=null;
+  looseItems.push(d);
+  // Bound the resting litter in long sessions. A unique carton stays.
+  if(looseItems.length>9) {
+    const old=looseItems.findIndex(o=>!o.box);
+    removeDrink(looseItems.splice(old,1)[0]);
+  }
+  if(reduced) looseStep(5);
+  dirty=true;
+  return true;
+}
+function fallTick(m,pos,h,free) {
+  const p=itemPhysics[m.kind], road=m.floor.asphalt;
+  m.age+=h;
+  const x=pos.x+m.sx*m.speed*h, z=pos.z+m.sz*m.speed*h;
+  if(free(x,z,p.radius)) { pos.x=x; pos.z=z; }
+  else m.speed*=-.24;
+  m.vy-=9.81*h;
+  pos.y+=m.vy*h;
+  const ground=m.floor.y+p.half;
+  if(pos.y<=ground) {
+    pos.y=ground;
+    const impact=-m.vy;
+    if(impact>.38) {
+      if(!m.impacts && !reduced) streetSound(m.kind+(road?'Road':'Tile'));
+      m.impacts++;
+      m.vy=impact*p.bounce*(road?.77:1);
+      m.speed*=1-p.friction;
+    } else {
+      m.vy=0;
+      const friction=(p.roll||p.friction)*(road?1.68:1);
+      m.speed=Math.sign(m.speed)*Math.max(0,Math.abs(m.speed)-9.81*friction*h);
+      if(!m.speed) return true;
+    }
+  }
+  m.speed*=Math.exp(-h*p.drag/p.mass);
+  if(m.kind!=='box' && m.impacts) m.spin+=m.speed*h/p.half;
+  return false;
+}
+function looseStep(dt) {
+  for(const d of looseItems) {
+    const m=d.motion;
+    if(!m) continue;
+    const {position,quaternion}=d.can;
+    const n=Math.ceil(dt*120);
+    for(let j=0;j<n;j++) {
+      if(fallTick(m,position,dt/n,clear)) {
+        position.y=dropFloor(position.x,position.z).y+itemPhysics[m.kind].half;
+        d.motion=null;
+        break;
+      }
+    }
+    quaternion.copy(m.start).slerp(m.flat,T.MathUtils.smoothstep(m.age,0,.38));
+    d.can.rotateY(m.spin);
+    if(!d.motion) restShade(d);
+    dirty=true;
+  }
+}
+function looseTarget() {
+  if(player.pitch>-.33) return null;
+  let nearest=1.85, choice=null;
+  for(const d of looseItems) {
+    if(d.motion) continue;
+    const p=d.can.position, dx=p.x-player.x, dz=p.z-player.z;
+    const dist=Math.hypot(dx,dz);
+    if(dist>=nearest || (dist>.27 && dx*Math.sin(player.yaw)-dz*Math.cos(player.yaw)<.85*dist)) continue;
+    if(!streetReach(dx/(dist||1),dz/(dist||1),dist)) continue;
+    nearest=dist;
+    choice={kind:'pickup',d,action:d.box?'Pick up carton':d.resume==='empty'?'Pick up empty can':'Pick up drink'};
+  }
+  return choice;
+}
+function recoverItem(d) {
+  looseItems.splice(looseItems.indexOf(d),1);
+  d.shade?.removeFromParent();
+  streetObjects.drink=d;
+  d.state='tray';
+  advanceDrink();
 }
 
 // Drawing for the lots planned in lots-plan.js: two painted atlases,
@@ -21699,7 +21962,7 @@ function hangNoren(k) {
 // Actions in the street. The targets stay in world metres, including at a
 // rotated stall. Sector fixtures register once, just like their solid outlines.
 const streetObjects = {
-  doors: [], benches: [], machines: new Map(), seat: null, drink: null,
+  doors: [], benches: [], bins: [], machines: new Map(), seat: null, drink: null,
 };
 function streetObject(x, z, angle = 0) {
   const [u, v] = world(x, z), a = Math.atan2(frame[3], frame[2]) + angle;
@@ -21756,6 +22019,7 @@ function doorBlocks(x, z, radius) {
 }
 function doorStep(o, t) {
   if (o.open === o.goal) return false;
+  if (doorPull?.door === o && doorPull.t < .16) return true;
   const [u, v] = relativeTo(o, player.x, player.z);
   if (!o.goal) {
     const carrying = !!streetObjects.drink?.grip || (typeof teaTrip !== 'undefined' && !!teaTrip.item?.grip);
@@ -21804,9 +22068,18 @@ function streetTarget() {
   const sip = drink?.state === 'held', empty = drink?.state === 'empty';
   const carry = parcel?.owner === 'held';
   if (parcel?.inspect) return teaTarget();
-  if (drink?.inspect) return { kind:'drink', action:'Lower can' };
+  if (drink?.inspect) return { kind:'drink', action:drink.box ? 'Lower carton' : 'Lower can' };
   if (drink && !sip && !empty && drink.state !== 'tray') return null;
+  if (drink?.box) return { kind:'drop',action:'Drop carton' };
   if (seat) return sip ? { kind:'drink', action:'Open & drink' } : { action:'Stand up' };
+  if (empty) {
+    const bin=recycleTarget();
+    if(bin) return bin;
+  }
+  if (!drink && !carry) {
+    const pickup=looseTarget();
+    if (pickup) return pickup;
+  }
   if (!drink && parcel) {
     const target = teaTarget();
     if (target) return target;
@@ -21827,6 +22100,7 @@ function streetTarget() {
       action = o.goal ? 'Close door' : 'Slide door open';
     } else if (kind === 'bench') {
       if (Math.abs(aim) > o.length / 2 || Math.abs(u) > o.length / 2 + .18 || y > 1.92 || y < -.4) return;
+      if (!benchFree(o,benchSpot(o,aim))) return;
       action = 'Sit down';
     } else {
       if (!nearMachine(o) || Math.abs(aim) > .53 || y > 2.12 || y < -.08) return;
@@ -21858,6 +22132,7 @@ function promptStreet() {
   const examine = $('examineDrink');
   const item = streetObjects.drink || (typeof teaTrip === 'undefined' ? null : teaTrip.item);
   examine.hidden = !target || !(item?.state === 'held' || item?.owner === 'held') || item.inspect;
+  $('dropItem').hidden = !droppingAllowed() || !!item?.box;
   $('cancelCarry').hidden = !target || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
@@ -21866,15 +22141,17 @@ function useStreet() {
   const target = streetTarget();
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
+  endPull();
+  if (kind === 'recycle') { recycleCan(o); dirty=true; return true; }
+  if (kind === 'pickup') { recoverItem(target.d); dirty=true; return true; }
+  if (kind === 'drop') return dropCarried();
   if (kind === 'tea') { useTea(target); dirty = true; return true; }
   if (kind === 'door') {
+    takePull(o,target.u,v);
     o.goal = 1 - o.goal;
     if (!reduced) streetSound('track');
   } else if (kind === 'bench') {
-    const u = clamp(aim, -.76, .76), side = Math.sign(v);
-    streetObjects.seat = { amount: 0, goal: 1, y: o.top + .76,
-      x: o.x + o.c * u - o.s * side * .09, z: o.z + o.s * u + o.c * side * .09,
-      yaw: Math.atan2(-o.s * side, -o.c * side), fromYaw: player.yaw, fromPitch: player.pitch };
+    sitAt(o,benchSpot(o,aim),Math.sign(v));
   } else if (kind === 'machine') dispense(o, flavor, aim);
   else if (kind !== 'drink' && streetObjects.seat) streetObjects.seat.goal = 0;
   else if (streetObjects.drink?.inspect) examineDrink();
@@ -21882,7 +22159,8 @@ function useStreet() {
   dirty = true;
   return true;
 }
-function cancelStreet(travel = false) {
+function cancelStreet(travel = false, carry = false) {
+  endPull();
   const a = streetObjects;
   if (a.seat) {
     if (travel) a.seat = null;
@@ -21895,7 +22173,16 @@ function cancelStreet(travel = false) {
     else if (!a.seat) { settleTea('home'); hint('Tea returned to the tasting counter.'); }
   }
   if (a.seat && !travel) { dirty = true; return; }
-  if (a.drink?.inspect && !travel) examineDrink();
+  if (carry && a.drink && !a.drink.box && saveStreet().can) {
+    const d=a.drink;
+    d.state=saveStreet().can[1] ? 'empty' : 'held';
+    d.t=d.close=d.angle=0;
+    d.inspect=false;
+    if (!d.grip) d.grip=drinkGrip();
+  } else if (a.drink?.state==='recycle' && !travel) {
+    a.drink.state='empty';
+    if(!a.drink.grip) a.drink.grip=drinkGrip();
+  } else if (a.drink?.inspect && !travel) examineDrink();
   else if (a.drink) removeDrink();
   if (travel) for (const o of a.doors) {
     o.goal = 0;
@@ -21905,6 +22192,8 @@ function cancelStreet(travel = false) {
   dirty = true;
 }
 function streetStep(t) {
+  pullStep(t);
+  looseStep(t);
   const a = streetObjects, seat = a.seat;
   for (const o of a.doors) if (doorStep(o, t)) {
     dirty = true;
@@ -21924,6 +22213,7 @@ function streetStep(t) {
   if (typeof teaStep === 'function') teaStep(t);
 }
 function streetCamera() {
+  positionPull();
   const seat = streetObjects.seat;
   if (seat) {
     const k = seat.amount ** 2 * (3 - 2 * seat.amount);
@@ -22663,9 +22953,12 @@ function parkBench(x, z) {
 }
 // A litter bin of green-grey steel with its lid.
 function parkBin(x, z) {
+  streetObjects.bins.push(streetObject(x,z));
+  pole(x,.59,z,.243,.064,0x3b8697,10);
   pole(x, 0, z, 0.24, 0.76, 0x34403a, 10);
   pole(x, 0.76, z, 0.265, 0.07, 0x4c5852, 10, 0.2);
-  pole(x, 0.83, z, 0.09, 0.03, 0x22282a, 8);
+  pole(x,.83,z,.113,.012,0x9daea9,20);
+  pole(x,.842,z,.089,.002,0x13191c,20);
   obstacle(x, z, 0.5, 0.5);
 }
 // A low fence of steel hoops overlapping by half, as round Tokyo's lawns and
@@ -32978,6 +33271,91 @@ function roomWindow(key) {
     }`;
 }
 
+// A busy half of a bench is unavailable from either approach. Crowd
+// positions are at the feet, about half a metre ahead of seated hips.
+function benchFree(o,u) {
+  if(typeof crowd==='undefined') return true;
+  for(const m of crowd.members) {
+    if(!m.on || m.pose!==3 || Math.abs(m.x-o.x)>2 || Math.abs(m.z-o.z)>2) continue;
+    const [across,forward]=relativeTo(o,m.x,m.z);
+    if(Math.abs(forward)<.96 && Math.abs(across-u)<.61) return false;
+  }
+  return true;
+}
+function benchSpot(o,aim) {
+  const u=clamp(aim,-.76,.76);
+  if (o.top<=.62 || Math.abs(u)>=.32) return u;
+  const preferred=u<-.001 ? -.46 : .46;
+  return benchFree(o,preferred) ? preferred : -preferred;
+}
+function sitAt(o,u,side) {
+  streetObjects.seat = { o,u,side,amount:0,goal:1,y:o.top+.76,
+    x:o.x+o.c*u-o.s*side*.09,z:o.z+o.s*u+o.c*side*.09,
+    yaw:Math.atan2(-o.s*side,-o.c*side),fromYaw:player.yaw,fromPitch:player.pitch };
+}
+function recycleTarget() {
+  let nearest=1.7, target=null;
+  for(const bin of streetObjects.bins) {
+    const dx=bin.x-player.x, dz=bin.z-player.z;
+    const dist=Math.hypot(dx,dz);
+    if(!dist || dist>=nearest || player.pitch>.06 ||
+       (dx*Math.sin(player.yaw)-dz*Math.cos(player.yaw))/dist<.84) continue;
+    if(!streetReach(dx/dist,dz/dist,dist-.38)) continue;
+    nearest=dist;
+    target={kind:'recycle',action:'Recycle can',o:bin};
+  }
+  return target;
+}
+function recycleCan(bin) {
+  const d=streetObjects.drink;
+  d.bin=bin;
+  d.state='recycle';
+  d.t=0;
+  d.from=d.can.position.clone();
+  d.rotation=d.can.quaternion.clone();
+}
+function recyclingPose(d) {
+  const k=T.MathUtils.smoothstep(d.t,0,.5);
+  d.can.position.copy(d.from).lerp(new T.Vector3(d.bin.x,1.02,d.bin.z),k);
+  d.can.position.y+=Math.sin(PI*k)*.11;
+  d.can.quaternion.copy(d.rotation).slerp(new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),-player.yaw),k);
+  if(d.t<.5) holdDrink(d,1);
+  else {
+    if(d.grip) { releaseDrink(d.grip); d.grip=null; }
+    d.can.position.y-=4.905*(d.t-.5)**2;
+  }
+}
+// Share one save with the standing position. A cancelled sit or purchase
+// doesn't get replayed, and the post-sip state can never refill on reload.
+function saveStreet() {
+  const {drink:d,seat}=streetObjects;
+  const out={version:1};
+  if(d && !d.box && ['raise','held','sip','empty','recycle'].includes(d.state)) {
+    const empty = d.state==='empty' || d.state==='recycle' ||
+      d.state==='raise' && d.resume==='empty' || d.state==='sip' && d.t>=.86;
+    out.can=[d.flavor,empty];
+  }
+  if(seat?.goal) out.bench=[seat.o.x,seat.o.z,seat.u,seat.side];
+  return out;
+}
+function restoreStreet(record) {
+  if(record?.version!==1) return;
+  const {can,bench}=record;
+  if(!streetObjects.drink && !teaTrip.item?.grip && Array.isArray(can) &&
+     Number.isInteger(can[0]) && can[0]>=0 && can[0]<drinkTypes.length && typeof can[1]==='boolean') {
+    streetObjects.drink={...makeDrink(can[0]),state:can[1]?'empty':'held',t:0,close:0,inspect:false,grip:drinkGrip()};
+  }
+  if(Array.isArray(bench) && bench.length===4 && bench.every(Number.isFinite)) {
+    const [x,z,u,side]=bench;
+    const o=streetObjects.benches.find(o=>Math.hypot(x-o.x,z-o.z)<.02);
+    if(!o || Math.abs(u)>.76 || Math.abs(side)!==1 || !benchFree(o,u)) return;
+    const [across,depth]=relativeTo(o,player.x,player.z);
+    if(Math.abs(across)>o.length/2+.18 || side*depth<.3 || Math.hypot(depth,across-u)>2.45) return;
+    sitAt(o,u,side);
+    streetObjects.seat.amount=1;
+  }
+}
+
 // Pixel bounds inside the existing 512 px wares2 tile, with original
 // shelf cards and shaded counter liners in the two strips below.
 const senbeiKinds = [
@@ -37719,6 +38097,13 @@ function streetSample(name, rate) {
       layer(t,.02,.21*g,0,.43);
       for (const f of [208,461,1092,1783]) layer(t,.045,.038*g,f);
     }
+  } else if (name.endsWith('Tile') || name.endsWith('Road')) {
+    const road=name.endsWith('Road'), box=name.startsWith('box'), full=name.startsWith('full');
+    const hz=box ? 116 : full ? 282 : 890;
+    layer(0,box?.046:.015,.19,0,road?.16:.52);
+    layer(.002,box?.025:full?.047:.088,road?.048:.08,hz);
+    if(!box) layer(.008,full?.02:.06,.046,hz*2.73);
+    if(road) layer(.021,.046,.09,0,.13);
   } else if (name === 'tab') {
     layer(0,.009,.19,0,.88);
     layer(.017,.026,.045,2470);
@@ -58414,7 +58799,7 @@ function* journey([name, area, x, z, yaw, pitch]) {
   const p = safe(x, z);
   if (!p) return;
   Object.assign(player, { x: p[0], z: p[1], yaw, pitch });
-  if (typeof cancelStreet === 'function') cancelStreet(true);
+  if (typeof cancelStreet === 'function') cancelStreet(true,true);
   bob = stride = 0;
   menu();
   cityStop();
@@ -58571,6 +58956,10 @@ function bind() {
     examineDrink();
     view.focus();
   };
+  if (typeof dropCarried === 'function') $('dropItem').onclick = () => {
+    dropCarried();
+    view.focus();
+  };
   if (typeof cancelStreet === 'function') $('cancelCarry').onclick = () => {
     if (typeof teaTrip !== 'undefined' && teaTrip.item?.owner === 'held') cancelStreet();
     view.focus();
@@ -58701,6 +59090,7 @@ function bind() {
       if (k === 'Escape' && !overlay.hidden) return menu();
       if (k === 'KeyM' || k === 'Slash')
         return menu(overlay.hidden ? (k === 'KeyM' ? 'map' : 'help') : null);
+      if (k === 'KeyX' && typeof dropCarried === 'function' && dropCarried()) return;
       if (k === 'KeyQ' && typeof examineDrink === 'function' && examineDrink()) return;
       if (k === 'KeyE' && overlay.hidden) return inspect();
       if (k === 'KeyJ') return menu(overlay.hidden ? 'together' : null);
@@ -58829,6 +59219,7 @@ function gamepad(t) {
   else if (pressed(1) && !overlay.hidden) menu();
   else if (pressed(1) && typeof cancelStreet === 'function') cancelStreet();
   else if (pressed(4) && overlay.hidden && typeof examineDrink === 'function') examineDrink();
+  else if (pressed(5) && overlay.hidden && typeof dropCarried === 'function') dropCarried();
   else if (pressed(3)) light();
   // A inspects the sign in front of you, or presses the focused menu button;
   // X saves a photo of the view.
@@ -59075,7 +59466,8 @@ function savePlace() {
   try {
     // A street pin is kept as its own field; stop guides stay an index.
     const pin = guide && !stops.includes(guide) && !(typeof teaTrip !== 'undefined' && guide === teaTrip.pin) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
-    localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode, guide: stops.indexOf(guide), ...pin }));
+    const street = typeof saveStreet==='function' ? saveStreet() : undefined;
+    localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode, guide: stops.indexOf(guide), ...pin, street }));
     localStorage.setItem(walkedKey, walked.toFixed(1));
   } catch {}
 }
@@ -59231,6 +59623,7 @@ async function start() {
   await loadStep('buildings');
   for (const _ of journey(place)) await loadPause();
   // Keep guiding to the stop or street pin you were walking to before the reload.
+  if (saved && typeof restoreStreet==='function') restoreStreet(saved.street);
   if (saved) guide = Number.isInteger(saved.guide) && stops[saved.guide] ? stops[saved.guide] : savedPin(saved.pin);
   if (!guide && typeof teaTrip !== 'undefined' && teaTrip.item?.owner === 'held') guide = teaTrip.pin;
   followClock();

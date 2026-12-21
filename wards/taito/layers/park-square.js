@@ -371,9 +371,12 @@ function parkBench(x, z) {
 }
 // A litter bin of green-grey steel with its lid.
 function parkBin(x, z) {
+  streetObjects.bins.push(streetObject(x,z));
+  pole(x,.59,z,.243,.064,0x3b8697,10);
   pole(x, 0, z, 0.24, 0.76, 0x34403a, 10);
   pole(x, 0.76, z, 0.265, 0.07, 0x4c5852, 10, 0.2);
-  pole(x, 0.83, z, 0.09, 0.03, 0x22282a, 8);
+  pole(x,.83,z,.113,.012,0x9daea9,20);
+  pole(x,.842,z,.089,.002,0x13191c,20);
   obstacle(x, z, 0.5, 0.5);
 }
 // A low fence of steel hoops overlapping by half, as round Tokyo's lawns and

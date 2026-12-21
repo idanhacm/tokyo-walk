@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as T from '../vendor/three.module.min.js';
 
 const layer = (name) => 'wards/taito/layers/' + name + '.js';
-const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'objects', 'errand', 'street-audio'].map(layer)];
+const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'objects', 'loose', 'routine', 'errand', 'street-audio'].map(layer)];
 const sources = files.map((p) => readFileSync(p, 'utf8')).join('\n');
 const test = `
 const white=0xffffff, wood=0x563d25, gold=0xea9830, registering=false;
@@ -79,6 +79,26 @@ for(const bike of [false,true]) {
 assert.ok(useStreet());
 frames(90);
 assert.equal(clear(door.x,door.z),false);
+
+// The pull is on the moving leaf in world space. Keep the forearm length
+// constant as the wrist reaches from either side of the threshold.
+for (const side of [-1,1]) for (const x of [-.21,0,.21]) {
+  const baseline=scene.children.length;
+  face(door,side*.58,x);
+  camera.position.y=side>0 ? 1.664 : 1.49;
+  assert.ok(useStreet()); frames(14);
+  if(!reduced) {
+    const {grip,dz}=doorPull;
+    const [across,depth]=relativeTo(door,grip.hand.position.x,grip.hand.position.z);
+    approx(across,doorPull.side*(.082+.91*door.open));
+    approx(depth,dz);
+    approx(grip.sleeve.position.distanceTo(grip.upper.position),.28);
+  } else assert.equal(doorPull,null);
+  frames(80); assert.equal(doorPull,null);
+  assert.equal(scene.children.length,baseline);
+  face(door,side*1.3);
+  assert.ok(useStreet()); frames(90); approx(door.open,0);
+}
 
 // The eye is actually behind the wall, and a reflected street point projects
 // to the same texel as the intersection of its ray with the window.
@@ -239,6 +259,111 @@ cancelStreet(true);
 assert.equal(streetObjects.drink,null);
 assert.equal(scene.children.length,count);
 
+// Bounce and rolling on two surfaces at two display rates. Every body
+// must sleep in finite time without sinking into the contact plane.
+for(const kind of Object.keys(itemPhysics)) {
+  const distances=[];
+  for(const asphalt of [false,true]) {
+    const samples=streetSample(kind+(asphalt?'Road':'Tile'),48000);
+    assert.ok(samples.some(s=>Math.abs(s)>.015));
+    let resting;
+    for(const hz of [30,120]) {
+      const p={x:0,y:1.5,z:0};
+      const m={kind,sx:0,sz:1,floor:{y:.032,asphalt},vy:0,age:0,spin:0,impacts:0,speed:.78};
+      let done=false;
+      for(let j=0;j<hz*5&&!done;j++) for(let n=0;n<120/hz&&!done;n++) {
+        done=fallTick(m,p,1/120,()=>true);
+        assert.ok(p.y>=m.floor.y+itemPhysics[kind].half-1e-8);
+      }
+      assert.ok(done && m.impacts>=1);
+      if(resting!==undefined) approx(resting,p.z);
+      resting=p.z;
+    }
+    distances.push(resting);
+  }
+  assert.ok(distances[1]<distances[0]);
+}
+face(machine,1.2);
+assert.ok(useStreet()); frames(43);
+assert.ok(useStreet()); frames(43);
+function retrieve(expected) {
+  const d=streetObjects.drink;
+  face(streetObject(-43,-30),1.1);
+  assert.ok(dropCarried()); frames(300);
+  assert.equal(streetObjects.drink,null);
+  assert.equal(d.motion,null);
+  assert.equal(looseItems.length,1);
+  assert.ok(d.can.position.y>.032);
+  const p=d.can.position;
+  player.yaw=Math.atan2(p.x-player.x,player.z-p.z);
+  player.pitch=-1.08;
+  assert.equal(streetTarget().kind,'pickup');
+  assert.ok(useStreet()); frames(42);
+  assert.equal(looseItems.length,0);
+  assert.equal(streetObjects.drink,d);
+  assert.equal(d.state,expected);
+}
+retrieve('held');
+assert.ok(useStreet()); frames(105);
+retrieve('empty');
+assert.ok(streetObjects.drink.hole.visible);
+cancelStreet(); assert.equal(scene.children.length,count);
+parcelBox(-42,-30);
+face(streetObject(-42,-30),1.1); player.pitch=-1;
+assert.ok(useStreet()); frames(42);
+assert.equal(streetTarget().action,'Drop carton');
+retrieve('held');
+cancelStreet();
+assert.equal(looseItems.length,1);
+assert.equal(looseItems[0].can.position.x,-42);
+
+// Full and empty cans share the actual bench and player save. Discard
+// malformed or remote seats. Do not restore an already recycled can.
+restoreStreet({version:1,can:[-2,true],bench:[bench.x,bench.z,0,1]});
+assert.equal(streetObjects.drink,null);
+assert.equal(streetObjects.seat,null);
+face(machine,1.1);
+assert.ok(useStreet()); frames(45);
+assert.ok(useStreet()); frames(45);
+cancelStreet(true,true);
+assert.equal(streetObjects.drink.state,'held');
+face(bench,1.1);
+const atSeat=benchSpot(bench,0);
+crowd.members.push({on:true,pose:3,x:bench.x+bench.c*atSeat,z:bench.z+bench.s*atSeat});
+assert.equal(streetTarget().action,'Sit down');
+assert.equal(benchSpot(bench,0),-atSeat);
+face(bench,1.1,atSeat);
+assert.equal(streetTarget().action,'Open & drink');
+crowd.members.pop();
+assert.equal(streetTarget().action,'Sit down');
+assert.ok(useStreet()); frames(44);
+function reloadSeat(empty) {
+  const saved=JSON.parse(JSON.stringify(saveStreet()));
+  assert.equal(saved.can[1],empty);
+  cancelStreet(true);
+  restoreStreet(saved);
+  assert.equal(streetObjects.seat.o,bench);
+  assert.equal(streetObjects.seat.amount,1);
+  assert.equal(streetObjects.drink.flavor,saved.can[0]);
+  assert.equal(streetObjects.drink.state,empty ? 'empty':'held');
+}
+reloadSeat(false);
+assert.equal(dropCarried(),false);
+assert.ok(useStreet()); frames(103);
+reloadSeat(true);
+assert.ok(useStreet()); frames(42);
+const bin=streetObject(-52,-45);
+streetObjects.bins.push(bin);
+face(bin,1.13);
+assert.equal(streetTarget().kind,'recycle');
+assert.ok(useStreet()); cancelStreet();
+assert.equal(streetObjects.drink.state,'empty');
+assert.ok(useStreet()); frames(55);
+assert.equal(streetObjects.drink,null);
+assert.equal(saveStreet().can,undefined);
+assert.equal(saveStreet().bench,undefined);
+assert.equal(scene.children.length,count+1);
+
 // The nearest of three competing fixtures wins. A solid wall blocks all three.
 const overlap=streetObject(46,46);
 streetObjects.doors.push({...overlap,goal:0});
@@ -335,4 +460,4 @@ assert.equal(streetTarget(),null);
 for (const reduced of [false,true]) {
   new Function('T','assert','matchMedia',sources+'\n'+test)(T,assert,()=>({matches:reduced}));
 }
-console.log('Street glass, doors, benches, drinks and tea delivery passed with normal and reduced motion.');
+console.log('Glass, doors, benches, loose objects, drink saves, recycling and tea delivery passed with normal and reduced motion.');

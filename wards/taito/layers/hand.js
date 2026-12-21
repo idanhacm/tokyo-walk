@@ -2,7 +2,7 @@
 // the eye. A separate wrist joint keeps the cuff on the forearm while
 // the can tilts. Coordinates in the grip are millimetres.
 function drinkGrip() {
-  const hand = new T.Group(), sleeve = new T.Group();
+  const hand = new T.Group(), sleeve = new T.Group(), upper = new T.Group();
   const leather = new T.MeshStandardMaterial({ color: 0x332b29, roughness: .53 });
   const welt = new T.MeshStandardMaterial({ color: 0x564941, roughness: .69 });
   const coat = new T.MeshStandardMaterial({ color: 0x273443, roughness: .8 });
@@ -69,34 +69,105 @@ function drinkGrip() {
   arc([[54,-27,39,.65],[47,-14,47,.62],[37,3,47,.62],[32,15,45,.62],
     [25,25,47,.55],[21,30,48,.48],[16,33,46,.1]],welt,8);
   // Ribbed cuff and a gathered coat sleeve. Local +Y runs toward the elbow.
-  function turn(profile,mat) {
-    mesh(sleeve,new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r*.001,y*.001)),48),mat);
+  function turn(profile,mat,group=sleeve) {
+    mesh(group,new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r*.001,y*.001)),48),mat);
   }
   turn([[2,-29],[23,-25],[33,-14],[34,0],[35,23],[36,33]],leather);
   turn([[32,0],[37,2],[38,6],[36,9],[37,12],[38,29],[34,36]],knit);
   turn([[35,21],[45,22],[49,29],[48,36],[52,48],[50,58],[57,64],[61,88],
-    [58,93],[64,111],[66,160],[75,310],[80,520]],coat);
+    [58,93],[64,111],[66,160],[69,224],[73,258],[66,287],[38,303],[2,305]],coat);
   turn([[48,31],[49,32],[49,33],[48,34]],welt);
-  hand.visible = sleeve.visible = false;
-  scene.add(hand,sleeve);
-  return { hand,sleeve,materials:[leather,welt,coat,knit] };
+  turn([[2,-66],[46,-52],[65,-26],[73,0],[73,42],[77,48],[75,64],
+    [80,133],[90,295],[80,344],[2,366]],coat,upper);
+  hand.visible = sleeve.visible = upper.visible = false;
+  scene.add(hand,sleeve,upper);
+  return { hand,sleeve,upper,materials:[leather,welt,coat,knit] };
+}
+// Solve the two-bone arm from the wrist back to the shoulder. Use the
+// player's horizontal heading so looking down does not roll the elbow.
+// Beyond full reach, lean the shoulder forward instead of stretching bones.
+function armPose(grip) {
+  const {hand,sleeve,upper} = grip;
+  hand.visible = sleeve.visible = upper.visible = true;
+  const c=Math.cos(player.yaw), s=Math.sin(player.yaw);
+  const shoulder = new T.Vector3(.195*c-.045*s,-.24,.195*s+.045*c).add(camera.position);
+  const origin=shoulder.clone();
+  const wrist = sleeve.position.set(.061*hand.scale.x,-.041,.035*hand.scale.z)
+    .applyQuaternion(hand.quaternion).add(hand.position);
+  const axis = wrist.clone().sub(shoulder);
+  const upperLength=.326, lowerLength=.28;
+  const distance=clamp(axis.length(),.065,upperLength+lowerLength-.003);
+  if(axis.lengthSq()<1e-10) axis.set(s,0,-c);
+  axis.normalize();
+  shoulder.copy(wrist).addScaledVector(axis,-distance);
+  const along=(distance*distance+upperLength*upperLength-lowerLength*lowerLength)/(2*distance);
+  const pole=new T.Vector3(c*.72,-1,s*.72);
+  pole.addScaledVector(axis,-pole.dot(axis));
+  if(pole.lengthSq()<1e-7) pole.set(-s,0,c).addScaledVector(axis,-pole.dot(axis));
+  const elbow=upper.position.copy(shoulder).addScaledVector(axis,along)
+    .addScaledVector(pole.normalize(),Math.sqrt(Math.max(0,upperLength*upperLength-along*along)));
+  const y=new T.Vector3(0,1,0);
+  sleeve.quaternion.setFromUnitVectors(y,elbow.clone().sub(wrist).normalize());
+  // Keep the rear of the coat off-screen during a long reach. The
+  // elbow stays on its solved arc, and the cuff stays on the wrist.
+  const toBody=origin.sub(elbow);
+  upper.scale.y=Math.max(1,toBody.length()/upperLength);
+  upper.quaternion.setFromUnitVectors(y,toBody.normalize());
 }
 function holdDrink(d, lift) {
-  const { can, grip } = d, { hand, sleeve } = grip;
-  hand.visible = sleeve.visible = true;
-  // Enter from the right of the tray and close around the can.
+  const { can, grip } = d, { hand } = grip;
+  // Close the fingers before the object rises. An inspection turns the
+  // label inside the grip without turning the elbow through the wrist.
   const reach = 1 - T.MathUtils.smoothstep(lift, 0, .22);
-  hand.position.set(.10*reach, -.04*reach, .07*reach).applyQuaternion(can.quaternion).add(can.position);
   hand.quaternion.copy(can.quaternion);
-  sleeve.position.set(.061,-.041,.035).applyQuaternion(hand.quaternion).add(hand.position);
-  const axis = new T.Vector3(.28,-.29,-.085).applyQuaternion(camera.quaternion)
-    .add(camera.position).sub(sleeve.position).normalize();
-  sleeve.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),axis);
+  if (d.close) hand.rotateY(-((d.angle || 0)+(d.state ? .11 : 0))*T.MathUtils.smoothstep(d.close,0,1));
+  hand.position.set(.10*reach, -.04*reach, .07*reach).applyQuaternion(hand.quaternion).add(can.position);
+  armPose(grip);
 }
 function releaseDrink(grip) {
-  for (const obj of [grip.hand, grip.sleeve]) {
+  for (const obj of [grip.hand, grip.sleeve, grip.upper]) {
     scene.remove(obj);
     for (const m of obj.children) m.geometry.dispose();
   }
   for (const m of grip.materials) m.dispose();
+}
+
+// At arm's length the hand meets the moving pull. Outside that radius
+// the existing automatic door is still usable, including with full hands.
+let doorPull = null;
+function endPull() {
+  if (!doorPull) return;
+  releaseDrink(doorPull.grip);
+  doorPull = null;
+  dirty = true;
+}
+function takePull(door, u, v) {
+  endPull();
+  if (reduced || streetObjects.drink?.grip || (typeof teaTrip !== 'undefined' && teaTrip.item?.grip)) return;
+  const side = u === 0 ? Math.sign(v) : Math.sign(u);
+  const face = Math.sign(v);
+  const dz = face>0 ? .107 : -.033;
+  if (Math.hypot(v-dz,u-side*(.082+door.open*.91)) > .72) return;
+  const grip=drinkGrip();
+  grip.hand.scale.set(.59,1,.59);
+  doorPull = {door,side,face,dz,grip,t:0};
+}
+function pullStep(dt) {
+  if (!doorPull) return;
+  const p=doorPull;
+  p.t+=dt;
+  if (p.t>=.64 || Math.hypot(player.x-p.door.x,player.z-p.door.z)>1.9) endPull();
+  dirty=true;
+}
+function positionPull() {
+  if (!doorPull) return;
+  const {door,side,face,dz,t,grip}=doorPull;
+  const hand=grip.hand;
+  placeAt(door,hand,side*(.082+door.open*.91),1.115,dz);
+  if (face<0) hand.rotateY(PI);
+  const offset=new T.Vector3(.18,-.39,-.22).applyQuaternion(camera.quaternion).add(camera.position);
+  const contact=T.MathUtils.smoothstep(t,0,.16)*(1-T.MathUtils.smoothstep(t,.42,.64));
+  hand.position.lerp(offset,1-contact);
+  hand.quaternion.slerp(camera.quaternion,1-contact);
+  armPose(grip);
 }

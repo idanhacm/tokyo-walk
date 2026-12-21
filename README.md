@@ -31,6 +31,10 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 
 Look for wooden sliding doors along Nakamise, benches in Ueno Park and by the Sumida, and drink machines beside the Hall of Fame at Kaminarimon. Aim at a column of cans to choose a drink, then use the action again to pick it up and drink. The machines are simulated and charge no money. Press Q, gamepad LB or Look closer to examine the can. Drag sideways to turn it and use E to lower it. Rich effects bring the label into focus.
 
+**From the machine to the river** · Take a drink and choose Sumida River on the map. You keep the can when you travel. Sit on a wooden bench, drink, stand up and aim at the blue-banded bin beside the bench to recycle. A reload restores your can and seat when the spot is still available and storage works.
+
+Drop a can with X, gamepad RB or Drop can. There is also a small cardboard carton on the ground beside the Kaminarimon machines. Look down to pick things back up. Loose objects stay in the current session. A reload restores the carton beside the machines.
+
 **Tea delivery** · Look down at the green sencha tin by the tasting cups in the Nakamise tea shop. Use E, gamepad A or the on-screen action to pick it up. Inspect it like a drink, set it back on the tray or carry it north to the red tray at the fan stall on the east side. Use the action again there to read the note. Return tea, Esc or B sends the tin back before delivery. The game remembers the last completed handoff when local storage is available.
 
 Open Help (?) to turn on footsteps and object sounds or pick a weather preset. Applying weather reloads the street so the sky, wet surfaces, people and vehicles agree. Choose Rain and walk past a glass door to see droplets slide down the pane.

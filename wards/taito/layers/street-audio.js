@@ -37,6 +37,13 @@ function streetSample(name, rate) {
       layer(t,.02,.21*g,0,.43);
       for (const f of [208,461,1092,1783]) layer(t,.045,.038*g,f);
     }
+  } else if (name.endsWith('Tile') || name.endsWith('Road')) {
+    const road=name.endsWith('Road'), box=name.startsWith('box'), full=name.startsWith('full');
+    const hz=box ? 116 : full ? 282 : 890;
+    layer(0,box?.046:.015,.19,0,road?.16:.52);
+    layer(.002,box?.025:full?.047:.088,road?.048:.08,hz);
+    if(!box) layer(.008,full?.02:.06,.046,hz*2.73);
+    if(road) layer(.021,.046,.09,0,.13);
   } else if (name === 'tab') {
     layer(0,.009,.19,0,.88);
     layer(.017,.026,.045,2470);

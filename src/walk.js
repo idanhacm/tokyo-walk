@@ -429,7 +429,7 @@ function* journey([name, area, x, z, yaw, pitch]) {
   const p = safe(x, z);
   if (!p) return;
   Object.assign(player, { x: p[0], z: p[1], yaw, pitch });
-  if (typeof cancelStreet === 'function') cancelStreet(true);
+  if (typeof cancelStreet === 'function') cancelStreet(true,true);
   bob = stride = 0;
   menu();
   cityStop();
@@ -586,6 +586,10 @@ function bind() {
     examineDrink();
     view.focus();
   };
+  if (typeof dropCarried === 'function') $('dropItem').onclick = () => {
+    dropCarried();
+    view.focus();
+  };
   if (typeof cancelStreet === 'function') $('cancelCarry').onclick = () => {
     if (typeof teaTrip !== 'undefined' && teaTrip.item?.owner === 'held') cancelStreet();
     view.focus();
@@ -716,6 +720,7 @@ function bind() {
       if (k === 'Escape' && !overlay.hidden) return menu();
       if (k === 'KeyM' || k === 'Slash')
         return menu(overlay.hidden ? (k === 'KeyM' ? 'map' : 'help') : null);
+      if (k === 'KeyX' && typeof dropCarried === 'function' && dropCarried()) return;
       if (k === 'KeyQ' && typeof examineDrink === 'function' && examineDrink()) return;
       if (k === 'KeyE' && overlay.hidden) return inspect();
       if (k === 'KeyJ') return menu(overlay.hidden ? 'together' : null);
@@ -844,6 +849,7 @@ function gamepad(t) {
   else if (pressed(1) && !overlay.hidden) menu();
   else if (pressed(1) && typeof cancelStreet === 'function') cancelStreet();
   else if (pressed(4) && overlay.hidden && typeof examineDrink === 'function') examineDrink();
+  else if (pressed(5) && overlay.hidden && typeof dropCarried === 'function') dropCarried();
   else if (pressed(3)) light();
   // A inspects the sign in front of you, or presses the focused menu button;
   // X saves a photo of the view.
@@ -1090,7 +1096,8 @@ function savePlace() {
   try {
     // A street pin is kept as its own field; stop guides stay an index.
     const pin = guide && !stops.includes(guide) && !(typeof teaTrip !== 'undefined' && guide === teaTrip.pin) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
-    localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode, guide: stops.indexOf(guide), ...pin }));
+    const street = typeof saveStreet==='function' ? saveStreet() : undefined;
+    localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode, guide: stops.indexOf(guide), ...pin, street }));
     localStorage.setItem(walkedKey, walked.toFixed(1));
   } catch {}
 }
@@ -1246,6 +1253,7 @@ async function start() {
   await loadStep('buildings');
   for (const _ of journey(place)) await loadPause();
   // Keep guiding to the stop or street pin you were walking to before the reload.
+  if (saved && typeof restoreStreet==='function') restoreStreet(saved.street);
   if (saved) guide = Number.isInteger(saved.guide) && stops[saved.guide] ? stops[saved.guide] : savedPin(saved.pin);
   if (!guide && typeof teaTrip !== 'undefined' && teaTrip.item?.owner === 'held') guide = teaTrip.pin;
   followClock();

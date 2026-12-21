@@ -33,3 +33,17 @@ node tests/people/people.cjs index.html
 ```
 
 Retest the earliest saved build under identical conditions when a material changes. Inspect both an oblique shop window and a door from the street, and watch for a reflection switching to the wrong building when entering the market.
+
+## Street interactions
+
+Run `node tools/check-street.mjs` before the browser walk. It uses the actual Three.js geometry and action code with a stand-in renderer. It covers moving glass, the two door tracks, a blocked doorway, hand contact, three overlapping targets, occupied seats, a save and reload while seated, the single tea tin, and loose objects on tile and asphalt. It repeats the checks with reduced motion. The instrumented walk also checks that landmark lamps clear the mouths of recycling bins.
+
+For a visual check, use a fresh solo save. Repeat with sound enabled and in rain.
+
+1. At Kaminarimon turn around and find the drink machines beside the Hall of Fame. Pick up the small carton, drop it and look down. The carton should settle without rolling. A full can should bounce differently from an empty one. Pick the can back up and verify its label and tab.
+2. Take the can to Sumida River. Face a bench with a blue-banded bin, sit and reload. Drink and reload again. Check that the tab stays open and a second drink is unavailable. Stand, face the bin from the path and recycle. Confirm the can leaves the hand and stays gone after a reload.
+3. At Nakamise face a sliding door from both sides. Close it while someone is passing. Approach the pull with empty hands, then with a drink. The hand should follow a nearby pull when free. The door should reopen if the threshold is occupied.
+4. Set a personal map pin. Pick up the tea beside the tasting cups, turn the label, lower the tin and put it back. Take it a second time. Check that your pin survives. Deliver the tin to the east fan stall, read the note and reload. There should be one tin on the destination tray and none at the original counter.
+5. Repeat with site storage blocked. The same actions should work for the session. A reload starts a fresh session.
+
+Loose objects are session-only. The saved drink records whether it is full or empty. Sitting restores only if the saved standing point is near the same bench and the seat is available. During a tea transfer the last completed handoff owns the tin.

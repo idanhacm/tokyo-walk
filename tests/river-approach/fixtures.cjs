@@ -86,8 +86,12 @@ function nearApproach(p) {
 
 async function travel(page, name) {
   await page.keyboard.press('KeyM');
-  await page.locator('#destinations button', { hasText: name }).first().click();
-  await page.waitForFunction((n) => document.querySelector('#location h1').textContent === n, name);
+  // The click handler rebuilds the destination synchronously. Hosted
+  // software rendering can take over 30 s even after Playwright has
+  // dispatched the click. Still require the requested location to appear.
+  const timeout = 120000;
+  await page.locator('#destinations button', { hasText: name }).first().click({ timeout });
+  await page.waitForFunction((n) => document.querySelector('#location h1').textContent === n, name, { timeout });
 }
 
 async function rebuild(page) {

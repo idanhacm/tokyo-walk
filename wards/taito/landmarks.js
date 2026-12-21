@@ -710,6 +710,7 @@ async function landmarks() {
         if (i % 3 === 0) {
           tree(-4, 0, 6);
           lamp(-2, 0, true);
+          if (i % 12 === 0) parkBin(-1.88,-3.72);
           benchSeat(-1.88, -1.9, 2.25, .60);
           box(-1.88, 0.44, -1.9, 0.62, 0.16, 2.25, wood);
           box(-1.88, 0, -1.9, 0.32, 0.46, 1.89, dark);

@@ -103,6 +103,8 @@ function plazaMachines() {
       drinksMachine(s < 0 ? 1 : 0);
       registerMachine(0, .36);
     });
+    parkBin(-1.47,0);
+    parcelBox(-1.47,.62);
     glassFront(2.12, 1.86, .348);
     luminaire(0, .65, .36, 1.45);
   })));
@@ -137,7 +139,7 @@ function makeDrink(flavor) {
   hole.scale.x = 1.22;
   hole.visible = false;
   scene.add(can);
-  return { can, tab, hole, metal };
+  return { can, tab, hole, metal, flavor };
 }
 function dispense(machine, flavor, aim) {
   const d = streetObjects.drink = { ...makeDrink(flavor), machine, state: 'drop', t: 0, aim };
@@ -148,16 +150,31 @@ function dispense(machine, flavor, aim) {
   placeAt(machine, d.button, (column - 3.5) * machine.width / 8, .895, .005);
   positionDrink(d);
 }
-function removeDrink() {
-  const d = streetObjects.drink;
+function removeDrink(d=streetObjects.drink) {
+  if (d.box) {
+    if (d.grip) releaseDrink(d.grip);
+    d.grip=null;
+    d.inspect=false;
+    d.close=0;
+    d.can.position.copy(d.home);
+    d.can.quaternion.identity();
+    restShade(d);
+    looseItems.push(d);
+    streetObjects.drink=null;
+    return;
+  }
   if (d.grip) releaseDrink(d.grip);
-  scene.remove(d.can, d.button);
-  d.button.geometry.dispose();
-  d.button.material.dispose();
+  scene.remove(d.can);
+  if (d.button) {
+    scene.remove(d.button);
+    d.button.geometry.dispose();
+    d.button.material.dispose();
+  }
+  d.shade?.removeFromParent();
   d.can.children.forEach((m) => m.geometry.dispose());
   d.metal.dispose();
   d.hole.material.dispose();
-  streetObjects.drink = null;
+  if (streetObjects.drink===d) streetObjects.drink = null;
 }
 function advanceDrink() {
   const d = streetObjects.drink;
@@ -193,9 +210,14 @@ function drinkStep(t) {
   if (d.state === 'drop' && prev < .41 && d.t >= .41) streetSound('tray');
   if (d.state === 'sip' && prev < .16 && d.t >= .16) streetSound('tab');
   if (d.state === 'drop' && d.t >= .62) d.state = 'tray';
-  if (d.state === 'raise' && d.t >= .56) d.state = 'held';
+  if (d.state === 'raise' && d.t >= .56) d.state = d.resume || 'held';
   if (d.state === 'sip' && d.t >= 1.62) d.state = 'empty';
   if (d.state === 'return' && d.t >= .42) removeDrink();
+  if (d.state === 'recycle' && d.t >= .72) {
+    streetSound('emptyTile');
+    removeDrink();
+    hint('Can recycled.');
+  }
   dirty = true;
 }
 function carryPosition(can, sipping = false) {
@@ -211,7 +233,8 @@ function carryPosition(can, sipping = false) {
 }
 function positionDrink(d) {
   const { t, can, state } = d;
-  d.button.visible = state === 'drop' && t < .3;
+  if (state === 'recycle') return recyclingPose(d);
+  if (d.button) d.button.visible = state === 'drop' && t < .3;
   if (state === 'drop' || state === 'tray') {
     const f = clamp(t - .25, 0, .37), b = clamp(f - .16, 0, .105);
     const h = Math.max(0, .125 - 4.905 * f * f) + Math.max(0, .515 * b - 4.905 * b * b);
@@ -225,8 +248,8 @@ function positionDrink(d) {
   const lift = state === 'raise' ? T.MathUtils.smoothstep(t,.09,.56) : 1;
   const sip = state === 'sip' ? T.MathUtils.smoothstep(t,.25,.83) * (1-T.MathUtils.smoothstep(t,1.09,1.62)) : 0;
   const down = state === 'return' ? T.MathUtils.smoothstep(t,0,.42) : 0;
-  d.hole.visible = state === 'empty' || state === 'return' || state === 'sip' && t > .16;
-  d.tab.rotation.x = -PI/2 + (state === 'sip' ? .8 * Math.sin(PI * clamp(t / .3,0,1)) : 0);
+  if (d.hole) d.hole.visible = state === 'empty' || d.resume === 'empty' || state === 'return' || state === 'sip' && t > .16;
+  if (d.tab) d.tab.rotation.x = -PI/2 + (state === 'sip' ? .8 * Math.sin(PI * clamp(t / .3,0,1)) : 0);
   const close = T.MathUtils.smoothstep(d.close,0,1);
   const sway = typeof bob === 'number' && !reduced ? bob * (1-close) * (1-sip) : 0;
   const side = Math.min(.112, camera.aspect * .088);
