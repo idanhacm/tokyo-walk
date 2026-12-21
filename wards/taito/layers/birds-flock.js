@@ -91,7 +91,7 @@ const birdMixes = {
 };
 const birdKinds = Object.keys(BIRD_SPECIES);
 // How far each species' body sits below the water line, per unit size.
-const birdDraft = { pintail: 0.052, tufted: 0.06, shoveler: 0.055, gull: 0.035, cormorant: 0.07 };
+const birdDraft = { pintail: 0.067, tufted: 0.072, shoveler: 0.068, gull: 0.058, cormorant: 0.07 };
 function birdFloor(x, z) {
   return typeof crowdFloor === 'function' ? crowdFloor(x, z) : 0;
 }
@@ -260,6 +260,8 @@ function birdSpawnSite(site) {
     } else if (site.kind === 'water') {
       b.y = 0.003 - b.scale * (birdDraft[sp] || 0.05);
       b.state = night ? 7 : rnd() < 0.55 ? 5 : rnd() < 0.5 ? 0 : rnd() < 0.5 ? 6 : 8;
+      // Even with moving life disabled the feet belong under the water.
+      b.tuck = 1;
       b.water = true;
     } else {
       // Gulls wheeling over the water: a loop of their own.
@@ -834,13 +836,36 @@ function birdLists() {
   let nn = 0,
     nf = 0,
     ns = 0;
+  fieldBook.visible.length=0;
   const write = (b) => {
     const d = Math.hypot(b.x - cx, b.z - cz);
     if (d > BIRD_RANGE * (b.sp === 'sparrow' ? 0.5 : 1)) return;
-    if (!b.water && d < BIRD_SHADE && ns < shade.cap && mode !== 2) birdShadow(b, d, S, ns * 8) && ns++;
+    if (!b.water && d < BIRD_SHADE && ns < shade.cap && mode !== 2) {
+      if(birdShadow(b,d,S,ns*8)) {
+        ns++;
+        // A second, shorter ellipse stays under the feet as the sun
+        // moves. Reuse the same instance batch and fade on takeoff.
+        if(ns<shade.cap && d<18 && b.state<3 && b.hop<.03) {
+          const j=ns++*8;
+          S.copyWithin(j,j-8,j);
+          S[j+3]=0;
+          S[j+4]*=.7;
+          S[j+5]*=.74;
+          S[j+7]=.64*Math.min(1,(18-d)/4);
+        }
+      }
+    }
     if (!birdInView(b.x, b.y + 0.15 * b.scale, b.z, 0.6 * b.scale + 0.3)) return;
+    if(b.water && d<BIRD_SHADE && ns<shade.cap) {
+      // Water sits at 3 mm. A soft contact below the floating body
+      // overlaps the start of the wake without another render pass.
+      const j=ns++*8;
+      S[j]=b.x; S[j+1]=.003; S[j+2]=b.z; S[j+3]=0;
+      S[j+4]=.44*b.scale; S[j+5]=.27*b.scale; S[j+6]=b.h;
+      S[j+7]=(mode===2 ? .38 : .77)*Math.min(1,(BIRD_SHADE-d)/6);
+    }
     let A, o;
-    if (d < BIRD_NEAR) {
+    if (d < BIRD_NEAR || (fieldBook.raised && d < 55)) {
       if (nn >= near.cap) return;
       A = N;
       o = nn++ * BIRD_STRIDE;
@@ -849,6 +874,7 @@ function birdLists() {
       A = F;
       o = nf++ * BIRD_STRIDE;
     }
+    if(d<55) fieldBook.visible.push(b);
     A[o] = b.x;
     A[o + 1] = b.y;
     A[o + 2] = b.z;
@@ -943,3 +969,210 @@ lifeMovers.push({
     return seen;
   },
 });
+
+// Field notes use only birds actually submitted to the main view. A second
+// press takes a picture, so the walker can pan to a different bird first.
+const fieldBook = {
+  key:'tokyo-walk:taito:birds:1', shots:null, raised:false, pending:null,
+  visible:[], point:new T.Vector3(),
+  names:['Rock pigeon','Jungle crow','Tree sparrow','Northern pintail',
+    'Tufted duck','Northern shoveler','Black-headed gull','Great cormorant']
+};
+function birdPhotos() {
+  const book=fieldBook;
+  if(!book.shots) {
+    book.shots=book.names.map(()=>null);
+    try {
+      const saved=JSON.parse(localStorage.getItem(book.key));
+      if(Array.isArray(saved)) book.shots=book.shots.map((_,i)=>{
+        const src=saved[i];
+        return typeof src==='string' && src.length<90000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(src) ? src : null;
+      });
+    } catch {}
+  }
+  return book.shots;
+}
+function birdAlbum() {
+  const box=$('birdAlbum'), photos=birdPhotos();
+  box.replaceChildren();
+  fieldBook.names.forEach((name,i)=>{
+    const tile=document.createElement('div');
+    if(photos[i]) {
+      const img=document.createElement('img');
+      img.src=photos[i];
+      img.alt=name;
+      tile.append(img);
+    }
+    tile.append(name);
+    if(!photos[i]) tile.append(document.createElement('br'),i<3?'Ueno Park':'Shinobazu Pond');
+    box.append(tile);
+  });
+  $('birdCount').textContent=photos.filter(Boolean).length+' / '+photos.length;
+  $('birdNotes').hidden=false;
+  const visit=$('birdVisit'),o=fieldBook.spot;
+  visit.hidden=!o || !photos.some(Boolean);
+  visit.onclick=()=>{
+    travel(['Bird prints','Nakamise',o.x-o.s*1.32,o.z+o.c*1.32,Math.atan2(o.s,o.c),.13]);
+    hint('Isao’s stall · Hang a bird above the tea tray');
+  };
+}
+function birdLens(up) {
+  const book=fieldBook;
+  if(up===book.raised) return;
+  book.raised=up;
+  book.pending=null;
+  camera.zoom=up?5:1;
+  camera.updateProjectionMatrix();
+  birds.stale=true;
+  dirty=true;
+}
+// Sample the building outlines, not the walking test: a pond, fence or
+// bench may block feet but must not hide a bird on the far bank.
+function birdSight(b) {
+  const dx=b.x-player.x,dz=b.z-player.z,n=Math.ceil(Math.hypot(dx,dz)*2);
+  for(let i=1;i<n;i++) {
+    const x=player.x+dx*i/n,z=player.z+dz*i/n;
+    for(const path of solids.get(hash(x,z)) || [])
+      if(fixedSolids.has(path) && solidAt(x,z,path)) return false;
+  }
+  return true;
+}
+function birdTarget() {
+  const book=fieldBook, p=book.point;
+  let best=Infinity, bird=null;
+  for(const b of book.visible) {
+    p.set(b.x,b.y+.14*b.scale,b.z).project(camera);
+    if(p.z>1 || p.z<0 || Math.abs(p.x)>.88) continue;
+    // Favour a large, nearby subject on first opening the lens.
+    // Once raised, the reticle alone decides which bird to photograph.
+    const aim=Math.hypot(p.x*camera.aspect,p.y);
+    if(aim>(book.raised ? .32 : .72)) continue;
+    const d=aim+(book.raised ? 0 : .008*Math.hypot(b.x-player.x,b.z-player.z)/b.scale);
+    if(d>=best || !birdSight(b)) continue;
+    best=d;
+    bird=b;
+  }
+  if(!bird) return book.raised ? {kind:'bird',action:'Lower lens'} : null;
+  const name=book.names[bird.s];
+  return {kind:'bird',bird,action:!book.raised?'Watch birds':
+    (birdPhotos()[bird.s]?'Retake · ':'Snap · ')+name};
+}
+function useBird({bird}) {
+  if(!bird) return birdLens(false);
+  if(fieldBook.raised) {
+    fieldBook.pending=bird;
+    dirty=true;
+    return;
+  }
+  const dx=bird.x-player.x,dz=bird.z-player.z;
+  player.yaw=Math.atan2(dx,-dz);
+  player.pitch=Math.atan2(bird.y+.14*bird.scale-camera.position.y,Math.hypot(dx,dz));
+  birdLens(true);
+  streetSound('cloth',0,.65);
+  hint('5× · Aim to photograph · Walk to lower');
+}
+// Read the live canvas once, before WebGL discards the frame. Never save
+// a replacement bird if the chosen subject flew out of the frame.
+function birdFrame() {
+  const book=fieldBook,b=book.pending;
+  if(!b) return;
+  book.pending=null;
+  if(!book.visible.includes(b)) return hint('Out of view · Try again');
+  const p=book.point.set(b.x,b.y+.14*b.scale,b.z).project(camera);
+  if(p.z>1 || p.z<0 || Math.abs(p.x)>.88 || Math.hypot(p.x*camera.aspect,p.y)>.46 || !birdSight(b))
+    return hint('Centre the bird and try again');
+  const view=renderer.domElement, tile=document.createElement('canvas');
+  // A roughly metre-wide field around the subject, limited by the
+  // nearest edge of the buffer even in portrait orientation.
+  const span=view.height*camera.projectionMatrix.elements[5]*.52*b.scale /
+    Math.max(1,Math.hypot(b.x-player.x,b.y-camera.position.y,b.z-player.z));
+  const side=Math.min(Math.max(span,view.height*.21),view.width*(1-Math.abs(p.x)),
+    view.height*(1-Math.abs(p.y)),Math.min(view.width,view.height)*.8);
+  tile.width=tile.height=224;
+  const photos=birdPhotos();
+  try {
+    tile.getContext('2d').drawImage(view,(1+p.x)*view.width/2-side/2,
+      (1-p.y)*view.height/2-side/2,side,side,0,0,224,224);
+    photos[b.s]=tile.toDataURL('image/jpeg',.87);
+  } catch { return hint('Could not save this view'); }
+  streetSound('shutter');
+  if(book.pick===b.s || !book.frame) birdPicture();
+  const n=photos.filter(Boolean).length;
+  try { localStorage.setItem(book.key,JSON.stringify(photos)); }
+  catch { return hint('Photo kept for this session only'); }
+  hint((n===8?'All eight birds':book.names[b.s]+' · '+n+'/8')+' · Help → Bird album');
+}
+
+// A framed print hangs above the tea tray, clear of the sliding door.
+// Keep it separate from Isao's three-light fan and its commission.
+function birdExhibit() {
+  const book=fieldBook, photos=birdPhotos();
+  book.spot=streetObject(-1.62,.26);
+  book.pick=-1;
+  try {
+    const i=Number(localStorage.getItem(book.key+':print')??-1);
+    if(Number.isInteger(i) && photos[i]) book.pick=i;
+  } catch {}
+  birdPicture();
+}
+function birdPicture() {
+  const book=fieldBook,o=book.spot;
+  if(!o) return;
+  if(!book.frame) {
+    const paper=document.createElement('canvas');
+    paper.width=paper.height=320;
+    const map=new T.CanvasTexture(paper);
+    map.colorSpace=T.SRGBColorSpace;
+    const mesh=book.frame=new T.Mesh(new T.BoxGeometry(.56,.56,.036),
+      new T.MeshStandardMaterial({map,roughness:.68,emissiveMap:map,emissive:0x575046}));
+    placeAt(o,mesh,0,1.84,0);
+    scene.add(mesh);
+  }
+  const map=book.frame.material.map,c=map.image.getContext('2d');
+  c.fillStyle='#462619'; c.fillRect(0,0,320,320);
+  c.fillStyle='#c39b54'; c.fillRect(10,10,300,300);
+  c.fillStyle='#f5ecd8'; c.fillRect(13,13,294,294);
+  c.fillStyle='#252539'; c.textAlign='center';
+  c.font='bold 17px serif';
+  c.fillText(book.names[book.pick] || 'Birds of Taitō',160,290);
+  map.needsUpdate=true;
+  const src=birdPhotos()[book.pick];
+  if(!src) {
+    c.font='100px serif';
+    c.fillText('鳥',160,175);
+    return;
+  }
+  const image=new Image();
+  image.onload=()=>{
+    if(src!==birdPhotos()[book.pick]) return;
+    c.drawImage(image,42,32,236,236);
+    map.needsUpdate=dirty=true;
+    glazing.view=null;
+  };
+  image.src=src;
+}
+function exhibitTarget() {
+  const {spot:o,frame,pick,names}=fieldBook;
+  if(!frame || player.pitch<-.04 || Math.abs(player.x-o.x)>3 || Math.abs(player.z-o.z)>3) return null;
+  const [u,v]=relativeTo(o,player.x,player.z),a=player.yaw-Math.atan2(o.s,o.c);
+  if(v<.3 || v>2.3 || Math.cos(a)<.5) return null;
+  const d=v/Math.cos(a);
+  if(Math.abs(u+d*Math.sin(a))>.35 || Math.abs(1.664+d*Math.tan(player.pitch)-1.84)>.32 ||
+    !streetReach(Math.sin(player.yaw),-Math.cos(player.yaw),d-.26)) return null;
+  const photos=birdPhotos();
+  for(let step=1;step<=names.length;step++) {
+    const i=(pick+step)%names.length;
+    if(i!==pick && photos[i]) return {kind:'exhibit',i,action:'Hang · '+names[i]};
+  }
+  return null;
+}
+function hangBird(i) {
+  const book=fieldBook;
+  book.pick=i;
+  birdPicture();
+  streetSound('seal',0,.7,.83);
+  dirty=true;
+  try { localStorage.setItem(book.key+':print',String(i)); }
+  catch { return hint('Print hung for this session only'); }
+  hint(book.names[i]+' · On display at Isao’s');
+}

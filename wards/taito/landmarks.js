@@ -428,6 +428,8 @@ function stall(k, nakamise = false, acceptsTea = false) {
   sampleAt(1.56, .361, k, nakamise && k>=6 && k<=8);
   if (fans && acceptsTea) {
     printStand();
+    birdExhibit();
+    for(const x of [-1.81,-1.43]) pole(x,2.10,.26,.006,.7,timber,5);
     box(-1.46,.05,.16,.41,.88,.32,timber);
     obstacle(-1.46,.16,.41,.32);
     teaTray('destination',-1.46,.16,.93,0);

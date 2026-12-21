@@ -712,7 +712,7 @@ void main() {
   vec2 g = c + fwd * position.x * L * .5 + side * position.z * W * .5;
   float up = sPos.w;
   float fade = sSize.w * birdShade * (1. - smoothstep(1.5, 7., up)) * smoothstep(.05, .14, sunDir.y);
-  vS = vec3(position.x, position.z, fade);
+  vS = vec3(position.x, position.z, up == 0. ? sSize.w : fade);
   gl_Position = projectionMatrix * viewMatrix * vec4(g.x, sPos.y + .01, g.y, 1.);
 }`,
     fragmentShader: `varying vec3 vS;

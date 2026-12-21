@@ -159,6 +159,9 @@ dt{text-align:right}dd{margin:0}
 #keyPrefs{display:flex;flex-wrap:wrap;gap:10px 16px;margin:12px 0}
 #keyPrefs label{display:flex;align-items:center;gap:6px}
 #keyPrefs select{padding-right:28px;appearance:none;background:linear-gradient(45deg,transparent 50%,#fff 50%) right 13px center/5px 5px no-repeat,linear-gradient(135deg,#fff 50%,transparent 50%) right 8px center/5px 5px no-repeat #182931}
+#birdAlbum{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:10px;margin:12px 0}
+#birdAlbum div{background:#fff1;padding:8px;border-radius:9px;font-size:13px}
+#birdAlbum img{width:100%;display:block;margin-bottom:6px;border-radius:5px}
 #help details{margin:16px 0}#help summary{cursor:pointer;color:var(--gold)}
 #lookPrefs{margin-bottom:16px}#lookPrefs label{flex-wrap:wrap;min-height:30px}
 #soundCaption{position:absolute;top:clamp(66px,16vh,150px);left:50%;transform:translateX(-50%);max-width:84vw;width:max-content;background:#12161dee;border-radius:9px;padding:8px 14px;line-height:1.4;text-align:center}
@@ -300,6 +303,11 @@ dt{text-align:right}dd{margin:0}
     <label><input type="checkbox" id="soundText"> Sound captions</label>
     <label>Field of view <input id="fieldView" type="range" min="-12" max="18" step="1" value="0"> <output id="fieldViewOut" for="fieldView"></output></label>
    </div>
+   <details id="birdNotes" hidden><summary>Bird album · <span id="birdCount"></span></summary>
+    <p>Face a flock in Ueno Park or at Shinobazu Pond. Use Watch birds, E or gamepad A to raise the lens. Aim, then use again to photograph. Walk to lower it. One picture per species stays in this browser.</p>
+    <div id="birdAlbum"></div>
+    <button id="birdVisit" class="back" hidden>Hang a print at Isao’s stall</button>
+   </details>
    <details><summary>Change keyboard controls</summary>
     <div id="keyPrefs"></div>
     <button id="restoreKeys">Reset keys</button>

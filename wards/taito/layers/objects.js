@@ -113,6 +113,7 @@ function streetTarget() {
   const { seat, drink, doors, benches, machines } = streetObjects;
   if (!overlay.hidden) return null;
   if (typeof market!=='undefined' && market.talking) return residentTarget();
+  if (typeof fieldBook!=='undefined' && fieldBook.raised) return birdTarget();
   if (samples.held) return {kind:'sample', action:sampleAction(samples.held)};
   const parcel = typeof teaTrip === 'undefined' ? null : teaTrip.item;
   if (seat && !seat.goal || parcel?.transfer) return null;
@@ -140,6 +141,8 @@ function streetTarget() {
   const reading=typeof nearInspectable==='function' && nearInspectable();
   if(!drink && reading && player.pitch>-.16) return null;
   if (!drink && !carry) {
+    const exhibit=typeof exhibitTarget==='function' && exhibitTarget();
+    if(exhibit) return exhibit;
     const shot=printTarget();
     if(shot) return shot;
     const bell=chimeTarget();
@@ -198,6 +201,7 @@ function streetTarget() {
   if (carry) return choice || { kind:'tea', action:'Tea route' };
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++)
     for (const o of machines.get(hash(x + i * 16, z + j * 16)) || []) consider(o, 'machine');
+  if(!choice && !reading && typeof birdTarget==='function') return birdTarget();
   return choice;
 }
 function promptStreet() {
@@ -209,7 +213,7 @@ function promptStreet() {
   $('dropItem').hidden = target?.kind==='talk' || !droppingAllowed() || !!item?.box;
   $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
-  $('streetActions').toggleAttribute?.('data-print',target?.kind==='print');
+  $('streetActions').toggleAttribute?.('data-print',target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit');
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
 function useStreet() {
@@ -217,6 +221,8 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'exhibit') { hangBird(target.i); return true; }
+  if (kind === 'bird') { useBird(target); return true; }
   if (kind === 'bike') { bikeMount(true); return true; }
   if (kind === 'print') { usePrint(target); return true; }
   if (kind === 'chime') { useChime(target.note); return true; }
@@ -243,6 +249,7 @@ function useStreet() {
   return true;
 }
 function cancelStreet(travel = false, carry = false) {
+  if(typeof birdLens==='function') birdLens(false);
   chimeReset();
   grillReset();
   sampleReset();

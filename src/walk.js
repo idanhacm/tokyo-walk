@@ -372,6 +372,7 @@ function reset() {
   clock = 0;
 }
 function menu(name) {
+  if(typeof birdLens==='function') birdLens(false);
   if (typeof endConversation==='function') endConversation();
   reset();
   overlay.hidden = !name;
@@ -389,6 +390,7 @@ function menu(name) {
   $('mapLayout').hidden = name !== 'map';
   $('help').hidden = name !== 'help';
   if (name === 'help') {
+    if(typeof birdAlbum==='function') birdAlbum();
     showWalked();
     $('resetProgress').textContent = 'Reset';
   }
@@ -651,6 +653,7 @@ function followClock() {
 }
 function turn(dx, dy, speed) {
   speed *= look.speed;
+  if(typeof fieldBook!=='undefined' && fieldBook.raised) speed/=camera.zoom;
   if (typeof samples === 'object' && samples.held) {
     samples.held.angle += dx * speed * 2.5;
     samples.held.tilt = clamp(samples.held.tilt + dy * speed * 1.4, -.86, .84);
@@ -666,6 +669,7 @@ function turn(dx, dy, speed) {
     return;
   }
   if (look.invert) dy = -dy;
+  turnedSinceTick=true;
   if (typeof sprint !== 'undefined' && sprint.active) {
     sprint.run.hold=.55;
     sprint.run.look=clamp(sprint.run.look+dx*speed,-1.24,1.24);
@@ -920,7 +924,7 @@ function bind() {
       const u=e.clientX/innerWidth, v=e.clientY/innerHeight;
       let used=false;
       if ((typeof sprint==='undefined' || !sprint.active) && typeof samples==='object' && !streetObjects.drink && !streetObjects.seat &&
-          !market.talking && !teaTrip.item?.transfer && teaTrip.item?.owner!=='held') {
+          !(typeof fieldBook==='object' && fieldBook.raised) && !market.talking && !teaTrip.item?.transfer && teaTrip.item?.owner!=='held') {
         const ray=new T.Vector3(2*u-1,1-2*v,.5).unproject(camera).sub(camera.position).normalize();
         const hit=samples.held || sampleTarget(ray);
         if(hit) { sampleTake(hit.o); used=true; }
@@ -1012,7 +1016,7 @@ function gamepad(t) {
   else if (!overlay.hidden && !$('teaJournal').hidden && [12,13,14,15].some(pressed))
     teaMenuMove(pressed(12)||pressed(14)?-1:1);
   else if (!overlay.hidden && (!$('mapLayout').hidden || !$('help').hidden) && [12,13,14,15].some(pressed)) {
-    const items=[...overlay.querySelectorAll('button,input[type=checkbox]')].filter(el=>el.offsetParent && !el.disabled);
+    const items=[...overlay.querySelectorAll('button,input[type=checkbox],summary')].filter(el=>el.offsetParent && !el.disabled);
     const index=Math.max(0,items.indexOf(document.activeElement));
     const delta=pressed(12)||pressed(14)?-1:1;
     items[(index+delta+items.length)%items.length]?.focus();
@@ -1020,7 +1024,7 @@ function gamepad(t) {
   else if (pressed(3)) light();
   // A inspects the sign in front of you, or presses the focused menu button;
   // X saves a photo of the view.
-  else if (pressed(0)) overlay.hidden ? inspect() : document.activeElement?.closest('#overlay button,#overlay input[type=checkbox]')?.click();
+  else if (pressed(0)) overlay.hidden ? inspect() : document.activeElement?.closest('#overlay button,#overlay input[type=checkbox],#overlay summary')?.click();
   else if (pressed(2) && overlay.hidden) photo();
   if (!overlay.hidden) return { move: [0, 0], run: false };
   const lx = dead(g.axes[2] || 0),
@@ -1073,6 +1077,7 @@ function step(t) {
     len = Math.hypot(forward, side);
   if (typeof sprint !== 'undefined' && sprint.active)
     return sprint.run.free ? bikeStep(t,forward,side) : sprintStep(t,forward,side);
+  if (len>.12 && typeof birdLens==='function') birdLens(false);
   if (typeof samples === 'object' && samples.held && len > .12) sampleReset();
   if (typeof streetObjects !== 'undefined' && streetObjects.drink?.inspect && len > .12) examineDrink();
   if (typeof teaTrip !== 'undefined' && teaTrip.item?.inspect && len > .12) examineTea();
@@ -1177,6 +1182,8 @@ function dynamicResScale(now, since) {
   }
   return d.scales[d.level];
 }
+// Pointer events change yaw between ticks, before the player snapshot.
+let turnedSinceTick=false;
 function tick(now) {
   const entered = performance.now();
   // The refresh interval, from ticks that drew nothing before them.
@@ -1208,7 +1215,8 @@ function tick(now) {
   else if (clock) gamepad(t);
   clock = now;
   // Only frames where the view itself moves may draw at a smaller scale.
-  const moved = player.x !== x0 || player.z !== z0 || player.yaw !== yaw0 || player.pitch !== pitch0 || bob !== bob0;
+  const moved = turnedSinceTick || player.x !== x0 || player.z !== z0 || player.yaw !== yaw0 || player.pitch !== pitch0 || bob !== bob0;
+  turnedSinceTick=false;
   const lifeBefore=lifeTime.value;
   if (lifeStep(now, moved, since, drewLastTick)) dirty = true;
   if(overlay.hidden && typeof waterTick==='function' && waterTick(t,lifeTime.value!==lifeBefore)) dirty=true;
@@ -1238,6 +1246,7 @@ function tick(now) {
     try {
       dynamicRes.drawn = renderView();
       if (typeof printFrame === 'function') printFrame();
+      if (typeof birdFrame === 'function') birdFrame();
     } finally {
       postScale = 1;
     }

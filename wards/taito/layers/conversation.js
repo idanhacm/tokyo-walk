@@ -101,6 +101,11 @@ function residentLine(m) {
     return ['The fan stall is up the lane on the right. Leave the tin on the little red tray.','右手の扇子屋さんまでお願いします。'];
   if(r.id==='nami' && teaTrip.item?.owner==='home' && heardMarket(m,'returned'))
     return ['I’ll keep the tea here until you’re ready.','ここに置いておきますね。'];
+  if(r.id==='isao' && typeof fieldBook!=='undefined' && !prints.active && birdPhotos().some(Boolean)) {
+    if(fieldBook.pick<0) return ['That picture deserves a frame. Hang it above the tea tray on the left.','左のお茶の上に、写真を飾りましょう。'];
+    if(fieldBook.pick<3) return ['I like the street birds best. My morning visitors, here before I open the shutters.','朝、店を開ける前から小鳥たちが来るんですよ。'];
+    return ['Look at the ripples. I could paint those in silver across a navy fan.','波紋を紺の扇子に銀で描きたいですね。'];
+  }
   if(r.id==='isao' && (known || prints.active))
     return ['I need three views for a fan. Find Photo walk on the map. Try a different light for each picture.','扇子に使う写真を三枚、違う時間帯に撮ってきてください。'];
   if(!known) return [r.hello,r.voice];
