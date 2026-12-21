@@ -16,6 +16,7 @@ const glazing = {
   camera: new T.PerspectiveCamera(),
   target: null,
   updates: 0,
+  lastFrame: null,
 };
 function glassFront(width, height, z) {
   glazing.fronts.push([...world(-width / 2, z), ...world(width / 2, z), height]);
@@ -134,18 +135,19 @@ function captureGlass(f, index, now) {
 // Return true only when another plane is waiting to be drawn.
 function reflectGlass(now) {
   const g = glazing;
-  if (typeof look === "object" && !look.rich) {
-    if (g.target) g.target.dispose();
-    g.view = g.target = g.image.value = g.depths.value = null;
-    g.slots.fill(null);
-    g.planes.value.forEach((p) => p.w = 0);
-    return false;
-  }
   const { x, y, z } = camera.position, q = camera.quaternion;
   const time = typeof lifeTime === 'undefined' ? 0 : lifeTime.value;
   if (typeof rainState !== 'undefined') {
     const w = rainState.weather;
     g.rain.value.set(Math.max(w.rain, .38 * w.wet), w.rain, reduced ? 0 : time);
+  }
+  if (typeof look === "object" && !look.rich) {
+    if (g.target) g.target.dispose();
+    g.view = g.target = g.image.value = g.depths.value = null;
+    g.slots.fill(null);
+    g.lastFrame = null;
+    g.planes.value.forEach((p) => p.w = 0);
+    return false;
   }
   // With a stationary observer, vehicles, rain and opening doors move but
   // the screen coverage of the wall planes does not. Reuse the vote.
@@ -157,6 +159,13 @@ function reflectGlass(now) {
       size: loaded.size, fronts: g.fronts.length, faces: visibleGlass() };
   }
   const faces = g.view.faces, chosen = [null, null], pending = [];
+  // A third visible wall may overtake the current pair as the walker
+  // turns. Ease through each wall's own fallback, never through another
+  // wall's picture. Keep a still camera awake only during the transition.
+  const dt = g.lastFrame === null ? 0 : Math.max(0, now - g.lastFrame);
+  g.lastFrame = now;
+  const fade = reduced || dt > 350 ? 1 : Math.min(1, dt / 125);
+  let fading = false;
   const slow = typeof life === 'object' && life.pace > 42;
   for (const f of faces) {
     const i = g.slots.findIndex((s) => sameGlass(s, f));
@@ -165,22 +174,39 @@ function reflectGlass(now) {
   for (const f of faces) if (!chosen.includes(f)) chosen[chosen.indexOf(null)] = f;
   for (let i = 0; i < 2; i++) {
     const s = g.slots[i], f = chosen[i];
-    const fresh = sameGlass(s, f) && s.mode === mode && camera.aspect === s.aspect;
+    const plane = g.planes.value[i];
+    const current = s && s.mode === mode && camera.aspect === s.aspect;
+    const shift = current ? Math.hypot(x - s.px, y - s.py, z - s.pz) : Infinity;
+    const fresh = current && sameGlass(s, f);
+    // A cut, travel or change of light invalidates the old view immediately.
+    const continuous = shift < .65 && !reduced;
     if (!fresh) {
-      g.planes.value[i].w = 0;
-      g.slots[i] = null;
+      if (continuous && plane.w > fade) {
+        plane.w -= fade;
+        fading = true;
+        continue;
+      }
+      plane.w = 0;
+      if (!f) { g.slots[i] = null; continue; }
+    } else if (plane.w < 1) {
+      plane.w = continuous ? Math.min(1, plane.w + fade) : 1;
+      if (plane.w < 1) fading = true;
     }
-    if (!f) continue;
-    const shift = fresh ? Math.hypot(x - s.px, y - s.py, z - s.pz) : Infinity;
+    const weight = fresh ? plane.w : continuous ? Math.max(.04, fade) : 1;
     const turn = fresh ? Math.max(Math.abs(player.yaw - s.yaw), Math.abs(player.pitch - s.pitch)) : Infinity;
     const live = fresh && time - s.life > (slow ? .28 : .09);
     const moved = shift > (slow ? .19 : .055) || turn > (slow ? .16 : .095);
     if (moved || live)
-      pending.push({ f, i, moved, priority: fresh ? now - s.now : 1e6 + f.score });
+      pending.push({ f, i, moved, weight, priority: fresh ? now - s.now : 1e6 + f.score });
   }
   pending.sort((a, b) => b.priority - a.priority);
-  if (pending.length) captureGlass(pending[0].f, pending[0].i, now);
-  return pending.length > 1 && pending[1].moved;
+  if (pending.length) {
+    const { f, i, weight } = pending[0];
+    captureGlass(f, i, now);
+    g.planes.value[i].w = weight;
+    if (weight < 1) fading = true;
+  }
+  return fading || (pending.length > 1 && pending[1].moved);
 }
 
 function glassUniforms(shader) {
@@ -196,6 +222,17 @@ uniform sampler2D paneImage, paneDepth;
 uniform vec3 paneRain; // retained water, current precipitation, time in seconds
 uniform vec4 panePlanes[2], paneCrops[2];
 uniform vec3 paneEyes[2];
+// Unpolarized light at the front and rear interfaces of a single pane.
+// cosT follows Snell's law. Sum successive internal reflections as an
+// incoherent geometric series. Coatings are handled by the facade shader.
+float floatGlass(float cosI){
+  const float ior=1.52;
+  float c=clamp(cosI,0.,1.);
+  float t=sqrt(1.-(1.-c*c)/(ior*ior));
+  vec2 f=(vec2(c,t)-ior*vec2(t,c))/(vec2(c,t)+ior*vec2(t,c));
+  vec2 R=f*f;
+  return dot(R/(1.+R),vec2(1.));
+}
 // Droplets live on the pane, in metres. A random subset starts sliding in
 // rain, leaving a thin trail. Light refracts through the thick lower edge.
 // No sine-of-a-large-number hash (distant world positions lose precision).
@@ -230,7 +267,7 @@ vec4 paneSample(vec3 p, vec3 normalW, vec3 ray, float blur, vec4 bead) {
   if (dot(ray,normalW)<=.0) return vec4(0.);
   for (int i=0; i<2; i++) {
     vec4 plane=panePlanes[i];
-    if (plane.w<.5 || dot(plane.xy,normalW.xz)<.9998) continue;
+    if (plane.w<.001 || dot(plane.xy,normalW.xz)<.9998) continue;
     float gap=dot(p.xz,plane.xy)-plane.z;
     if (abs(gap)>.13) continue;
     vec2 right=vec2(-plane.y,plane.x);
@@ -244,7 +281,10 @@ vec4 paneSample(vec3 p, vec3 normalW, vec3 ray, float blur, vec4 bead) {
     vec2 drift=slope*depth-origin;
     vec2 guess=(origin+drift*(11./(depth+11.))-crop.xy)*crop.zw;
     if(max(abs(guess.x-.5),abs(guess.y-.5))>.54) continue;
-    vec2 tc=clamp(guess,.001,.999);
+    // Keep the depth probe and every filtered mip footprint inside
+    // this half of the atlas. Neighbouring slots can face opposite ways.
+    vec2 halfPixel=vec2(1.,.5)/vec2(textureSize(paneDepth,0));
+    vec2 tc=clamp(guess,halfPixel,1.-halfPixel);
     tc.x=(tc.x+float(i))*.5;
     float z=textureLod(paneDepth,tc,0.).r;
     float n=depth+.075, f=depth+155.;
@@ -253,11 +293,14 @@ vec4 paneSample(vec3 p, vec3 normalW, vec3 ray, float blur, vec4 bead) {
     vec2 border=min(uv,1.-uv);
     float a=smoothstep(.008,.055,min(border.x,border.y));
     if(a<.001) continue;
+    float lod=blur+.85*bead.z;
+    vec2 guard=halfPixel*exp2(ceil(lod)+1.);
+    uv=clamp(uv,guard,1.-guard);
     uv.x=(uv.x+float(i))*.5;
-    vec3 light=textureLod(paneImage,uv,blur+.85*bead.z).rgb;
+    vec3 light=textureLod(paneImage,uv,lod).rgb;
     light*=1.-.24*bead.z;
     light+=bead.w*(.15+max(light.r,max(light.g,light.b)));
-    return vec4(light,a);
+    return vec4(light,a*plane.w);
   }
   return vec4(0.);
 }
@@ -277,24 +320,57 @@ function clearGlass() {
   m.customProgramCacheKey = () => 'clearStreetGlass';
   m.onBeforeCompile = (shader) => {
     glassUniforms(shader);
-    shader.uniforms.glassLamp = localLighting.amount;
-    shader.vertexShader = 'varying vec3 paneSite, paneN, paneLocal;\n' + shader.vertexShader.replace(
+    shader.uniforms.lampPower = localLighting.amount;
+    shader.uniforms.paneCover = rainState.cover;
+    shader.uniforms.paneCoverFrame = rainState.coverFrame;
+    shader.uniforms.paneCovered = rainState.covered;
+    shader.vertexShader = 'varying vec3 paneSite, paneN, paneLocal; varying vec2 paneUV;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>',
-      '#include <begin_vertex>\n paneLocal=transformed; paneSite=(modelMatrix*vec4(transformed,1.)).xyz; paneN=mat3(modelMatrix)*normal;',
+      '#include <begin_vertex>\n paneLocal=transformed; paneUV=uv; paneSite=(modelMatrix*vec4(transformed,1.)).xyz; paneN=mat3(modelMatrix)*normal;',
     );
     shader.fragmentShader = glassGlsl +
-      'varying vec3 paneSite, paneN, paneLocal;uniform float glassLamp;\n' +
+      'varying vec3 paneSite, paneN, paneLocal; varying vec2 paneUV;uniform float lampPower, paneCovered; uniform vec3 paneCoverFrame; uniform sampler2D paneCover;\n' +
+      roomStreetGlsl +
       shader.fragmentShader.replace('#include <opaque_fragment>', `
         vec3 V=normalize(paneSite-cameraPosition), N=normalize(paneN);
         float cosV=abs(dot(V,N));
-        vec3 ray=reflect(V,N);
+        float distanceM=distance(paneSite,cameraPosition);
         vec2 m=vec2(dot(paneLocal.xz,vec2(N.z,-N.x)),paneLocal.y);
-        vec4 bead=paneWater(m,distance(paneSite,cameraPosition));
-        vec4 reflected=paneSample(paneSite,N,ray,.25,bead);
-        vec3 tint=mix(vec3(.19,.26,.29),vec3(.74,.87,1.),smoothstep(-.2,.55,ray.y));
-        tint*=mix(1.,.12,min(1.,glassLamp*.7));
-        outgoingLight=mix(tint,reflected.rgb,reflected.a)*vec3(.92,.99,.97);
-        diffuseColor.a=min(.98,.112+.86*pow(1.-cosV,5.)+.22*bead.z);
+        vec2 edge=min(paneUV,1.-paneUV);
+        float seal=1.-smoothstep(.005,.043,min(edge.x,edge.y*1.8));
+        vec3 salt=beadHash(floor(m*vec2(35.,2.)));
+        float streak=sin(38.*m.x+1.8*sin(17.*m.x+.8*m.y));
+        float closeUp=1.-smoothstep(2.,9.,distanceM);
+        float dust=closeUp*seal*(.42+.38*salt.x+.2*streak);
+        // Look just outside the pane, avoiding the wall itself in the
+        // shelter map. Rain only splashes the sill under a deep awning.
+        vec4 bead=paneWater(m,distanceM);
+        float damp=paneRain.x*closeUp;
+        if(paneCovered>0. && damp>0.){
+          vec2 sampleAt=(paneSite.xz+.42*N.xz-paneCoverFrame.xy)*paneCoverFrame.z+.5;
+          float roof=textureLod(paneCover,sampleAt,0.).r*32.;
+          float under=smoothstep(.08,.35,roof-paneSite.y);
+          bead*=1.-under*smoothstep(.06,.5,paneSite.y);
+        }
+        // Strain at a gasket bows the glass. Keep normal displacement
+        // pinned to leaf coordinates as the whole door slides.
+        vec3 tangent=vec3(N.z,0.,-N.x);
+        vec2 bow=sin((paneUV-.5)*3.14159)*vec2(.0022,.0011);
+        vec3 ray=reflect(V,normalize(N+tangent*bow.x+vec3(0.,bow.y,0.)));
+        float mist=damp*seal*(.6+.4*streak);
+        vec4 reflected=paneSample(paneSite,N,ray,.18+1.75*dust+mist,bead);
+        vec3 sky=mix(vec3(.19,.26,.29),vec3(.74,.87,1.),smoothstep(-.2,.55,ray.y));
+        float daylight=1.-clamp(lampPower,0.,1.);
+        vec3 fallback=sky*mix(.055,1.,daylight);
+        if(reflected.a<.999 && dot(ray,N)>0.){
+          vec4 street=roomStreet(ray,paneSite,N,vec3(.06+.65*daylight),vec3(0.));
+          fallback=mix(fallback,street.rgb,street.a);
+        }
+        if(dot(ray,N)<0.)fallback=vec3(.18,.12,.075);
+        vec3 tint=mix(vec3(.94,.995,.976),vec3(.76,.91,.86),pow(1.-cosV,2.));
+        outgoingLight=mix(fallback,reflected.rgb,reflected.a)*tint;
+        outgoingLight+=vec3(.19,.175,.15)*(.18+.82*daylight)*(dust+.65*mist);
+        diffuseColor.a=min(.99,floatGlass(cosV)+.18*bead.z+.14*dust+.12*mist);
         #include <opaque_fragment>`);
   };
   return m;

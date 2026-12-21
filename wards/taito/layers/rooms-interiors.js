@@ -111,6 +111,7 @@ const roomVertex = `
 // picture keeps its parallax as you walk. At night the far windows, shops
 // and lamps are lit by the lamp level of the light field.
 const roomStreetGlsl = `
+float roomHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}
 vec4 roomStreet(vec3 r,vec3 p,vec3 n,vec3 amb,vec3 sun){
   vec2 nh=normalize(n.xz+vec2(1e-5,0.));
   float away=dot(r.xz,nh);
@@ -273,7 +274,6 @@ float roomLightAt(vec3 Q,vec3 n,float lid,float tubes){
 // Inserted just before main(), so it may read the environment map.
 const roomHead = `varying vec3 roomRel;varying vec3 roomNormal;
 uniform float roomOn;uniform vec4 roomGlow,roomReflect,roomHome,roomMode;uniform sampler2D roomSky;
-float roomHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}
 ${glassGlsl}
 ${roomStreetGlsl}
 // What a pane of glass reflects at p: the street and the buildings across
@@ -547,11 +547,43 @@ function roomShopGlsl(layered) {
         : 1. - smoothstep(.0, spread * 1.6, length((fract(R / vec2(1.3, 1.4)) - .5) * vec2(1.3, 1.4)));
       inside += m * gloss * lightC * roomGlow.w * .16 * (1. - smoothstep(.0, .3, fp)) * step(R.y, deep);
     }
+    // Free-standing display case behind the shopfront. Two distinct
+    // depths for the rail and merchandise give real parallax, even when
+    // the underlying shop image is flat. Keep the entry bay clear.
+    if (glassOn > .5 && bw > 3.1 && dist < 23. && (rk == 0 || rk == 2 || rk == 5 || rk == 7)) {
+      float reach = 1. - smoothstep(16., 23., dist);
+      float startX = max(1.52, bw * .52), endX = bw - .22;
+      float face;
+      float hit = roomBox(P, id, vec3(startX,.035,.46), vec3(endX,1.19,.95), face);
+      float base = hit < t ? 1. : 0.;
+      if (base > .5) {
+        vec3 surface = P + d * hit;
+        float meter = surface.x - startX;
+        float leg = min(meter, endX - surface.x);
+        float post = 1. - smoothstep(.015,.029,leg);
+        float plank = 1. - smoothstep(.012,.023,abs(mod(surface.y-.17+.16,.32)-.16));
+        float timber = max(max(post,plank),max(step(surface.y,.17),step(1.14,surface.y)));
+        float itemT = (.64 - P.z) * id.z;
+        vec2 product = (P.xy + d.xy * itemT - vec2(startX,.17)) / vec2(rk == 5 ? .07 : .155,.32);
+        float k = roomHash(floor(product) + r1);
+        float style = rk == 5 ? 6. : rk == 7 ? 8. : rk == 2 ? 2. : 7.;
+        vec3 label = mix(vec3(.6,.13,.06),vec3(.045,.21,.18),k);
+        vec4 goods = roomItem(fract(product.x),fract(product.y),.6+.31*k,style,label,k);
+        float band = step(0.,product.x)*step(product.x,(endX-startX)/(rk == 5 ? .07 : .155))
+          *step(0.,product.y)*step(product.y,3.)*step(itemT,t);
+        vec3 finish = mix(vec3(.16,.07,.029),vec3(.33,.19,.095),step(.5,face));
+        float fade = reach * (1. - smoothstep(.012,.046,pixA*(dist+hit)));
+        vec3 light = lightC * roomGlow.rgb * (.43+.51*level+.23*roomMode.y);
+        inside = mix(inside, goods.rgb*light, band*goods.a*fade);
+        inside = mix(inside, finish*light, timber*fade);
+      }
+    }
     // Glass: Fresnel reflection of the street below the skyline and the sky above.
-    float F = (.045 + .955 * pow(1. - clamp(facing, 0., 1.), 5.)) * glassOn;
+    float F = floatGlass(facing) * glassOn;
     vec3 refl = roomMirror(rV, rN, r1 + roomSeed, site);
     float grime = .1 * (1. - smoothstep(.05, .35, ruv.y)) * roomReflect.w * glassOn;
-    vec3 glass = inside * (1. - F) * mix(1., .9, glassOn) + refl * (F + .05 * glassOn) + grime;
+    vec3 filterC = mix(vec3(1.), vec3(.93, .975, .955), glassOn);
+    vec3 glass = inside * (1. - F) * filterC + refl * F + grime;
     // Beyond the reach of the storefront frames, paint a door frame and a transom.
     float far = smoothstep(105., 121., dist);
     float doorR = .15 + min(1.1, bw * .4);

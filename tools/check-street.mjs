@@ -106,6 +106,41 @@ assert.equal(glazing.target,null);
 assert.equal(glazing.depths.value,null);
 assert.equal(glazing.image.value,null);
 
+// A turn at a three-front corner. Pass the existing ranking code two
+// different pairs while the same wall stays visible on the left.
+look.rich=true;
+const realVote=visibleGlass;
+const wallAt=(n)=>({x:0,z:-n,nx:0,nz:1,depth:n,score:22-n,left:-2,right:2,bottom:-1,top:2});
+let order=[wallAt(3),wallAt(5)];
+visibleGlass=()=>order;
+camera.position.set(0,1.66,0);
+camera.quaternion.identity();
+assert.equal(reflectGlass(1000),true);
+assert.equal(reflectGlass(1017),false);
+const retained=glazing.slots[0];
+order=[wallAt(3),wallAt(7)];
+glazing.view=null;
+let intermediate=0;
+for(let k=1;k<=19;k++){
+  const previous=glazing.updates;
+  const pending=reflectGlass(1017+k*17);
+  assert.ok(glazing.updates-previous<=1);
+  const opacity=glazing.planes.value[1].w;
+  if(opacity>0 && opacity<1)intermediate++;
+  assert.equal(glazing.slots[0],retained);
+  assert.ok(sameGlass(glazing.slots[1],wallAt(5)) || sameGlass(glazing.slots[1],wallAt(7)));
+  if(k===19)assert.equal(pending,false);
+}
+assert.ok(reduced ? intermediate===0 : intermediate>4);
+assert.ok(sameGlass(glazing.slots[1],wallAt(7)));
+approx(glazing.planes.value[1].w,1);
+const stable=glazing.updates;
+assert.equal(reflectGlass(1500),false);
+assert.equal(glazing.updates,stable);
+visibleGlass=realVote;
+look.rich=false;
+reflectGlass(1520);
+
 // A seat keeps the standing point clear, and looks out from the side used.
 at(-10,-10,a,()=>benchSeat(0,0,2.1,.64));
 const bench=streetObjects.benches[0];
