@@ -264,11 +264,11 @@ function hud() {
   if (guide) {
     const left = Math.hypot(guide[2] - x, guide[3] - z);
     const delivery = typeof teaGuiding === 'function' && teaGuiding();
-    if (delivery && left < 3) $('street').textContent = guide[0] + ' · ' + guide[1];
-    else if (!delivery && left < 15) {
+    if ((delivery && left < 3) || (guide.marketTrail && left < 1.8)) $('street').textContent = guide[0] + ' · ' + guide[1];
+    else if (!delivery && !guide.marketTrail && left < 15) {
       hint('You reached ' + (stops.includes(guide) ? guide[0] : 'the map pin'));
       guide = null;
-    } else $('street').textContent = guide[0] + ' · ' + (delivery ? Math.round(left) + ' m' : left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
+    } else $('street').textContent = guide[0] + ' · ' + (delivery || guide.marketTrail ? Math.round(left) + ' m' : left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
   }
 }
 // Puts the camera at the player's eye.
@@ -392,6 +392,7 @@ function menu(name) {
   $('inspect').hidden = name !== 'inspect';
   $('together').hidden = name !== 'together';
   if (name === 'map') {
+    if(typeof marketMap==='function') marketMap();
     $('stopSearch').value = '';
     $('stopSearch').oninput?.();
     $('shareNote').textContent = 'Anyone who opens the link starts where you stand.';
@@ -424,7 +425,7 @@ function setGuide(s) {
   if (typeof sprintEnd === 'function') sprintEnd();
   guide = guide === s ? null : s;
   menu();
-  hint(guide ? 'Walk to ' + (stops.includes(s) ? s[0] : 'the map pin') + '. Follow the orange mark on the compass' : 'Guide cleared');
+  hint(guide ? 'Walk to ' + (stops.includes(s) || s.marketTrail ? s[0] : 'the map pin') + '. Follow the orange mark on the compass' : 'Guide cleared');
 }
 function travel(stop) {
   for (const _ of journey(stop));
@@ -598,6 +599,7 @@ function bindLook() {
       travel(stop);
       hint(look.rich ? 'Step sideways to follow the reflections' : 'Turn on Rich effects in Controls for live reflections');
     };
+    $('visitChimes').onclick = visitChimes;
     $('visitGrill').onclick = visitGrill;
     $('browseShop').onclick = browseShop;
     $('windowStreet').onclick = () => visit(['Kaminarimon windows', '', -16, -12, 1.98, .36]);
@@ -998,10 +1000,16 @@ function gamepad(t) {
   else if (pressed(12) && overlay.hidden && typeof teaJournal==='function') teaJournal();
   else if (!overlay.hidden && !$('teaJournal').hidden && [12,13,14,15].some(pressed))
     teaMenuMove(pressed(12)||pressed(14)?-1:1);
+  else if (!overlay.hidden && (!$('mapLayout').hidden || !$('help').hidden) && [12,13,14,15].some(pressed)) {
+    const items=[...overlay.querySelectorAll('button,input[type=checkbox]')].filter(el=>el.offsetParent && !el.disabled);
+    const index=Math.max(0,items.indexOf(document.activeElement));
+    const delta=pressed(12)||pressed(14)?-1:1;
+    items[(index+delta+items.length)%items.length]?.focus();
+  }
   else if (pressed(3)) light();
   // A inspects the sign in front of you, or presses the focused menu button;
   // X saves a photo of the view.
-  else if (pressed(0)) overlay.hidden ? inspect() : document.activeElement?.closest('#overlay button')?.click();
+  else if (pressed(0)) overlay.hidden ? inspect() : document.activeElement?.closest('#overlay button,#overlay input[type=checkbox]')?.click();
   else if (pressed(2) && overlay.hidden) photo();
   if (!overlay.hidden) return { move: [0, 0], run: false };
   const lx = dead(g.axes[2] || 0),
@@ -1284,7 +1292,7 @@ function savePlace() {
   }
   try {
     // A street pin is kept as its own field; stop guides stay an index.
-    const pin = guide && !stops.includes(guide) && !(typeof teaGuiding === 'function' && teaGuiding()) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
+    const pin = guide?.marketTrail ? { marketTrail:true } : guide && !stops.includes(guide) && !(typeof teaGuiding === 'function' && teaGuiding()) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
     const street = typeof saveStreet==='function' ? saveStreet() : undefined;
     const scene = typeof saveScene==='function' ? saveScene() : undefined;
     const teaMuted = !!scene && !guide;
@@ -1451,11 +1459,12 @@ async function start() {
   for (const _ of journey(place,saved?.scene)) await loadPause();
   // Keep guiding to the stop or street pin you were walking to before the reload.
   if (saved && typeof restoreStreet==='function') restoreStreet(saved.street);
-  // A shared spot overrides the pose and carried items, not the pottery collection.
-  if (linked && typeof restoreMarks==='function') restoreMarks(savedPlace()?.street?.marks);
+  // Follow a shared location without importing a saved seat or held can.
+  if (linked && typeof restoreShops==='function') restoreShops(savedPlace()?.street);
   if (saved && typeof restoreGround==='function') restoreGround(saved.scene);
   if (saved && typeof freightStep==='function') freightStep(0);
   if (saved) guide = Number.isInteger(saved.guide) && stops[saved.guide] ? stops[saved.guide] : savedPin(saved.pin);
+  if (saved?.marketTrail===true && !guide && typeof marketGoal==='function') guide=marketGoal();
   if (!guide && typeof teaFollow === 'function' && !linked && !saved?.teaMuted) teaFollow(saved?.scene?.version===2);
   followClock();
   setInterval(followClock, 60000);
@@ -1484,7 +1493,7 @@ async function start() {
   else if (saved)
     hint(
       guide
-        ? 'Welcome back. Still walking to ' + (stops.includes(guide) || (typeof teaGuiding==='function' && teaGuiding()) ? guide[0] : 'the map pin')
+        ? 'Welcome back. Still walking to ' + (stops.includes(guide) || guide.marketTrail || (typeof teaGuiding==='function' && teaGuiding()) ? guide[0] : 'the map pin')
         : 'Welcome back. Press R to return to ' + stops[0][0],
     );
 }

@@ -57,6 +57,7 @@ function recyclingPose(d) {
 function saveStreet() {
   const {drink:d,seat}=streetObjects;
   const out={version:1,recipes:grill.recipes,finish:grill.finish,marks:samples.marks.slice()};
+  out.chimes=[chimes.round,chimes.tune];
   if(typeof market!=='undefined') out.marketPhase=market.elapsed%240;
   if(d && !d.box && ['raise','held','sip','empty','recycle'].includes(d.state)) {
     const empty = d.state==='empty' || d.state==='recycle' ||
@@ -66,11 +67,22 @@ function saveStreet() {
   if(seat?.goal) out.bench=[seat.o.x,seat.o.z,seat.u,seat.side];
   return out;
 }
-function restoreStreet(record) {
+function restoreShops(record) {
   if(record?.version!==1) return;
   restoreMarks(record.marks);
+  if(Array.isArray(record.chimes)) {
+    const [round,tune]=record.chimes;
+    if(Number.isInteger(round) && round>=0 && round<=3) {
+      chimes.round=round;
+      chimes.tune=round===3 && typeof tune==='string' && /^[123]{3}$/.test(tune) ? tune : '';
+    }
+  }
   if(Number.isInteger(record.recipes) && record.recipes>=0 && record.recipes<8) grill.recipes=record.recipes;
   if(record.recipes===7 && ['ren','jun'].includes(record.finish)) grill.finish=record.finish;
+}
+function restoreStreet(record) {
+  if(record?.version!==1) return;
+  restoreShops(record);
   const {can,bench}=record;
   if(!streetObjects.drink && !teaTrip.item?.grip && Array.isArray(can) &&
      Number.isInteger(can[0]) && can[0]>=0 && can[0]<drinkTypes.length && typeof can[1]==='boolean') {

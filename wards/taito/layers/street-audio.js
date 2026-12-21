@@ -50,6 +50,11 @@ function streetSample(name, rate) {
       layer(t,.016,.055,2345);
       layer(t,.011,.068,0,.44);
     }
+  } else if(name==='chime') {
+    layer(0,.211,.127,698.46);
+    layer(0,.165,.054,1399);
+    layer(.001,.078,.034,2591);
+    layer(.002,.008,.068,0,.74);
   } else if(name==='sizzle') {
     layer(0,.14,.115,0,-.35,.015);
     for(let i=0;i<24;i++) layer(.35*rand(),.004,.09,0,.84,.0005);
@@ -143,13 +148,13 @@ function bindStreetAudio() {
   };
 }
 const soundLabels = {
-  sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
+  chime:'Wind chime', sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
   tab:'Can opens', tin:'Tin set down', cloth:'Paper rustles', rattle:'Can rattles',
   emptyTile:'Empty can clatters', emptyRoad:'Empty can clatters',
   fullTile:'Can hits the tiles', fullRoad:'Can hits the road', boxRoad:'Carton drops', boxTile:'Carton drops',
 };
 let captionTimer;
-function streetSound(name,pan=0,level=1,pitch=1) {
+function streetSound(name,pan=0,level=1,pitch=1,delay=0) {
   if (look.captions && soundLabels[name] && level >= .05) {
     const label = $('soundCaption');
     label.textContent = soundLabels[name] + (pan < -.35 ? ' · left' : pan > .35 ? ' · right' : '');
@@ -170,16 +175,16 @@ function streetSound(name,pan=0,level=1,pitch=1) {
   gain.gain.value=level;
   stereo.pan.value=pan;
   source.buffer=buffers.get(name);
-  source.playbackRate.value=pitch*(.96+Math.random()*.08);
+  source.playbackRate.value=name==='chime'?pitch:pitch*(.96+Math.random()*.08);
   source.connect(gain).connect(stereo).connect(a.bus);
   a.active++;
   source.onended=()=>{ a.active--; stereo.disconnect(); };
-  source.start();
+  source.start(ctx.currentTime+delay);
 }
-function soundAt(name,o,level=1,pitch=1) {
+function soundAt(name,o,level=1,pitch=1,delay=0) {
   if((!streetAudio && !look.captions) || !o) return;
   const p=soundPose(o.x,o.z,3.4);
-  if(p.d<20) streetSound(name,p.pan,level*p.gain,pitch);
+  if(p.d<20) streetSound(name,p.pan,level*p.gain,pitch,delay);
 }
 function shoeSurface(x,z) {
   const s=marketSite(x,z);

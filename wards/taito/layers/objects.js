@@ -135,6 +135,10 @@ function streetTarget() {
   // parcel reaches for it. Neither action should start a conversation.
   const reading=typeof nearInspectable==='function' && nearInspectable();
   if(!drink && reading && player.pitch>-.16) return null;
+  if (!drink && !carry) {
+    const bell=chimeTarget();
+    if(bell) return bell;
+  }
   if (!drink && parcel) {
     const target = teaTarget();
     if (target) return target;
@@ -206,6 +210,7 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'chime') { useChime(target.note); return true; }
   if (kind === 'finish') { chooseFinish(target.person); return true; }
   if (kind === 'grill') { useGrill(); return true; }
   if (kind === 'sample') { sampleTake(o); return true; }
@@ -229,6 +234,7 @@ function useStreet() {
   return true;
 }
 function cancelStreet(travel = false, carry = false) {
+  chimeReset();
   grillReset();
   sampleReset();
   endPull();
@@ -267,6 +273,7 @@ function cancelStreet(travel = false, carry = false) {
   dirty = true;
 }
 function streetStep(t) {
+  chimeStep(t);
   grillStep(t);
   sampleStep(t);
   pullStep(t);
@@ -276,7 +283,7 @@ function streetStep(t) {
     dirty = true;
     if (o.open === o.goal) {
       soundAt('stop',o);
-      if(o.goal) soundAt('bell',o,.68);
+      if(o.goal) shopBell(o);
     }
   }
   if (seat && (!seat.goal || seat.amount < 1)) {

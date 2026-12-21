@@ -76,6 +76,7 @@ function stampSample(d, mark) {
   const next = ['an indigo cup','a tea caddy','a porcelain vase'][samples.marks.indexOf(0)];
   hint(count===3 ? 'Set complete · Show Toki or Rin in Nakamise' :
     'Toki’s set · '+count+'/3 · Find '+next+' or use Browse a shop');
+  marketAdvance();
   savePlace();
 }
 function sampleStyle(kind) {

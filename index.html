@@ -58,6 +58,7 @@ h2{font-size:28px;letter-spacing:-.03em;margin:3px 0}
 #big{background:#233639;display:block;width:100%;height:min(58vh,490px);border-radius:12px;object-fit:contain}
 #destinations{display:flex;flex-direction:column;justify-content:center;gap:7px}
 #destinations button{background:#ffffff0b;border:1px solid #ffffff1a;border-radius:10px;padding:8px 11px;text-align:left;display:flex;gap:13px;align-items:center;font-weight:600;line-height:1.45}
+#overlay button:focus-visible,#overlay input:focus-visible{outline:2px solid var(--gold);outline-offset:-3px}
 #destinations button:hover{background:#344648;border-color:#ffbc6380}
 .number{display:grid;place-items:center;background:#ffbc63;color:#1a2830;width:23px;height:23px;border-radius:50%;flex-shrink:0;font-weight:700;font-size:13px}
 #stopSearch{padding:7px 10px;border-radius:9px;border:1px solid #ffffff3a;background:#0d181e;color:#fff;font:14px inherit}
@@ -237,7 +238,7 @@ dt{text-align:right}dd{margin:0}
   <div id="mapLayout">
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
    <div id="destinations"><p>Select a stop or tap any street on the map.</p><label id="guideRow"><input type="checkbox" id="guideMe"> Guide me there on foot</label><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
-   <p id="share"><button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
+   <p id="share"><button class="back" id="marketMap" hidden>Market walk</button> <button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
   <div id="together" hidden>
@@ -252,6 +253,7 @@ dt{text-align:right}dd{margin:0}
    <button class="back" id="rideHelp" hidden>Ride the Sumida Sprint</button>
    <div id="reflectionStops" hidden>
     <strong>Shops and windows</strong>
+    <button id="visitChimes">Rin’s wind chimes</button>
     <button id="visitGrill">Jun’s senbei grill</button>
     <button id="browseShop">Browse a shop · Toki’s set</button>
     <p>Turn a cup, caddy and vase a quarter turn each. Stamp a sun or moon, then visit Toki or Rin. Browse again to find the next piece.</p>
@@ -7410,7 +7412,10 @@ async function landmarks() {
 		  at(s * 3.86, z, (s * PI) / 2, () => {
 			if (s < 0 && i === 9) teaStall();
 			else stall(k, true, s > 0 && i === 19);
-			if(s===1 && i===10) teaPaperStand();
+			if(s===1 && i===10) {
+			  teaPaperStand();
+			  at(-1.58,.35,0,chimeStand);
+			}
 			nakamiseHardware(s,i);
 			if(s===1 && i===8) at(-1.55,.4,0,grillStand);
 			residentPost(s,i);
@@ -12726,6 +12731,141 @@ function billboard(b, look, base) {
   });
 }
 
+// Rin's dyed streamers hang above the paper stack. The bells are part of
+// the market batch. One reusable ring marks the note even with audio off.
+const chimes={
+  spot:null, bells:[], ring:null, flash:0, round:0, tune:'',
+  names:['Blue','Red','Gold'], songs:['132','2312','31213'],
+  play:null
+};
+function chimeStand() {
+  chimes.spot=streetObject(0,0);
+  box(0,2.49,0,1.22,.055,.065,0x492117);
+  for(const x of [-.55,.55]) {
+	pole(x,2.53,0,.012,.67,gold,6);
+	box(x,2.475,0,.06,.084,.078,gold);
+  }
+  for(let i=0;i<3;i++) {
+	const x=(i-1)*.39, tint=[0x2262a8,0xd33c32,0xf4a829][i];
+	chimes.bells.push(streetObject(x,0));
+	pole(x,1.57,0,.006,.93,0x412522,6);
+	pole(x,2.039,0,.026,.041,gold);
+	pole(x,1.846,0,.125,.025,gold,16,.136);
+	pole(x,1.871,0,.136,.081,tint,16,.13);
+	pole(x,1.952,0,.13,.061,tint,16,.087);
+	pole(x,2.013,0,.087,.026,tint,16,.031);
+	pole(x,1.793,0,.029,.047,gold);
+	pole(x,1.889,0,.137,.009,0xffeed4,16,.136,'glow');
+	box(x,1.478,0,.082,.258,.009,tint);
+	for(let j=0;j<=i;j++) box(x,1.595+.032*(j-i/2),.006,.061,.016,.005,0xffeed4,'glow');
+  }
+}
+function visitChimes() {
+  const o=chimes.spot;
+  if(!o) return;
+  travel(['Rin’s wind chimes','',o.x-o.s*1.28,o.z+o.c*1.28,Math.atan2(o.s,o.c),.21]);
+  hint(streetObjects.drink || teaTrip.item?.grip ? 'Free your hands to play' :
+	chimes.round===3?'Play three notes to change the shop bells':'Watch the rings, then aim and repeat');
+}
+function chimeTarget() {
+  const c=chimes,o=c.spot;
+  if(!o || Math.abs(player.x-o.x)>2.6 || Math.abs(player.z-o.z)>2.6) return null;
+  const [u,v]=relativeTo(o,player.x,player.z);
+  const fx=Math.sin(player.yaw),fz=-Math.cos(player.yaw),f=fx*o.s-fz*o.c;
+  if(v<.22 || f<.35) return null;
+  const d=v/f, x=u+d*(fx*o.c+fz*o.s), y=1.664+d*Math.tan(player.pitch);
+  if(d>2.1 || Math.abs(x)>.62 || y<1.51 || y>2.34 || !streetReach(fx,fz,d-.08)) return null;
+  const note=x<-.195?1:x>.195?3:2, name=c.names[note-1], p=c.play;
+  let action;
+  if(c.round===3) action='Compose · '+name+' '+((p?.index||0)+1)+'/3';
+  else if(!p) action='Hear Rin’s tune · '+(c.round+1)+'/3';
+  else if(p.listen) action='Watch · '+c.names[p.song[p.index]-1]+' '+(p.index+1)+'/'+p.song.length;
+  else action='Echo · '+name+' '+(p.index+1)+'/'+p.song.length;
+  return {kind:'chime',note,action};
+}
+function ringChime(note) {
+  const c=chimes,o=c.bells[note-1];
+  if(!c.ring) {
+	c.ring=new T.Mesh(new T.TorusGeometry(.164,.012,6,32),
+	  new T.MeshBasicMaterial({color:0xfff0a3,toneMapped:false}));
+	// Keep the gameplay cue out of the glass and water capture cameras.
+	camera.layers.enable(3);
+	c.ring.layers.set(3);
+	scene.add(c.ring);
+  }
+  placeAt(o,c.ring,0,1.94,.066);
+  c.ring.visible=true;
+  c.flash=.52;
+  soundAt('chime',o,1,[1,1.25,1.5][note-1]);
+  dirty=true;
+}
+function chimeReset() {
+  chimes.play=null;
+  chimes.flash=0;
+  if(chimes.ring) chimes.ring.visible=false;
+  dirty=true;
+}
+function useChime(note) {
+  const c=chimes;
+  if(c.round===3) {
+	const p=c.play ??= {index:0,song:''};
+	ringChime(note);
+	p.song+=note;
+	if(++p.index===3) {
+	  c.tune=p.song;
+	  c.play=null;
+	  hint('Shop bells set · Open a sliding door');
+	  marketAdvance();
+	  savePlace();
+	}
+	return;
+  }
+  if(!c.play) {
+	c.play={song:c.songs[c.round],index:0,listen:true,time:0};
+	ringChime(c.play.song[0]);
+	return;
+  }
+  const p=c.play;
+  if(p.listen) return;
+  ringChime(note);
+  if(note!==Number(p.song[p.index])) {
+	c.play=null;
+	hint('Rin · Try again from the first note');
+  } else if(++p.index===p.song.length) {
+	c.play=null;
+	c.round++;
+	hint(c.round===3?'Rin · Pick three notes for our shop doors':'Rin · Perfect! Ready for a longer tune?');
+	marketAdvance();
+	savePlace();
+  }
+}
+function chimeStep(dt) {
+  const c=chimes,p=c.play;
+  if(!p && !c.flash) return;
+  if(Math.hypot(player.x-c.spot.x,player.z-c.spot.z)>2.85 || streetObjects.drink ||
+	  samples.held || teaTrip.item?.grip || market.talking) return chimeReset();
+  if(c.flash && (c.flash=Math.max(0,c.flash-dt))===0) {
+	c.ring.visible=false;
+	dirty=true;
+  }
+  if(!p?.listen) return;
+  p.time+=dt;
+  // Never skip a cue on a slow frame. There is no time limit to answer.
+  if(p.time<.88) return;
+  p.time=0;
+  if(++p.index<p.song.length) ringChime(p.song[p.index]);
+  else {
+	p.listen=false;
+	p.index=0;
+	hint('Aim at each bell and repeat the tune');
+	dirty=true;
+  }
+}
+function shopBell(o) {
+  if(!chimes.tune || !marketSite(o.x,o.z)) return soundAt('bell',o,.68);
+  for(let i=0;i<3;i++) soundAt('chime',o,.73,[1,1.25,1.5][chimes.tune[i]-1],i*.19);
+}
+
 // Private notes belong to one fictional character. Save event codes only,
 // never spoken text, names supplied by a player, a recording or a route.
 const marketSave='tokyo-walk:taito:shopkeepers';
@@ -12785,6 +12925,14 @@ function residentLine(m) {
   }
   if(r.id==='ren' && (grill.recipes&1))
 	return ['Two golden sides! That gentle crunch is just right for my maple sweets.','両面きつね色ですね。もみじのお菓子にぴったりです。'];
+  if(r.id==='rin' && chimes.round) {
+	if(chimes.tune && markedCount()===3) return samples.marks.filter(n=>n===1).length>=2 ?
+	  ['When I hear your tune I think of the saffron cloth around your sun cups.','あなたの曲を聞くと、太陽の器を包んだ山吹色の布を思い出します。'] :
+	  ['Hear that? I think your tune and the indigo silk around your moon set go so well together.','あなたの曲と月の器を包む藍色の絹はよく合いますね。'];
+	if(chimes.tune) return ['That’s your tune I hear when the doors open! Play three new notes to change it.','お店の戸を開けると、あなたの曲が聞こえますね。'];
+	if(chimes.round===3) return ['Now make it yours. Play any three notes and I’ll hang them over the sliding doors.','好きな音を三つ選んでください。店の戸に飾りましょう。'];
+	return ['I’ve got a longer tune for you. Look for my three wind chimes above the indigo paper.','次は少し長い曲ですよ。藍色の紙の上の風鈴を見てください。'];
+  }
   if(r.id==='toki' || r.id==='rin') {
 	const count=markedCount();
 	if(count===3) {
@@ -15902,6 +16050,7 @@ function useGrill() {
 	soundAt('bell',grill.spot,.78,bit===4?1.3:1);
 	hint(grill.recipes===7 && !grill.finish ? '3/3 · Ask Jun for nori or Ren for maple' :
 	  title+' · '+grillCount()+'/3');
+	marketAdvance();
 	savePlace();
   }
   dirty=true;
@@ -20897,6 +21046,45 @@ function marketShade(x,z) {
   return p ? T.MathUtils.smoothstep(p.depth,-.96,1.29) : 0;
 }
 
+// Keep the walking guide anchored to the actual counter, even when a
+// style was stamped elsewhere. Changing guides never resets shop work.
+function marketGoal() {
+  const missing=samples.marks.indexOf(0);
+  let o,title,detail;
+  if(missing>=0) {
+	o=samples.counters[missing];
+	title=samples.names[missing];
+	detail='Look down · Turn and stamp';
+  } else if(grill.recipes!==7) {
+	o=grill.spot;
+	title='Jun’s grill';
+	detail=!(grill.recipes&1)?'Gold on both sides':!(grill.recipes&2)?'Dark on both sides':'One gold, one dark';
+  } else if(!chimes.tune) {
+	o=chimes.spot;
+	title='Rin’s bells';
+	detail=chimes.round===3?'Play three notes':'Look up · Repeat the tune';
+  }
+  if(!o) return null;
+  return Object.assign([title,detail,o.x-o.s*1.14,o.z+o.c*1.14],{marketTrail:true});
+}
+function marketAdvance() {
+  if(!guide?.marketTrail) return;
+  guide=marketGoal();
+  if(!guide) hint('Market walk complete · Your tune rings on Nakamise');
+}
+function marketMap() {
+  const b=$('marketMap');
+  b.hidden=false;
+  const count=markedCount()+grillCount()+chimes.round+Number(!!chimes.tune);
+  b.textContent=guide?.marketTrail?'Stop market walk':count===10?'Market walk ✓ · Visit bells':'Market walk · '+count+'/10';
+  b.onclick=()=>{
+	if(guide?.marketTrail) return setGuide(guide);
+	const goal=marketGoal();
+	if(goal) setGuide(goal);
+	else visitChimes();
+  };
+}
+
 // Market streets: Ameyoko's open stalls along the elevated line and the
 // kitchenware wholesalers of Kappabashi. Each market bay has one seeded plan
 // (marketPlan). marketBay draws it in the detail layer and marketBlocks
@@ -23358,6 +23546,10 @@ function streetTarget() {
   // parcel reaches for it. Neither action should start a conversation.
   const reading=typeof nearInspectable==='function' && nearInspectable();
   if(!drink && reading && player.pitch>-.16) return null;
+  if (!drink && !carry) {
+	const bell=chimeTarget();
+	if(bell) return bell;
+  }
   if (!drink && parcel) {
 	const target = teaTarget();
 	if (target) return target;
@@ -23429,6 +23621,7 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'chime') { useChime(target.note); return true; }
   if (kind === 'finish') { chooseFinish(target.person); return true; }
   if (kind === 'grill') { useGrill(); return true; }
   if (kind === 'sample') { sampleTake(o); return true; }
@@ -23452,6 +23645,7 @@ function useStreet() {
   return true;
 }
 function cancelStreet(travel = false, carry = false) {
+  chimeReset();
   grillReset();
   sampleReset();
   endPull();
@@ -23490,6 +23684,7 @@ function cancelStreet(travel = false, carry = false) {
   dirty = true;
 }
 function streetStep(t) {
+  chimeStep(t);
   grillStep(t);
   sampleStep(t);
   pullStep(t);
@@ -23499,7 +23694,7 @@ function streetStep(t) {
 	dirty = true;
 	if (o.open === o.goal) {
 	  soundAt('stop',o);
-	  if(o.goal) soundAt('bell',o,.68);
+	  if(o.goal) shopBell(o);
 	}
   }
   if (seat && (!seat.goal || seat.amount < 1)) {
@@ -35270,6 +35465,7 @@ function recyclingPose(d) {
 function saveStreet() {
   const {drink:d,seat}=streetObjects;
   const out={version:1,recipes:grill.recipes,finish:grill.finish,marks:samples.marks.slice()};
+  out.chimes=[chimes.round,chimes.tune];
   if(typeof market!=='undefined') out.marketPhase=market.elapsed%240;
   if(d && !d.box && ['raise','held','sip','empty','recycle'].includes(d.state)) {
 	const empty = d.state==='empty' || d.state==='recycle' ||
@@ -35279,11 +35475,22 @@ function saveStreet() {
   if(seat?.goal) out.bench=[seat.o.x,seat.o.z,seat.u,seat.side];
   return out;
 }
-function restoreStreet(record) {
+function restoreShops(record) {
   if(record?.version!==1) return;
   restoreMarks(record.marks);
+  if(Array.isArray(record.chimes)) {
+	const [round,tune]=record.chimes;
+	if(Number.isInteger(round) && round>=0 && round<=3) {
+	  chimes.round=round;
+	  chimes.tune=round===3 && typeof tune==='string' && /^[123]{3}$/.test(tune) ? tune : '';
+	}
+  }
   if(Number.isInteger(record.recipes) && record.recipes>=0 && record.recipes<8) grill.recipes=record.recipes;
   if(record.recipes===7 && ['ren','jun'].includes(record.finish)) grill.finish=record.finish;
+}
+function restoreStreet(record) {
+  if(record?.version!==1) return;
+  restoreShops(record);
   const {can,bench}=record;
   if(!streetObjects.drink && !teaTrip.item?.grip && Array.isArray(can) &&
 	 Number.isInteger(can[0]) && can[0]>=0 && can[0]<drinkTypes.length && typeof can[1]==='boolean') {
@@ -36643,6 +36850,7 @@ function stampSample(d, mark) {
   const next = ['an indigo cup','a tea caddy','a porcelain vase'][samples.marks.indexOf(0)];
   hint(count===3 ? 'Set complete · Show Toki or Rin in Nakamise' :
 	'Toki’s set · '+count+'/3 · Find '+next+' or use Browse a shop');
+  marketAdvance();
   savePlace();
 }
 function sampleStyle(kind) {
@@ -40459,6 +40667,11 @@ function streetSample(name, rate) {
 	  layer(t,.016,.055,2345);
 	  layer(t,.011,.068,0,.44);
 	}
+  } else if(name==='chime') {
+	layer(0,.211,.127,698.46);
+	layer(0,.165,.054,1399);
+	layer(.001,.078,.034,2591);
+	layer(.002,.008,.068,0,.74);
   } else if(name==='sizzle') {
 	layer(0,.14,.115,0,-.35,.015);
 	for(let i=0;i<24;i++) layer(.35*rand(),.004,.09,0,.84,.0005);
@@ -40552,13 +40765,13 @@ function bindStreetAudio() {
   };
 }
 const soundLabels = {
-  sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
+  chime:'Wind chime', sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
   tab:'Can opens', tin:'Tin set down', cloth:'Paper rustles', rattle:'Can rattles',
   emptyTile:'Empty can clatters', emptyRoad:'Empty can clatters',
   fullTile:'Can hits the tiles', fullRoad:'Can hits the road', boxRoad:'Carton drops', boxTile:'Carton drops',
 };
 let captionTimer;
-function streetSound(name,pan=0,level=1,pitch=1) {
+function streetSound(name,pan=0,level=1,pitch=1,delay=0) {
   if (look.captions && soundLabels[name] && level >= .05) {
 	const label = $('soundCaption');
 	label.textContent = soundLabels[name] + (pan < -.35 ? ' · left' : pan > .35 ? ' · right' : '');
@@ -40579,16 +40792,16 @@ function streetSound(name,pan=0,level=1,pitch=1) {
   gain.gain.value=level;
   stereo.pan.value=pan;
   source.buffer=buffers.get(name);
-  source.playbackRate.value=pitch*(.96+Math.random()*.08);
+  source.playbackRate.value=name==='chime'?pitch:pitch*(.96+Math.random()*.08);
   source.connect(gain).connect(stereo).connect(a.bus);
   a.active++;
   source.onended=()=>{ a.active--; stereo.disconnect(); };
-  source.start();
+  source.start(ctx.currentTime+delay);
 }
-function soundAt(name,o,level=1,pitch=1) {
+function soundAt(name,o,level=1,pitch=1,delay=0) {
   if((!streetAudio && !look.captions) || !o) return;
   const p=soundPose(o.x,o.z,3.4);
-  if(p.d<20) streetSound(name,p.pan,level*p.gain,pitch);
+  if(p.d<20) streetSound(name,p.pan,level*p.gain,pitch,delay);
 }
 function shoeSurface(x,z) {
   const s=marketSite(x,z);
@@ -61498,11 +61711,11 @@ function hud() {
   if (guide) {
 	const left = Math.hypot(guide[2] - x, guide[3] - z);
 	const delivery = typeof teaGuiding === 'function' && teaGuiding();
-	if (delivery && left < 3) $('street').textContent = guide[0] + ' · ' + guide[1];
-	else if (!delivery && left < 15) {
+	if ((delivery && left < 3) || (guide.marketTrail && left < 1.8)) $('street').textContent = guide[0] + ' · ' + guide[1];
+	else if (!delivery && !guide.marketTrail && left < 15) {
 	  hint('You reached ' + (stops.includes(guide) ? guide[0] : 'the map pin'));
 	  guide = null;
-	} else $('street').textContent = guide[0] + ' · ' + (delivery ? Math.round(left) + ' m' : left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
+	} else $('street').textContent = guide[0] + ' · ' + (delivery || guide.marketTrail ? Math.round(left) + ' m' : left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
   }
 }
 // Puts the camera at the player's eye.
@@ -61626,6 +61839,7 @@ function menu(name) {
   $('inspect').hidden = name !== 'inspect';
   $('together').hidden = name !== 'together';
   if (name === 'map') {
+	if(typeof marketMap==='function') marketMap();
 	$('stopSearch').value = '';
 	$('stopSearch').oninput?.();
 	$('shareNote').textContent = 'Anyone who opens the link starts where you stand.';
@@ -61658,7 +61872,7 @@ function setGuide(s) {
   if (typeof sprintEnd === 'function') sprintEnd();
   guide = guide === s ? null : s;
   menu();
-  hint(guide ? 'Walk to ' + (stops.includes(s) ? s[0] : 'the map pin') + '. Follow the orange mark on the compass' : 'Guide cleared');
+  hint(guide ? 'Walk to ' + (stops.includes(s) || s.marketTrail ? s[0] : 'the map pin') + '. Follow the orange mark on the compass' : 'Guide cleared');
 }
 function travel(stop) {
   for (const _ of journey(stop));
@@ -61832,6 +62046,7 @@ function bindLook() {
 	  travel(stop);
 	  hint(look.rich ? 'Step sideways to follow the reflections' : 'Turn on Rich effects in Controls for live reflections');
 	};
+	$('visitChimes').onclick = visitChimes;
 	$('visitGrill').onclick = visitGrill;
 	$('browseShop').onclick = browseShop;
 	$('windowStreet').onclick = () => visit(['Kaminarimon windows', '', -16, -12, 1.98, .36]);
@@ -62232,10 +62447,16 @@ function gamepad(t) {
   else if (pressed(12) && overlay.hidden && typeof teaJournal==='function') teaJournal();
   else if (!overlay.hidden && !$('teaJournal').hidden && [12,13,14,15].some(pressed))
 	teaMenuMove(pressed(12)||pressed(14)?-1:1);
+  else if (!overlay.hidden && (!$('mapLayout').hidden || !$('help').hidden) && [12,13,14,15].some(pressed)) {
+	const items=[...overlay.querySelectorAll('button,input[type=checkbox]')].filter(el=>el.offsetParent && !el.disabled);
+	const index=Math.max(0,items.indexOf(document.activeElement));
+	const delta=pressed(12)||pressed(14)?-1:1;
+	items[(index+delta+items.length)%items.length]?.focus();
+  }
   else if (pressed(3)) light();
   // A inspects the sign in front of you, or presses the focused menu button;
   // X saves a photo of the view.
-  else if (pressed(0)) overlay.hidden ? inspect() : document.activeElement?.closest('#overlay button')?.click();
+  else if (pressed(0)) overlay.hidden ? inspect() : document.activeElement?.closest('#overlay button,#overlay input[type=checkbox]')?.click();
   else if (pressed(2) && overlay.hidden) photo();
   if (!overlay.hidden) return { move: [0, 0], run: false };
   const lx = dead(g.axes[2] || 0),
@@ -62518,7 +62739,7 @@ function savePlace() {
   }
   try {
 	// A street pin is kept as its own field; stop guides stay an index.
-	const pin = guide && !stops.includes(guide) && !(typeof teaGuiding === 'function' && teaGuiding()) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
+	const pin = guide?.marketTrail ? { marketTrail:true } : guide && !stops.includes(guide) && !(typeof teaGuiding === 'function' && teaGuiding()) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
 	const street = typeof saveStreet==='function' ? saveStreet() : undefined;
 	const scene = typeof saveScene==='function' ? saveScene() : undefined;
 	const teaMuted = !!scene && !guide;
@@ -62685,11 +62906,12 @@ async function start() {
   for (const _ of journey(place,saved?.scene)) await loadPause();
   // Keep guiding to the stop or street pin you were walking to before the reload.
   if (saved && typeof restoreStreet==='function') restoreStreet(saved.street);
-  // A shared spot overrides the pose and carried items, not the pottery collection.
-  if (linked && typeof restoreMarks==='function') restoreMarks(savedPlace()?.street?.marks);
+  // Follow a shared location without importing a saved seat or held can.
+  if (linked && typeof restoreShops==='function') restoreShops(savedPlace()?.street);
   if (saved && typeof restoreGround==='function') restoreGround(saved.scene);
   if (saved && typeof freightStep==='function') freightStep(0);
   if (saved) guide = Number.isInteger(saved.guide) && stops[saved.guide] ? stops[saved.guide] : savedPin(saved.pin);
+  if (saved?.marketTrail===true && !guide && typeof marketGoal==='function') guide=marketGoal();
   if (!guide && typeof teaFollow === 'function' && !linked && !saved?.teaMuted) teaFollow(saved?.scene?.version===2);
   followClock();
   setInterval(followClock, 60000);
@@ -62718,7 +62940,7 @@ async function start() {
   else if (saved)
 	hint(
 	  guide
-		? 'Welcome back. Still walking to ' + (stops.includes(guide) || (typeof teaGuiding==='function' && teaGuiding()) ? guide[0] : 'the map pin')
+		? 'Welcome back. Still walking to ' + (stops.includes(guide) || guide.marketTrail || (typeof teaGuiding==='function' && teaGuiding()) ? guide[0] : 'the map pin')
 		: 'Welcome back. Press R to return to ' + stops[0][0],
 	);
 }

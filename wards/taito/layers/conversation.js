@@ -57,6 +57,14 @@ function residentLine(m) {
   }
   if(r.id==='ren' && (grill.recipes&1))
     return ['Two golden sides! That gentle crunch is just right for my maple sweets.','両面きつね色ですね。もみじのお菓子にぴったりです。'];
+  if(r.id==='rin' && chimes.round) {
+    if(chimes.tune && markedCount()===3) return samples.marks.filter(n=>n===1).length>=2 ?
+      ['When I hear your tune I think of the saffron cloth around your sun cups.','あなたの曲を聞くと、太陽の器を包んだ山吹色の布を思い出します。'] :
+      ['Hear that? I think your tune and the indigo silk around your moon set go so well together.','あなたの曲と月の器を包む藍色の絹はよく合いますね。'];
+    if(chimes.tune) return ['That’s your tune I hear when the doors open! Play three new notes to change it.','お店の戸を開けると、あなたの曲が聞こえますね。'];
+    if(chimes.round===3) return ['Now make it yours. Play any three notes and I’ll hang them over the sliding doors.','好きな音を三つ選んでください。店の戸に飾りましょう。'];
+    return ['I’ve got a longer tune for you. Look for my three wind chimes above the indigo paper.','次は少し長い曲ですよ。藍色の紙の上の風鈴を見てください。'];
+  }
   if(r.id==='toki' || r.id==='rin') {
     const count=markedCount();
     if(count===3) {

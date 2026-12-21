@@ -58,6 +58,7 @@ h2{font-size:28px;letter-spacing:-.03em;margin:3px 0}
 #big{background:#233639;display:block;width:100%;height:min(58vh,490px);border-radius:12px;object-fit:contain}
 #destinations{display:flex;flex-direction:column;justify-content:center;gap:7px}
 #destinations button{background:#ffffff0b;border:1px solid #ffffff1a;border-radius:10px;padding:8px 11px;text-align:left;display:flex;gap:13px;align-items:center;font-weight:600;line-height:1.45}
+#overlay button:focus-visible,#overlay input:focus-visible{outline:2px solid var(--gold);outline-offset:-3px}
 #destinations button:hover{background:#344648;border-color:#ffbc6380}
 .number{display:grid;place-items:center;background:#ffbc63;color:#1a2830;width:23px;height:23px;border-radius:50%;flex-shrink:0;font-weight:700;font-size:13px}
 #stopSearch{padding:7px 10px;border-radius:9px;border:1px solid #ffffff3a;background:#0d181e;color:#fff;font:14px inherit}
@@ -237,7 +238,7 @@ dt{text-align:right}dd{margin:0}
   <div id="mapLayout">
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
    <div id="destinations"><p>Select a stop or tap any street on the map.</p><label id="guideRow"><input type="checkbox" id="guideMe"> Guide me there on foot</label><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
-   <p id="share"><button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
+   <p id="share"><button class="back" id="marketMap" hidden>Market walk</button> <button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
   <div id="together" hidden>
@@ -252,6 +253,7 @@ dt{text-align:right}dd{margin:0}
    <button class="back" id="rideHelp" hidden>Ride the Sumida Sprint</button>
    <div id="reflectionStops" hidden>
     <strong>Shops and windows</strong>
+    <button id="visitChimes">Rin’s wind chimes</button>
     <button id="visitGrill">Jun’s senbei grill</button>
     <button id="browseShop">Browse a shop · Toki’s set</button>
     <p>Turn a cup, caddy and vase a quarter turn each. Stamp a sun or moon, then visit Toki or Rin. Browse again to find the next piece.</p>

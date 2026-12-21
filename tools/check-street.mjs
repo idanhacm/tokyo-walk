@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as T from '../vendor/three.module.min.js';
 
 const layer = (name) => 'wards/taito/layers/' + name + '.js';
-const files = ['src/engine.js', ...['glass', 'grill', 'hand', 'drinks', 'shop-samples', 'objects', 'loose', 'routine', 'errand', 'errand-route', 'errand-journal', 'errand-cart', 'market-fronts', 'street-mix', 'street-audio', 'conversation'].map(layer)];
+const files = ['src/engine.js', ...['glass', 'chimes', 'grill', 'hand', 'drinks', 'shop-samples', 'objects', 'loose', 'routine', 'errand', 'errand-route', 'errand-journal', 'errand-cart', 'market-fronts', 'market-trail', 'street-mix', 'street-audio', 'conversation'].map(layer)];
 const sources = files.map((p) => readFileSync(p, 'utf8')).join('\n');
 const test = `
 const white=0xffffff, wood=0x563d25, gold=0xea9830, registering=false;
@@ -40,7 +40,7 @@ function face(o,d,offset=0){
 function frames(n) {
   for (let i=0;i<n;i++) { streetStep(1/60); streetCamera(); }
 }
-for (const name of ['step','wood','road','splash','squeak','cloth','bell','tin','voice','rattle','track','stop','tray','tab','sizzle','seal']) {
+for (const name of ['step','wood','road','splash','squeak','cloth','bell','tin','voice','rattle','track','stop','tray','tab','sizzle','seal','chime']) {
   const sample=streetSample(name,48000);
   assert.ok(sample.every(v=>Math.abs(v)<.6));
   assert.ok(sample.some(v=>Math.abs(v)>.01));
@@ -657,8 +657,116 @@ assert.equal(grill.recipes,0);
 restoreStreet(completed);
 assert.equal(grillCount(),3);
 assert.equal(grill.finish,'jun');
+// Above Rin's paper. Check aim in a rotated bay, playback at 4 fps,
+// a wrong answer, travel, composition and restoring a partial save.
+at(-62,58,.82,()=>{
+  chimes.spot=streetObject(0,0);
+  chimes.bells=[-.39,0,.39].map(x=>streetObject(x,0));
+  teaTrip.stock=streetObject(0,-.14);
+});
+const pointBell=n=>{
+  face(chimes.spot,1.28);
+  player.pitch=.21;
+  const b=chimes.bells[n-1];
+  player.yaw=Math.atan2(b.x-player.x,player.z-b.z);
+  assert.equal(streetTarget()?.note,n);
+};
+pointBell(2);
+teaTrip.job.stage='soaked';
+player.pitch=-.41;
+assert.equal(streetTarget()?.action,'Take fresh paper');
+pointBell(1);
+assert.ok(useStreet());
+const ring=chimes.ring;
+assert.ok(ring.layers.test(camera.layers));
+assert.ok(!ring.layers.test(glazing.camera.layers));
+assert.ok(ring.visible);
+assert.ok(useStreet());
+assert.equal(chimes.play.index,0);
+heat(4);
+assert.match(streetTarget().action,/Watch · Gold/);
+heat(8);
+assert.match(streetTarget().action,/Echo · Blue/);
+pointBell(3);
+assert.ok(useStreet());
+assert.equal(chimes.round,0);
+assert.equal(chimes.play,null);
+assert.ok(useStreet());
+cancelStreet(true);
+assert.equal(chimes.play,null);
+assert.equal(ring.visible,false);
+for(const song of ['132','2312','31213']) {
+  assert.ok(useStreet());
+  for(const note of song) {
+    assert.equal(chimes.play.song[chimes.play.index],note);
+    heat(4);
+  }
+  assert.equal(chimes.play.listen,false);
+  heat(35);
+  for(const note of song) {
+    pointBell(+note);
+    assert.ok(useStreet());
+  }
+  assert.equal(chimes.round,song.length-2);
+  assert.equal(chimes.ring,ring);
+}
+assert.match(residentLine(dyer)[0],/three notes/);
+assert.ok(useStreet());
+player.x+=4;
+heat(1);
+assert.equal(chimes.play,null);
+for(const note of [1,3,2]) {pointBell(note);assert.ok(useStreet());}
+assert.match(residentLine(dyer)[0],/your tune/);
+const songSave=saveStreet();
+assert.deepEqual(songSave.chimes,[3,'132']);
+for(const invalid of [[1,'112'],[3,''],[3,'012'],[3,312],[3,'1111']]) {
+  restoreStreet({version:1,chimes:invalid});
+  assert.equal(chimes.tune,'');
+}
+restoreStreet(songSave);
+assert.equal(chimes.tune,'132');
+const rings=[],originalSound=soundAt;
+soundAt=(...args)=>rings.push(args);
+shopBell({x:70,z:60});
+assert.equal(rings.pop()[0],'bell');
+shopBell({x:-16,z:-118});
+assert.deepEqual(rings.map(a=>a.slice(3)),[[1,0],[1.5,.19],[1.25,.38]]);
+soundAt=originalSound;
+// Spot links restore only the collection. A fresh market walk advances
+// independently of the tea route and cannot replace another map pin.
+const savedShops={...songSave,can:[1,false],bench:[0,0,0,1]};
+samples.marks=[0,0,0];
+grill.finish=chimes.tune=null;
+grill.recipes=chimes.round=0;
+samples.counters=chimes.bells;
+guide=marketGoal();
+assert.ok(guide.marketTrail);
+for(let i=0;i<3;i++) {
+  assert.equal(guide[0],samples.names[i]);
+  stampSample({o:{style:i}},2);
+}
+assert.equal(guide[0],'Jun’s grill');
+for(const [mask,expected] of [[0,/Gold/],[1,/Dark/],[3,/One gold/],[7,/Look up/]]) {
+  grill.recipes=mask;
+  marketAdvance();
+  assert.match(guide[1],expected);
+}
+chimes.round=3;
+marketAdvance();
+assert.match(guide[1],/three notes/);
+restoreShops(savedShops);
+assert.equal(streetObjects.drink,null);
+assert.equal(streetObjects.seat,null);
+assert.deepEqual(samples.marks,songSave.marks);
+assert.equal(grill.finish,'jun');
+assert.equal(chimes.tune,'132');
+marketAdvance();
+assert.equal(guide,null);
+guide=teaTrip.pin;
+marketAdvance();
+assert.equal(guide,teaTrip.pin);
 `;
 for (const reduced of [false,true]) {
   new Function('T','assert','matchMedia',sources+'\n'+test)(T,assert,()=>({matches:reduced}));
 }
-console.log('Glass, senbei grill, pottery seals, resident reactions, shop samples, doors, benches, loose objects, drink saves, recycling and tea delivery passed with normal and reduced motion.');
+console.log('Wind chimes, glass, senbei grill, pottery seals, resident reactions, shop samples, doors, benches, loose objects, drink saves, recycling and tea delivery passed with normal and reduced motion.');

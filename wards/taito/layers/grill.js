@@ -122,6 +122,7 @@ function useGrill() {
     soundAt('bell',grill.spot,.78,bit===4?1.3:1);
     hint(grill.recipes===7 && !grill.finish ? '3/3 · Ask Jun for nori or Ren for maple' :
       title+' · '+grillCount()+'/3');
+    marketAdvance();
     savePlace();
   }
   dirty=true;

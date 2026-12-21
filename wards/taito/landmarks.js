@@ -619,7 +619,10 @@ async function landmarks() {
           at(s * 3.86, z, (s * PI) / 2, () => {
             if (s < 0 && i === 9) teaStall();
             else stall(k, true, s > 0 && i === 19);
-            if(s===1 && i===10) teaPaperStand();
+            if(s===1 && i===10) {
+              teaPaperStand();
+              at(-1.58,.35,0,chimeStand);
+            }
             nakamiseHardware(s,i);
             if(s===1 && i===8) at(-1.55,.4,0,grillStand);
             residentPost(s,i);
