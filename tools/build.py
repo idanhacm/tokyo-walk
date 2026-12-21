@@ -162,13 +162,20 @@ def build(slug):
     engine = ["src/engine.js", "src/post.js", "src/city.js", "src/community.js", "src/sky.js", "src/clouds.js"]
     local = [folder / "scene.js", folder / "landmarks.js"]
     local.extend(sorted((ROOT / folder / "layers").glob("*.js")))
-    js = "\n".join(read(p) for p in engine + local + ["src/walk.js"])
-    # Compact indentation only in the generated bundle. Preserve every
-    # line, including GLSL directives, and leave the source files intact.
-    def indent(line):
-        spaces = len(line) - len(line.lstrip(" "))
-        return "\t" * (spaces // 4) + line[spaces - spaces % 4:]
-    js = "\n".join(indent(line) for line in js.split("\n"))
+    # Keep line numbers for diagnostics. In plain scripts leading spaces
+    # are insignificant. Retain the existing indentation of bundled
+    # template strings (including shader patches) and continued strings.
+    def compact(path):
+        source = read(path)
+        if "`" not in source and "\\\n" not in source:
+            return re.sub(r"^ +", "", source, flags=re.MULTILINE)
+
+        def indent(line):
+            spaces = len(line) - len(line.lstrip(" "))
+            return "\t" * (spaces // 4) + line[spaces - spaces % 4:]
+        return "\n".join(indent(line) for line in source.split("\n"))
+
+    js = "\n".join(compact(p) for p in engine + local + ["src/walk.js"])
     shell = read("src/shell.html").replace("@@WARD@@",ward["name"]).replace("@@JP@@",ward["japanese"])
     survey = read(folder / "attribution.html") if (ROOT / folder / "attribution.html").exists() else ""
     shell = shell.replace("@@SURVEY@@", survey.strip())

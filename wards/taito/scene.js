@@ -18,6 +18,7 @@ const stops = [
   ['Minowa', 'Northern Taitō', -503, -2070, 0.68, 0.11],
   ['Kuramae', 'Craft district', -269, 738, 0.48, 0.09],
   ['Asakusabashi', 'Station district', -1086, 1482, 0.02, 0.1],
+  ['Asakusa Florist', 'Step in · Face the flowers', -22.053, 15.205, 1.678, -.23],
 ];
 const markerOffsets = [
   [-72, 42],
@@ -27,6 +28,7 @@ const markerOffsets = [
   [-144, -58],
   [58, 27],
 ];
+markerOffsets[16] = [6, 84];
 const parks = [
   [-2080, -677, 458, 425, 970],
   [-2165, -363, 185, 365, 360],

@@ -98,9 +98,10 @@ function sprintBike() {
   const bike=new T.Group(), axles=[];
   for(const [k,y,z] of [[0,0,0],[1,.33,.55],[2,.33,-.55],[3,.28,.02]]) {
     const g=new T.BufferGeometry();
-    for(const attr of ['position','normal','color']) g.setAttribute(attr,geo.getAttribute(attr));
+    for(const attr of ['position','normal','color','pBike']) g.setAttribute(attr,geo.getAttribute(attr));
     g.setIndex(byPart[k]);
     const mesh=new T.Mesh(g,mat), pivot=new T.Group();
+    if(k===0) mesh.name='cycleFrame';
     mesh.position.set(0,-y,-z);
     mesh.receiveShadow=true;
     pivot.position.set(0,y,z);
@@ -109,6 +110,7 @@ function sprintBike() {
     axles.push(pivot);
   }
   sprintGloves(bike);
+  if(typeof flowerFit==='function') flowerFit(bike);
   return {bike,axles};
 }
 // Fit a pair of the walker's leather gloves to the bar ends. Bake the

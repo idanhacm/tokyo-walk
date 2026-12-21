@@ -122,6 +122,8 @@ function residentTarget() {
     if(grill.recipes===7 && grill.finish!==id && (id==='jun' || id==='ren'))
       return {kind:'finish',action:id==='jun'?'Choose nori':'Choose maple',person:market.talking};
     if(market.talking.who.id==='nami' && teaOffer()) return {kind:'tea',action:'Hear Nami’s request'};
+    const offer=typeof flowerOffer==='function' && flowerOffer(market.talking);
+    if(offer) return offer;
     return {kind:'talk',action:'Say goodbye',person:market.talking};
   }
   if(player.pitch<-.46 || player.pitch>.23) return null;
@@ -164,9 +166,9 @@ function speakMarket(m,line) {
     market.spoken=true;
   } catch {}
 }
-function talkTo(m) {
+function talkTo(m,response) {
   if(market.talking) return endConversation();
-  const [line,japanese]=residentLine(m);
+  const [line,japanese]=response || residentLine(m);
   market.talking=m;
   market.until=market.elapsed+8;
   market.timer=setTimeout(endConversation,8000);

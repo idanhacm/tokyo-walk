@@ -14,6 +14,12 @@ Press **V**, tap **Bike**, or use **D-pad right** on open ground. You start wher
 
 Pick a map guide while riding, or just explore. Press **Esc**, gamepad **B** or **Dismount** to keep exploring on foot. Where there’s room, the bike stays beside you. Look down at it and use the action to ride again. Your total cycling distance is stored locally when storage is available. Fast travel and reloading return you to walking. **B** on the keyboard still starts the separate Sumida Sprint.
 
+## Flowers for Nakamise
+
+Find **Asakusa Florist** on the map, about 50 metres south of Kaminarimon. Walk in through the open doorway, turn right and aim at a bunch on the stand or in the cooler. Press **E**, gamepad **A** or tap **Wrap**. Pick a different colour to swap, or choose the same colour again to return it. Other walk-in florists work too.
+
+Look down while cycling to see your bouquet. You can keep it or talk to Rin or Toki near the **Nakamise** stop. Use the action again to give the flowers. Rin matches the frame to the petals and Toki mixes a deeper shade. Walk away or cancel to keep the flowers. Your basket and latest finish stay in this browser when local storage is available.
+
 ## Take a break in Ueno
 
 Walk up to someone sitting by the fountain or on a bench and face them. Press **E**, gamepad **A** or tap **Chat** to find out what they like. With no other guide active, the orange mark points to a nearby vending machine. Aim at a can, dispense it and take it from the tray. Follow the mark back and offer the unopened drink. Try another flavour to hear a different response.
@@ -111,7 +117,7 @@ On touchscreens, move with the left stick and swipe the scene to turn. With a ga
 
 ### Current prototype
 
-Taitō has 16 stops, a mapped ward boundary, 40,468 simplified building footprints and 10,422 street line features. The 2024 PLATEAU survey supplied heights for 36,456 footprints through spatial matching. The remaining 4,012 use estimates. See the [Taitō build notes](wards/taito/README.md) for data sources and uncertainty.
+Taitō has 17 stops, a mapped ward boundary, 40,468 simplified building footprints and 10,422 street line features. The 2024 PLATEAU survey supplied heights for 36,456 footprints through spatial matching. The remaining 4,012 use estimates. See the [Taitō build notes](wards/taito/README.md) for data sources and uncertainty.
 
 Try **Nakamise at night** for lanterns and walk-in market stalls, and step through the open door of a convenience store, bookshop, ramen shop or izakaya around **Iriya**. Visit **Shinobazu Pond at golden hour** to see the reflections, or explore **Kuramae** for apartment balconies and storefronts. Around **Ameyoko** the railway runs overhead on a concrete viaduct. Press N to change the light, and look for long shadows and light shafts at golden hour. Each day brings its own weather, mostly fair in December, and wet streets mirror the shop signs after rain, while Tokyo Skytree stands above the eastern skyline across the Sumida. The clouds are volumetric, the night sky glows with the city's light, and the view is tone-mapped like a photograph. People in December coats, scarves and knit hats walk the pavements, temple grounds, markets and parks, in groups that talk and with children holding a parent's hand; they wait at the crossings for the walk light and cross together, sit on benches, queue at stalls, carry shopping bags and coffee, and put up umbrellas in the rain. City bicycles stand parked along the pavements. Smoothly shaped cars, buses, scooters and motorbikes keep left, signal before they turn, stop at working traffic lights and for people on the crossings, commuter trains stop at Okachimachi and Asakusabashi with their doors open, trees and shop curtains move in the breeze, every day brings its own sky of domed cumulus, rolls, cells or hooked cirrus, its clouds cast their shadows on the streets, sunlight bounces off the walls into the shaded side of a street, signs stack up the shop buildings and light up at night, your eyes adjust as you step from a sunny street into a shop, and the city runs on to the horizon.
 

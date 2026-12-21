@@ -349,6 +349,7 @@ function retailCheck(plan, room) {
 
 // Drawing.
 function retailRoom(room, plan) {
+  if(room.kind==='florist') flowerShop(room);
   const r = random(room.bay * 613 + 29),
     looks = retailLooks[room.kind],
     look = looks[Math.floor(r() * looks.length)];
@@ -398,16 +399,16 @@ function retailFixture(it, room, look, r) {
     case 'giftShelf':
       return retailGiftShelf(len, dep, body, board, r);
     case 'cabinet':
-      return retailCabinet(len, dep, h, body, edge, r);
+      return retailCabinet(len, dep, h, body, edge, r, room);
     case 'plantShelf':
       return retailPlantShelf(len, dep, h, body, board, r);
     case 'paperRack':
       return retailPaperRack(len, dep, h, body, r);
     case 'tiers':
-      return retailTiers(len, dep, h, body, edge, r);
+      return retailTiers(len, dep, h, body, edge, r, room);
     case 'tierIsland':
-      at(0, len, -PI / 2, () => retailTiers(len, dep, h, body, edge, r));
-      at(0, 0, PI / 2, () => retailTiers(len, dep, h, body, edge, r));
+      at(0, len, -PI / 2, () => retailTiers(len, dep, h, body, edge, r, room));
+      at(0, 0, PI / 2, () => retailTiers(len, dep, h, body, edge, r, room));
       return;
     case 'breadShelf':
     case 'bakeShelf':
@@ -665,7 +666,7 @@ function retailTeaTable(hw, hd, h, body, board, r) {
   at(0, 0, -PI / 2, () => retailGoods(-hd + 0.05, hd - 0.05, h, 0.25, 0.12, 'tins', r(), 'retailAtlas', 0));
 }
 // A glass-door cold cabinet of cut flowers.
-function retailCabinet(len, dep, h, body, edge, r) {
+function retailCabinet(len, dep, h, body, edge, r, room) {
   const top = h - 0.25,
     n = Math.max(1, Math.round(len / 0.8)),
     dw = len / n;
@@ -682,6 +683,7 @@ function retailCabinet(len, dep, h, body, edge, r) {
         col = Math.floor(r() * 8),
         tall = row ? 0.65 : 0.95;
       retailTurned(x, z, 0.15, [[0.09, 0], [0.12, 0.24]], 4, 'plain', 0xa8b0b6, 'retailLit', null);
+      flowerBucket(room,x,z,.25+tall*.76,col,dep);
       retailCross(x, z, 0.25, 0.38, tall, retailUV('flowers', col, 8), 'retailLit', r());
     }
   for (let i = 1; i < n; i++) retailBox(i * dw - 0.02, i * dw + 0.02, 0.15, top, dep - 0.06, dep, 0xd0d4d8, 'plain', 'b');
@@ -725,7 +727,7 @@ function retailPaperRack(len, dep, h, body, r) {
   }
 }
 // Stepped stands of buckets of cut flowers in colour groups, the front at z = dep.
-function retailTiers(len, dep, h, body, edge, r) {
+function retailTiers(len, dep, h, body, edge, r, room) {
   const steps = dep < 0.5 ? 2 : 3,
     sd = dep / steps;
   for (let k = 0; k < steps; k++) {
@@ -738,7 +740,9 @@ function retailTiers(len, dep, h, body, edge, r) {
       const x = 0.05 + (i + 0.5) * ((len - 0.1) / n),
         z = z0 + sd / 2;
       retailTurned(x, z, y + 0.03, [[0.1, 0], [0.13, 0.26]], 5, 'plain', 0xa8b0b6, 'retailAtlas', null);
-      retailCross(x, z, y + 0.12, 0.38, 0.55 + r() * 0.2, retailUV('flowers', (group + Math.floor(i / 2)) % 8, 8), 'retailAtlas', r());
+      const tall=.55+r()*.2,col=(group+Math.floor(i/2))%8;
+      flowerBucket(room,x,z,y+.12+tall*.76,col,dep);
+      retailCross(x,z,y+.12,.38,tall,retailUV('flowers',col,8),'retailAtlas',r());
     }
   }
 }
@@ -1433,8 +1437,14 @@ function retailSheet() {
           const x = x0 + (rnd() - 0.5) * 84,
             y = 20 + rnd() * 70,
             rad = big + rnd() * 5;
-          ellipse(pick(cols), x, y, rad, rad * 0.88);
-          ellipse('#ffffff40', x - rad * 0.25, y - rad * 0.25, rad * 0.45, rad * 0.4);
+          const tint=pick(cols);
+          ellipse('#28181b60',x,y+2,rad*.88,rad*.75);
+          for(let j=0;j<10;j++) {
+            const a=j*Math.PI/5+k;
+            ellipse(tint,x+Math.cos(a)*rad*.57,y+Math.sin(a)*rad*.49,rad*.52,rad*.27,a);
+            ellipse('#ffffff38',x+Math.cos(a)*rad*.69,y+Math.sin(a)*rad*.59,rad*.27,rad*.12,a);
+          }
+          ellipse(tint,x,y,rad*.47,rad*.43);
           ellipse(b === 6 ? '#5a3a1a' : '#00000030', x, y, rad * (b === 6 ? 0.45 : 0.25), rad * (b === 6 ? 0.45 : 0.25));
         }
         if (b === 4) for (let k = 0; k < 60; k++) ellipse('#ffffff', x0 + (rnd() - 0.5) * 90, 14 + rnd() * 90, 2.4, 2.4);

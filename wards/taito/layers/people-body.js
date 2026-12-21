@@ -943,7 +943,10 @@ function peopleBody(level) {
         for (const y of ys) {
           const t = (1.43 - y) / 0.4,
             cx = s * (0.048 + 0.022 * t),
-            cz = Math.max(chestFront(y), 0.06) + 0.014 + 0.004 * s;
+            // Let the fringe clear the coat's forward drape and its
+            // raised hem band. Keep both ends tucked at the knot.
+            drape = 0.027 * smooth(1.30, 1.07, y),
+            cz = Math.max(chestFront(y), 0.06) + 0.014 + 0.004 * s + drape;
           for (const [dx, dz] of [[hw, -th], [hw, th], [-hw, th], [-hw, -th]]) vert(cx + dx, y, cz + dz, B.chest, 0, Z.scarfEnds, dz > 0 ? 1 : 0.7, (dx + hw) / (2 * hw), t);
         }
         for (let i = 0; i + 1 < ys.length; i++)

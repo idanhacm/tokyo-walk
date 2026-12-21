@@ -156,6 +156,8 @@ function streetTarget() {
   }
   if (!drink && !carry) {
     if (grillInReach()) return {kind:'grill', action:grillAction()};
+    const bouquet=typeof flowerTarget==='function' && flowerTarget();
+    if(bouquet) return bouquet;
     const sample=sampleTarget();
     if (sample) return sample;
   }
@@ -219,7 +221,7 @@ function promptStreet() {
   $('dropItem').hidden = target?.kind==='talk' || !droppingAllowed() || !!item?.box;
   $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
-  $('streetActions').toggleAttribute?.('data-print',target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
+  $('streetActions').toggleAttribute?.('data-print',target?.kind==='flowers' || target?.kind==='gift' || target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
 function useStreet() {
@@ -227,6 +229,8 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'flowers') { wrapFlowers(target.color); return true; }
+  if (kind === 'gift') { giveFlowers(target.person); return true; }
   if (kind === 'visitor') { visitBench(target.person); return true; }
   if (kind === 'exhibit') { hangBird(target.i); return true; }
   if (kind === 'bird') { useBird(target); return true; }

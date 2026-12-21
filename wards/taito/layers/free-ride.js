@@ -259,6 +259,7 @@ function bikeStand() {
   shade.rotation.x=-Math.PI/2;
   shade.position.y=.024;
   group.add(shade);
+  if(typeof flowerFit==='function') flowerFit(group);
   scene.add(group);
   return group;
 }
