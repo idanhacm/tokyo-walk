@@ -5,13 +5,21 @@ import { readFileSync } from 'node:fs';
 import * as T from '../vendor/three.module.min.js';
 
 const layer = (name) => 'wards/taito/layers/' + name + '.js';
-const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'objects', 'street-audio'].map(layer)];
+const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'objects', 'errand', 'street-audio'].map(layer)];
 const sources = files.map((p) => readFileSync(p, 'utf8')).join('\n');
 const test = `
 const white=0xffffff, wood=0x563d25, gold=0xea9830, registering=false;
 const overlay={hidden:true}, loaded=new Set(), look={rich:true,life:false};
 const data={border:[-90,-90,90,-90,90,90,-90,90],water:[]};
 const button={hidden:true,lastChild:{}}, document={getElementById:()=>button}, innerWidth=1080;
+let guide=null, bob=0, blocked=false;
+const crowd={members:[]}, storage=new Map(), notes=[];
+const localStorage={
+  getItem(key) { if(blocked) throw Error('blocked'); return storage.get(key) ?? null; },
+  setItem(key,value) { if(blocked) throw Error('blocked'); storage.set(key,value); }
+};
+function hint(text){ notes.push(text); }
+paint=()=>new T.Texture();
 materials.plain = new T.MeshBasicMaterial();
 materials.clearPane = clearGlass();
 for (let i=0; i<4; i++) canLabels.push(new T.MeshStandardMaterial());
@@ -61,6 +69,13 @@ frames(90);
 approx(door.open,1);
 assert.ok(clear(door.x,door.z));
 face(door,-1.2);
+for(const bike of [false,true]) {
+  const dist=bike ? .62 : .05;
+  crowd.members.push({on:true,x:door.x-door.s*dist,z:door.z+door.c*dist,agent:{bike}});
+  assert.ok(useStreet()); frames(90);
+  approx(door.open,1);
+  crowd.members.pop();
+}
 assert.ok(useStreet());
 frames(90);
 assert.equal(clear(door.x,door.z),false);
@@ -196,7 +211,19 @@ for(let col=0;col<8;col++){
   assert.ok(useStreet()); frames(20);
   approx(closeFocus(), 0);
   assert.equal(streetObjects.drink.state,'held');
+  if (col===0) {
+    face(bench,1.05);
+    assert.equal(streetTarget().action,'Sit down');
+    assert.ok(useStreet()); frames(40);
+    assert.equal(streetTarget().action,'Open & drink');
+  }
   assert.ok(useStreet()); frames(100);
+  if (col===0) {
+    assert.equal(streetTarget().action,'Stand up');
+    assert.ok(useStreet()); frames(40);
+    assert.equal(streetObjects.seat,null);
+    face(machine,1.2);
+  }
   assert.ok(streetObjects.drink.hole.visible);
   assert.ok(useStreet()); frames(32);
   assert.equal(streetObjects.drink,null);
@@ -211,8 +238,101 @@ assert.ok(useStreet());
 cancelStreet(true);
 assert.equal(streetObjects.drink,null);
 assert.equal(scene.children.length,count);
+
+// The nearest of three competing fixtures wins. A solid wall blocks all three.
+const overlap=streetObject(46,46);
+streetObjects.doors.push({...overlap,goal:0});
+streetObjects.benches.push({...overlap,z:46.3,length:1.8});
+registerMachine(46,46.6);
+face(overlap,1.6);
+assert.equal(streetTarget().kind,'machine');
+obstacle(46,47,2,.12);
+assert.equal(streetTarget(),null);
+streetObjects.doors.pop();
+streetObjects.benches.pop();
+
+storage.set(teaSave,'{');
+assert.equal(readTeaOwner(),'home');
+storage.set(teaSave,JSON.stringify({version:0,owner:'held'}));
+assert.equal(readTeaOwner(),'home');
+combine(()=>{
+  teaTray('home',-26,-20,.96,0);
+  teaTray('destination',-23,-9,.93,0);
+});
+const {home,destination,item,pin}=teaTrip;
+const tinCount=scene.children.length;
+assert.throws(()=>teaTray('destination',-29,-9,.93,0),/Duplicate/);
+function verifyTin(owner) {
+  assert.equal(item.owner,owner);
+  assert.equal(item.transfer,null);
+  assert.equal(scene.children.filter(m=>m===item.can).length,1);
+  assert.equal(!!item.grip,owner==='held');
+  if(owner!=='held'){
+    assert.equal(scene.children.length,tinCount);
+    approx(item.can.position.x,teaTrip[owner].x);
+    approx(item.can.position.y,teaTrip[owner].y+.058);
+  }
+  if(!blocked) assert.equal(readTeaOwner(),owner);
+}
+verifyTin('home');
+face(home,2);
+assert.equal(streetTarget(),null);
+face(home,-.8);
+assert.equal(streetTarget(),null);
+face(home,1.15);
+assert.equal(streetTarget().action,'Take tea to fan stall');
+assert.ok(useStreet());
+assert.equal(useStreet(),false);
+assert.equal(readTeaOwner(),'home');
+cancelStreet(); verifyTin('home');
+assert.ok(useStreet());
+face(home,2.1);
+frames(1); verifyTin('home');
+face(home,1.15);
+blocked=true;
+assert.ok(useStreet()); frames(42); verifyTin('held');
+assert.equal(readTeaOwner(),'home');
+cancelStreet(); verifyTin('home');
+blocked=false;
+const ownPin=guide=['User pin','',0,0];
+assert.ok(useStreet()); frames(42); verifyTin('held');
+assert.equal(guide,ownPin);
+assert.ok(examineDrink()); frames(24);
+assert.equal(streetTarget().action,'Lower tea tin');
+cancelStreet(); verifyTin('held');
+assert.ok(!item.inspect);
+assert.ok(useStreet()); frames(42); verifyTin('home');
+assert.equal(guide,ownPin);
+guide=null;
+for(const angle of [-.27,0,.27]) {
+  face(home,1.15); player.yaw+=angle;
+  assert.ok(useStreet()); frames(42); verifyTin('held');
+  assert.equal(guide,pin);
+  face(door,1.2);
+  assert.ok(useStreet()); frames(80);
+  face(door,.5);
+  assert.ok(useStreet()); frames(80);
+  approx(door.open,1);
+  face(destination,1.15); player.yaw+=angle;
+  assert.equal(streetTarget().action,'Deliver tea');
+  assert.ok(useStreet());
+  assert.equal(readTeaOwner(),'held');
+  cancelStreet(true); verifyTin('held');
+  cancelStreet(); verifyTin('home');
+  assert.equal(guide,null);
+}
+face(home,1.15);
+assert.ok(useStreet()); frames(42);
+face(destination,1.15);
+assert.ok(useStreet()); frames(42); verifyTin('destination');
+assert.equal(guide,null);
+assert.equal(streetTarget().action,'Read thank-you note');
+assert.ok(useStreet()); frames(42); verifyTin('destination');
+assert.match(notes.at(-1),/Thank you/);
+face(home,1.15);
+assert.equal(streetTarget(),null);
 `;
 for (const reduced of [false,true]) {
   new Function('T','assert','matchMedia',sources+'\n'+test)(T,assert,()=>({matches:reduced}));
 }
-console.log('Street glass, doors, benches and drinks passed with normal and reduced motion.');
+console.log('Street glass, doors, benches, drinks and tea delivery passed with normal and reduced motion.');

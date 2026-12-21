@@ -122,7 +122,7 @@ dt{text-align:right}dd{margin:0}
 @media(max-height:510px){#mapLayout{display:grid;grid-template-columns:1fr 1fr}#destinations{max-height:52vh}#big{width:min(100%,54vh)}}
 #hint{max-width:80vw;text-align:center}
 @media(max-width:450px){#location h1{max-width:56vw;line-height:1.05}#street{right:10px;left:auto}}
-#streetActions{position:absolute;left:50%;transform:translateX(-50%);bottom:clamp(86px,16vh,175px);display:flex;gap:8px}
+#streetActions{position:absolute;left:50%;transform:translateX(-50%);bottom:clamp(86px,16vh,175px);display:flex;gap:8px;flex-wrap:wrap;width:max-content;max-width:96vw;justify-content:center}
 #streetActions button{display:flex;align-items:center;justify-content:center;gap:8px;border-radius:28px;min-height:46px;padding:10px 16px;white-space:nowrap;font-weight:600;touch-action:manipulation}
 #streetActions kbd{color:var(--gold);border-color:#ffbc6380}
 @media(pointer:coarse){#streetActions kbd{display:none}#streetActions{bottom:clamp(148px,26vh,220px)}}
@@ -150,6 +150,7 @@ dt{text-align:right}dd{margin:0}
  <div id="streetActions" hidden>
   <button class="glass" id="useObject" hidden><kbd>E</kbd><span>Use</span></button>
   <button class="glass" id="examineDrink" hidden><kbd>Q</kbd><span>Look closer</span></button>
+  <button class="glass" id="cancelCarry" aria-label="Return tea to the counter" hidden><kbd>Esc</kbd><span>Return tea</span></button>
  </div>
  <div id="reticle"></div>
  <button id="minimap" aria-label="Open ward map" title="Map (M)"><canvas id="mini" width="360" height="360"></canvas></button>
@@ -193,6 +194,7 @@ dt{text-align:right}dd{margin:0}
    <label><input id="streetSound" type="checkbox"> Footsteps, doors and drink sounds</label>
    <dl>
     <dt><kbd>Q</kbd> or LB</dt><dd>Look closer at a drink. Drag sideways or use the look controls to turn it. Press E to lower it.</dd>
+    <dt>Tea delivery</dt><dd>At Nakamise, look down at the tin beside the tasting cups. Take it north to the red tray at the fan stall. Tap Return tea or press Esc or B to return it to the tea shop.</dd>
     <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Esc or B puts a drink away or gets you up.</dd>
     <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back or right</dd>
     <dt>Mouse</dt><dd>Click the street to look freely, or drag to turn</dd>
@@ -6959,7 +6961,7 @@ function paperLight(x, y, z, k, r) {
       );
   for (let s of [-1, 1]) pole(x, y + (s * 1.27 - 0.096) * r, z, 0.64 * r, 0.195 * r, dark, 12);
 }
-function stall(k, nakamise = false) {
+function stall(k, nakamise = false, acceptsTea = false) {
   const bowls = nakamise && k % 6 === 0,
     fans = nakamise && k % 6 === 1,
     senbei = nakamise && k % 6 === 2,
@@ -7006,6 +7008,13 @@ function stall(k, nakamise = false) {
   }
   // Fan displays join the block's batches: about 3k triangles each, cheaper
   // drawn with the block than as four draw calls of their own.
+  // The east fan merchant keeps the delivery tray outside the display.
+  if (fans && acceptsTea) {
+    box(-1.46,.05,.16,.41,.88,.32,timber);
+    obstacle(-1.46,.16,.41,.32);
+    teaTray('destination',-1.46,.16,.93,0);
+    wall(-1.46,.63,.325,.32,.21,white,'signteaTag');
+  }
   if (fans) fanDisplay(k);
   else if (bowls) bowlDisplay(k);
   else if (senbei) senbeiDisplay(k);
@@ -7179,7 +7188,7 @@ async function landmarks() {
         if (gap(i)) continue;
         for (const s of [-1, 1]) {
           const k = i + (s > 0 ? 6 : 1);
-          at(s * 3.86, z, (s * PI) / 2, () => (s < 0 && i === 9 ? teaStall() : stall(k, true)));
+          at(s * 3.86, z, (s * PI) / 2, () => (s < 0 && i === 9 ? teaStall() : stall(k, true, s > 0 && i === 19)));
           for (const end of [-1, 1])
             if (gap(i - end))
               at(s * 5.86, z + end * 2.5, end > 0 ? 0 : PI, () => nakamiseEnd(s * end, k % 6, i === 0));
@@ -12792,6 +12801,17 @@ function drinkStep(t) {
   if (d.state === 'return' && d.t >= .42) removeDrink();
   dirty = true;
 }
+function carryPosition(can, sipping = false) {
+  // Draw held items in towards the chest before it hits a solid surface.
+  const reach = can.position.clone().applyQuaternion(camera.quaternion);
+  for (let f = .5; f <= 1; f += .125) {
+    if (!clear(camera.position.x + reach.x*f, camera.position.z + reach.z*f, .05)) {
+      can.position.multiplyScalar(Math.max(sipping ? 1 : .66, f - .125));
+      break;
+    }
+  }
+  can.position.applyQuaternion(camera.quaternion).add(camera.position);
+}
 function positionDrink(d) {
   const { t, can, state } = d;
   d.button.visible = state === 'drop' && t < .3;
@@ -12805,7 +12825,7 @@ function positionDrink(d) {
     return;
   }
   can.visible = true;
-  const lift = state === 'raise' ? T.MathUtils.smoothstep(t,0,.56) : 1;
+  const lift = state === 'raise' ? T.MathUtils.smoothstep(t,.09,.56) : 1;
   const sip = state === 'sip' ? T.MathUtils.smoothstep(t,.25,.83) * (1-T.MathUtils.smoothstep(t,1.09,1.62)) : 0;
   const down = state === 'return' ? T.MathUtils.smoothstep(t,0,.42) : 0;
   d.hole.visible = state === 'empty' || state === 'return' || state === 'sip' && t > .16;
@@ -12814,15 +12834,7 @@ function positionDrink(d) {
   const sway = typeof bob === 'number' && !reduced ? bob * (1-close) * (1-sip) : 0;
   const side = Math.min(.112, camera.aspect * .088);
   can.position.set((side*(1-close)+.004*close)*(1-sip) + sway*.19, -.073+.062*close+.033*sip-.34*down-sway*.48, -.361+.217*sip+.103*close);
-  // Draw the can in towards the chest before it hits a solid surface.
-  const reach = can.position.clone().applyQuaternion(camera.quaternion);
-  for (let f = .5; f <= 1; f += .125) {
-    if (!clear(camera.position.x + reach.x*f, camera.position.z + reach.z*f, .05)) {
-      can.position.multiplyScalar(Math.max(sip > .15 ? 1 : .66, f - .125));
-      break;
-    }
-  }
-  can.position.applyQuaternion(camera.quaternion).add(camera.position);
+  carryPosition(can, sip > .15);
   can.quaternion.copy(camera.quaternion);
   can.rotateX(.19+1.37*sip-.15*close+sway*.42);
   can.rotateZ(-.12+.1*close);
@@ -12832,20 +12844,202 @@ function positionDrink(d) {
     can.position.y += .11 * Math.sin(lift * PI);
     can.quaternion.slerp(d.rotation,1-lift);
   }
-  holdDrink(d,lift);
+  holdDrink(d, state === 'raise' ? t * .22 / .09 : 1);
 }
 // A short focus pull to the near object, with the walking view kept clear.
 function closeFocus() {
-  const d = streetObjects.drink;
+  const d = streetObjects.drink || (typeof teaTrip === 'undefined' ? null : teaTrip.item);
   return d?.grip && !reduced ? T.MathUtils.smoothstep(d.close,0,1) : 0;
 }
 function examineDrink() {
+  if (typeof examineTea === 'function' && examineTea()) return true;
   const d = streetObjects.drink;
   if (!overlay.hidden || d?.state !== 'held') return false;
   d.inspect = !d.inspect;
   d.angle = 0;
   dirty = true;
   return true;
+}
+
+// A wrapped tea tin travels from the tasting counter to the fan seller.
+// Both trays are real contact points in the shops' local coordinate frames.
+// Only settled ownership is saved. Reloading during a transfer keeps the
+// last owner, so there is always exactly one tin.
+const teaTrip = { home: null, destination: null, item: null, pin: null };
+const teaSave = 'tokyo-walk:taito:tea';
+function readTeaOwner() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(teaSave));
+    if (saved?.version === 1 && ['held','destination'].includes(saved.owner)) return saved.owner;
+  } catch {}
+  return 'home';
+}
+function teaTray(place, x, z, y, angle) {
+  if (teaTrip[place]) throw Error('Duplicate tea tray ' + place);
+  const o = teaTrip[place] = { ...streetObject(x,z,angle), y: y + .012 };
+  box(x,y,z,.26,.012,.23,0x522216);
+  for (const side of [-1,1]) box(x+side*.122,y+.012,z,.012,.009,.23,0xb27e36);
+  if (!teaTrip.home || !teaTrip.destination || teaTrip.item) return;
+  const owner = readTeaOwner();
+  const tin = new T.Group();
+  const brass = new T.MeshStandardMaterial({ color: 0xb28c49, metalness: .76, roughness: .28 });
+  const paper = paint(512, 256, (ctx,w,h) => {
+    ctx.fillStyle = '#133c35';
+    ctx.fillRect(0,0,w,h);
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#baac70';
+    for (let j=0; j<9; j++) for (let i=-1; i<9; i++)
+      for (const r of [10,17,24,31]) {
+        ctx.beginPath();
+        ctx.arc(i*64+(j%2)*32, j*32, r, Math.PI, 2*Math.PI);
+        ctx.stroke();
+      }
+    ctx.textAlign = 'center';
+    for (const x of [128,384]) {
+      ctx.fillStyle = '#fff0cf';
+      ctx.fillRect(x-54,0,108,h);
+      ctx.fillStyle = '#253b2f';
+      ctx.font = 'bold 66px ' + font;
+      ctx.fillText('煎',x,86);
+      ctx.fillText('茶',x,161);
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillText('SENCHA',x,196);
+      ctx.fillStyle = '#af3626';
+      ctx.fillRect(x-14,208,28,27);
+      ctx.fillStyle = '#fff2d6';
+      ctx.font = 'bold 22px ' + font;
+      ctx.fillText('茶',x,230);
+    }
+  });
+  paper.colorSpace = T.SRGBColorSpace;
+  paper.anisotropy = 4;
+  const wrap = new T.MeshStandardMaterial({ map:paper, roughness:.72 });
+  function part(radius,height,dy,material) {
+    const obj = new T.Mesh(new T.CylinderGeometry(radius,radius,height,40,1,material === wrap),material);
+    obj.position.y = dy;
+    obj.rotation.y = -PI/2;
+    obj.receiveShadow = true;
+    tin.add(obj);
+  }
+  part(.0327,.116,0,brass);
+  part(.033,.096,-.006,wrap);
+  part(.034,.015,.05,brass);
+  part(.0336,.003,-.056,brass);
+  scene.add(tin);
+  const d = teaTrip.item = { can:tin, owner, t:0, close:0, angle:0, inspect:false, grip:null, transfer:null };
+  if (owner === 'held') d.grip = drinkGrip();
+  else placeAt(teaTrip[owner],tin,0,teaTrip[owner].y+.058,0);
+  tin.visible = owner !== 'held';
+  const tray = teaTrip.destination;
+  teaTrip.pin = ['Fan stall', 'Nakamise', tray.x-tray.s*1.25, tray.z+tray.c*1.25];
+}
+function teaTarget() {
+  const d = teaTrip.item;
+  if (!d || d.transfer) return null;
+  if (d.inspect) return { kind:'tea', action:'Lower tea tin' };
+  for (const name of ['home','destination']) {
+    if (d.owner !== name && d.owner !== 'held') continue;
+    const o = teaTrip[name], dx = o.x-player.x, dz = o.z-player.z, dist = Math.hypot(dx,dz);
+    if (dist > 1.65 || dist < .08 || relativeTo(o,player.x,player.z)[1] < .03) continue;
+    const dot = (dx*Math.sin(player.yaw)-dz*Math.cos(player.yaw))/dist;
+    if (dot < .91 || player.pitch > .09 || player.pitch < -1.3) continue;
+    // The last 25 cm are over the counter itself.
+    if (!streetReach(dx/dist,dz/dist,dist-.25)) continue;
+    const action = d.owner === 'home' ? 'Take tea to fan stall'
+      : d.owner === 'destination' ? 'Read thank-you note'
+      : name === 'home' ? 'Set tea back' : 'Deliver tea';
+    return { kind:'tea', name, action };
+  }
+  return null;
+}
+function useTea(target) {
+  const d = teaTrip.item;
+  if (d.inspect) return examineTea();
+  if (d.owner === 'destination') {
+    hint('“Thank you for bringing the sencha. We’ll brew it at closing time.”');
+    return;
+  }
+  if (!target.name) {
+    const [,,x,z] = teaTrip.pin;
+    const distance = Math.round(Math.hypot(player.x-x,player.z-z));
+    if (!guide) guide = teaTrip.pin;
+    hint(distance > 4 ? 'Fan stall · East side of Nakamise · ' + distance + ' m' : 'Face the small red tray at the fan stall.');
+    return;
+  }
+  if (!d.grip) d.grip = drinkGrip();
+  d.transfer = d.owner === 'held' ? target.name : 'held';
+  d.t = 0;
+  d.inspect = false;
+  d.angle = d.close = 0;
+  // Start a pickup by resting the fingers on the stationary parcel.
+  positionTea();
+}
+function settleTea(owner) {
+  const d = teaTrip.item;
+  d.owner = owner;
+  d.transfer = null;
+  d.inspect = false;
+  d.t = d.close = d.angle = 0;
+  if (owner !== 'held') {
+    if (d.grip) releaseDrink(d.grip);
+    d.grip = null;
+    placeAt(teaTrip[owner],d.can,0,teaTrip[owner].y+.058,0);
+    if (guide === teaTrip.pin) guide = null;
+  }
+  try { localStorage.setItem(teaSave,JSON.stringify({version:1,owner})); } catch {}
+  dirty = true;
+}
+function teaStep(dt) {
+  const d = teaTrip.item;
+  if (!d?.grip) return;
+  const delta = clamp(Number(d.inspect) - d.close,-dt*4,dt*4);
+  if (delta) { d.close = reduced ? Number(d.inspect) : d.close+delta; dirty = true; }
+  if (!d.transfer) return;
+  dirty = true;
+  const tray = teaTrip[d.owner === 'held' ? d.transfer : d.owner];
+  if (Math.hypot(tray.x-player.x,tray.z-player.z)>1.85) return settleTea(d.owner);
+  d.t += dt;
+  if (!reduced && d.t < .62) return;
+  settleTea(d.transfer);
+  if (d.owner === 'held') {
+    if (!guide) guide = teaTrip.pin;
+    hint('Take the tea north to the red tray at the fan stall on the right.');
+  } else if (d.owner === 'destination') hint('Tea delivered · The fan seller left you a note.');
+}
+function examineTea() {
+  const d = teaTrip.item;
+  if (d?.owner !== 'held' || d.transfer || !overlay.hidden) return false;
+  d.inspect = !d.inspect;
+  d.angle = 0;
+  dirty = true;
+  return true;
+}
+function positionTea() {
+  const d = teaTrip.item;
+  if (!d?.grip) return;
+  const tin = d.can;
+  tin.visible = true;
+  const close = T.MathUtils.smoothstep(d.close,0,1);
+  const dx = Math.min(.15,camera.aspect*.095)*(1-close);
+  const sway = reduced ? 0 : bob*(1-close);
+  tin.position.set(dx,-.115+.11*close-sway*.5,-.39+.13*close);
+  carryPosition(tin);
+  tin.quaternion.copy(camera.quaternion);
+  tin.rotateX(.17-.15*close);
+  tin.rotateY(d.angle*close);
+  let grip = 1;
+  if (d.transfer) {
+    const up = d.transfer === 'held';
+    const tray = teaTrip[up ? d.owner : d.transfer];
+    const phase = clamp(d.t/.62,0,1);
+    const progress = up ? phase : 1-phase;
+    grip = progress * .22 / .16;
+    const lift = T.MathUtils.smoothstep(progress,.16,1);
+    tin.position.lerp(new T.Vector3(tray.x,tray.y+.058,tray.z),1-lift);
+    tin.position.y += .085*Math.sin(PI*lift);
+    tin.quaternion.slerp(new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),-Math.atan2(tray.s,tray.c)),1-lift);
+  }
+  holdDrink(d,grip);
 }
 
 // Nakamise folding fans. Sample only the painted paper in the existing
@@ -21563,7 +21757,20 @@ function doorBlocks(x, z, radius) {
 function doorStep(o, t) {
   if (o.open === o.goal) return false;
   const [u, v] = relativeTo(o, player.x, player.z);
-  if (!o.goal && Math.abs(v - .037) < .34 && Math.abs(u) < 1.14) o.goal = 1;
+  if (!o.goal) {
+    const carrying = !!streetObjects.drink?.grip || (typeof teaTrip !== 'undefined' && !!teaTrip.item?.grip);
+    if (Math.abs(v - .037) < (carrying ? .62 : .34) && Math.abs(u) < 1.14) o.goal = 1;
+    // Test the light curtain only while the leaves are closing. Include
+    // walking companions and bikes passing the entrance from either side.
+    if (!o.goal && typeof crowd !== 'undefined') for (const m of crowd.members) {
+      if (!m.on || Math.abs(m.x-o.x)>2 || Math.abs(m.z-o.z)>2) continue;
+      const [along,across] = relativeTo(o,m.x,m.z);
+      if (Math.abs(along)<1.17 && Math.abs(across-.037)<(m.agent?.bike ? .83 : .36)) {
+        o.goal = 1;
+        break;
+      }
+    }
+  }
   const delta = o.goal - o.open;
   // Limit the speed in the middle, ease into the end stops.
   const speed = Math.min(1.55, Math.sqrt(9 * Math.abs(delta)));
@@ -21584,14 +21791,25 @@ function nearMachine(o) {
   const [u, v] = relativeTo(o, player.x, player.z);
   return v > .05 && v < 1.8 && Math.abs(u) < .97;
 }
+function streetReach(fx,fz,distance) {
+  for (let s=.1; s<distance; s+=.09)
+    if (!clear(player.x+fx*s,player.z+fz*s,.01)) return false;
+  return true;
+}
 function streetTarget() {
   const { seat, drink, doors, benches, machines } = streetObjects;
   if (!overlay.hidden) return null;
-  if (seat) return seat.goal ? { action: 'Stand up' } : null;
-  if (drink) {
-    if (drink.state === 'held') return { action: drink.inspect ? 'Lower can' : 'Open & drink' };
-    if (drink.state === 'empty') return { action: 'Put can away' };
-    if (drink.state !== 'tray') return null;
+  const parcel = typeof teaTrip === 'undefined' ? null : teaTrip.item;
+  if (seat && !seat.goal || parcel?.transfer) return null;
+  const sip = drink?.state === 'held', empty = drink?.state === 'empty';
+  const carry = parcel?.owner === 'held';
+  if (parcel?.inspect) return teaTarget();
+  if (drink?.inspect) return { kind:'drink', action:'Lower can' };
+  if (drink && !sip && !empty && drink.state !== 'tray') return null;
+  if (seat) return sip ? { kind:'drink', action:'Open & drink' } : { action:'Stand up' };
+  if (!drink && parcel) {
+    const target = teaTarget();
+    if (target) return target;
   }
   const { x, z, yaw, pitch } = player, fx = Math.sin(yaw), fz = -Math.cos(yaw);
   let best = 2.3, choice = null;
@@ -21618,16 +21836,18 @@ function streetTarget() {
     // Test the approach at ankle height, stopping before the fixture itself.
     // This rules out prompts through neighbouring walls or a closed sash.
     const end = (kind === 'bench' ? .37 : .11) / Math.abs(facing);
-    for (let s = .1; s < d - end; s += .09) if (!clear(x + fx * s, z + fz * s, .01)) return;
+    if (!streetReach(fx,fz,d-end)) return;
     best = d;
     choice = { action, o, kind, flavor, u, v, aim };
   }
-  if (drink) {
+  if (drink?.state === 'tray') {
     consider(drink.machine, 'tray');
     return choice;
   }
   for (const o of doors) consider(o, 'door');
   for (const o of benches) consider(o, 'bench');
+  if (sip || empty) return choice || { kind:'drink', action:sip ? 'Open & drink' : 'Put can away' };
+  if (carry) return choice || { kind:'tea', action:'Find fan stall' };
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++)
     for (const o of machines.get(hash(x + i * 16, z + j * 16)) || []) consider(o, 'machine');
   return choice;
@@ -21636,7 +21856,9 @@ function promptStreet() {
   const button = $('useObject'), target = streetTarget();
   button.hidden = !target;
   const examine = $('examineDrink');
-  examine.hidden = !target || streetObjects.drink?.state !== 'held' || streetObjects.drink.inspect;
+  const item = streetObjects.drink || (typeof teaTrip === 'undefined' ? null : teaTrip.item);
+  examine.hidden = !target || !(item?.state === 'held' || item?.owner === 'held') || item.inspect;
+  $('cancelCarry').hidden = !target || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
@@ -21644,6 +21866,7 @@ function useStreet() {
   const target = streetTarget();
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
+  if (kind === 'tea') { useTea(target); dirty = true; return true; }
   if (kind === 'door') {
     o.goal = 1 - o.goal;
     if (!reduced) streetSound('track');
@@ -21653,7 +21876,7 @@ function useStreet() {
       x: o.x + o.c * u - o.s * side * .09, z: o.z + o.s * u + o.c * side * .09,
       yaw: Math.atan2(-o.s * side, -o.c * side), fromYaw: player.yaw, fromPitch: player.pitch };
   } else if (kind === 'machine') dispense(o, flavor, aim);
-  else if (streetObjects.seat) streetObjects.seat.goal = 0;
+  else if (kind !== 'drink' && streetObjects.seat) streetObjects.seat.goal = 0;
   else if (streetObjects.drink?.inspect) examineDrink();
   else advanceDrink();
   dirty = true;
@@ -21665,6 +21888,13 @@ function cancelStreet(travel = false) {
     if (travel) a.seat = null;
     else a.seat.goal = 0;
   }
+  if (typeof teaTrip !== 'undefined' && teaTrip.item?.grip) {
+    const item = teaTrip.item;
+    if (item.transfer) settleTea(item.owner);
+    else if (item.inspect || travel) { item.inspect = false; item.close = 0; }
+    else if (!a.seat) { settleTea('home'); hint('Tea returned to the tasting counter.'); }
+  }
+  if (a.seat && !travel) { dirty = true; return; }
   if (a.drink?.inspect && !travel) examineDrink();
   else if (a.drink) removeDrink();
   if (travel) for (const o of a.doors) {
@@ -21691,6 +21921,7 @@ function streetStep(t) {
     dirty = true;
   }
   if (a.drink) drinkStep(t);
+  if (typeof teaStep === 'function') teaStep(t);
 }
 function streetCamera() {
   const seat = streetObjects.seat;
@@ -21699,6 +21930,7 @@ function streetCamera() {
     camera.position.lerp(seat, k);
   }
   if (streetObjects.drink) positionDrink(streetObjects.drink);
+  if (typeof positionTea === 'function') positionTea();
 }
 
 // East of the lantern walk. Approximate siting and dimensions in local metres.
@@ -44354,6 +44586,7 @@ function teaStall() {
   obstacle(-1.62, -1.6, 1.42, 2.26);
   box(-1.5, 0.96, -1.2, 0.62, 0.025, 0.38, lacquer);
   for (let n = 0; n < 4; n++) pole(-1.72 + (n % 2) * 0.22, 0.985, -1.3 + Math.floor(n / 2) * 0.18, 0.04, 0.06, cream, 10, 0.034);
+  teaTray('home', -1.14, -.79, .96, -PI/2);
   ironKettle(-1.6, 0.96, -2.15); // see iron-kettle.js
   wall(-1.62, 0.18, -0.48, 1.28, 0.58, white, 'signteaTag');
 
@@ -58015,10 +58248,12 @@ function hud() {
   $('street').textContent = nearest < 175 ? stop[1] : 'Tokyo · ' + ward.japanese;
   if (guide) {
     const left = Math.hypot(guide[2] - x, guide[3] - z);
-    if (left < 15) {
+    const delivery = typeof teaTrip !== 'undefined' && guide === teaTrip.pin;
+    if (delivery && left < 3) $('street').textContent = 'Fan stall · Red tray';
+    else if (!delivery && left < 15) {
       hint('You reached ' + (stops.includes(guide) ? guide[0] : 'the map pin'));
       guide = null;
-    } else $('street').textContent = guide[0] + ' · ' + (left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
+    } else $('street').textContent = guide[0] + ' · ' + (delivery ? Math.round(left) + ' m' : left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
   }
 }
 // Puts the camera at the player's eye.
@@ -58290,8 +58525,9 @@ function followClock() {
 }
 function turn(dx, dy, speed) {
   speed *= look.speed;
-  if (typeof streetObjects !== 'undefined' && streetObjects.drink?.inspect) {
-    const d = streetObjects.drink;
+  const held = typeof streetObjects === 'undefined' ? null : streetObjects.drink || (typeof teaTrip !== 'undefined' && teaTrip.item);
+  if (held?.inspect) {
+    const d = held;
     d.angle = clamp(d.angle + dx * speed, -.54, .54);
     dirty = true;
     return;
@@ -58333,6 +58569,10 @@ function bind() {
   if (typeof bindStreetAudio === 'function') bindStreetAudio();
   if (typeof examineDrink === 'function') $('examineDrink').onclick = () => {
     examineDrink();
+    view.focus();
+  };
+  if (typeof cancelStreet === 'function') $('cancelCarry').onclick = () => {
+    if (typeof teaTrip !== 'undefined' && teaTrip.item?.owner === 'held') cancelStreet();
     view.focus();
   };
   if (typeof useStreet === 'function') $('useObject').onclick = () => {
@@ -58610,6 +58850,7 @@ function step(t) {
     side = key('KeyD') - key('KeyA') + stick[0] + pad.move[0],
     len = Math.hypot(forward, side);
   if (typeof streetObjects !== 'undefined' && streetObjects.drink?.inspect && len > .12) examineDrink();
+  if (typeof teaTrip !== 'undefined' && teaTrip.item?.inspect && len > .12) examineTea();
   if (typeof streetObjects !== 'undefined' && streetObjects.seat) {
     if (len > .12) streetObjects.seat.goal = 0;
     bob = 0;
@@ -58833,7 +59074,7 @@ function savePlace() {
   }
   try {
     // A street pin is kept as its own field; stop guides stay an index.
-    const pin = guide && !stops.includes(guide) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
+    const pin = guide && !stops.includes(guide) && !(typeof teaTrip !== 'undefined' && guide === teaTrip.pin) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
     localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode, guide: stops.indexOf(guide), ...pin }));
     localStorage.setItem(walkedKey, walked.toFixed(1));
   } catch {}
@@ -58991,6 +59232,7 @@ async function start() {
   for (const _ of journey(place)) await loadPause();
   // Keep guiding to the stop or street pin you were walking to before the reload.
   if (saved) guide = Number.isInteger(saved.guide) && stops[saved.guide] ? stops[saved.guide] : savedPin(saved.pin);
+  if (!guide && typeof teaTrip !== 'undefined' && teaTrip.item?.owner === 'held') guide = teaTrip.pin;
   followClock();
   setInterval(followClock, 60000);
   setInterval(savePlace, 5000);

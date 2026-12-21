@@ -372,7 +372,7 @@ function paperLight(x, y, z, k, r) {
       );
   for (let s of [-1, 1]) pole(x, y + (s * 1.27 - 0.096) * r, z, 0.64 * r, 0.195 * r, dark, 12);
 }
-function stall(k, nakamise = false) {
+function stall(k, nakamise = false, acceptsTea = false) {
   const bowls = nakamise && k % 6 === 0,
     fans = nakamise && k % 6 === 1,
     senbei = nakamise && k % 6 === 2,
@@ -419,6 +419,13 @@ function stall(k, nakamise = false) {
   }
   // Fan displays join the block's batches: about 3k triangles each, cheaper
   // drawn with the block than as four draw calls of their own.
+  // The east fan merchant keeps the delivery tray outside the display.
+  if (fans && acceptsTea) {
+    box(-1.46,.05,.16,.41,.88,.32,timber);
+    obstacle(-1.46,.16,.41,.32);
+    teaTray('destination',-1.46,.16,.93,0);
+    wall(-1.46,.63,.325,.32,.21,white,'signteaTag');
+  }
   if (fans) fanDisplay(k);
   else if (bowls) bowlDisplay(k);
   else if (senbei) senbeiDisplay(k);
@@ -592,7 +599,7 @@ async function landmarks() {
         if (gap(i)) continue;
         for (const s of [-1, 1]) {
           const k = i + (s > 0 ? 6 : 1);
-          at(s * 3.86, z, (s * PI) / 2, () => (s < 0 && i === 9 ? teaStall() : stall(k, true)));
+          at(s * 3.86, z, (s * PI) / 2, () => (s < 0 && i === 9 ? teaStall() : stall(k, true, s > 0 && i === 19)));
           for (const end of [-1, 1])
             if (gap(i - end))
               at(s * 5.86, z + end * 2.5, end > 0 ? 0 : PI, () => nakamiseEnd(s * end, k % 6, i === 0));

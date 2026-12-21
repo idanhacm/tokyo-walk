@@ -198,6 +198,17 @@ function drinkStep(t) {
   if (d.state === 'return' && d.t >= .42) removeDrink();
   dirty = true;
 }
+function carryPosition(can, sipping = false) {
+  // Draw held items in towards the chest before it hits a solid surface.
+  const reach = can.position.clone().applyQuaternion(camera.quaternion);
+  for (let f = .5; f <= 1; f += .125) {
+    if (!clear(camera.position.x + reach.x*f, camera.position.z + reach.z*f, .05)) {
+      can.position.multiplyScalar(Math.max(sipping ? 1 : .66, f - .125));
+      break;
+    }
+  }
+  can.position.applyQuaternion(camera.quaternion).add(camera.position);
+}
 function positionDrink(d) {
   const { t, can, state } = d;
   d.button.visible = state === 'drop' && t < .3;
@@ -211,7 +222,7 @@ function positionDrink(d) {
     return;
   }
   can.visible = true;
-  const lift = state === 'raise' ? T.MathUtils.smoothstep(t,0,.56) : 1;
+  const lift = state === 'raise' ? T.MathUtils.smoothstep(t,.09,.56) : 1;
   const sip = state === 'sip' ? T.MathUtils.smoothstep(t,.25,.83) * (1-T.MathUtils.smoothstep(t,1.09,1.62)) : 0;
   const down = state === 'return' ? T.MathUtils.smoothstep(t,0,.42) : 0;
   d.hole.visible = state === 'empty' || state === 'return' || state === 'sip' && t > .16;
@@ -220,15 +231,7 @@ function positionDrink(d) {
   const sway = typeof bob === 'number' && !reduced ? bob * (1-close) * (1-sip) : 0;
   const side = Math.min(.112, camera.aspect * .088);
   can.position.set((side*(1-close)+.004*close)*(1-sip) + sway*.19, -.073+.062*close+.033*sip-.34*down-sway*.48, -.361+.217*sip+.103*close);
-  // Draw the can in towards the chest before it hits a solid surface.
-  const reach = can.position.clone().applyQuaternion(camera.quaternion);
-  for (let f = .5; f <= 1; f += .125) {
-    if (!clear(camera.position.x + reach.x*f, camera.position.z + reach.z*f, .05)) {
-      can.position.multiplyScalar(Math.max(sip > .15 ? 1 : .66, f - .125));
-      break;
-    }
-  }
-  can.position.applyQuaternion(camera.quaternion).add(camera.position);
+  carryPosition(can, sip > .15);
   can.quaternion.copy(camera.quaternion);
   can.rotateX(.19+1.37*sip-.15*close+sway*.42);
   can.rotateZ(-.12+.1*close);
@@ -238,14 +241,15 @@ function positionDrink(d) {
     can.position.y += .11 * Math.sin(lift * PI);
     can.quaternion.slerp(d.rotation,1-lift);
   }
-  holdDrink(d,lift);
+  holdDrink(d, state === 'raise' ? t * .22 / .09 : 1);
 }
 // A short focus pull to the near object, with the walking view kept clear.
 function closeFocus() {
-  const d = streetObjects.drink;
+  const d = streetObjects.drink || (typeof teaTrip === 'undefined' ? null : teaTrip.item);
   return d?.grip && !reduced ? T.MathUtils.smoothstep(d.close,0,1) : 0;
 }
 function examineDrink() {
+  if (typeof examineTea === 'function' && examineTea()) return true;
   const d = streetObjects.drink;
   if (!overlay.hidden || d?.state !== 'held') return false;
   d.inspect = !d.inspect;

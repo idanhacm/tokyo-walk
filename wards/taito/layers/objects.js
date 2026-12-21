@@ -59,7 +59,20 @@ function doorBlocks(x, z, radius) {
 function doorStep(o, t) {
   if (o.open === o.goal) return false;
   const [u, v] = relativeTo(o, player.x, player.z);
-  if (!o.goal && Math.abs(v - .037) < .34 && Math.abs(u) < 1.14) o.goal = 1;
+  if (!o.goal) {
+    const carrying = !!streetObjects.drink?.grip || (typeof teaTrip !== 'undefined' && !!teaTrip.item?.grip);
+    if (Math.abs(v - .037) < (carrying ? .62 : .34) && Math.abs(u) < 1.14) o.goal = 1;
+    // Test the light curtain only while the leaves are closing. Include
+    // walking companions and bikes passing the entrance from either side.
+    if (!o.goal && typeof crowd !== 'undefined') for (const m of crowd.members) {
+      if (!m.on || Math.abs(m.x-o.x)>2 || Math.abs(m.z-o.z)>2) continue;
+      const [along,across] = relativeTo(o,m.x,m.z);
+      if (Math.abs(along)<1.17 && Math.abs(across-.037)<(m.agent?.bike ? .83 : .36)) {
+        o.goal = 1;
+        break;
+      }
+    }
+  }
   const delta = o.goal - o.open;
   // Limit the speed in the middle, ease into the end stops.
   const speed = Math.min(1.55, Math.sqrt(9 * Math.abs(delta)));
@@ -80,14 +93,25 @@ function nearMachine(o) {
   const [u, v] = relativeTo(o, player.x, player.z);
   return v > .05 && v < 1.8 && Math.abs(u) < .97;
 }
+function streetReach(fx,fz,distance) {
+  for (let s=.1; s<distance; s+=.09)
+    if (!clear(player.x+fx*s,player.z+fz*s,.01)) return false;
+  return true;
+}
 function streetTarget() {
   const { seat, drink, doors, benches, machines } = streetObjects;
   if (!overlay.hidden) return null;
-  if (seat) return seat.goal ? { action: 'Stand up' } : null;
-  if (drink) {
-    if (drink.state === 'held') return { action: drink.inspect ? 'Lower can' : 'Open & drink' };
-    if (drink.state === 'empty') return { action: 'Put can away' };
-    if (drink.state !== 'tray') return null;
+  const parcel = typeof teaTrip === 'undefined' ? null : teaTrip.item;
+  if (seat && !seat.goal || parcel?.transfer) return null;
+  const sip = drink?.state === 'held', empty = drink?.state === 'empty';
+  const carry = parcel?.owner === 'held';
+  if (parcel?.inspect) return teaTarget();
+  if (drink?.inspect) return { kind:'drink', action:'Lower can' };
+  if (drink && !sip && !empty && drink.state !== 'tray') return null;
+  if (seat) return sip ? { kind:'drink', action:'Open & drink' } : { action:'Stand up' };
+  if (!drink && parcel) {
+    const target = teaTarget();
+    if (target) return target;
   }
   const { x, z, yaw, pitch } = player, fx = Math.sin(yaw), fz = -Math.cos(yaw);
   let best = 2.3, choice = null;
@@ -114,16 +138,18 @@ function streetTarget() {
     // Test the approach at ankle height, stopping before the fixture itself.
     // This rules out prompts through neighbouring walls or a closed sash.
     const end = (kind === 'bench' ? .37 : .11) / Math.abs(facing);
-    for (let s = .1; s < d - end; s += .09) if (!clear(x + fx * s, z + fz * s, .01)) return;
+    if (!streetReach(fx,fz,d-end)) return;
     best = d;
     choice = { action, o, kind, flavor, u, v, aim };
   }
-  if (drink) {
+  if (drink?.state === 'tray') {
     consider(drink.machine, 'tray');
     return choice;
   }
   for (const o of doors) consider(o, 'door');
   for (const o of benches) consider(o, 'bench');
+  if (sip || empty) return choice || { kind:'drink', action:sip ? 'Open & drink' : 'Put can away' };
+  if (carry) return choice || { kind:'tea', action:'Find fan stall' };
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++)
     for (const o of machines.get(hash(x + i * 16, z + j * 16)) || []) consider(o, 'machine');
   return choice;
@@ -132,7 +158,9 @@ function promptStreet() {
   const button = $('useObject'), target = streetTarget();
   button.hidden = !target;
   const examine = $('examineDrink');
-  examine.hidden = !target || streetObjects.drink?.state !== 'held' || streetObjects.drink.inspect;
+  const item = streetObjects.drink || (typeof teaTrip === 'undefined' ? null : teaTrip.item);
+  examine.hidden = !target || !(item?.state === 'held' || item?.owner === 'held') || item.inspect;
+  $('cancelCarry').hidden = !target || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
@@ -140,6 +168,7 @@ function useStreet() {
   const target = streetTarget();
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
+  if (kind === 'tea') { useTea(target); dirty = true; return true; }
   if (kind === 'door') {
     o.goal = 1 - o.goal;
     if (!reduced) streetSound('track');
@@ -149,7 +178,7 @@ function useStreet() {
       x: o.x + o.c * u - o.s * side * .09, z: o.z + o.s * u + o.c * side * .09,
       yaw: Math.atan2(-o.s * side, -o.c * side), fromYaw: player.yaw, fromPitch: player.pitch };
   } else if (kind === 'machine') dispense(o, flavor, aim);
-  else if (streetObjects.seat) streetObjects.seat.goal = 0;
+  else if (kind !== 'drink' && streetObjects.seat) streetObjects.seat.goal = 0;
   else if (streetObjects.drink?.inspect) examineDrink();
   else advanceDrink();
   dirty = true;
@@ -161,6 +190,13 @@ function cancelStreet(travel = false) {
     if (travel) a.seat = null;
     else a.seat.goal = 0;
   }
+  if (typeof teaTrip !== 'undefined' && teaTrip.item?.grip) {
+    const item = teaTrip.item;
+    if (item.transfer) settleTea(item.owner);
+    else if (item.inspect || travel) { item.inspect = false; item.close = 0; }
+    else if (!a.seat) { settleTea('home'); hint('Tea returned to the tasting counter.'); }
+  }
+  if (a.seat && !travel) { dirty = true; return; }
   if (a.drink?.inspect && !travel) examineDrink();
   else if (a.drink) removeDrink();
   if (travel) for (const o of a.doors) {
@@ -187,6 +223,7 @@ function streetStep(t) {
     dirty = true;
   }
   if (a.drink) drinkStep(t);
+  if (typeof teaStep === 'function') teaStep(t);
 }
 function streetCamera() {
   const seat = streetObjects.seat;
@@ -195,4 +232,5 @@ function streetCamera() {
     camera.position.lerp(seat, k);
   }
   if (streetObjects.drink) positionDrink(streetObjects.drink);
+  if (typeof positionTea === 'function') positionTea();
 }

@@ -122,7 +122,7 @@ dt{text-align:right}dd{margin:0}
 @media(max-height:510px){#mapLayout{display:grid;grid-template-columns:1fr 1fr}#destinations{max-height:52vh}#big{width:min(100%,54vh)}}
 #hint{max-width:80vw;text-align:center}
 @media(max-width:450px){#location h1{max-width:56vw;line-height:1.05}#street{right:10px;left:auto}}
-#streetActions{position:absolute;left:50%;transform:translateX(-50%);bottom:clamp(86px,16vh,175px);display:flex;gap:8px}
+#streetActions{position:absolute;left:50%;transform:translateX(-50%);bottom:clamp(86px,16vh,175px);display:flex;gap:8px;flex-wrap:wrap;width:max-content;max-width:96vw;justify-content:center}
 #streetActions button{display:flex;align-items:center;justify-content:center;gap:8px;border-radius:28px;min-height:46px;padding:10px 16px;white-space:nowrap;font-weight:600;touch-action:manipulation}
 #streetActions kbd{color:var(--gold);border-color:#ffbc6380}
 @media(pointer:coarse){#streetActions kbd{display:none}#streetActions{bottom:clamp(148px,26vh,220px)}}
@@ -150,6 +150,7 @@ dt{text-align:right}dd{margin:0}
  <div id="streetActions" hidden>
   <button class="glass" id="useObject" hidden><kbd>E</kbd><span>Use</span></button>
   <button class="glass" id="examineDrink" hidden><kbd>Q</kbd><span>Look closer</span></button>
+  <button class="glass" id="cancelCarry" aria-label="Return tea to the counter" hidden><kbd>Esc</kbd><span>Return tea</span></button>
  </div>
  <div id="reticle"></div>
  <button id="minimap" aria-label="Open ward map" title="Map (M)"><canvas id="mini" width="360" height="360"></canvas></button>
@@ -193,6 +194,7 @@ dt{text-align:right}dd{margin:0}
    <label><input id="streetSound" type="checkbox"> Footsteps, doors and drink sounds</label>
    <dl>
     <dt><kbd>Q</kbd> or LB</dt><dd>Look closer at a drink. Drag sideways or use the look controls to turn it. Press E to lower it.</dd>
+    <dt>Tea delivery</dt><dd>At Nakamise, look down at the tin beside the tasting cups. Take it north to the red tray at the fan stall. Tap Return tea or press Esc or B to return it to the tea shop.</dd>
     <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Esc or B puts a drink away or gets you up.</dd>
     <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back or right</dd>
     <dt>Mouse</dt><dd>Click the street to look freely, or drag to turn</dd>

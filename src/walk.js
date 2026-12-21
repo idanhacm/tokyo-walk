@@ -263,10 +263,12 @@ function hud() {
   $('street').textContent = nearest < 175 ? stop[1] : 'Tokyo · ' + ward.japanese;
   if (guide) {
     const left = Math.hypot(guide[2] - x, guide[3] - z);
-    if (left < 15) {
+    const delivery = typeof teaTrip !== 'undefined' && guide === teaTrip.pin;
+    if (delivery && left < 3) $('street').textContent = 'Fan stall · Red tray';
+    else if (!delivery && left < 15) {
       hint('You reached ' + (stops.includes(guide) ? guide[0] : 'the map pin'));
       guide = null;
-    } else $('street').textContent = guide[0] + ' · ' + (left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
+    } else $('street').textContent = guide[0] + ' · ' + (delivery ? Math.round(left) + ' m' : left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
   }
 }
 // Puts the camera at the player's eye.
@@ -538,8 +540,9 @@ function followClock() {
 }
 function turn(dx, dy, speed) {
   speed *= look.speed;
-  if (typeof streetObjects !== 'undefined' && streetObjects.drink?.inspect) {
-    const d = streetObjects.drink;
+  const held = typeof streetObjects === 'undefined' ? null : streetObjects.drink || (typeof teaTrip !== 'undefined' && teaTrip.item);
+  if (held?.inspect) {
+    const d = held;
     d.angle = clamp(d.angle + dx * speed, -.54, .54);
     dirty = true;
     return;
@@ -581,6 +584,10 @@ function bind() {
   if (typeof bindStreetAudio === 'function') bindStreetAudio();
   if (typeof examineDrink === 'function') $('examineDrink').onclick = () => {
     examineDrink();
+    view.focus();
+  };
+  if (typeof cancelStreet === 'function') $('cancelCarry').onclick = () => {
+    if (typeof teaTrip !== 'undefined' && teaTrip.item?.owner === 'held') cancelStreet();
     view.focus();
   };
   if (typeof useStreet === 'function') $('useObject').onclick = () => {
@@ -858,6 +865,7 @@ function step(t) {
     side = key('KeyD') - key('KeyA') + stick[0] + pad.move[0],
     len = Math.hypot(forward, side);
   if (typeof streetObjects !== 'undefined' && streetObjects.drink?.inspect && len > .12) examineDrink();
+  if (typeof teaTrip !== 'undefined' && teaTrip.item?.inspect && len > .12) examineTea();
   if (typeof streetObjects !== 'undefined' && streetObjects.seat) {
     if (len > .12) streetObjects.seat.goal = 0;
     bob = 0;
@@ -1081,7 +1089,7 @@ function savePlace() {
   }
   try {
     // A street pin is kept as its own field; stop guides stay an index.
-    const pin = guide && !stops.includes(guide) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
+    const pin = guide && !stops.includes(guide) && !(typeof teaTrip !== 'undefined' && guide === teaTrip.pin) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
     localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode, guide: stops.indexOf(guide), ...pin }));
     localStorage.setItem(walkedKey, walked.toFixed(1));
   } catch {}
@@ -1239,6 +1247,7 @@ async function start() {
   for (const _ of journey(place)) await loadPause();
   // Keep guiding to the stop or street pin you were walking to before the reload.
   if (saved) guide = Number.isInteger(saved.guide) && stops[saved.guide] ? stops[saved.guide] : savedPin(saved.pin);
+  if (!guide && typeof teaTrip !== 'undefined' && teaTrip.item?.owner === 'held') guide = teaTrip.pin;
   followClock();
   setInterval(followClock, 60000);
   setInterval(savePlace, 5000);
