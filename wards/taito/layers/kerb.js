@@ -1,5 +1,5 @@
-// Parked vehicles remain in their original instanced fleet. The active
-// car moves a single instance and its shadow, even across sector changes.
+// Keep ownership in the parked fleet, but transfer the active car to
+// the moving instances until the driver gets out.
 function kerbVehicles(kind) {
   return kind==='car'?vehicleFleet.placed.values():bicycles.placed.values();
 }
@@ -44,12 +44,26 @@ function borrowCycle(o){
   }
   hint('Step back to make room for the bike');
 }
+// Search once on map travel. Prefer a car with a clear run past the
+// next few bays, preserving the nearest-first fallback on tight streets.
+function pullAway(o){
+  const {len,wid}=vehicleFleet.models[o.model],c=o.matrix[0],s=o.matrix[2];
+  for(let k=.3;k<27;k+=.45)for(const side of [-1,0,1]){
+    const u=len/2+k,v=(wid/2-.13)*side;
+    if(!driveClear(o.u+c*u-s*v,o.v+s*u+c*v,.16))return false;
+  }
+  return true;
+}
 function kerbVisit(kind) {
   if(impact.active)impactMode(false);
   if(sprint.active)sprintEnd();
   const items=Array.from(kerbVehicles(kind)).filter(o=>kerbEligible(o,kind));
   const distance=o=>Math.hypot(o.u-player.x,o.v-player.z);
   items.sort((a,b)=>distance(a)-distance(b));
+  if(kind==='car'){
+    const i=items.findIndex((o,j)=>j<18 && distance(o)<=distance(items[0])+80 && pullAway(o));
+    if(i>0)items.unshift(...items.splice(i,1));
+  }
   for(const o of items){
     const c=o.matrix[0],s=o.matrix[2],car=kind==='car';
     const {len,wid}=car?vehicleFleet.models[o.model]:{len:1.8,wid:.65};
@@ -61,6 +75,10 @@ function kerbVisit(kind) {
       const d=side*(wid/2+1.24),x=o.u-s*d,z=o.v+c*d;
       if(!clear(x,z,.27) || !clear(x+.4*c,z+.4*s,.26))continue;
       travel([car?'Parked car':'Street bike','Taito',x,z,Math.atan2(s*d,c*d),-.19]);
+      if(car && typeof liftWaiting==='function' && liftWaiting(o.u,o.v)){
+        hint('Drive car · Nao needs a lift from this kerb',4300);
+        return;
+      }
       hint(car?'Use Drive car to get in':'Use Ride street bike to take a bicycle');
       return;
     }
@@ -92,9 +110,18 @@ function driveFrom(car){
   $('cycleExit').textContent='Exit car';
   $('cycleHud').hidden=false;
   $('cycleHud').setAttribute('aria-label','Drive');
+  if(typeof trafficStart==='function' && trafficStart() && traffic.index.has(model.name)){
+    const m=traffic.index.get(model.name);
+    car.piloted=true;
+    sprint.run.pilot=traffic.pilot={m,len:model.len,wid:model.wid,hw:model.wid/2,R:traffic.models[m].R,
+      tint:car.tint,finish:car.finish,phase:.1,roll:0,steer:0,brake:0,signal:0};
+  }
   vehicleStream();
   drivePose(sprint.run);
-  hint('Steer · Hold back for reverse · E horn · V park');
+  streetSound('carDoor',.28,.62);
+  if(typeof liftWaiting==='function' && liftWaiting(player.x,player.z))
+    hint('Nao · A lift? Sound the horn while stopped to invite me.',5600);
+  else hint('Steer · Hold back for reverse · Horn · V park');
 }
 function drivePose(r){
   const {car,model}=r,M=car.matrix;
@@ -102,6 +129,19 @@ function drivePose(r){
   car.v=M[14]=player.z;
   M[0]=M[10]=Math.sin(r.heading);
   M[2]=-Math.cos(r.heading);M[8]=-M[2];
+  if(r.pilot){
+    Object.assign(r.pilot,{x:car.u,z:car.v,hx:M[0],hz:M[2],v:Math.abs(r.speed),
+      reverse:r.speed<0,brake:r.braking?1:0,steer:(r.steer||0)*.46});
+    traffic.pilotDirty=true;
+  }else parkedPose(car,model,M);
+  const speed=(r.backing?'R ':'')+Math.round(Math.abs(r.speed)*3.6)+' km/h';
+  if($('cycleSpeed').textContent!==speed)$('cycleSpeed').textContent=speed;
+  const lift=typeof liftPrompt==='function' && liftPrompt(r);
+  const trip=r.blocked || lift || Math.floor(r.m)+' m';
+  if($('cycleTrip').textContent!==trip)$('cycleTrip').textContent=trip;
+  dirty=true;
+}
+function parkedPose(car,model,M){
   const mesh=model.nearMesh,shade=vehicleFleet.shadow;
   mesh.instanceMatrix.array.set(M,16*car.slot);
   mesh.instanceMatrix.needsUpdate=true;
@@ -110,9 +150,6 @@ function drivePose(r){
     vehicleShadowSet(shade,car.shadeSlot,M,0,model.len,model.wid,vehicleHeights[model.name]||1.5,0);
     shade.instanceMatrix.needsUpdate=true;
   }
-  $('cycleSpeed').textContent=(r.speed<0?'R ':'')+Math.round(Math.abs(r.speed)*3.6)+' km/h';
-  $('cycleTrip').textContent=r.blocked || Math.floor(r.m)+' m';
-  dirty=true;
 }
 // A car probes 33 points up to 80 times per second. Reuse the exact
 // shoreline, border and solid bounds already built for walking crowds.
@@ -146,31 +183,48 @@ function driveSpace(r,x,z,h) {
   return '';
 }
 function driveStep(r,dt,pedal,steer) {
-  const before=r.look;
+  const before=r.look,brake=r.braking;
+  pedal=clamp(pedal,-1,1);
+  steer=clamp(steer,-1,1);
+  if(Math.abs(pedal)<.035)pedal=0;
+  if(Math.abs(steer)<.035)steer=0;
+  r.braking=pedal*r.speed<0 || (pedal<0 && !r.speed);
+  if(pedal>=0)r.reverseWait=0;
   if(r.hold>0)r.hold-=dt;
   else if(!reduced && r.look)r.look=Math.abs(r.look)<.001?0:r.look*Math.exp(-dt*4);
   r.bell=Math.max(0,r.bell-dt);
   if(!pedal && !r.speed && before===r.look){
-    if(r.blocked){r.blocked='';drivePose(r)}
+    if(r.blocked || brake!==r.braking){r.blocked='';drivePose(r)}
     return;
   }
   bikeNeighbours(r);
   r.blocked='';
+  const wet=typeof surfaceWet==='object'?clamp(surfaceWet.value,0,1):0;
   const n=Math.ceil(dt*80)||1,t=dt/n;
   for(let i=0;i<n;i++){
     if(!pedal) r.speed=Math.sign(r.speed)*Math.max(0,Math.abs(r.speed)-t*2.8);
-    else r.speed=clamp(r.speed+t*pedal*(r.speed*pedal<0?9:pedal>0?4.7:2.2),-3,11);
+    else if(r.speed*pedal<0){
+      r.speed=Math.sign(r.speed)*Math.max(0,Math.abs(r.speed)-(9-1.6*wet)*t*Math.abs(pedal));
+      if(!r.speed && pedal<0)r.reverseWait=.26;
+    }else if(pedal<0 && r.reverseWait>0)r.reverseWait=Math.max(0,r.reverseWait-t);
+    else r.speed=clamp(r.speed+t*pedal*(pedal>0?4.7:2.2),-3,11);
     r.steer=(r.steer||0)+(steer-(r.steer||0))*(1-Math.exp(-t*8.5));
     const d=r.speed*t,h=r.heading+r.steer*d*.27/(1+Math.abs(r.speed)*.045);
     const x=player.x+Math.sin(h)*d,z=player.z-Math.cos(h)*d;
     r.blocked=driveSpace(r,x,z,h);
     if(r.blocked){
-      if(Math.abs(r.speed)>2)streetSound('brake');
+      if(Math.abs(r.speed)>2)streetSound('carBrake');
+      r.braking=true;
       r.speed=0;
       break;
     }
+    if(r.pilot)r.pilot.roll=(r.pilot.roll+d/r.pilot.R)%(2*PI);
     player.x=x;player.z=z;r.heading=h;r.m+=Math.abs(d);
   }
+  // Keep the view behind the direction of travel, including when the
+  // driver pauses while backing up. Braking alone must not flip it.
+  if(r.speed<-.1)r.backing=true;
+  else if(r.speed>.1)r.backing=false;
   player.yaw=r.heading+r.look;
   drivePose(r);
 }
@@ -181,6 +235,13 @@ function leaveCar(r){
   for(const [i,j] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
     const u=i*(len/2+.04),v=j*(wid/2+.04);
     path.push(car.u+c*u-s*v,car.v+s*u+c*v);
+  }
+  if(r.passenger)liftLeave(r);
+  streetSound('carDoor',-.25,.56,.92);
+  if(r.pilot){
+    car.piloted=false;
+    traffic.pilot=null;
+    trafficDraw();
   }
   car.footprint=path;
   block(path);

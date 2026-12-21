@@ -439,6 +439,11 @@ vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,vec3 sunL,vec3 sunC,float driver,fl
     t2=vehicleBoxT(ro,ri,vec3(seat+.16,wc.y-.03,zd-.25),vec3(wc.x+.02,wc.y+.06,zd-.16),t,n);if(t2<t){t=t2;id=6.;}
     t2=vehicleBoxT(ro,ri,vec3(seat+.16,wc.y-.03,zd+.16),vec3(wc.x+.02,wc.y+.06,zd+.25),t,n);if(t2<t){t=t2;id=6.;}
   }
+  if(driver>1.5){
+    // The passenger sits on the left. Both figures are behind the glass.
+    t2=vehicleEllT(ro,rd,vec3(seat+.06,hp+.68,-zs),vec3(.103,.13,.087),t,n);if(t2<t){t=t2;id=5.;}
+    t2=vehicleEllT(ro,rd,vec3(seat+.06,hp+.34,-zs),vec3(.15,.31,.205),t,n);if(t2<t){t=t2;id=6.;}
+  }
   // Where the ray leaves the cabin: lining, floor, door trim, or a window.
   vec3 lo=vec3(back,flo,-hw),hi=vec3(dash+.4,roof,hw);
   vec3 a=(lo-ro)*ri,b=(hi-ro)*ri,mx=max(a,b);
@@ -482,6 +487,7 @@ vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,vec3 sunL,vec3 sunC,float driver,fl
     // Hair over the top and back of the head.
     if(id==5.&&(p.y>hp+.75||p.x<seat+.03))alb=vec3(.025,.02,.018);
     if(id==6.){float c=fract(seed*29.3);alb=c<.4?vec3(.55,.56,.58):c<.6?vec3(.25,.32,.42):c<.8?vec3(.05):vec3(.22,.22,.21);}
+    if(id==6.&&p.z<0.)alb=vec3(.62,.21,.075);
     // Box edges round off: darker towards them, as a cushion's seams.
     vec3 de=min(p-vehBoxLo,vehBoxHi-p),fa=abs(n);
     float dm=fa.x>.5?min(de.y,de.z):fa.y>.5?min(de.x,de.z):min(de.x,de.y);
@@ -664,7 +670,7 @@ function vehicleShadingBody(near, driver, reach = 48) {
           // The street lamps above light the seats a little through the glass.
           vehCabL+=vec3(1.,.82,.6)*lampPower*.16*texture2D(streetField,clamp((vVehicleSite.xz-streetCenter)/96.+.5,0.,1.)).g;
         #endif
-        vec4 vehC=vehicleCabin(vVehicleLocal+vehRd*.004,vehRd,vehCabL,vehSunL,vehSunC*vehSeen,${driver ? '1.' : '0.'},dot(vVehicleTint,vec3(.31,.57,.83))+vVehicleFinish.y,${driver ? 'trafficNight' : '0.'});
+        vec4 vehC=vehicleCabin(vVehicleLocal+vehRd*.004,vehRd,vehCabL,vehSunL,vehSunC*vehSeen,${driver ? '1.+vCompanion' : '0.'},dot(vVehicleTint,vec3(.31,.57,.83))+vVehicleFinish.y,${driver ? 'trafficNight' : '0.'});
         // Out through the far glass: the street beyond, traced as the
         // mirror is, or the street round the horizon, behind a second pane
         // tinted as this one.

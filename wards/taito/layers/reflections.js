@@ -97,7 +97,11 @@ function reflectWard(steady = false) {
   // A seated eye is well away from the standing position. Include
   // height in the refresh test, with a dead zone above normal head bob.
   const { x, y, z } = camera.position;
-  const { yaw, pitch } = player;
+  // The chase camera looks back while reversing. The car's forward
+  // heading would put the reflection behind the viewer.
+  const driving=typeof sprint==='object' && sprint.active && sprint.run?.car;
+  const yaw=driving?-camera.rotation.y:player.yaw;
+  const pitch=driving?camera.rotation.x:player.pitch;
   if(reflection.quality!==look.quality) prepareReflection();
   const r = reflection;
   const now = performance.now() / 1000;
@@ -131,7 +135,7 @@ function reflectWard(steady = false) {
   }
   const snap =
     !r.last ||
-    mode !== r.last.mode ||
+    mode !== r.last.mode || Math.abs(yaw-r.last.aim)>1.5 ||
     camera.aspect !== r.last.aspect || camera.fov !== r.last.fov ||
     Math.hypot(x - r.last.x, z - r.last.z) > TELEPORT_METRES;
   if (
@@ -142,6 +146,17 @@ function reflectWard(steady = false) {
     Math.abs(pitch - r.last.pitch) < 0.09
   )
     return r.blend.value < 1;
+  // A costly night drive can otherwise render the entire street twice
+  // every frame. Reproject at most once between captures on a straight
+  // stretch. Keep the full cadence on water, at turns and when parking.
+  if(!snap && driving && Math.abs(sprint.run.speed)>3 && r.pace>.09 && !r.deferred &&
+      Math.abs(yaw-r.last.aim)<.085 && Math.abs(pitch-r.last.pitch)<.06 &&
+      Math.abs(y-r.last.y)<.09 && Math.hypot(x-r.last.x,z-r.last.z)<3 &&
+      !nearWater(x,z)){
+    r.deferred=true;
+    return true;
+  }
+  r.deferred=false;
   const lead = snap ? 0 : Math.max(-0.1, Math.min(0.1, r.rate * 0.18));
   r.last = { x, y, z, fov:camera.fov, aim: yaw + lead, pitch, mode, aspect: camera.aspect };
   // Keep the outgoing image and its projection for the cross-fade.

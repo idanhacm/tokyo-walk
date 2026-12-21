@@ -9,6 +9,7 @@ const data={water:[]},PI=Math.PI,scene=new T.Scene();
 const camera=new T.PerspectiveCamera(58,1.6,.1,9000);
 const sun=new T.DirectionalLight(),ambient=new T.HemisphereLight(),nearLights=[],glows=[];
 const mode=2,look={quality:'balanced'},player={x:40,z:81,yaw:.2,pitch:-.1};
+const sprint={active:false};
 const renderer={extensions:{has:()=>false},shadowMap:{needsUpdate:true},setRenderTarget(){},render(){}};
 `+source+`
 camera.position.set(40,1.664,81);
@@ -41,6 +42,26 @@ for(const [quality,width,samples] of [['speed',384,0],['high',512,4],['balanced'
   reflectWard();
   assert.equal(r.targets,same);
 }
+sprint.active=true;
+sprint.run={car:{},speed:-3};
+camera.rotation.set(-.32,-Math.PI,0,'YXZ');
+reflectWard();
+assert.equal(r.camera.rotation.y,-Math.PI,'capture looks behind car in reverse');
+assert.equal(r.camera.rotation.x,.32);
+assert.equal(r.blend.value,1);
+r.pace=.15;
+sprint.run.speed=8;
+const before=r.updates;
+camera.position.z+=1.2;
+reflectWard();
+assert.equal(r.updates,before,'slow straight drive reuses a street capture');
+camera.position.z+=1.2;
+reflectWard();
+assert.equal(r.updates,before+1,'refresh by the next frame');
+camera.position.z+=1.2;
+sprint.run.speed=0;
+reflectWard();
+assert.equal(r.updates,before+2,'capture at rest');
 assert.ok(renderer.shadowMap.needsUpdate);
 `);
 run(T,assert);

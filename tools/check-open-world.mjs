@@ -24,7 +24,7 @@ const clear=(x,z)=>x<14 && x>-14 && z<14 && z>-14;
 const soundAt=(...a)=>sounds.push(a),impactMissing=()=>false;
 const life={stirred:0},LIFE_REST=1e4;
 let dirty=false;
-for(const sample of [streetSample('cry',44100),streetSample('horn',44100),ambientSample('motor',44100)]){
+for(const sample of [streetSample('cry',44100),streetSample('horn',44100),streetSample('carBrake',44100),streetSample('carDoor',44100),ambientSample('motor',44100)]){
   let peak=0;
   for(const x of sample)peak=Math.max(peak,Math.abs(x));
   assert.ok(peak>.03 && peak<=1,'audible unclipped sample');

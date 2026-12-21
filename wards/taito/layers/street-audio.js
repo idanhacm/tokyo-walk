@@ -142,6 +142,16 @@ function streetSample(name, rate) {
         out[i]+=env*Math.sin(j*phase)*(.07/j+.095*Math.exp(-v*v));
       }
     }
+  } else if(name==='carDoor'){
+    // Latch, panel resonance and a short rattle from the glass.
+    layer(0,.018,.29,0,-.26);
+    layer(.055,.068,.43,71);
+    layer(.056,.05,.38,0,.086);
+    layer(.073,.027,.11,366);
+    layer(.113,.016,.086,0,.56);
+  } else if(name==='carBrake'){
+    layer(0,.11,.24,0,.15);
+    layer(.032,.07,.056,1183,0,.04);
   } else if(name==='horn') {
     for(const f of [405,509])for(let i=0;i<4;i++)layer(i*.043,.066,.103,f,0,.012);
   } else if(name==='voice') {
@@ -227,6 +237,7 @@ function bindStreetAudio() {
   };
 }
 const soundLabels = {
+  carDoor:'Car door closes', carBrake:'Car brakes',
   teacup:'Porcelain clinks', cry:'Frightened shout', horn:'Car horn', cycleBell:'Bike bell', replyBell:'Cyclist rings back', brake:'Bike brakes',
   shutter:'Camera clicks', chime:'Wind chime', sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
   punch:'Hit', blast:'Explosion', launch:'Rocket away', crunch:'Debris falls', swipe:'Swing',

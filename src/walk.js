@@ -4,6 +4,7 @@ function marker(i) {
 }
 let mapImage,
   keys = new Set(),
+  rideTaps = new Set(),
   stick = [0, 0],
   drag = null,
   bob = 0,
@@ -172,7 +173,7 @@ function bigMap() {
 function hud() {
   // A nearby visitor's directions never replace a map pin or saved route.
   const visitor=typeof benchGuide==='function' && benchGuide();
-  const destination=guide || visitor || (typeof houseTeaGuide==='function' && houseTeaGuide()) ||
+  const destination=guide || (typeof liftGuide==='function' && liftGuide()) || visitor || (typeof houseTeaGuide==='function' && houseTeaGuide()) ||
     (typeof folioGuide==='function' && folioGuide());
   const markerGuide=(typeof photoGuide==='function' && photoGuide()) || destination;
   const { x, z, yaw } = player,
@@ -405,7 +406,7 @@ function inspect() {
 }
 function reset() {
   promptInspect(null);
-  keys.clear();
+  keys.clear();rideTaps.clear();
   drag = null;
   stick = [0, 0];
   $('pad').firstChild.style.transform = '';
@@ -580,7 +581,7 @@ function bindLook() {
   const selectors = {};
   const prompts = [...document.querySelectorAll('kbd')].map(k => [k, k.textContent]);
   function refreshKeys() {
-    keys.clear();
+    keys.clear();rideTaps.clear();
     for (const a in selectors) selectors[a].value = bindings[a];
     for (const [k, a] of prompts) if (bindings[a]) k.textContent = bindings[a];
   }
@@ -988,6 +989,8 @@ function bind() {
     if (overlay.hidden && /^(Key[WASD]|Arrow|Shift)/.test(k)) {
       e.preventDefault();
       keys.add(k);
+      if(!e.repeat && /^Key[WASD]$/.test(k) && typeof streetRiding==='function' && streetRiding())
+        rideTaps.add(k);
     }
   });
   addEventListener('keyup', (e) => keys.delete(walkKey(e.code)));
@@ -1209,13 +1212,16 @@ function step(t) {
   const pad = gamepad(t);
   if(typeof flight==='object'&&flight.run)return craneStep(t);
   if (!overlay.hidden || (typeof riverFan==='object' && riverFan.show)) return;
-  const key = (k) => +keys.has(k),
+  // A complete tap between two slow frames should still nudge the
+  // pedals or bars, without turning it into a quarter-second hold.
+  const key = k=>keys.has(k)?1:rideTaps.has(k)?Math.min(1,.075/Math.max(.001,t)):0,
     ax = key('ArrowRight') - key('ArrowLeft'),
     ay = key('ArrowDown') - key('ArrowUp');
   if (ax || ay) turn(ax, ay, t * 1.62);
   const forward = key('KeyW') - key('KeyS') + stick[1] + pad.move[1],
     side = key('KeyD') - key('KeyA') + stick[0] + pad.move[0],
     len = Math.hypot(forward, side);
+  if(t>0)rideTaps.clear();
   if (typeof sprint !== 'undefined' && sprint.active)
     return sprint.run.free ? bikeStep(t,forward,side) : sprintInput(sprint.run,t,forward,side);
   if (len>.12 && typeof birdLens==='function') birdLens(false);
@@ -1274,7 +1280,7 @@ function step(t) {
 // fills the interval, leaves it alone. The target is 60 fps with "Limit to
 // 60 fps" and the screen's refresh rate without.
 const dynamicRes = {
-  scales: [1, 0.85, 0.7],
+  scales: [1, 0.85, 0.7, 0.56],
   level: 0,
   gaps: [],
   // The screen's refresh interval: the shortest recent gap between ticks
@@ -1303,19 +1309,25 @@ function dynamicResScale(now, since) {
   if (d.gaps.length > 6) d.gaps.shift();
   // Three consecutive GPU-bound stalls are long enough to cost a turn.
   // Skip the intermediate resolution only when every sample is severe.
-  if (d.gaps.length === 3 && d.level < d.scales.length-1 &&
-      d.gaps.every(ms => ms > Math.max(65, target*3, d.script*1.5))) {
-    d.level = d.scales.length-1;
+  // Reserve the coarsest scale for sustained sub-12 fps motion. On a
+  // software renderer the GPU queue can stall inside render() itself.
+  const last=d.scales.length-1;
+  const n=d.gaps.length;
+  const slow=n>=3?Math.min(d.gaps[n-1],d.gaps[n-2],d.gaps[n-3]):0;
+  const severe=slow>85 && (d.script<70 || softwareRendered());
+  const limit=severe?last:last-1;
+  if (d.level < limit && (severe || slow>Math.max(65, target*3, d.script*1.5))) {
+    d.level = limit;
     d.gaps.length = 0;
     d.held = 0;
   } else if (d.gaps.length === 6) {
     const median = [...d.gaps].sort((a, b) => a - b)[3];
-    if (median > target * 1.25 && d.level < d.scales.length - 1 && d.script < median * 0.8) {
+    if (median > target * 1.25 && d.level < limit && d.script < median * 0.8) {
       if (now - d.raised < 3000) d.wait = Math.min(d.wait * 2, 32000);
       d.level++;
       d.gaps.length = 0;
       d.held = 0;
-    } else if (median <= target * 1.1) {
+    } else if (median <= target * 1.1 || (d.level===last && median<49)) {
       d.held += since;
       if (d.level && d.held >= d.wait) {
         d.level--;
@@ -1373,6 +1385,7 @@ function tick(now) {
   const lifeBefore=lifeTime.value;
   if (lifeStep(now, moved, since, drewLastTick)) dirty = true;
   if(typeof impactStep==='function')impactStep(t);
+  if(overlay.hidden && typeof liftStep==='function')liftStep(t);
   if(overlay.hidden && typeof folioStep==='function')folioStep(t);
   if(overlay.hidden && typeof neighbourhoodStep==='function')neighbourhoodStep(t);
   if(overlay.hidden && typeof waterTick==='function' && waterTick(t,lifeTime.value!==lifeBefore)) dirty=true;

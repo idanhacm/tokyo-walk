@@ -20,7 +20,7 @@ const localStorage={
   setItem(k,v){if(unavailable)throw Error();storage.set(k,v)}
 };
 const $=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true});return nodes.get(id)};
-const partScope=null,registering=false,overlay={hidden:true},keys=new Set(),stick=[0,0],look={speed:1};
+const partScope=null,registering=false,overlay={hidden:true},keys=new Set(),rideTaps=new Set(),stick=[0,0],look={speed:1};
 const data={border:[-100,-100,100,-100,100,100,-100,100],water:[]};
 const streetObjects={},samples={},teaTrip={},market={},crowd={members:[]},traffic={cars:[]},surfaceWet={value:0};
 const view={focus(){}},clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -62,6 +62,9 @@ look.bindings=bindings;
 assert.equal(walkKey('KeyV'),'KeyW');
 assert.equal(walkKey('Key'+bindings.V),'KeyV');
 home();
+rideTaps.add('KeyW');step(.25);
+assert.ok(sprint.run.speed>.1 && sprint.run.speed<.4,'one bounded tap between frames');
+assert.equal(rideTaps.size,0);
 keys.add('KeyW');step(.25);step(.25);keys.clear();
 const peak=sprint.run.speed;
 step(.25);assert.ok(sprint.run.speed<peak && sprint.run.speed>0);

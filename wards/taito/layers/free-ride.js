@@ -100,6 +100,7 @@ function bikeNeighbours(r) {
   }
   if(typeof folio==='object' && folio.near && Math.abs(player.x-folio.person.x)<5 &&
      Math.abs(player.z-folio.person.z)<5)r.near.push(folio.person);
+  if(typeof lanternLift==='object' && lanternLift.near)r.near.push(lanternLift.person);
   if(typeof traffic!=='undefined') for(const c of traffic.cars) {
     if(Math.abs(player.x-c.x)<5+c.len && Math.abs(player.z-c.z)<5+c.len) r.near.push(c);
   }
@@ -124,7 +125,11 @@ function bikeTraffic(r,x,z,heading) {
 function bikeBell() {
   const r=sprint.run;
   if(r.car){
-    if(r.bell<=0){streetSound('horn',0,.8); r.bell=.8;}
+    if(r.bell<=0){
+      streetSound('horn',0,.8);
+      r.bell=.8;
+      if(typeof liftHail==='function')liftHail(r);
+    }
     return;
   }
   if(r.bell>.85) return;

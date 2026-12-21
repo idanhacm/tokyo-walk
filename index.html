@@ -7946,6 +7946,7 @@ templeMaterials();
 templeLanterns();
 plazaMachines();
 combine(waterfront);
+combine(liftLanterns);
 await loadPause();
 combine(plazaGardens);
 if (typeof waterEdges === 'function') waterEdges();
@@ -16233,6 +16234,7 @@ if(m.on && Math.abs(player.x-m.x)<5 && Math.abs(player.z-m.z)<5) r.near.push(m);
 }
 if(typeof folio==='object' && folio.near && Math.abs(player.x-folio.person.x)<5 &&
 Math.abs(player.z-folio.person.z)<5)r.near.push(folio.person);
+if(typeof lanternLift==='object' && lanternLift.near)r.near.push(lanternLift.person);
 if(typeof traffic!=='undefined') for(const c of traffic.cars) {
 if(Math.abs(player.x-c.x)<5+c.len && Math.abs(player.z-c.z)<5+c.len) r.near.push(c);
 }
@@ -16257,7 +16259,11 @@ return '';
 function bikeBell() {
 const r=sprint.run;
 if(r.car){
-if(r.bell<=0){streetSound('horn',0,.8); r.bell=.8;}
+if(r.bell<=0){
+streetSound('horn',0,.8);
+r.bell=.8;
+if(typeof liftHail==='function')liftHail(r);
+}
 return;
 }
 if(r.bell>.85) return;
@@ -16466,6 +16472,7 @@ Object.assign(m.agent,{bike:!!r,v:m.speed,lean:r?r.lateral*.05:0});
 list.push(m);
 }
 if(typeof folio==='object' && folio.near)list.push(folio.person);
+if(typeof lanternLift==='object' && lanternLift.near)list.push(lanternLift.person);
 if(typeof homeCast==='function')homeCast(list);
 return list;
 }
@@ -16486,9 +16493,10 @@ if((!followView.third && !r?.car) || impact.active ||
 streetObjects.seat || streetObjects.drink || samples.held || doorPull ||
 teaTrip.item?.owner==='held' || teaTrip.item?.transfer || fieldBook.raised ||
 market.talking || prints.active || postcards.current>=0 || riverFan.show ||
-(!r && (insideHome(player.x,player.z,.55) ||
+(!r && ((typeof liftTarget==='function' && liftTarget()) || insideHome(player.x,player.z,.55) ||
 (folio.near && (player.pitch<-.46 || Math.hypot(player.x-folio.board.x,player.z-folio.board.z)<3.4)))))return;
-const {yaw,pitch,x,z}=player, sx=Math.sin(yaw), sz=-Math.cos(yaw);
+const {pitch,x,z}=player,yaw=player.yaw+(r?.backing?PI:0),sx=Math.sin(yaw),sz=-Math.cos(yaw);
+if(r?.backing)camera.rotation.y=-yaw;
 
 const target=(r?.car ? 6.8 : r ? 4.62 : 4.35)*clamp(51/camera.fov,1,1.3);
 
@@ -16499,12 +16507,18 @@ const step=i*target/20;
 if(!clear(x-sx*step,z-sz*step,.14))break;
 d=step;
 }
-if(r?.car)d=Math.max(3.75,d);
+if(r?.car)d=Math.max(4.25,d);
 else if(r && !r.free)d=target;
 else if(d<(r?2.1:1.65))return;
 const angle=clamp(pitch+(r?.car ? .1 : r ? .14 : 0),-.85,.52);
 camera.position.set(x-sx*d,Math.max(.45,1.72+d*(.23-Math.tan(angle))),z-sz*d);
-camera.rotation.x=angle-.258;
+camera.rotation.x=angle-(r?.car?.piloted ? .316 : .258);
+
+
+if(r?.pilot && (traffic.pilotDirty || traffic.night.value!==(mode===2?1:mode===1?.45:0))){
+trafficFrustum();
+trafficDraw();
+}
 followView.shown=!r?.car;
 if(r && !r.car){
 
@@ -21836,12 +21850,26 @@ return;
 }
 hint('Step back to make room for the bike');
 }
+
+
+function pullAway(o){
+const {len,wid}=vehicleFleet.models[o.model],c=o.matrix[0],s=o.matrix[2];
+for(let k=.3;k<27;k+=.45)for(const side of [-1,0,1]){
+const u=len/2+k,v=(wid/2-.13)*side;
+if(!driveClear(o.u+c*u-s*v,o.v+s*u+c*v,.16))return false;
+}
+return true;
+}
 function kerbVisit(kind) {
 if(impact.active)impactMode(false);
 if(sprint.active)sprintEnd();
 const items=Array.from(kerbVehicles(kind)).filter(o=>kerbEligible(o,kind));
 const distance=o=>Math.hypot(o.u-player.x,o.v-player.z);
 items.sort((a,b)=>distance(a)-distance(b));
+if(kind==='car'){
+const i=items.findIndex((o,j)=>j<18 && distance(o)<=distance(items[0])+80 && pullAway(o));
+if(i>0)items.unshift(...items.splice(i,1));
+}
 for(const o of items){
 const c=o.matrix[0],s=o.matrix[2],car=kind==='car';
 const {len,wid}=car?vehicleFleet.models[o.model]:{len:1.8,wid:.65};
@@ -21853,6 +21881,10 @@ for(const side of [1,-1]){
 const d=side*(wid/2+1.24),x=o.u-s*d,z=o.v+c*d;
 if(!clear(x,z,.27) || !clear(x+.4*c,z+.4*s,.26))continue;
 travel([car?'Parked car':'Street bike','Taito',x,z,Math.atan2(s*d,c*d),-.19]);
+if(car && typeof liftWaiting==='function' && liftWaiting(o.u,o.v)){
+hint('Drive car · Nao needs a lift from this kerb',4300);
+return;
+}
 hint(car?'Use Drive car to get in':'Use Ride street bike to take a bicycle');
 return;
 }
@@ -21884,9 +21916,18 @@ $('bellLabel').textContent='Horn';
 $('cycleExit').textContent='Exit car';
 $('cycleHud').hidden=false;
 $('cycleHud').setAttribute('aria-label','Drive');
+if(typeof trafficStart==='function' && trafficStart() && traffic.index.has(model.name)){
+const m=traffic.index.get(model.name);
+car.piloted=true;
+sprint.run.pilot=traffic.pilot={m,len:model.len,wid:model.wid,hw:model.wid/2,R:traffic.models[m].R,
+tint:car.tint,finish:car.finish,phase:.1,roll:0,steer:0,brake:0,signal:0};
+}
 vehicleStream();
 drivePose(sprint.run);
-hint('Steer · Hold back for reverse · E horn · V park');
+streetSound('carDoor',.28,.62);
+if(typeof liftWaiting==='function' && liftWaiting(player.x,player.z))
+hint('Nao · A lift? Sound the horn while stopped to invite me.',5600);
+else hint('Steer · Hold back for reverse · Horn · V park');
 }
 function drivePose(r){
 const {car,model}=r,M=car.matrix;
@@ -21894,6 +21935,19 @@ car.u=M[12]=player.x;
 car.v=M[14]=player.z;
 M[0]=M[10]=Math.sin(r.heading);
 M[2]=-Math.cos(r.heading);M[8]=-M[2];
+if(r.pilot){
+Object.assign(r.pilot,{x:car.u,z:car.v,hx:M[0],hz:M[2],v:Math.abs(r.speed),
+reverse:r.speed<0,brake:r.braking?1:0,steer:(r.steer||0)*.46});
+traffic.pilotDirty=true;
+}else parkedPose(car,model,M);
+const speed=(r.backing?'R ':'')+Math.round(Math.abs(r.speed)*3.6)+' km/h';
+if($('cycleSpeed').textContent!==speed)$('cycleSpeed').textContent=speed;
+const lift=typeof liftPrompt==='function' && liftPrompt(r);
+const trip=r.blocked || lift || Math.floor(r.m)+' m';
+if($('cycleTrip').textContent!==trip)$('cycleTrip').textContent=trip;
+dirty=true;
+}
+function parkedPose(car,model,M){
 const mesh=model.nearMesh,shade=vehicleFleet.shadow;
 mesh.instanceMatrix.array.set(M,16*car.slot);
 mesh.instanceMatrix.needsUpdate=true;
@@ -21902,9 +21956,6 @@ if(shade && car.shadeSlot!==undefined){
 vehicleShadowSet(shade,car.shadeSlot,M,0,model.len,model.wid,vehicleHeights[model.name]||1.5,0);
 shade.instanceMatrix.needsUpdate=true;
 }
-$('cycleSpeed').textContent=(r.speed<0?'R ':'')+Math.round(Math.abs(r.speed)*3.6)+' km/h';
-$('cycleTrip').textContent=r.blocked || Math.floor(r.m)+' m';
-dirty=true;
 }
 
 
@@ -21938,31 +21989,48 @@ if(!driveClear(x+c*u-s*v,z+s*u+c*v,.16))return 'Blocked';
 return '';
 }
 function driveStep(r,dt,pedal,steer) {
-const before=r.look;
+const before=r.look,brake=r.braking;
+pedal=clamp(pedal,-1,1);
+steer=clamp(steer,-1,1);
+if(Math.abs(pedal)<.035)pedal=0;
+if(Math.abs(steer)<.035)steer=0;
+r.braking=pedal*r.speed<0 || (pedal<0 && !r.speed);
+if(pedal>=0)r.reverseWait=0;
 if(r.hold>0)r.hold-=dt;
 else if(!reduced && r.look)r.look=Math.abs(r.look)<.001?0:r.look*Math.exp(-dt*4);
 r.bell=Math.max(0,r.bell-dt);
 if(!pedal && !r.speed && before===r.look){
-if(r.blocked){r.blocked='';drivePose(r)}
+if(r.blocked || brake!==r.braking){r.blocked='';drivePose(r)}
 return;
 }
 bikeNeighbours(r);
 r.blocked='';
+const wet=typeof surfaceWet==='object'?clamp(surfaceWet.value,0,1):0;
 const n=Math.ceil(dt*80)||1,t=dt/n;
 for(let i=0;i<n;i++){
 if(!pedal) r.speed=Math.sign(r.speed)*Math.max(0,Math.abs(r.speed)-t*2.8);
-else r.speed=clamp(r.speed+t*pedal*(r.speed*pedal<0?9:pedal>0?4.7:2.2),-3,11);
+else if(r.speed*pedal<0){
+r.speed=Math.sign(r.speed)*Math.max(0,Math.abs(r.speed)-(9-1.6*wet)*t*Math.abs(pedal));
+if(!r.speed && pedal<0)r.reverseWait=.26;
+}else if(pedal<0 && r.reverseWait>0)r.reverseWait=Math.max(0,r.reverseWait-t);
+else r.speed=clamp(r.speed+t*pedal*(pedal>0?4.7:2.2),-3,11);
 r.steer=(r.steer||0)+(steer-(r.steer||0))*(1-Math.exp(-t*8.5));
 const d=r.speed*t,h=r.heading+r.steer*d*.27/(1+Math.abs(r.speed)*.045);
 const x=player.x+Math.sin(h)*d,z=player.z-Math.cos(h)*d;
 r.blocked=driveSpace(r,x,z,h);
 if(r.blocked){
-if(Math.abs(r.speed)>2)streetSound('brake');
+if(Math.abs(r.speed)>2)streetSound('carBrake');
+r.braking=true;
 r.speed=0;
 break;
 }
+if(r.pilot)r.pilot.roll=(r.pilot.roll+d/r.pilot.R)%(2*PI);
 player.x=x;player.z=z;r.heading=h;r.m+=Math.abs(d);
 }
+
+
+if(r.speed<-.1)r.backing=true;
+else if(r.speed>.1)r.backing=false;
 player.yaw=r.heading+r.look;
 drivePose(r);
 }
@@ -21973,6 +22041,13 @@ const path=[];
 for(const [i,j] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
 const u=i*(len/2+.04),v=j*(wid/2+.04);
 path.push(car.u+c*u-s*v,car.v+s*u+c*v);
+}
+if(r.passenger)liftLeave(r);
+streetSound('carDoor',-.25,.56,.92);
+if(r.pilot){
+car.piloted=false;
+traffic.pilot=null;
+trafficDraw();
 }
 car.footprint=path;
 block(path);
@@ -21986,6 +22061,158 @@ $('bellLabel').textContent='Bell';
 $('cycleExit').textContent='Dismount';
 $('cycleHud').setAttribute('aria-label','City bike');
 vehicleStream();
+}
+
+
+
+function lanternBay(m,name){
+const x=52.983-.98567*m,z=-3.815-.16869*m;
+return {x,z,name,sign:[name,'Asakusa',x,z],foot:{x:x-.65,z:z+3.79}};
+}
+const lanternLift={
+key:'tokyo-walk:taito:lanterns',mask:0,reply:0,
+start:lanternBay(2,'Nao'),stops:[lanternBay(31,'Red lantern'),lanternBay(62,'Blue lantern')]
+};
+try{
+const n=Number(localStorage.getItem(lanternLift.key));
+if(Number.isInteger(n) && n>=0 && n<=3)lanternLift.mask=n;
+}catch{}
+function liftLanterns(){
+const f=lanternLift;
+for(const [i,b] of f.stops.entries()){
+const colour=i?0x46a8f4:0xf34022;
+at(b.foot.x-1.06,b.foot.z-.18,.1695,()=>{
+pole(0,.03,0,.22,.18,0x686866,10,.16);
+pole(0,.21,0,.054,2.72,0x332720);
+box(0,2.88,-.36,.088,.09,1,0x4b3024);
+strut([0,2.45,0],[0,2.88,-.41],.052,0x3c2b22);
+pole(0,2.68,-.67,.016,.22,0x241f1a);
+for(const h of [1.93,2.63])pole(0,h,-.67,.162,.07,0x262220);
+pole(0,2,-.67,.15,.12,colour,14,.245,'storeLamp');
+pole(0,2.12,-.67,.245,.39,colour,14,.245,'storeLamp');
+pole(0,2.51,-.67,.245,.12,colour,14,.15,'storeLamp');
+for(let j=0;j<5;j++)pole(0,2.12+j*.095,-.67,.248,.013,0x492e23,14);
+luminaire(0,-.67,.46,2.32);
+obstacle(0,0,.36,.36);
+});
+
+
+b.string=combine(()=>at(b.foot.x-1.06,b.foot.z-.18,.1695,()=>{
+box(0,2.78,.46,.06,.067,1.04,0x392d24);
+for(let k=0;k<3;k++){
+const z=.22+.31*k,h=2.1+k*.136;
+pole(0,h+.29,z,.012,2.79-h-.29,0x302420);
+pole(0,h,z,.118,.29,0xffdb86,10,.118,'storeLamp');
+for(const y of [h-.01,h+.28])pole(0,y,z,.09,.036,0x372920);
+}
+}));
+b.string.visible=!!(f.mask&(1<<i));
+}
+}
+function liftWaiting(x,z){
+const f=lanternLift,b=f.away||f.start;
+return (!f.away || f.mask!==3) && !impact.active && Math.hypot(x-b.x,z-b.z)<6.5;
+}
+function liftStep(dt){
+const f=lanternLift,b=f.away||f.start;
+const d=Math.hypot(player.x-b.foot.x,player.z-b.foot.z);
+if(f.away && !sprint.run?.passenger && d>90){
+f.away=null;
+return liftStep(dt);
+}
+const near=d<48 && !sprint.run?.passenger;
+if(near!==f.near){f.near=near;dirty=true}
+if(!near)return;
+const m=f.person??=localFigure(0xba5624,'Nao of Kaminarimon');
+if(m.x!==b.foot.x || d>8){
+m.x=b.foot.x;m.z=b.foot.z;m.h=.16;m.hy=0;
+}
+if(d>8 && !f.reply && !m.talk)return;
+f.reply=Math.max(0,f.reply-dt);
+const talking=f.reply>0;
+const eye=Math.atan2(player.x-m.x,m.z-player.z);
+
+const turn=peopleRemoteWrap((talking || d<3.35 ? eye : .16)-m.h);
+m.h+=turn*(1-Math.exp(-4*dt));
+const face=clamp(peopleRemoteWrap(m.h-eye),-.8,.8);
+m.hy+=(face-m.hy)*(1-Math.exp(-6*dt));
+if(talking || m.talk || Math.abs(turn)>.01 || Math.abs(face-m.hy)>.01)dirty=true;
+m.talk=talking;
+}
+function liftTarget(){
+const f=lanternLift;
+if(!f.near || impact.active || player.pitch<-.53 || player.pitch>.21)return;
+const dx=f.person.x-player.x,dz=f.person.z-player.z,d=Math.hypot(dx,dz);
+if(d>.14 && d<3.25 && dx*Math.sin(player.yaw)-dz*Math.cos(player.yaw)>.93*d &&
+streetReach(dx/d,dz/d,d-.32))return {kind:'lift',action:'Talk to Nao'};
+}
+function liftTalk(){
+const f=lanternLift;
+f.reply=3;
+soundAt('voice',f.person,1.1);
+hint('Nao · '+(f.away ? f.mask===3?'Both strings are up! I can see them from the crossing.':
+f.away===f.stops[0]?'This red one was my father’s first lantern.':'The blue one is for the night shift at the shops.':
+'I mend the lanterns. Stop a car here and honk to offer a lift.'),5200);
+}
+function liftStop(r){
+if(r.m-r.pickup<12)return null;
+return lanternLift.stops.find(b=>b!==lanternLift.away && Math.hypot(player.x-b.x,player.z-b.z)<7);
+}
+function liftGuide(){
+const r=sprint.run;
+if(!sprint.active || !r?.passenger)return;
+const [red,blue]=lanternLift.stops;
+if(lanternLift.away)return (lanternLift.away===red?blue:red).sign;
+return (player.x<red.x-6.9 ? blue : red).sign;
+}
+function liftPrompt(r){
+if(!r.passenger)return liftWaiting(player.x,player.z) && !r.speed?'Offer lift':'';
+const b=liftStop(r);
+if(b)return Math.abs(r.speed)>.7?'Brake':'Honk here';
+const g=liftGuide();
+return g[0].split(' ')[0]+' '+Math.round(Math.hypot(player.x-g[2],player.z-g[3]))+' m';
+}
+function liftHail(r){
+if(r.passenger){
+if(!liftDrop(r))hint('Nao · Stop at either lantern and honk. Red first, blue by the crossing.');
+return;
+}
+if(!liftWaiting(player.x,player.z))return;
+if(Math.abs(r.speed)>.7)return hint('Nao · Stop first, then honk for me!');
+r.passenger=true;
+r.pickup=r.m;
+lanternLift.near=false;
+if(r.pilot)r.pilot.passenger=true;
+streetSound('carDoor',-.6,.72,1.06,.35);
+streetSound('voice',-.34,.7,1,.57);
+drivePose(r);
+const from=lanternLift.away;
+hint(!from?'Nao · Red lantern or blue? Stop and honk at either one.':
+from===lanternLift.stops[0]?'Nao · Keep going to the blue one at the crossing.':
+'Nao · Back to the red lantern. You can reverse.',6000);
+}
+function liftDrop(r){
+const f=lanternLift,b=liftStop(r);
+if(!b || Math.abs(r.speed)>.7)return false;
+const i=f.stops.indexOf(b);
+f.away=b;
+f.mask|=1<<i;
+f.reply=3;
+b.string.visible=true;
+try{localStorage.setItem(f.key,String(f.mask))}catch{}
+r.passenger=false;
+if(r.pilot)r.pilot.passenger=false;
+liftStep(0);
+streetSound('carDoor',-.63,.65,1.1,.29);
+soundAt('voice',b.foot,1.18,1,.59);
+drivePose(r);
+const line=i?'The night shift gets a little light.':'Dad’s old lantern shines again.';
+hint('Nao · '+line+(f.mask===3?' · 2/2':' · 1/2 · Honk for the next stop'),5600);
+return true;
+}
+function liftLeave(r){
+r.passenger=false;
+hint('Nao · I’ll wait back at the kerb.',2900);
 }
 
 
@@ -27524,6 +27751,10 @@ if(typeof neighbourTarget==='function'){
 const neighbour=neighbourTarget();
 if(neighbour)return neighbour;
 }
+if(typeof liftTarget==='function'){
+const t=liftTarget();
+if(t)return t;
+}
 if(typeof kerbTarget==='function'){
 const t=kerbTarget();
 if(t)return t;
@@ -27627,6 +27858,7 @@ const target = streetTarget();
 if (!target) return false;
 const { kind, o, aim, v, flavor } = target;
 endPull();
+if (kind === 'lift') { liftTalk(); return true; }
 if (kind === 'folio') { useFolio(target); return true; }
 if (kind === 'flowers') { wrapFlowers(target.color); return true; }
 if (kind === 'gift') { giveFlowers(target.person); return true; }
@@ -35737,7 +35969,8 @@ if (over && d < 0.35) crowdCrossEnd(a, C.after);
 
 function crowdRound(a, tx, tz) {
 if (typeof traffic !== 'object' || !traffic || !Array.isArray(traffic.cars)) return null;
-for (const c of traffic.cars) {
+for(let i=traffic.pilot?-1:0;i<traffic.cars.length;i++){
+const c=i<0?traffic.pilot:traffic.cars[i];
 if (!(c.v < 0.8) || c.bike || (a.x - c.x) ** 2 + (a.z - c.z) ** 2 > 81) continue;
 const L = c.len / 2 + 0.55,
 W = c.hw + 0.5 + (a.spread || 0),
@@ -35782,10 +36015,12 @@ return t0 <= t1;
 
 function crowdPassing(a, tx, tz) {
 if (typeof traffic !== 'object' || !traffic || !Array.isArray(traffic.cars)) return false;
-for (const c of traffic.cars) {
+for(let i=traffic.pilot?-1:0;i<traffic.cars.length;i++){
+const c=i<0?traffic.pilot:traffic.cars[i];
 if (c.v < 0.8 || (a.x - c.x) ** 2 + (a.z - c.z) ** 2 > 144) continue;
-const back = c.len / 2 + 0.6,
-front = back + c.v * 1.5,
+const end = c.len / 2 + 0.6,
+back = end + (c.reverse ? c.v * 1.5 : 0),
+front = end + (c.reverse ? 0 : c.v * 1.5),
 W = c.hw + 0.6 + (a.spread || 0),
 pu = (a.x - c.x) * c.hx + (a.z - c.z) * c.hz,
 pw = (a.z - c.z) * c.hx - (a.x - c.x) * c.hz,
@@ -38142,7 +38377,11 @@ function reflectWard(steady = false) {
 
 
   const { x, y, z } = camera.position;
-  const { yaw, pitch } = player;
+
+
+  const driving=typeof sprint==='object' && sprint.active && sprint.run?.car;
+  const yaw=driving?-camera.rotation.y:player.yaw;
+  const pitch=driving?camera.rotation.x:player.pitch;
   if(reflection.quality!==look.quality) prepareReflection();
   const r = reflection;
   const now = performance.now() / 1000;
@@ -38176,7 +38415,7 @@ function reflectWard(steady = false) {
   }
   const snap =
 	!r.last ||
-	mode !== r.last.mode ||
+	mode !== r.last.mode || Math.abs(yaw-r.last.aim)>1.5 ||
 	camera.aspect !== r.last.aspect || camera.fov !== r.last.fov ||
 	Math.hypot(x - r.last.x, z - r.last.z) > TELEPORT_METRES;
   if (
@@ -38187,6 +38426,17 @@ function reflectWard(steady = false) {
 	Math.abs(pitch - r.last.pitch) < 0.09
   )
 	return r.blend.value < 1;
+
+
+
+  if(!snap && driving && Math.abs(sprint.run.speed)>3 && r.pace>.09 && !r.deferred &&
+	  Math.abs(yaw-r.last.aim)<.085 && Math.abs(pitch-r.last.pitch)<.06 &&
+	  Math.abs(y-r.last.y)<.09 && Math.hypot(x-r.last.x,z-r.last.z)<3 &&
+	  !nearWater(x,z)){
+	r.deferred=true;
+	return true;
+  }
+  r.deferred=false;
   const lead = snap ? 0 : Math.max(-0.1, Math.min(0.1, r.rate * 0.18));
   r.last = { x, y, z, fov:camera.fov, aim: yaw + lead, pitch, mode, aspect: camera.aspect };
 
@@ -47221,6 +47471,16 @@ const v=(j*f-1050)/380;
 out[i]+=env*Math.sin(j*phase)*(.07/j+.095*Math.exp(-v*v));
 }
 }
+} else if(name==='carDoor'){
+
+layer(0,.018,.29,0,-.26);
+layer(.055,.068,.43,71);
+layer(.056,.05,.38,0,.086);
+layer(.073,.027,.11,366);
+layer(.113,.016,.086,0,.56);
+} else if(name==='carBrake'){
+layer(0,.11,.24,0,.15);
+layer(.032,.07,.056,1183,0,.04);
 } else if(name==='horn') {
 for(const f of [405,509])for(let i=0;i<4;i++)layer(i*.043,.066,.103,f,0,.012);
 } else if(name==='voice') {
@@ -47306,6 +47566,7 @@ hint('Audio is unavailable in this browser');
 };
 }
 const soundLabels = {
+carDoor:'Car door closes', carBrake:'Car brakes',
 teacup:'Porcelain clinks', cry:'Frightened shout', horn:'Car horn', cycleBell:'Bike bell', replyBell:'Cyclist rings back', brake:'Bike brakes',
 shutter:'Camera clicks', chime:'Wind chime', sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
 punch:'Hit', blast:'Explosion', launch:'Rocket away', crunch:'Debris falls', swipe:'Swing',
@@ -57380,7 +57641,7 @@ function trafficMaterial(map, surface, near) {
 	shader.uniforms.trafficNight = traffic.night;
 	shader.uniforms.trafficTime = lifeTime;
 	shader.vertexShader =
-	  'uniform float trafficTime;\nattribute vec4 vehicleLamps;\nattribute vec4 vehicleWheel;\nattribute vec4 vehicleDrive;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\n' +
+	  'uniform float trafficTime;\nattribute vec4 vehicleLamps;\nattribute vec4 vehicleWheel;\nattribute vec4 vehicleDrive;\nvarying float vCompanion;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\n' +
 	  shader.vertexShader
 		.replace(
 		  '#include <beginnormal_vertex>',
@@ -57415,6 +57676,8 @@ function trafficMaterial(map, surface, near) {
 	transformed = vehicleWheel.xyz + vec3(wipeU * wipeQz.x + wipeN * dot(wipeQ.xy, wipeN), wipeQz.y);
   }
   vTrafficLamps = vehicleLamps.xyz;
+  vCompanion = step(2.,vTrafficLamps.x);
+  vTrafficLamps.x -= 2.*vCompanion;
   vTrafficBlink = position.z > 0. ? vehicleDrive.z : vehicleDrive.y;
   vTrafficRear = step(position.x, 0.);
   #ifdef USE_INSTANCING
@@ -57424,7 +57687,7 @@ function trafficMaterial(map, surface, near) {
   #endif`,
 		);
 	shader.fragmentShader =
-	  'varying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\nuniform float trafficNight;\n' +
+	  'varying float vCompanion;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\nuniform float trafficNight;\n' +
 	  shader.fragmentShader.replace(
 		'#include <opaque_fragment>',
 		`#ifdef USE_MAP
@@ -58418,12 +58681,16 @@ function trafficDraw(mirror) {
   if (typeof vehicleStreetReady === 'function') vehicleStreetReady();
   let busy = false,
 	shaded = 0;
-  for (const c of traffic.cars) {
+
+
+  if(!mirror)traffic.pilotDirty=false;
+  for(let i=traffic.pilot?-1:0;i<traffic.cars.length;i++){
+	const c=i<0?traffic.pilot:traffic.cars[i];
 	if (c.taken) continue;
 	const dx = c.x - camera.position.x,
 	  dz = c.z - camera.position.z,
 	  d2 = dx * dx + dz * dz;
-	const visible = d2 < TRAFFIC_FAR * TRAFFIC_FAR && trafficInView(c.x, c.z, c.len / 2 + 1.5, frustum);
+	const visible = (i<0 && !mirror) || (d2 < TRAFFIC_FAR * TRAFFIC_FAR && trafficInView(c.x, c.z, c.len / 2 + 1.5, frustum));
 	if (!mirror) c.seen = visible;
 	if (!visible) continue;
 
@@ -58461,7 +58728,8 @@ function trafficDraw(mirror) {
 	  D = at.vehicleDrive.array;
 	at.vehicleTint.array.set(c.tint, k * 3);
 	at.vehicleFinish.array.set(c.finish, k * 2);
-	L[k * 4] = lamps;
+
+	L[k * 4] = lamps + (c.passenger?2:0);
 	L[k * 4 + 1] = lamps;
 	L[k * 4 + 2] = c.brake;
 	L[k * 4 + 3] = c.roll;
@@ -58709,7 +58977,8 @@ function trafficLightsDraw() {
   const pa = g.pools.geometry.attributes.pool.array,
 	ps = g.pools.geometry.attributes.poolSize.array;
   let np = 0;
-  for (const c of traffic.cars) {
+  for(let i=traffic.pilot?-1:0;i<traffic.cars.length;i++){
+	const c=i<0?traffic.pilot:traffic.cars[i];
 	if (!c.seen) continue;
 	const e = traffic.models[c.m],
 	  spots = e.lamps,
@@ -64077,7 +64346,7 @@ function vehicleStream() {
   const reachable=vehicleFleet.reachable??=[];
   reachable.length=0;
   for (const car of vehicleFleet.placed.values()) {
-	if (car.taken) continue;
+	if (car.taken || car.piloted) continue;
 	const d = Math.hypot(car.u - x, car.v - z);
 	if (d > VEHICLE_FAR + 14) continue;
 	if (d < VEHICLE_NEAR + 14) {
@@ -66990,6 +67259,11 @@ vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,vec3 sunL,vec3 sunC,float driver,fl
 	t2=vehicleBoxT(ro,ri,vec3(seat+.16,wc.y-.03,zd-.25),vec3(wc.x+.02,wc.y+.06,zd-.16),t,n);if(t2<t){t=t2;id=6.;}
 	t2=vehicleBoxT(ro,ri,vec3(seat+.16,wc.y-.03,zd+.16),vec3(wc.x+.02,wc.y+.06,zd+.25),t,n);if(t2<t){t=t2;id=6.;}
   }
+  if(driver>1.5){
+
+	t2=vehicleEllT(ro,rd,vec3(seat+.06,hp+.68,-zs),vec3(.103,.13,.087),t,n);if(t2<t){t=t2;id=5.;}
+	t2=vehicleEllT(ro,rd,vec3(seat+.06,hp+.34,-zs),vec3(.15,.31,.205),t,n);if(t2<t){t=t2;id=6.;}
+  }
 
   vec3 lo=vec3(back,flo,-hw),hi=vec3(dash+.4,roof,hw);
   vec3 a=(lo-ro)*ri,b=(hi-ro)*ri,mx=max(a,b);
@@ -67033,6 +67307,7 @@ vec4 vehicleCabin(vec3 ro,vec3 rd,vec3 light,vec3 sunL,vec3 sunC,float driver,fl
 
 	if(id==5.&&(p.y>hp+.75||p.x<seat+.03))alb=vec3(.025,.02,.018);
 	if(id==6.){float c=fract(seed*29.3);alb=c<.4?vec3(.55,.56,.58):c<.6?vec3(.25,.32,.42):c<.8?vec3(.05):vec3(.22,.22,.21);}
+	if(id==6.&&p.z<0.)alb=vec3(.62,.21,.075);
 
 	vec3 de=min(p-vehBoxLo,vehBoxHi-p),fa=abs(n);
 	float dm=fa.x>.5?min(de.y,de.z):fa.y>.5?min(de.x,de.z):min(de.x,de.y);
@@ -67215,7 +67490,7 @@ function vehicleShadingBody(near, driver, reach = 48) {
 
 		  vehCabL+=vec3(1.,.82,.6)*lampPower*.16*texture2D(streetField,clamp((vVehicleSite.xz-streetCenter)/96.+.5,0.,1.)).g;
 		#endif
-		vec4 vehC=vehicleCabin(vVehicleLocal+vehRd*.004,vehRd,vehCabL,vehSunL,vehSunC*vehSeen,${driver ? '1.' : '0.'},dot(vVehicleTint,vec3(.31,.57,.83))+vVehicleFinish.y,${driver ? 'trafficNight' : '0.'});
+		vec4 vehC=vehicleCabin(vVehicleLocal+vehRd*.004,vehRd,vehCabL,vehSunL,vehSunC*vehSeen,${driver ? '1.+vCompanion' : '0.'},dot(vVehicleTint,vec3(.31,.57,.83))+vVehicleFinish.y,${driver ? 'trafficNight' : '0.'});
 
 
 
@@ -68249,6 +68524,7 @@ return [px(stops[i][2]) + dx, pz(stops[i][3]) + dz];
 }
 let mapImage,
 keys = new Set(),
+rideTaps = new Set(),
 stick = [0, 0],
 drag = null,
 bob = 0,
@@ -68417,7 +68693,7 @@ arrow(c, px(player.x), pz(player.z), 1.12);
 function hud() {
 
 const visitor=typeof benchGuide==='function' && benchGuide();
-const destination=guide || visitor || (typeof houseTeaGuide==='function' && houseTeaGuide()) ||
+const destination=guide || (typeof liftGuide==='function' && liftGuide()) || visitor || (typeof houseTeaGuide==='function' && houseTeaGuide()) ||
 (typeof folioGuide==='function' && folioGuide());
 const markerGuide=(typeof photoGuide==='function' && photoGuide()) || destination;
 const { x, z, yaw } = player,
@@ -68650,7 +68926,7 @@ $('inspectClose').focus();
 }
 function reset() {
 promptInspect(null);
-keys.clear();
+keys.clear();rideTaps.clear();
 drag = null;
 stick = [0, 0];
 $('pad').firstChild.style.transform = '';
@@ -68825,7 +69101,7 @@ const bindings = Object.fromEntries(Object.keys(remappable).map((a) => [a, look.
 const selectors = {};
 const prompts = [...document.querySelectorAll('kbd')].map(k => [k, k.textContent]);
 function refreshKeys() {
-keys.clear();
+keys.clear();rideTaps.clear();
 for (const a in selectors) selectors[a].value = bindings[a];
 for (const [k, a] of prompts) if (bindings[a]) k.textContent = bindings[a];
 }
@@ -69233,6 +69509,8 @@ if (k === 'KeyF')
 if (overlay.hidden && /^(Key[WASD]|Arrow|Shift)/.test(k)) {
 e.preventDefault();
 keys.add(k);
+if(!e.repeat && /^Key[WASD]$/.test(k) && typeof streetRiding==='function' && streetRiding())
+rideTaps.add(k);
 }
 });
 addEventListener('keyup', (e) => keys.delete(walkKey(e.code)));
@@ -69454,13 +69732,16 @@ function step(t) {
 const pad = gamepad(t);
 if(typeof flight==='object'&&flight.run)return craneStep(t);
 if (!overlay.hidden || (typeof riverFan==='object' && riverFan.show)) return;
-const key = (k) => +keys.has(k),
+
+
+const key = k=>keys.has(k)?1:rideTaps.has(k)?Math.min(1,.075/Math.max(.001,t)):0,
 ax = key('ArrowRight') - key('ArrowLeft'),
 ay = key('ArrowDown') - key('ArrowUp');
 if (ax || ay) turn(ax, ay, t * 1.62);
 const forward = key('KeyW') - key('KeyS') + stick[1] + pad.move[1],
 side = key('KeyD') - key('KeyA') + stick[0] + pad.move[0],
 len = Math.hypot(forward, side);
+if(t>0)rideTaps.clear();
 if (typeof sprint !== 'undefined' && sprint.active)
 return sprint.run.free ? bikeStep(t,forward,side) : sprintInput(sprint.run,t,forward,side);
 if (len>.12 && typeof birdLens==='function') birdLens(false);
@@ -69519,7 +69800,7 @@ dirty = true;
 
 
 const dynamicRes = {
-scales: [1, 0.85, 0.7],
+scales: [1, 0.85, 0.7, 0.56],
 level: 0,
 gaps: [],
 
@@ -69548,19 +69829,25 @@ d.gaps.push(since);
 if (d.gaps.length > 6) d.gaps.shift();
 
 
-if (d.gaps.length === 3 && d.level < d.scales.length-1 &&
-d.gaps.every(ms => ms > Math.max(65, target*3, d.script*1.5))) {
-d.level = d.scales.length-1;
+
+
+const last=d.scales.length-1;
+const n=d.gaps.length;
+const slow=n>=3?Math.min(d.gaps[n-1],d.gaps[n-2],d.gaps[n-3]):0;
+const severe=slow>85 && (d.script<70 || softwareRendered());
+const limit=severe?last:last-1;
+if (d.level < limit && (severe || slow>Math.max(65, target*3, d.script*1.5))) {
+d.level = limit;
 d.gaps.length = 0;
 d.held = 0;
 } else if (d.gaps.length === 6) {
 const median = [...d.gaps].sort((a, b) => a - b)[3];
-if (median > target * 1.25 && d.level < d.scales.length - 1 && d.script < median * 0.8) {
+if (median > target * 1.25 && d.level < limit && d.script < median * 0.8) {
 if (now - d.raised < 3000) d.wait = Math.min(d.wait * 2, 32000);
 d.level++;
 d.gaps.length = 0;
 d.held = 0;
-} else if (median <= target * 1.1) {
+} else if (median <= target * 1.1 || (d.level===last && median<49)) {
 d.held += since;
 if (d.level && d.held >= d.wait) {
 d.level--;
@@ -69618,6 +69905,7 @@ turnedSinceTick=false;
 const lifeBefore=lifeTime.value;
 if (lifeStep(now, moved, since, drewLastTick)) dirty = true;
 if(typeof impactStep==='function')impactStep(t);
+if(overlay.hidden && typeof liftStep==='function')liftStep(t);
 if(overlay.hidden && typeof folioStep==='function')folioStep(t);
 if(overlay.hidden && typeof neighbourhoodStep==='function')neighbourhoodStep(t);
 if(overlay.hidden && typeof waterTick==='function' && waterTick(t,lifeTime.value!==lifeBefore)) dirty=true;

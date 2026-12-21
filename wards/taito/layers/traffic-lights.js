@@ -198,7 +198,8 @@ function trafficLightsDraw() {
   const pa = g.pools.geometry.attributes.pool.array,
     ps = g.pools.geometry.attributes.poolSize.array;
   let np = 0;
-  for (const c of traffic.cars) {
+  for(let i=traffic.pilot?-1:0;i<traffic.cars.length;i++){
+    const c=i<0?traffic.pilot:traffic.cars[i];
     if (!c.seen) continue;
     const e = traffic.models[c.m],
       spots = e.lamps,

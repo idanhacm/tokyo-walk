@@ -818,7 +818,7 @@ function vehicleStream() {
   const reachable=vehicleFleet.reachable??=[];
   reachable.length=0;
   for (const car of vehicleFleet.placed.values()) {
-    if (car.taken) continue;
+    if (car.taken || car.piloted) continue;
     const d = Math.hypot(car.u - x, car.v - z);
     if (d > VEHICLE_FAR + 14) continue;
     if (d < VEHICLE_NEAR + 14) {

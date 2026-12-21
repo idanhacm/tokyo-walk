@@ -23,6 +23,7 @@ function streetCast() {
     list.push(m);
   }
   if(typeof folio==='object' && folio.near)list.push(folio.person);
+  if(typeof lanternLift==='object' && lanternLift.near)list.push(lanternLift.person);
   if(typeof homeCast==='function')homeCast(list);
   return list;
 }
@@ -43,9 +44,10 @@ function followCamera(){
      streetObjects.seat || streetObjects.drink || samples.held || doorPull ||
      teaTrip.item?.owner==='held' || teaTrip.item?.transfer || fieldBook.raised ||
      market.talking || prints.active || postcards.current>=0 || riverFan.show ||
-     (!r && (insideHome(player.x,player.z,.55) ||
+     (!r && ((typeof liftTarget==='function' && liftTarget()) || insideHome(player.x,player.z,.55) ||
        (folio.near && (player.pitch<-.46 || Math.hypot(player.x-folio.board.x,player.z-folio.board.z)<3.4)))))return;
-  const {yaw,pitch,x,z}=player, sx=Math.sin(yaw), sz=-Math.cos(yaw);
+  const {pitch,x,z}=player,yaw=player.yaw+(r?.backing?PI:0),sx=Math.sin(yaw),sz=-Math.cos(yaw);
+  if(r?.backing)camera.rotation.y=-yaw;
   // Narrow fields of view need more room to keep both feet in shot.
   const target=(r?.car ? 6.8 : r ? 4.62 : 4.35)*clamp(51/camera.fov,1,1.3);
   // A shared path test also catches the frames of open doors. Fall back
@@ -56,12 +58,18 @@ function followCamera(){
     if(!clear(x-sx*step,z-sz*step,.14))break;
     d=step;
   }
-  if(r?.car)d=Math.max(3.75,d);
+  if(r?.car)d=Math.max(4.25,d);
   else if(r && !r.free)d=target;
   else if(d<(r?2.1:1.65))return;
   const angle=clamp(pitch+(r?.car ? .1 : r ? .14 : 0),-.85,.52);
   camera.position.set(x-sx*d,Math.max(.45,1.72+d*(.23-Math.tan(angle))),z-sz*d);
-  camera.rotation.x=angle-.258;
+  camera.rotation.x=angle-(r?.car?.piloted ? .316 : .258);
+  // With ambient motion paused, the player still drives. Upload once
+  // here only if the traffic tick hasn't already drawn this pose.
+  if(r?.pilot && (traffic.pilotDirty || traffic.night.value!==(mode===2?1:mode===1?.45:0))){
+    trafficFrustum();
+    trafficDraw();
+  }
   followView.shown=!r?.car;
   if(r && !r.car){
     // Keep the wrapped flowers attached to the same basket. The body

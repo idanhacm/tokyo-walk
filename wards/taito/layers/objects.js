@@ -152,6 +152,10 @@ function streetTarget() {
       const neighbour=neighbourTarget();
       if(neighbour)return neighbour;
     }
+    if(typeof liftTarget==='function'){
+      const t=liftTarget();
+      if(t)return t;
+    }
     if(typeof kerbTarget==='function'){
       const t=kerbTarget();
       if(t)return t;
@@ -255,6 +259,7 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'lift') { liftTalk(); return true; }
   if (kind === 'folio') { useFolio(target); return true; }
   if (kind === 'flowers') { wrapFlowers(target.color); return true; }
   if (kind === 'gift') { giveFlowers(target.person); return true; }

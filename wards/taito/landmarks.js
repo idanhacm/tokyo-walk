@@ -601,6 +601,7 @@ async function landmarks() {
   templeLanterns();
   plazaMachines();
   combine(waterfront);
+  combine(liftLanterns);
   await loadPause();
   combine(plazaGardens);
   if (typeof waterEdges === 'function') waterEdges();

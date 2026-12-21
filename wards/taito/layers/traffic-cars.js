@@ -128,7 +128,7 @@ function trafficMaterial(map, surface, near) {
     shader.uniforms.trafficNight = traffic.night;
     shader.uniforms.trafficTime = lifeTime;
     shader.vertexShader =
-      'uniform float trafficTime;\nattribute vec4 vehicleLamps;\nattribute vec4 vehicleWheel;\nattribute vec4 vehicleDrive;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\n' +
+      'uniform float trafficTime;\nattribute vec4 vehicleLamps;\nattribute vec4 vehicleWheel;\nattribute vec4 vehicleDrive;\nvarying float vCompanion;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\n' +
       shader.vertexShader
         .replace(
           '#include <beginnormal_vertex>',
@@ -163,6 +163,8 @@ function trafficMaterial(map, surface, near) {
     transformed = vehicleWheel.xyz + vec3(wipeU * wipeQz.x + wipeN * dot(wipeQ.xy, wipeN), wipeQz.y);
   }
   vTrafficLamps = vehicleLamps.xyz;
+  vCompanion = step(2.,vTrafficLamps.x);
+  vTrafficLamps.x -= 2.*vCompanion;
   vTrafficBlink = position.z > 0. ? vehicleDrive.z : vehicleDrive.y;
   vTrafficRear = step(position.x, 0.);
   #ifdef USE_INSTANCING
@@ -172,7 +174,7 @@ function trafficMaterial(map, surface, near) {
   #endif`,
         );
     shader.fragmentShader =
-      'varying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\nuniform float trafficNight;\n' +
+      'varying float vCompanion;\nvarying vec3 vTrafficLamps;\nvarying float vTrafficBlink;\nvarying float vTrafficRear;\nvarying vec3 vTrafficFwd;\nuniform float trafficNight;\n' +
       shader.fragmentShader.replace(
         '#include <opaque_fragment>',
         `#ifdef USE_MAP
@@ -1166,12 +1168,16 @@ function trafficDraw(mirror) {
   if (typeof vehicleStreetReady === 'function') vehicleStreetReady();
   let busy = false,
     shaded = 0;
-  for (const c of traffic.cars) {
+  // Reserve the first draw slot for the player's car. It uses the same
+  // cabin, wheels and lighting but never enters the AI lane simulation.
+  if(!mirror)traffic.pilotDirty=false;
+  for(let i=traffic.pilot?-1:0;i<traffic.cars.length;i++){
+    const c=i<0?traffic.pilot:traffic.cars[i];
     if (c.taken) continue;
     const dx = c.x - camera.position.x,
       dz = c.z - camera.position.z,
       d2 = dx * dx + dz * dz;
-    const visible = d2 < TRAFFIC_FAR * TRAFFIC_FAR && trafficInView(c.x, c.z, c.len / 2 + 1.5, frustum);
+    const visible = (i<0 && !mirror) || (d2 < TRAFFIC_FAR * TRAFFIC_FAR && trafficInView(c.x, c.z, c.len / 2 + 1.5, frustum));
     if (!mirror) c.seen = visible;
     if (!visible) continue;
     // Indicators blink about 85 times a minute from 35 m before the turn
@@ -1209,7 +1215,8 @@ function trafficDraw(mirror) {
       D = at.vehicleDrive.array;
     at.vehicleTint.array.set(c.tint, k * 3);
     at.vehicleFinish.array.set(c.finish, k * 2);
-    L[k * 4] = lamps;
+    // A second occupant shares the lighting attribute's unused upper bit.
+    L[k * 4] = lamps + (c.passenger?2:0);
     L[k * 4 + 1] = lamps;
     L[k * 4 + 2] = c.brake;
     L[k * 4 + 3] = c.roll;

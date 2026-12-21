@@ -160,7 +160,8 @@ function crowdCross(a, dt) {
 // in its way.
 function crowdRound(a, tx, tz) {
   if (typeof traffic !== 'object' || !traffic || !Array.isArray(traffic.cars)) return null;
-  for (const c of traffic.cars) {
+  for(let i=traffic.pilot?-1:0;i<traffic.cars.length;i++){
+    const c=i<0?traffic.pilot:traffic.cars[i];
     if (!(c.v < 0.8) || c.bike || (a.x - c.x) ** 2 + (a.z - c.z) ** 2 > 81) continue;
     const L = c.len / 2 + 0.55,
       W = c.hw + 0.5 + (a.spread || 0),
@@ -205,10 +206,12 @@ function crowdCrosses(pu, pw, du, dw, L, W, reach) {
 // already in its way: then on out of it).
 function crowdPassing(a, tx, tz) {
   if (typeof traffic !== 'object' || !traffic || !Array.isArray(traffic.cars)) return false;
-  for (const c of traffic.cars) {
+  for(let i=traffic.pilot?-1:0;i<traffic.cars.length;i++){
+    const c=i<0?traffic.pilot:traffic.cars[i];
     if (c.v < 0.8 || (a.x - c.x) ** 2 + (a.z - c.z) ** 2 > 144) continue;
-    const back = c.len / 2 + 0.6,
-      front = back + c.v * 1.5,
+    const end = c.len / 2 + 0.6,
+      back = end + (c.reverse ? c.v * 1.5 : 0),
+      front = end + (c.reverse ? 0 : c.v * 1.5),
       W = c.hw + 0.6 + (a.spread || 0),
       pu = (a.x - c.x) * c.hx + (a.z - c.z) * c.hz,
       pw = (a.z - c.z) * c.hx - (a.x - c.x) * c.hz,
