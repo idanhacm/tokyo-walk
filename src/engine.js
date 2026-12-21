@@ -1158,7 +1158,7 @@ function solidAt(x, z, path) {
   const rooms = openings.get(path);
   return !rooms || !rooms.some((room) => inside(x, z, room));
 }
-function clear(x, z, r = 0.21) {
+function clear(x, z, r = 0.21, contact = null) {
   if (typeof freightBlocks==='function' && freightBlocks(x,z,r)) return false;
   if (typeof doorBlocks === 'function' && doorBlocks(x, z, r)) return false;
   if (!inside(x, z, data.border)) return false;
@@ -1169,8 +1169,10 @@ function clear(x, z, r = 0.21) {
       solidAt(x + r, z, path) ||
       solidAt(x, z + r, path) ||
       solidAt(x, z - r, path)
-    )
+    ) {
+      if (contact) contact.path = path;
       return false;
+    }
   }
   return !data.water.some(
     ([outer, ...holes]) => inside(x, z, outer) && !holes.some((h) => inside(x, z, h)),

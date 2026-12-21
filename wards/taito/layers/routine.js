@@ -56,7 +56,7 @@ function recyclingPose(d) {
 // doesn't get replayed, and the post-sip state can never refill on reload.
 function saveStreet() {
   const {drink:d,seat}=streetObjects;
-  const out={version:1};
+  const out={version:1,marks:samples.marks.slice()};
   if(typeof market!=='undefined') out.marketPhase=market.elapsed%240;
   if(d && !d.box && ['raise','held','sip','empty','recycle'].includes(d.state)) {
     const empty = d.state==='empty' || d.state==='recycle' ||
@@ -68,6 +68,7 @@ function saveStreet() {
 }
 function restoreStreet(record) {
   if(record?.version!==1) return;
+  restoreMarks(record.marks);
   const {can,bench}=record;
   if(!streetObjects.drink && !teaTrip.item?.grip && Array.isArray(can) &&
      Number.isInteger(can[0]) && can[0]>=0 && can[0]<drinkTypes.length && typeof can[1]==='boolean') {

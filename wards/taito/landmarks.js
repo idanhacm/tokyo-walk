@@ -425,7 +425,7 @@ function stall(k, nakamise = false, acceptsTea = false) {
   // The sample is outside the sliding track, clear of the central aisle.
   sampleStand(1.56, .361);
   obstacle(1.56, .361, .35, .29);
-  sampleAt(1.56, .361, k, nakamise && k===6);
+  sampleAt(1.56, .361, k, nakamise && k>=6 && k<=8);
   if (fans && acceptsTea) {
     box(-1.46,.05,.16,.41,.88,.32,timber);
     obstacle(-1.46,.16,.41,.32);

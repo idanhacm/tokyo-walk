@@ -306,7 +306,9 @@ function storeShell(room, path, details) {
   if (!path) return;
   // The room is open floor; the glass beside the door is not.
   opening(path, [...world(x0, 0.3), ...world(x1, 0.3), ...world(x1, -d), ...world(x0, -d)]);
-  if (d0 + 0.02 - L > 0.05) obstacle((L + d0 + 0.02) / 2, 0.01, d0 + 0.02 - L, 0.18);
-  if (R - d1 - 0.02 > 0.05) obstacle((d1 + 0.02 + R) / 2, 0.01, R - d1 - 0.02, 0.18);
+  // Keep the pane centred on the rendered glass. Overlap the centre and
+  // 21 cm perimeter probes even for a walk straight along a world axis.
+  if (d0 + 0.02 - L > 0.05) obstacle((L + d0 + 0.02) / 2, 0.04, d0 + 0.02 - L, 0.22);
+  if (R - d1 - 0.02 > 0.05) obstacle((d1 + 0.02 + R) / 2, 0.04, R - d1 - 0.02, 0.22);
   storeBlocks(room);
 }

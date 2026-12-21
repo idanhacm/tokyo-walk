@@ -113,7 +113,7 @@ function streetTarget() {
   const { seat, drink, doors, benches, machines } = streetObjects;
   if (!overlay.hidden) return null;
   if (typeof market!=='undefined' && market.talking) return residentTarget();
-  if (samples.held) return {kind:'sample', action:'Put back '+samples.names[samples.held.o.style]};
+  if (samples.held) return {kind:'sample', action:sampleAction(samples.held)};
   const parcel = typeof teaTrip === 'undefined' ? null : teaTrip.item;
   if (seat && !seat.goal || parcel?.transfer) return null;
   const sip = drink?.state === 'held', empty = drink?.state === 'empty';

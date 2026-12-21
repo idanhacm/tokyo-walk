@@ -1,7 +1,7 @@
 // Physical samples share their geometry and glaze. Only nearby counters
 // have scene nodes. The counter and its sample use the same world frame.
 const samples = {
-  cells: new Map(), pool: [], nearby: [], styles: [], held: null, first: null,
+  cells: new Map(), pool: [], nearby: [], styles: [], held: null, first: null, counters: [], marks: [0,0,0],
   names: ['indigo cup', 'tea caddy', 'porcelain vase'],
 };
 function sampleAt(x, z, seed, visit = false, y = 1.046, lip = .21) {
@@ -9,7 +9,10 @@ function sampleAt(x, z, seed, visit = false, y = 1.046, lip = .21) {
   const k = hash(o.x, o.z);
   if (!samples.cells.has(k)) samples.cells.set(k, []);
   samples.cells.get(k).push(o);
-  if (visit && !samples.first) samples.first = o;
+  if (visit) {
+    if (!samples.first) samples.first = o;
+    samples.counters[o.style] ??= o;
+  }
 }
 function sampleStand(x, z) {
   box(x, .014, z, .32, .95, .258, 0x583627);
@@ -18,6 +21,62 @@ function sampleStand(x, z) {
   box(x, 1.011, z, .274, .035, .206, 0x282828);
   box(x, .84, z+.133, .215, .081, .008, 0xf6e8cf);
   for (const i of [-1,0,1]) box(x+i*.052,.868,z+.138,.035,.012,.003,0x6c3b27);
+}
+// The lathe seam faces the camera at rest. A quarter turn brings one
+// of the two seals to the front. Keep this independent of frame rate.
+function sampleSeal(d) {
+  if (d.returning || d.close < .95) return 0;
+  const side = Math.sin(d.angle);
+  return Math.abs(side) > .91 ? (side < 0 ? 1 : 2) : 0;
+}
+function sampleAction(d) {
+  const seal = sampleSeal(d);
+  if (seal && samples.marks[d.o.style] !== seal)
+    return seal === 1 ? 'Stamp sun' : 'Stamp moon';
+  return 'Put back ' + samples.names[d.o.style];
+}
+function markedCount() {
+  return samples.marks.filter(Boolean).length;
+}
+function drawSeal(c, x, mark, ink, field) {
+  c.fillStyle = field;
+  c.beginPath(); c.arc(x,164,33,0,2*PI); c.fill();
+  c.fillStyle = ink;
+  c.beginPath(); c.arc(x,164,mark===1?15:23,0,2*PI); c.fill();
+  if (mark===1) {
+    c.save();
+    c.translate(x,164);
+    for(let i=0;i<8;i++) { c.fillRect(-2,19,4,9); c.rotate(PI/4); }
+    c.restore();
+  } else {
+    c.fillStyle = field;
+    c.beginPath(); c.arc(x+8,157,18,0,2*PI); c.fill();
+  }
+}
+// Stamp the front across the UV seam. All stands of that design share
+// the same canvas, so changing a mark costs no new meshes or materials.
+function stampStyle(kind) {
+  const map = samples.styles[kind]?.glaze.map, mark = samples.marks[kind];
+  if (!mark || !map?.image) return;
+  const c = map.image.getContext('2d');
+  for(const x of [0,map.image.width]) drawSeal(c,x,mark,'#ffd787','#482738');
+  map.needsUpdate = true;
+}
+function restoreMarks(marks) {
+  if (!Array.isArray(marks) || marks.length!==3 || !marks.every(n=>[0,1,2].includes(n))) return;
+  samples.marks = marks.slice();
+  for(let i=0;i<3;i++) stampStyle(i);
+}
+function stampSample(d, mark) {
+  const kind = d.o.style;
+  samples.marks[kind] = mark;
+  stampStyle(kind);
+  streetSound('seal',0,.85,mark===1?1.18:.88);
+  const count = markedCount();
+  const next = ['an indigo cup','a tea caddy','a porcelain vase'][samples.marks.indexOf(0)];
+  hint(count===3 ? 'Set complete · Show Toki or Rin in Nakamise' :
+    'Toki’s set · '+count+'/3 · Find '+next+' or use Browse a shop');
+  savePlace();
 }
 function sampleStyle(kind) {
   if (samples.styles[kind]) return samples.styles[kind];
@@ -49,12 +108,14 @@ function sampleStyle(kind) {
     for(const y of [6,10,kind===0?91:kind===1?88:132,kind===0?94:kind===1?116:137])
       c.fillRect(0,h-y*h/144,w,4);
     c.beginPath(); c.arc(256,164,29,0,PI*2); c.fill();
-    c.fillStyle=ink; c.fillRect(113,132,5,58); c.fillRect(397,140,4,27);
-    c.fillRect(407,140,4,36);
+    drawSeal(c,128,1,'#ffda82','#602832');
+    drawSeal(c,384,2,'#fff4d6','#163b68');
   });
   map.colorSpace=T.SRGBColorSpace;
   const glaze = new T.MeshStandardMaterial({map,roughness:kind===1 ? .38:.22,metalness:kind===1 ? .31:.04});
-  return samples.styles[kind] = { shape, glaze };
+  samples.styles[kind] = { shape, glaze };
+  stampStyle(kind);
+  return samples.styles[kind];
 }
 function sampleView() {
   const { x, z } = player, near = samples.nearby;
@@ -105,11 +166,17 @@ function sampleTarget(ray) {
 }
 function sampleTake(o) {
   const held=samples.held;
-  if(held) { held.returning=true; dirty=true; return; }
+  if(held) {
+    const mark=sampleSeal(held);
+    if(mark && samples.marks[held.o.style]!==mark) stampSample(held,mark);
+    held.returning=true;
+    dirty=true;
+    return;
+  }
   endPull();
   samples.held={ o,can:o.mesh,grip:drinkGrip(),angle:0,tilt:0,close:0,
     from:o.mesh.position.clone(),rotation:o.mesh.quaternion.clone(),returning:false };
-  hint('Drag or use the arrows to turn it. Use again to put it back.');
+  hint('Toki’s set · Turn left or right to line up a sun or moon. Use to stamp.');
   glazing.revision++;
   dirty=true;
 }
@@ -150,9 +217,9 @@ function samplePose() {
   holdDrink(d,lift);
 }
 function browseShop() {
-  const o=samples.first;
+  const o=samples.counters[samples.marks.indexOf(0)] || samples.first;
   if(!o) return;
   const distance=1.12;
   travel(['Nakamise counter','',o.x-o.s*distance,o.z+o.c*distance,Math.atan2(o.s,o.c),-.47]);
-  hint('Pick up the sample, then drag to turn it.');
+  hint('Toki’s set · '+markedCount()+'/3 · Pick up the '+samples.names[o.style]);
 }

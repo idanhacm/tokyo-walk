@@ -58,8 +58,13 @@ function visibleGlass() {
   }
   for (const front of glazing.fronts) add(front, 0, (front[5]?.open || 0) * .91);
   const v = new T.Vector3(), H = Math.tan(camera.fov * PI / 360), W = H * camera.aspect;
-  for (let i = -9; i <= 9; i++) for (let j = -4; j <= 4; j++) {
-    v.set(i * W / 9, j * H / 4, -1).applyQuaternion(camera.quaternion);
+  // Performance mode uses 91 rays for the smaller capture instead of
+  // 171. Scale the crop padding and voting weights with the cell area.
+  const fast = typeof look === 'object' && look.quality === 'speed';
+  const cols = fast ? 6 : 9, rows = fast ? 3 : 4;
+  const weight = 171 / ((2*cols+1)*(2*rows+1));
+  for (let i = -cols; i <= cols; i++) for (let j = -rows; j <= rows; j++) {
+    v.set(i * W / cols, j * H / rows, -1).applyQuaternion(camera.quaternion);
     let hit, distance = 52, along, height;
     for (const f of faces) {
       const toward = -v.x * f.nx - v.z * f.nz;
@@ -78,13 +83,13 @@ function visibleGlass() {
     if (range <= .01) continue;
     const scale = depth / range;
     const u = (cos * along - sin * depth) * scale, v0 = height * scale;
-    const margin = .09 + distance * scale * W / 7;
-    const pad = .09 + distance * scale * H / 3;
+    const margin = .09 + distance * scale * W / (cols-2);
+    const pad = .09 + distance * scale * H / (rows-1);
     f.left = Math.min(f.left, u - margin);
     f.right = Math.max(f.right, u + margin);
     f.bottom = Math.min(f.bottom, v0 - pad);
     f.top = Math.max(f.top, v0 + pad);
-    f.score += (1.45 - 0.05 * Math.abs(i)) / (1 + distance * 0.05);
+    f.score += weight * (1.45 - 0.45 * Math.abs(i) / cols) / (1 + distance * 0.05);
   }
   const visible = [];
   for (const f of faces) {
@@ -191,11 +196,12 @@ function reflectGlass(now) {
   }
   // With a stationary observer, vehicles, rain and opening doors move but
   // the screen coverage of the wall planes does not. Reuse the vote.
+  const quality = typeof look === 'object' && look.quality;
   const v = g.view;
   if (!v || x !== v.x || y !== v.y || z !== v.z || !v.q.equals(q) ||
       camera.aspect !== v.aspect || camera.fov !== v.fov || v.size !== loaded.size ||
-      v.fronts !== g.fronts.length) {
-    g.view = { x, y, z, q: q.clone(), aspect: camera.aspect, fov: camera.fov,
+      v.quality !== quality || v.fronts !== g.fronts.length) {
+    g.view = { quality, x, y, z, q: q.clone(), aspect: camera.aspect, fov: camera.fov,
       size: loaded.size, fronts: g.fronts.length, faces: visibleGlass() };
   }
   const faces = g.view.faces, chosen = [null, null], pending = [];
@@ -206,7 +212,6 @@ function reflectGlass(now) {
   g.lastFrame = now;
   const fade = reduced || dt > 350 ? 1 : Math.min(1, dt / 125);
   let fading = false;
-  const quality = typeof look === 'object' && look.quality;
   const period = quality === 'speed' ? 150 : quality === 'high' ? 32 : 88;
   const slow = typeof life === 'object' && life.pace > 42;
   for (const f of faces) {

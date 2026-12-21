@@ -252,7 +252,8 @@ dt{text-align:right}dd{margin:0}
    <button class="back" id="rideHelp" hidden>Ride the Sumida Sprint</button>
    <div id="reflectionStops" hidden>
     <strong>Shops and windows</strong>
-    <button id="browseShop">Browse a shop</button>
+    <button id="browseShop">Browse a shop · Toki’s set</button>
+    <p>Turn a cup, caddy and vase a quarter turn each. Stamp a sun or moon, then visit Toki or Rin. Browse again to find the next piece.</p>
     <button id="windowStreet">Visit Kaminarimon windows</button>
     <button id="windowShop">Visit Nakamise glass doors</button>
    </div>
@@ -1569,7 +1570,7 @@ function solidAt(x, z, path) {
   const rooms = openings.get(path);
   return !rooms || !rooms.some((room) => inside(x, z, room));
 }
-function clear(x, z, r = 0.21) {
+function clear(x, z, r = 0.21, contact = null) {
   if (typeof freightBlocks==='function' && freightBlocks(x,z,r)) return false;
   if (typeof doorBlocks === 'function' && doorBlocks(x, z, r)) return false;
   if (!inside(x, z, data.border)) return false;
@@ -1580,8 +1581,10 @@ function clear(x, z, r = 0.21) {
 	  solidAt(x + r, z, path) ||
 	  solidAt(x, z + r, path) ||
 	  solidAt(x, z - r, path)
-	)
+	) {
+	  if (contact) contact.path = path;
 	  return false;
+	}
   }
   return !data.water.some(
 	([outer, ...holes]) => inside(x, z, outer) && !holes.some((h) => inside(x, z, h)),
@@ -7212,7 +7215,7 @@ function stall(k, nakamise = false, acceptsTea = false) {
   // The sample is outside the sliding track, clear of the central aisle.
   sampleStand(1.56, .361);
   obstacle(1.56, .361, .35, .29);
-  sampleAt(1.56, .361, k, nakamise && k===6);
+  sampleAt(1.56, .361, k, nakamise && k>=6 && k<=8);
   if (fans && acceptsTea) {
 	box(-1.46,.05,.16,.41,.88,.32,timber);
 	obstacle(-1.46,.16,.41,.32);
@@ -12767,6 +12770,22 @@ function witnessMarket(event,source) {
 }
 function residentLine(m) {
   const r=m.who, known=heardMarket(m,'met');
+  if(r.id==='toki' || r.id==='rin') {
+	const count=markedCount();
+	if(count===3) {
+	  const dawn=samples.marks.filter(n=>n===1).length>=2;
+	  if(r.id==='rin') return dawn ?
+		['I’ll dye the wrapping cloth saffron to match your suns.','お日さまに合わせて、山吹色に染めますね。'] :
+		['Your moons deserve indigo silk. I’ll save the last length for you.','お月さまには藍色の絹が似合いますね。'];
+	  return dawn ?
+		['Let’s call your set First Light. I’ll put it in the east window.','朝日の器ですね。東の窓に飾りましょう。'] :
+		['Moon Tide. That’s what I’ll call your set. Look how the waves catch the light.','月の潮ですね。波がきらきらしています。'];
+	}
+	if(r.id==='toki') {
+	  if(count) return ['Still missing the '+samples.names[samples.marks.indexOf(0)]+'. Turn it until you see a seal, then stamp it.','残りの器にも印をつけてくださいね。'];
+	  return ['Help me design a set? Turn a cup, caddy and vase on the stands. Stamp a sun or moon on each.','湯のみと茶筒と花瓶に、太陽か月の印をお願いします。'];
+	}
+  }
   if(r.id==='isao' && teaTrip.item?.owner==='destination') {
 	const response=teaRecall(heardMarket(m,'delivery'));
 	if(response) return response;
@@ -14278,8 +14297,13 @@ function visibleGlass() {
   }
   for (const front of glazing.fronts) add(front, 0, (front[5]?.open || 0) * .91);
   const v = new T.Vector3(), H = Math.tan(camera.fov * PI / 360), W = H * camera.aspect;
-  for (let i = -9; i <= 9; i++) for (let j = -4; j <= 4; j++) {
-	v.set(i * W / 9, j * H / 4, -1).applyQuaternion(camera.quaternion);
+  // Performance mode uses 91 rays for the smaller capture instead of
+  // 171. Scale the crop padding and voting weights with the cell area.
+  const fast = typeof look === 'object' && look.quality === 'speed';
+  const cols = fast ? 6 : 9, rows = fast ? 3 : 4;
+  const weight = 171 / ((2*cols+1)*(2*rows+1));
+  for (let i = -cols; i <= cols; i++) for (let j = -rows; j <= rows; j++) {
+	v.set(i * W / cols, j * H / rows, -1).applyQuaternion(camera.quaternion);
 	let hit, distance = 52, along, height;
 	for (const f of faces) {
 	  const toward = -v.x * f.nx - v.z * f.nz;
@@ -14298,13 +14322,13 @@ function visibleGlass() {
 	if (range <= .01) continue;
 	const scale = depth / range;
 	const u = (cos * along - sin * depth) * scale, v0 = height * scale;
-	const margin = .09 + distance * scale * W / 7;
-	const pad = .09 + distance * scale * H / 3;
+	const margin = .09 + distance * scale * W / (cols-2);
+	const pad = .09 + distance * scale * H / (rows-1);
 	f.left = Math.min(f.left, u - margin);
 	f.right = Math.max(f.right, u + margin);
 	f.bottom = Math.min(f.bottom, v0 - pad);
 	f.top = Math.max(f.top, v0 + pad);
-	f.score += (1.45 - 0.05 * Math.abs(i)) / (1 + distance * 0.05);
+	f.score += weight * (1.45 - 0.45 * Math.abs(i) / cols) / (1 + distance * 0.05);
   }
   const visible = [];
   for (const f of faces) {
@@ -14411,11 +14435,12 @@ function reflectGlass(now) {
   }
   // With a stationary observer, vehicles, rain and opening doors move but
   // the screen coverage of the wall planes does not. Reuse the vote.
+  const quality = typeof look === 'object' && look.quality;
   const v = g.view;
   if (!v || x !== v.x || y !== v.y || z !== v.z || !v.q.equals(q) ||
 	  camera.aspect !== v.aspect || camera.fov !== v.fov || v.size !== loaded.size ||
-	  v.fronts !== g.fronts.length) {
-	g.view = { x, y, z, q: q.clone(), aspect: camera.aspect, fov: camera.fov,
+	  v.quality !== quality || v.fronts !== g.fronts.length) {
+	g.view = { quality, x, y, z, q: q.clone(), aspect: camera.aspect, fov: camera.fov,
 	  size: loaded.size, fronts: g.fronts.length, faces: visibleGlass() };
   }
   const faces = g.view.faces, chosen = [null, null], pending = [];
@@ -14426,7 +14451,6 @@ function reflectGlass(now) {
   g.lastFrame = now;
   const fade = reduced || dt > 350 ? 1 : Math.min(1, dt / 125);
   let fading = false;
-  const quality = typeof look === 'object' && look.quality;
   const period = quality === 'speed' ? 150 : quality === 'high' ? 32 : 88;
   const slow = typeof life === 'object' && life.pace > 42;
   for (const f of faces) {
@@ -23121,7 +23145,7 @@ function streetTarget() {
   const { seat, drink, doors, benches, machines } = streetObjects;
   if (!overlay.hidden) return null;
   if (typeof market!=='undefined' && market.talking) return residentTarget();
-  if (samples.held) return {kind:'sample', action:'Put back '+samples.names[samples.held.o.style]};
+  if (samples.held) return {kind:'sample', action:sampleAction(samples.held)};
   const parcel = typeof teaTrip === 'undefined' ? null : teaTrip.item;
   if (seat && !seat.goal || parcel?.transfer) return null;
   const sip = drink?.state === 'held', empty = drink?.state === 'empty';
@@ -35049,7 +35073,7 @@ function recyclingPose(d) {
 // doesn't get replayed, and the post-sip state can never refill on reload.
 function saveStreet() {
   const {drink:d,seat}=streetObjects;
-  const out={version:1};
+  const out={version:1,marks:samples.marks.slice()};
   if(typeof market!=='undefined') out.marketPhase=market.elapsed%240;
   if(d && !d.box && ['raise','held','sip','empty','recycle'].includes(d.state)) {
 	const empty = d.state==='empty' || d.state==='recycle' ||
@@ -35061,6 +35085,7 @@ function saveStreet() {
 }
 function restoreStreet(record) {
   if(record?.version!==1) return;
+  restoreMarks(record.marks);
   const {can,bench}=record;
   if(!streetObjects.drink && !teaTrip.item?.grip && Array.isArray(can) &&
 	 Number.isInteger(can[0]) && can[0]>=0 && can[0]<drinkTypes.length && typeof can[1]==='boolean') {
@@ -36345,7 +36370,7 @@ function storeFurnish(room) {
 // Physical samples share their geometry and glaze. Only nearby counters
 // have scene nodes. The counter and its sample use the same world frame.
 const samples = {
-  cells: new Map(), pool: [], nearby: [], styles: [], held: null, first: null,
+  cells: new Map(), pool: [], nearby: [], styles: [], held: null, first: null, counters: [], marks: [0,0,0],
   names: ['indigo cup', 'tea caddy', 'porcelain vase'],
 };
 function sampleAt(x, z, seed, visit = false, y = 1.046, lip = .21) {
@@ -36353,7 +36378,10 @@ function sampleAt(x, z, seed, visit = false, y = 1.046, lip = .21) {
   const k = hash(o.x, o.z);
   if (!samples.cells.has(k)) samples.cells.set(k, []);
   samples.cells.get(k).push(o);
-  if (visit && !samples.first) samples.first = o;
+  if (visit) {
+	if (!samples.first) samples.first = o;
+	samples.counters[o.style] ??= o;
+  }
 }
 function sampleStand(x, z) {
   box(x, .014, z, .32, .95, .258, 0x583627);
@@ -36362,6 +36390,62 @@ function sampleStand(x, z) {
   box(x, 1.011, z, .274, .035, .206, 0x282828);
   box(x, .84, z+.133, .215, .081, .008, 0xf6e8cf);
   for (const i of [-1,0,1]) box(x+i*.052,.868,z+.138,.035,.012,.003,0x6c3b27);
+}
+// The lathe seam faces the camera at rest. A quarter turn brings one
+// of the two seals to the front. Keep this independent of frame rate.
+function sampleSeal(d) {
+  if (d.returning || d.close < .95) return 0;
+  const side = Math.sin(d.angle);
+  return Math.abs(side) > .91 ? (side < 0 ? 1 : 2) : 0;
+}
+function sampleAction(d) {
+  const seal = sampleSeal(d);
+  if (seal && samples.marks[d.o.style] !== seal)
+	return seal === 1 ? 'Stamp sun' : 'Stamp moon';
+  return 'Put back ' + samples.names[d.o.style];
+}
+function markedCount() {
+  return samples.marks.filter(Boolean).length;
+}
+function drawSeal(c, x, mark, ink, field) {
+  c.fillStyle = field;
+  c.beginPath(); c.arc(x,164,33,0,2*PI); c.fill();
+  c.fillStyle = ink;
+  c.beginPath(); c.arc(x,164,mark===1?15:23,0,2*PI); c.fill();
+  if (mark===1) {
+	c.save();
+	c.translate(x,164);
+	for(let i=0;i<8;i++) { c.fillRect(-2,19,4,9); c.rotate(PI/4); }
+	c.restore();
+  } else {
+	c.fillStyle = field;
+	c.beginPath(); c.arc(x+8,157,18,0,2*PI); c.fill();
+  }
+}
+// Stamp the front across the UV seam. All stands of that design share
+// the same canvas, so changing a mark costs no new meshes or materials.
+function stampStyle(kind) {
+  const map = samples.styles[kind]?.glaze.map, mark = samples.marks[kind];
+  if (!mark || !map?.image) return;
+  const c = map.image.getContext('2d');
+  for(const x of [0,map.image.width]) drawSeal(c,x,mark,'#ffd787','#482738');
+  map.needsUpdate = true;
+}
+function restoreMarks(marks) {
+  if (!Array.isArray(marks) || marks.length!==3 || !marks.every(n=>[0,1,2].includes(n))) return;
+  samples.marks = marks.slice();
+  for(let i=0;i<3;i++) stampStyle(i);
+}
+function stampSample(d, mark) {
+  const kind = d.o.style;
+  samples.marks[kind] = mark;
+  stampStyle(kind);
+  streetSound('seal',0,.85,mark===1?1.18:.88);
+  const count = markedCount();
+  const next = ['an indigo cup','a tea caddy','a porcelain vase'][samples.marks.indexOf(0)];
+  hint(count===3 ? 'Set complete · Show Toki or Rin in Nakamise' :
+	'Toki’s set · '+count+'/3 · Find '+next+' or use Browse a shop');
+  savePlace();
 }
 function sampleStyle(kind) {
   if (samples.styles[kind]) return samples.styles[kind];
@@ -36393,12 +36477,14 @@ function sampleStyle(kind) {
 	for(const y of [6,10,kind===0?91:kind===1?88:132,kind===0?94:kind===1?116:137])
 	  c.fillRect(0,h-y*h/144,w,4);
 	c.beginPath(); c.arc(256,164,29,0,PI*2); c.fill();
-	c.fillStyle=ink; c.fillRect(113,132,5,58); c.fillRect(397,140,4,27);
-	c.fillRect(407,140,4,36);
+	drawSeal(c,128,1,'#ffda82','#602832');
+	drawSeal(c,384,2,'#fff4d6','#163b68');
   });
   map.colorSpace=T.SRGBColorSpace;
   const glaze = new T.MeshStandardMaterial({map,roughness:kind===1 ? .38:.22,metalness:kind===1 ? .31:.04});
-  return samples.styles[kind] = { shape, glaze };
+  samples.styles[kind] = { shape, glaze };
+  stampStyle(kind);
+  return samples.styles[kind];
 }
 function sampleView() {
   const { x, z } = player, near = samples.nearby;
@@ -36449,11 +36535,17 @@ function sampleTarget(ray) {
 }
 function sampleTake(o) {
   const held=samples.held;
-  if(held) { held.returning=true; dirty=true; return; }
+  if(held) {
+	const mark=sampleSeal(held);
+	if(mark && samples.marks[held.o.style]!==mark) stampSample(held,mark);
+	held.returning=true;
+	dirty=true;
+	return;
+  }
   endPull();
   samples.held={ o,can:o.mesh,grip:drinkGrip(),angle:0,tilt:0,close:0,
 	from:o.mesh.position.clone(),rotation:o.mesh.quaternion.clone(),returning:false };
-  hint('Drag or use the arrows to turn it. Use again to put it back.');
+  hint('Toki’s set · Turn left or right to line up a sun or moon. Use to stamp.');
   glazing.revision++;
   dirty=true;
 }
@@ -36494,11 +36586,11 @@ function samplePose() {
   holdDrink(d,lift);
 }
 function browseShop() {
-  const o=samples.first;
+  const o=samples.counters[samples.marks.indexOf(0)] || samples.first;
   if(!o) return;
   const distance=1.12;
   travel(['Nakamise counter','',o.x-o.s*distance,o.z+o.c*distance,Math.atan2(o.s,o.c),-.47]);
-  hint('Pick up the sample, then drag to turn it.');
+  hint('Toki’s set · '+markedCount()+'/3 · Pick up the '+samples.names[o.style]);
 }
 
 // How a sign is built and how it ages and lights, drawn in the shader of the
@@ -40110,8 +40202,10 @@ function storeShell(room, path, details) {
   if (!path) return;
   // The room is open floor; the glass beside the door is not.
   opening(path, [...world(x0, 0.3), ...world(x1, 0.3), ...world(x1, -d), ...world(x0, -d)]);
-  if (d0 + 0.02 - L > 0.05) obstacle((L + d0 + 0.02) / 2, 0.01, d0 + 0.02 - L, 0.18);
-  if (R - d1 - 0.02 > 0.05) obstacle((d1 + 0.02 + R) / 2, 0.01, R - d1 - 0.02, 0.18);
+  // Keep the pane centred on the rendered glass. Overlap the centre and
+  // 21 cm perimeter probes even for a walk straight along a world axis.
+  if (d0 + 0.02 - L > 0.05) obstacle((L + d0 + 0.02) / 2, 0.04, d0 + 0.02 - L, 0.22);
+  if (R - d1 - 0.02 > 0.05) obstacle((d1 + 0.02 + R) / 2, 0.04, R - d1 - 0.02, 0.22);
   storeBlocks(room);
 }
 
@@ -40167,6 +40261,11 @@ function streetSample(name, rate) {
 	  layer(t,.016,.055,2345);
 	  layer(t,.011,.068,0,.44);
 	}
+  } else if(name==='seal') {
+	layer(0,.018,.18,138);
+	layer(.001,.012,.14,0,.42);
+	layer(.017,.128,.066,1320);
+	layer(.021,.092,.039,2047);
   } else if(name==='tin') {
 	layer(0,.025,.108,152);
 	layer(0,.033,.19,0,.27);
@@ -40252,7 +40351,7 @@ function bindStreetAudio() {
   };
 }
 const soundLabels = {
-  track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
+  seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
   tab:'Can opens', tin:'Tin set down', cloth:'Paper rustles', rattle:'Can rattles',
   emptyTile:'Empty can clatters', emptyRoad:'Empty can clatters',
   fullTile:'Can hits the tiles', fullRoad:'Can hits the road', boxRoad:'Carton drops', boxTile:'Carton drops',
@@ -61942,6 +62041,40 @@ function gamepad(t) {
   if (lx || ly) turn(lx, ly, t * 2.4);
   return { move: [dead(g.axes[0] || 0), -dead(g.axes[1] || 0)], run: down[6] || down[10] };
 }
+// A push straight into an angled pane used to creep along one world
+// axis until the walker slipped around the end. Slide along the nearest
+// edge of the fixture instead, checking the projected move for corners.
+function walkSlide(x,z,dx,dz,contact) {
+  contact.path=null;
+  if (clear(x+dx,z+dz,.21,contact)) {
+	player.x=x+dx;
+	player.z=z+dz;
+	return;
+  }
+  const p=contact.path;
+  if (p && p.length===8 && !openings.has(p) && !inside(x,z,p)) {
+	let nearest=Infinity, sx=0, sz=0;
+	for (let i=0;i<8;i+=2) {
+	  const j=(i+2)%8, u=p[j]-p[i], v=p[j+1]-p[i+1], length2=u*u+v*v;
+	  if (!length2) continue;
+	  const a=x-p[i], b=z-p[i+1], t=clamp((a*u+b*v)/length2,0,1);
+	  const d=(a-t*u)**2+(b-t*v)**2;
+	  if (d>=nearest) continue;
+	  nearest=d;
+	  const slide=(dx*u+dz*v)/length2;
+	  sx=u*slide;
+	  sz=v*slide;
+	}
+	if (nearest<Infinity && sx*sx+sz*sz<1e-14) return;
+	if (nearest<Infinity && clear(x+sx,z+sz)) {
+	  player.x=x+sx;
+	  player.z=z+sz;
+	  return;
+	}
+  }
+  if (clear(x+dx,z)) player.x+=dx;
+  if (clear(player.x,z+dz)) player.z+=dz;
+}
 function step(t) {
   const pad = gamepad(t),
 	key = (k) => +keys.has(k),
@@ -61968,10 +62101,10 @@ function step(t) {
 	  n = Math.ceil(dist / 0.13) || 1;
 	const dx = ((forward * c + side * s) * dist) / (Math.max(1, len) * n),
 	  dz = ((side * c - forward * s) * dist) / (Math.max(1, len) * n);
+	const contact = {};
 	for (let i = 0; i < n; i++) {
 	  const { x, z } = player;
-	  if (clear(x + dx, z)) player.x += dx;
-	  if (clear(player.x, z + dz)) player.z += dz;
+	  walkSlide(x,z,dx,dz,contact);
 	  if (!inside(x + dx, z + dz, data.border)) hint(ward.name + ' ward boundary');
 	}
   }
@@ -62350,6 +62483,8 @@ async function start() {
   for (const _ of journey(place,saved?.scene)) await loadPause();
   // Keep guiding to the stop or street pin you were walking to before the reload.
   if (saved && typeof restoreStreet==='function') restoreStreet(saved.street);
+  // A shared spot overrides the pose and carried items, not the pottery collection.
+  if (linked && typeof restoreMarks==='function') restoreMarks(savedPlace()?.street?.marks);
   if (saved && typeof restoreGround==='function') restoreGround(saved.scene);
   if (saved && typeof freightStep==='function') freightStep(0);
   if (saved) guide = Number.isInteger(saved.guide) && stops[saved.guide] ? stops[saved.guide] : savedPin(saved.pin);

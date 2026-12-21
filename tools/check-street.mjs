@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as T from '../vendor/three.module.min.js';
 
 const layer = (name) => 'wards/taito/layers/' + name + '.js';
-const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'shop-samples', 'objects', 'loose', 'routine', 'errand', 'errand-route', 'errand-journal', 'errand-cart', 'market-fronts', 'street-mix', 'street-audio'].map(layer)];
+const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'shop-samples', 'objects', 'loose', 'routine', 'errand', 'errand-route', 'errand-journal', 'errand-cart', 'market-fronts', 'street-mix', 'street-audio', 'conversation'].map(layer)];
 const sources = files.map((p) => readFileSync(p, 'utf8')).join('\n');
 const test = `
 const white=0xffffff, wood=0x563d25, gold=0xea9830, registering=false;
@@ -13,7 +13,7 @@ const overlay={hidden:true}, loaded=new Set(), look={rich:true,life:false};
 const data={border:[-90,-90,90,-90,90,90,-90,90],water:[]};
 const button={hidden:true,lastChild:{}}, document={getElementById:()=>button}, innerWidth=1080;
 let guide=null, bob=0, blocked=false;
-const crowd={members:[]}, storage=new Map(), notes=[];
+const market={people:[],elapsed:0}, crowd={members:[]}, storage=new Map(), notes=[];
 const localStorage={
   getItem(key) { if(blocked) throw Error('blocked'); return storage.get(key) ?? null; },
   setItem(key,value) { if(blocked) throw Error('blocked'); storage.set(key,value); }
@@ -40,7 +40,7 @@ function face(o,d,offset=0){
 function frames(n) {
   for (let i=0;i<n;i++) { streetStep(1/60); streetCamera(); }
 }
-for (const name of ['step','wood','road','splash','squeak','cloth','bell','tin','voice','rattle','track','stop','tray','tab']) {
+for (const name of ['step','wood','road','splash','squeak','cloth','bell','tin','voice','rattle','track','stop','tray','tab','seal']) {
   const sample=streetSample(name,48000);
   assert.ok(sample.every(v=>Math.abs(v)<.6));
   assert.ok(sample.some(v=>Math.abs(v)>.01));
@@ -150,6 +150,14 @@ reflectGlass(16);
 assert.equal(glazing.updates,1);
 mode=1; reflectGlass(32);
 assert.equal(glazing.updates,2);
+look.quality='speed';
+reflectGlass(36);
+assert.equal(glazing.target.width,768);
+assert.equal(glazing.view.quality,'speed');
+assert.ok(sameGlass(glazing.view.faces[0],glazing.slots[0]));
+look.quality='balanced';
+reflectGlass(38);
+assert.equal(glazing.target.width,1280);
 const savedRender=renderer.render;
 renderer.render=()=>{throw Error('aborted')};
 mode=2;
@@ -535,23 +543,41 @@ for(let k=0;k<3;k++) {
   frames(32);
   assert.ok(samples.held);
   assert.ok(o.mesh.position.distanceTo(camera.position)<.38);
-  samples.held.angle=2;
+  assert.match(streetTarget().action,/^Put back/);
+  samples.held.angle=k===1 ? PI/2 : -PI/2;
+  assert.equal(streetTarget().action,k===1?'Stamp moon':'Stamp sun');
   frames(1);
   assert.ok(o.mesh.quaternion.angleTo(homeRot)>.2);
   assert.ok(useStreet());
   frames(32);
   assert.equal(samples.held,null);
+  assert.equal(markedCount(),k+1);
+  assert.equal(samples.marks[k],k===1?2:1);
   assert.ok(o.mesh.position.distanceTo(homePos)<.0001);
   assert.equal(scene.children.length,baseline);
   assert.ok(useStreet());
+  frames(32);
+  samples.held.angle=k===1 ? -PI/2 : PI/2;
   cancelStreet(true);
+  assert.equal(samples.marks[k],k===1?2:1);
   assert.equal(samples.held,null);
   assert.equal(scene.children.length,baseline);
   at(o.x,o.z,.59,()=>obstacle(0,.6,1.2,.13));
   assert.equal(sampleTarget(),null);
 }
+const portfolio=saveStreet();
+assert.deepEqual(portfolio.marks,[1,2,1]);
+const potter={who:{id:'toki'},visited:[]},dyer={who:{id:'rin'},visited:[]};
+assert.match(residentLine(potter)[0],/First Light/);
+assert.match(residentLine(dyer)[0],/saffron/);
+restoreMarks([2,2,1]);
+assert.match(residentLine(potter)[0],/Moon Tide/);
+assert.match(residentLine(dyer)[0],/indigo/);
+restoreStreet(portfolio);
+for(const bad of [null,[1,2],[1,2,3],[0,0,'1']]) restoreStreet({version:1,marks:bad});
+assert.deepEqual(samples.marks,[1,2,1]);
 `;
 for (const reduced of [false,true]) {
   new Function('T','assert','matchMedia',sources+'\n'+test)(T,assert,()=>({matches:reduced}));
 }
-console.log('Glass, shop samples, doors, benches, loose objects, drink saves, recycling and tea delivery passed with normal and reduced motion.');
+console.log('Glass, pottery seals, resident reactions, shop samples, doors, benches, loose objects, drink saves, recycling and tea delivery passed with normal and reduced motion.');

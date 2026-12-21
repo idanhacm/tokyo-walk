@@ -44,6 +44,22 @@ function witnessMarket(event,source) {
 }
 function residentLine(m) {
   const r=m.who, known=heardMarket(m,'met');
+  if(r.id==='toki' || r.id==='rin') {
+    const count=markedCount();
+    if(count===3) {
+      const dawn=samples.marks.filter(n=>n===1).length>=2;
+      if(r.id==='rin') return dawn ?
+        ['I’ll dye the wrapping cloth saffron to match your suns.','お日さまに合わせて、山吹色に染めますね。'] :
+        ['Your moons deserve indigo silk. I’ll save the last length for you.','お月さまには藍色の絹が似合いますね。'];
+      return dawn ?
+        ['Let’s call your set First Light. I’ll put it in the east window.','朝日の器ですね。東の窓に飾りましょう。'] :
+        ['Moon Tide. That’s what I’ll call your set. Look how the waves catch the light.','月の潮ですね。波がきらきらしています。'];
+    }
+    if(r.id==='toki') {
+      if(count) return ['Still missing the '+samples.names[samples.marks.indexOf(0)]+'. Turn it until you see a seal, then stamp it.','残りの器にも印をつけてくださいね。'];
+      return ['Help me design a set? Turn a cup, caddy and vase on the stands. Stamp a sun or moon on each.','湯のみと茶筒と花瓶に、太陽か月の印をお願いします。'];
+    }
+  }
   if(r.id==='isao' && teaTrip.item?.owner==='destination') {
     const response=teaRecall(heardMarket(m,'delivery'));
     if(response) return response;

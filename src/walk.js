@@ -1008,6 +1008,40 @@ function gamepad(t) {
   if (lx || ly) turn(lx, ly, t * 2.4);
   return { move: [dead(g.axes[0] || 0), -dead(g.axes[1] || 0)], run: down[6] || down[10] };
 }
+// A push straight into an angled pane used to creep along one world
+// axis until the walker slipped around the end. Slide along the nearest
+// edge of the fixture instead, checking the projected move for corners.
+function walkSlide(x,z,dx,dz,contact) {
+  contact.path=null;
+  if (clear(x+dx,z+dz,.21,contact)) {
+    player.x=x+dx;
+    player.z=z+dz;
+    return;
+  }
+  const p=contact.path;
+  if (p && p.length===8 && !openings.has(p) && !inside(x,z,p)) {
+    let nearest=Infinity, sx=0, sz=0;
+    for (let i=0;i<8;i+=2) {
+      const j=(i+2)%8, u=p[j]-p[i], v=p[j+1]-p[i+1], length2=u*u+v*v;
+      if (!length2) continue;
+      const a=x-p[i], b=z-p[i+1], t=clamp((a*u+b*v)/length2,0,1);
+      const d=(a-t*u)**2+(b-t*v)**2;
+      if (d>=nearest) continue;
+      nearest=d;
+      const slide=(dx*u+dz*v)/length2;
+      sx=u*slide;
+      sz=v*slide;
+    }
+    if (nearest<Infinity && sx*sx+sz*sz<1e-14) return;
+    if (nearest<Infinity && clear(x+sx,z+sz)) {
+      player.x=x+sx;
+      player.z=z+sz;
+      return;
+    }
+  }
+  if (clear(x+dx,z)) player.x+=dx;
+  if (clear(player.x,z+dz)) player.z+=dz;
+}
 function step(t) {
   const pad = gamepad(t),
     key = (k) => +keys.has(k),
@@ -1034,10 +1068,10 @@ function step(t) {
       n = Math.ceil(dist / 0.13) || 1;
     const dx = ((forward * c + side * s) * dist) / (Math.max(1, len) * n),
       dz = ((side * c - forward * s) * dist) / (Math.max(1, len) * n);
+    const contact = {};
     for (let i = 0; i < n; i++) {
       const { x, z } = player;
-      if (clear(x + dx, z)) player.x += dx;
-      if (clear(player.x, z + dz)) player.z += dz;
+      walkSlide(x,z,dx,dz,contact);
       if (!inside(x + dx, z + dz, data.border)) hint(ward.name + ' ward boundary');
     }
   }
@@ -1416,6 +1450,8 @@ async function start() {
   for (const _ of journey(place,saved?.scene)) await loadPause();
   // Keep guiding to the stop or street pin you were walking to before the reload.
   if (saved && typeof restoreStreet==='function') restoreStreet(saved.street);
+  // A shared spot overrides the pose and carried items, not the pottery collection.
+  if (linked && typeof restoreMarks==='function') restoreMarks(savedPlace()?.street?.marks);
   if (saved && typeof restoreGround==='function') restoreGround(saved.scene);
   if (saved && typeof freightStep==='function') freightStep(0);
   if (saved) guide = Number.isInteger(saved.guide) && stops[saved.guide] ? stops[saved.guide] : savedPin(saved.pin);

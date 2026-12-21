@@ -48,6 +48,8 @@ Look for wooden sliding doors along Nakamise, benches in Ueno Park and by the Su
 
 Drop a can with X, gamepad RB or Drop can. There is also a small cardboard carton on the ground beside the Kaminarimon machines. Look down to pick things back up. With storage available, a reload restores the carton and loose cans on the ground or in your hand. Moving items settle on the ground when you reload.
 
+**Toki’s set** · Look down at a sample stand in Nakamise or pick **Browse a shop** in Controls. Lift the piece with E, gamepad A or the touch prompt. Turn it a quarter turn with the arrow keys, right stick or a swipe. Use **Stamp sun** or **Stamp moon** to print the design, or turn away from both seals to put it back unmarked. Browse again to reach the next missing piece. Finish the cup, caddy and vase, then talk to Toki and Rin. You can restamp a piece to change the result. Your designs stay on this browser when local storage is available.
+
 **Meet the shopkeepers** · In Nakamise, face a shopkeeper at eye level and press E, gamepad A or Talk. Use the action again to say goodbye, or walk away. Nami sells tea and Isao makes fans. Look for Jun at the senbei shop, Rin by the cloth, Toki among the ceramics and Ren at the sweets stall. They sometimes step outside. Switch between day, golden hour and night with N, or enable Light follows my clock for opening, lunch and closing routines.
 
 Conversations use written lines and work offline. In Help, turn on local Japanese greetings to hear them if your device has a compatible voice. Each seller remembers introductions and nearby events separately for up to a day. With local storage blocked, these memories last only for the session.
