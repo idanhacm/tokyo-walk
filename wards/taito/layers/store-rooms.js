@@ -15,7 +15,7 @@
 const storeCells = {
   vinyl: 0, oak: 1, slate: 2, terracotta: 3,
   boards: 4, cedar: 5, plaster: 6, wainscot: 7,
-  tiles: 8, paint: 9,
+  tiles: 8, paint: 9, evening: 10, morning: 11, weave: 12, teaTop: 13,
 };
 // Per kind: floor cell and tint, wall cell and tint, ceiling cell and tint,
 // lights ('tubes' or 'down') and their colour, and the power of the light the
@@ -173,6 +173,63 @@ function storeSheet() {
       c.fillStyle = '#d8d4ce';
       c.fillRect(0, 0, 256, 256);
       speckle(900, 0.06, 3);
+    });
+    // Spare atlas cells keep the residential furnishings in the same
+    // sector draw as the floor. Compensate for the print's 1.82:1 frame.
+    for(const night of [false,true]) cell(night?storeCells.evening:storeCells.morning,()=>{
+      const sky=c.createLinearGradient(0,0,0,256);
+      sky.addColorStop(0,night?'#283058':'#8bc5cc');
+      sky.addColorStop(.65,night?'#ce8a79':'#ffe9b1');
+      sky.addColorStop(1,night?'#26314e':'#538285');
+      c.fillStyle=sky;c.fillRect(0,0,256,256);
+      c.fillStyle=night?'#fff3cb':'#e05b39';
+      c.beginPath();c.ellipse(75,86,21,38,0,0,Math.PI*2);c.fill();
+      for(let j=0;j<3;j++){
+        c.fillStyle=['#9f838e','#5c677a','#30455b'][j];
+        c.beginPath();c.moveTo(0,172);
+        for(let x=0;x<=256;x+=4)c.lineTo(x,115+j*22+17*Math.sin(x*.042+j*11)+rnd()*6);
+        c.lineTo(256,172);c.fill();
+      }
+      for(let i=0;i<230;i++){
+        c.fillStyle=i%2?'#f9d49470':'#24405250';
+        c.fillRect(rnd()*256,174+rnd()*82,rnd()*28,1+rnd()*2);
+      }
+      c.fillStyle='#172c3b';
+      for(let i=0;i<5;i++){
+        const w=22-i*3,y=147-i*19;
+        c.fillRect(189-w*.55,y,w*1.1,20);
+        c.beginPath();c.moveTo(189-w,y+4);c.lineTo(189,y-13);c.lineTo(189+w,y+4);c.fill();
+      }
+      c.fillRect(188,34,2,35);
+      speckle(3200,.09,1);
+    });
+    cell(storeCells.weave,()=>{
+      c.fillStyle='#dfcaa1';c.fillRect(0,0,256,256);
+      for(let i=0;i<256;i+=3){
+        c.fillStyle='#78492d32';c.fillRect(0,i,256,1);
+        c.fillStyle='#fffbe73a';c.fillRect(i,0,1,256);
+      }
+      for(const w of [6,11,14]){
+        c.strokeStyle=w===11?'#476164':'#754d37';c.lineWidth=w===11?4:1;
+        c.strokeRect(w,w,256-2*w,256-2*w);
+      }
+      const shade=c.createLinearGradient(0,0,0,48);
+      shade.addColorStop(0,'#26191088');shade.addColorStop(1,'#26191000');
+      c.fillStyle=shade;c.fillRect(0,0,256,48);
+      speckle(1800,.08);
+    });
+    cell(storeCells.teaTop,()=>{
+      c.fillStyle='#c38b5a';c.fillRect(0,0,256,256);
+      for(let i=0;i<190;i++){
+        c.fillStyle=i%2?'#71371220':'#ffda9b22';
+        c.fillRect(rnd()*250-110,rnd()*256,60+rnd()*190,1+rnd());
+      }
+      // Bake soft contact directly beneath each coaster and the vase.
+      for(const [x,y] of [[71,167],[185,167],[128,56]]) {
+        const g=c.createRadialGradient(x,y,10,x,y,39);
+        g.addColorStop(0,'#1d0d03c9');g.addColorStop(1,'#1d0d0300');
+        c.fillStyle=g;c.fillRect(x-40,y-40,80,80);
+      }
     });
   });
 }

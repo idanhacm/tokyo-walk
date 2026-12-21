@@ -53,11 +53,14 @@ function openResidence(path,w,first,floors,seed,taken) {
   box(0,0,-d+.055,bw,h,.11,paper);
   solid(0,-d+.055,bw,.11);
   floor(0,.029,-.44,1.51,.83,0x6e706a);
-  floor(.17,.031,-d+1.74,3.12,1.63,0xb2a48a);
+  const top=(x,y,z,w,l,cell)=>quad(pos(x-w/2,y,z+l/2),pos(x+w/2,y,z+l/2),
+    pos(x+w/2,y,z-l/2),pos(x-w/2,y,z-l/2),white,'storeShell',...storeCell(cell));
+  top(.17,.031,-d+1.74,3.12,1.63,'weave');
   box(0,h-.11,-d*.46,.84,.085,.53,0xffedc2,'storeLamp');
   luminaire(0,-d*.46,.72,h-.12);
   // Low sofa with separate cushions, throw pillows and a framed print.
   const back=-d+.63;
+  box(0,.019,back,2.21,.08,.81,0x281d19);
   box(0,.08,back,2.36,.24,.9,0x513b32);
   box(0,.27,back-.32,2.32,.71,.25,sofa);
   for(const k of [-1,1]){
@@ -67,21 +70,26 @@ function openResidence(path,w,first,floors,seed,taken) {
   }
   solid(0,back,2.36,.86);
   box(0,1.21,-d+.141,1.34,.79,.057,timber);
-  box(0,1.27,-d+.174,1.22,.67,.02,flat?0x475876:0xb7d6d6);
-  box(-.23,1.54,-d+.188,.23,.23,.014,flat?0xf4ca8c:0xd88355);
-  box(0,1.27,-d+.20,1.22,.17,.02,flat?0x29374b:0x587575);
-  if(flat){
-    for(let i=0;i<7;i++)box(.03+i*.084,1.43,-d+.215,.074,.05+((seed>>>i)%7)*.033,.016,0x243041);
-  }
-  // Side table, tea cups, books and a warm floor light.
+  const printZ=-d+.174;
+  quad(pos(-.61,1.27,printZ),pos(.61,1.27,printZ),pos(.61,1.94,printZ),
+    pos(-.61,1.94,printZ),white,'storeShell',...storeCell(flat?'evening':'morning'));
+  // Low tea table with a recessed foot, two glazes and a bud vase.
+  box(-1.1,.018,-d+1.89,.7,.08,.53,0x342219);
   box(-1.1,.08,-d+1.89,.76,.28,.58,timber);
-  box(-1.1,.36,-d+1.89,.88,.055,.7,0xa87954);
+  box(-1.1,.36,-d+1.89,.88,.054,.7,0x976038);
+  top(-1.1,.415,-d+1.89,.88,.7,'teaTop');
   solid(-1.1,-d+1.89,.88,.7);
   for(const v of [-1,1]){
-    const x=-1.1+v*.17;
-    pole(x,.418,-d+1.9,.05,.092,0xf2e4d0,10,.059);
-    pole(x,.511,-d+1.9,.046,.003,0x69432a,10);
+    const x=-1.1+v*.2,z=-d+2;
+    pole(x,.416,z,.087,.009,0x513125,10);
+    pole(x,.425,z,.048,.089,v===1?0xbb5b33:0x6da5a1,10,.061);
+    pole(x,.514,z,.061,.004,0xf6ebd6,10);
+    pole(x,.518,z,.053,.001,v===1?0x773919:0x989637,10);
   }
+  pole(-1.1,.416,-d+1.69,.066,.128,0x355981,10,.093);
+  pole(-1.1,.544,-d+1.69,.093,.075,0xebe3cd,10,.044);
+  pole(-1.1,.619,-d+1.69,.045,.044,0x355981,10,.05);
+  pole(-1.1,.663,-d+1.69,.04,.001,0x172130,10);
   box(L-.42,0,-1.81,.53,.86,1.62,timber);
   solid(L-.42,-1.81,.53,1.62);
   for(let i=0;i<8;i++)box(L-.41,.86,-2.4+i*.1,.28,.25+(i%3)*.04,.08,[0x883f3d,0xcdb895,0x485462][i%3]);
@@ -99,6 +107,7 @@ function homeStream(){
   homes.near=Array.from(homes.rooms.values()).filter(o=>dist(o)<68)
     .sort((a,b)=>dist(a)-dist(b)).slice(0,16);
   for(const o of homes.near){
+    teaAtHome(o);
     if(o.m)continue;
     o.m=localFigure([0x637f9a,0x984932,0x7e7d47,0xc19576][o.seed%4],o.seed);
     o.m.data[23]=.445;
@@ -126,13 +135,24 @@ function homePose(o,t){
   else {m.x=x;m.z=z}
   const sit=!o.away && !o.alarm;
   m.pose=m.agent.state=sit?3:0;
-  m.param=sit && o.clock<7 && !(o.hello>0)?1:0;
+  const talking=o.hello>0 && !o.alarm;
+  // On a gift, look down at the arrangement, then address the visitor.
+  // Use the crowd's seated listening pose and standing hand gestures.
+  const lookingAtGift=talking && o.gift && o.hello>2.45;
+  m.param=sit?(talking?(lookingAtGift?1:3):o.clock<7?1:0):0;
+  m.talk=talking && !sit && !lookingAtGift;
   m.speed=t?Math.abs(o.away-previous)/t:0;
   m.h=Math.atan2(-o.s,-o.c)+(o.away<previous?PI:0);
   if(v>1.42)m.h+=(o.seed%2?-1:1)*PI/2;
   m.phase=(m.phase+Math.abs(o.away-previous)/1.53)%1;
-  const eye=Math.atan2(player.x-m.x,m.z-player.z);
-  m.hy=o.alarm>8.5 || o.hello>0?clamp(peopleRemoteWrap(eye-m.h),-1,1):.18*Math.sin(o.clock);
+  let gaze=.18*Math.sin(o.clock);
+  if(o.alarm>8.5 || talking){
+    const [tx,tz]=lookingAtGift?homePoint(o,-1.1,-o.d+1.69):[player.x,player.z];
+    const eye=Math.atan2(tx-m.x,m.z-tz);
+    // The instanced head turns in the opposite sense to world yaw.
+    gaze=clamp(peopleRemoteWrap(m.h-eye),-.75,.75);
+  }
+  m.hy=t && Number.isFinite(m.hy)?m.hy+(gaze-m.hy)*(1-Math.exp(-7*t)):gaze;
 }
 function homeCast(list){
   // A destroyed interior must not erase a person running out of it.
@@ -141,30 +161,40 @@ function homeCast(list){
 function visitHome(){
   if(impact.active)impactMode(false);
   const dist=o=>Math.hypot(o.x-player.x,o.z-player.z);
-  const rows=Array.from(homes.rooms.values()).sort((a,b)=>dist(a)-dist(b));
+  const host=houseTea.route?.o;
+  const rows=host?[host]:Array.from(homes.rooms.values()).sort((a,b)=>dist(a)-dist(b));
   for(const o of rows){
-    if(![1.8,1,.55,0,-.5,-1].every(v=>clear(...homePoint(o,0,v),.22)))continue;
+    if(!host && ![1.8,1,.55,0,-.5,-1].every(v=>clear(...homePoint(o,0,v),.22)))continue;
     travel([o.name,'Taito',...homePoint(o,0,1.8),Math.atan2(o.s,o.c),-.07]);
-    hint(o.name+' · Walk in through the open doorway');
+    hint(host?'Welcome back · Look for the vase beside the cups':o.name+' · Walk inside for tea');
     return;
   }
   hint('Look for a lit brass plaque on a residential street');
 }
 function neighbourTarget(){
+  for(const o of homes.near) {
+    if(Math.abs(o.x-player.x)>9 || Math.abs(o.z-player.z)>9)continue;
+    const target=houseTeaTarget(o);
+    if(target)return target;
+  }
   for(const o of homes.near){
-    if(o.alarm>0 || o.returning && o.away>o.d-1.23)continue;
+    if(o.alarm>0 || o.returning && o.away>o.d-1.23 || player.pitch<-.92 || player.pitch>.3)continue;
     const x=o.m.x-player.x,z=o.m.z-player.z,d=Math.hypot(x,z);
     if(d>.12 && d<2.8 && x*Math.sin(player.yaw)-z*Math.cos(player.yaw)>.65*d && streetReach(x/d,z/d,d-.25))
       return {kind:'neighbour',o,action:'Say hello'};
   }
 }
 function greetNeighbour(o){
+  o.gift=false;
   o.hello=3;
   const key='tokyo-walk:taito:hello:'+o.key;
   let met=false;
   try{met=!!localStorage.getItem(key);localStorage.setItem(key,'1')}catch{}
   soundAt('voice',o.m,.83);
-  hint(met?'Welcome back! Have you seen the lanterns by the river?':
+  const tea=teaAtHome(o);
+  if(tea.color>=0) hint('Welcome back! Your '+flowers.names[tea.color]+' are on the table.');
+  else if(!met) hint('Join me for tea? Choose a cup on the low table.');
+  else hint(tea.cup>=0?'Use the vase to find a florist.':
     ['I can hear the train from my sofa.','The sun warms this room all afternoon.','My neighbour folds a paper crane every morning.'][o.seed%3]);
   dirty=true;
 }
@@ -237,6 +267,7 @@ function fleeStep(p,t,dt){
   return false;
 }
 function neighbourhoodStep(t){
+  if(typeof homeBlooms==='function')homeBlooms();
   for(const o of homes.near){
     if(Math.hypot(player.x-o.x,player.z-o.z)>22)continue;
     if(o.alarm>0 || o.hello>0 || o.returning || look.life) {

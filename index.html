@@ -750,7 +750,7 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>X</kbd> or RB</dt><dd>Drop a can or the small carton beside the Kaminarimon machines. Look down and use the action to pick it up.</dd>
     <dt>Shop samples</dt><dd>Tap a cup, caddy or vase on a wooden stand, or aim at it and press E or gamepad A. Drag, use the arrow keys or move the right stick to turn it. Use again to put it back.</dd>
     <dt>Talk</dt><dd>Look at a shopkeeper in Nakamise and choose Talk or press A on a gamepad. Say goodbye or walk away to leave.</dd>
-    <dt>Open homes</dt><dd>Walk through a timber doorway with a lit brass plaque, or choose Open home on the map. Look at the resident and press E to say hello.</dd>
+    <dt>Open homes</dt><dd>Walk through a timber doorway with a lit brass plaque, or choose Open home on the map. Face the resident to say hello. Use E, gamepad A or the action button on a cup to share tea. Use the vase to find flowers or leave a bouquet.</dd>
     <dt>Drive or ride</dt><dd>Face a parked car or bicycle and press E or A. Hold back to brake then reverse slowly. Tap Horn or Bell to signal. V, Esc or gamepad B parks.</dd>
     <dt>Camera · <kbd>Y</kbd> or RT</dt><dd>Follow your character or look through their eyes. Close interactions and aiming use first person.</dd>
     <dt id="rideKeys" hidden><kbd>V</kbd> City bike</dt><dd>Start here with <kbd>V</kbd>, D-pad right or Bike. Steer with <kbd>A</kbd>/<kbd>D</kbd>, pedal with <kbd>W</kbd> and brake with <kbd>S</kbd>, or use the left stick. <kbd>E</kbd> or gamepad A rings the bell. Esc or gamepad B dismounts.</dd>
@@ -16018,6 +16018,7 @@ flowers.bunch=color;
 flowerSave();
 streetSound('cloth',0,1.3,.84);
 if(color>=0) streetSound('cloth',.1,1.1,1.28,.16);
+if(color>=0 && typeof houseTea==='object' && houseTea.route) return hint('Bring the bouquet back to the vase');
 hint(color<0?'Basket empty':'In your bike basket · Talk to Rin or Toki in Nakamise for a new frame colour');
 }
 function flowerOffer(m) {
@@ -16039,7 +16040,7 @@ streetSound('seal',0,.7,.87);
 }
 
 
-function flowerMesh(color) {
+function flowerMesh(color,unwrapped=false) {
 const p=[],rgb=[];
 function tri(a,b,c,tint) {
 p.push(...a,...b,...c);
@@ -16047,7 +16048,7 @@ for(let i=0;i<3;i++) rgb.push(tint.r,tint.g,tint.b);
 }
 const point=(r,h,a)=>[r*Math.cos(a),h,r*Math.sin(a)];
 const paper=new T.Color(0xd4ac79),green=new T.Color(0x55833c);
-for(let i=0;i<16;i++) {
+if(!unwrapped)for(let i=0;i<16;i++) {
 const a=i*PI/8,b=a+PI/8,lo=t=>point(.035,.757,t),hi=t=>point(.112,.963+.018*Math.sin(3*t),t);
 tri(lo(a),lo(b),hi(a),paper);
 tri(hi(a),lo(b),hi(b),paper);
@@ -20236,6 +20237,116 @@ homeLeaves(c, w / 2, h * 0.35, w * 0.45, h * 0.32, 120, 404, ['#3f7a33', '#5b9a4
 
 
 
+const houseTea={route:null,shown:new Map(),cache:[]};
+function teaAtHome(o) {
+if(o.tea) return o.tea;
+const state=o.tea={cup:-1,color:-1};
+try {
+const v=JSON.parse(localStorage.getItem('tokyo-walk:taito:vase:'+o.key));
+if(v?.cup===0 || v?.cup===1) state.cup=v.cup;
+if(Number.isInteger(v?.color) && v.color>=0 && v.color<8) state.color=v.color;
+} catch {}
+return state;
+}
+function saveHomeTea(o) {
+try { localStorage.setItem('tokyo-walk:taito:vase:'+o.key,JSON.stringify(o.tea)); } catch {}
+dirty=true;
+}
+function houseTeaGuide() {
+const r=houseTea.route;
+if(!r) return null;
+if(flowers.bunch>=0)return r.back;
+const cup=r.o.tea.cup;
+r.out[0]=cup===0?'Pink, white or violet':cup===1?'Red, orange or yellow':'Any bouquet';
+return r.out;
+}
+function hostLikes(cup,color) {
+return color===7 || (cup===0?[1,4,5]:[0,2,3,6]).includes(color);
+}
+function houseTeaTarget(o) {
+if(player.pitch>-.26 || o.alarm>0 || o.returning || impactMissing(o.path.part)) return;
+const [u,v]=relativeTo(o,player.x,player.z);
+if(v>-.15 || v<-o.d || Math.abs(u)>o.width/2) return;
+const fx=Math.sin(player.yaw),fz=-Math.cos(player.yaw);
+let best=Infinity,target;
+for(const i of [0,1,2]) {
+const vase=i===2;
+const [x,z]=homePoint(o,vase?-1.1:-1.3+i*.4,-o.d+(vase?1.69:2.0));
+const dx=x-player.x,dz=z-player.z,d=dx*fx+dz*fz;
+if(d<=.04 || d>2.15)continue;
+
+
+const t=(1.664-(vase ? .61:.49))/-Math.tan(player.pitch);
+const error=Math.hypot(dx-fx*t,dz-fz*t);
+if(error>=best || error>(vase ? .21:.19))continue;
+best=error;
+const action=!vase?(i?'Share hōjicha':'Share sencha'):
+flowers.bunch>=0?'Give '+flowers.names[flowers.bunch]:
+houseTea.route?.o===o?'End flower walk':'Find flowers';
+target={kind:'houseTea',o,i,action};
+}
+return target;
+}
+function shareHomeTea(o,i) {
+const tea=teaAtHome(o);
+if(i===2 && flowers.bunch<0) {
+if(houseTea.route?.o===o) {
+houseTea.route=null;
+hint('Flower walk ended');
+} else {
+const stop=stops.find(s=>s[0]==='Asakusa Florist');
+if(!stop)return;
+houseTea.route={o,out:['Florist','Florist',stop[2],stop[3]],back:['Bring flowers home',o.name,...homePoint(o,0,.6)]};
+hint(guide?'Asakusa Florist · Your current guide has priority':'Follow the orange mark · Choose a bunch inside');
+}
+dirty=true;
+return;
+}
+o.gift=i===2;
+o.hello=4;
+if(i<2) {
+tea.cup=i;
+streetSound('teacup',-.14,.76,i ? .92:1.12);
+streetSound('teacup',.16,.55,i?1.12:.92,.31);
+hint(i?'Roasted tea! I’d put sunset colours in the vase.':'Sencha! I love pink, white or violet blooms.');
+} else {
+tea.color=flowers.bunch;
+flowers.bunch=-1;
+flowerSave();
+if(houseTea.route?.o===o)houseTea.route=null;
+streetSound('cloth',0,1.2);
+streetSound('teacup',0,.54,.76,.22);
+hint(tea.cup<0?'Lovely! Choose a cup and stay for tea.':hostLikes(tea.cup,tea.color)?
+(tea.cup?'Just like the sunset over the river!':'My spring colours! You remembered.') :
+'A surprise! They brighten up the whole room.');
+}
+saveHomeTea(o);
+soundAt('voice',o.m,.78,1,.42);
+}
+
+
+function homeBlooms() {
+const {shown,cache}=houseTea;
+for(const [o,mesh] of shown) {
+if(!homes.near.includes(o) || o.tea.color!==mesh.userData.color || impactMissing(o.path.part)) {
+scene.remove(mesh);
+shown.delete(o);
+}
+}
+for(const o of homes.near) {
+if(shown.has(o) || !o.tea || o.tea.color<0 || impactMissing(o.path.part))continue;
+const color=o.tea.color;
+const model=cache[color]??=flowerMesh(color,true);
+const mesh=model.clone();
+mesh.userData.color=color;
+placeAt(o,mesh,-1.1,.54-.81,-o.d+1.69);
+shown.set(o,mesh);
+scene.add(mesh);
+}
+}
+
+
+
 function hozomon(x, z, yaw) {
   surface('straw', strawSheet(), 0.94);
   lightShader(materials.straw, 'straw');
@@ -21668,7 +21779,9 @@ function kerbTarget() {
 if(player.pitch>.64)return;
 const sx=Math.sin(player.yaw),sz=-Math.cos(player.yaw);
 let nearest=4,result;
-for(const kind of ['borrow','car'])for(const o of kerbVehicles(kind)){
+
+
+for(const kind of ['borrow','car'])for(const o of (kind==='car'?vehicleFleet:bicycles).reachable || []){
 const dx=o.u-player.x,dz=o.v-player.z;
 if(Math.abs(dx)>4 || Math.abs(dz)>4 || !kerbEligible(o,kind))continue;
 const d=Math.hypot(dx,dz);
@@ -27462,7 +27575,7 @@ $('dropItem').hidden = target?.kind==='talk' || !droppingAllowed() || !!item?.bo
 $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
 $('streetActions').hidden = !target;
 $('streetActions').toggleAttribute?.('data-vehicle',['borrow','bike','car'].includes(target?.kind));
-$('streetActions').toggleAttribute?.('data-print',target?.kind==='flowers' || target?.kind==='gift' || target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
+$('streetActions').toggleAttribute?.('data-print',target?.kind==='houseTea' || target?.kind==='flowers' || target?.kind==='gift' || target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
 if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
 function useStreet() {
@@ -27475,6 +27588,7 @@ if (kind === 'gift') { giveFlowers(target.person); return true; }
 if (kind === 'visitor') { visitBench(target.person); return true; }
 if (kind === 'exhibit') { hangBird(target.i); return true; }
 if (kind === 'bird') { useBird(target); return true; }
+if (kind === 'houseTea') { shareHomeTea(o,target.i); return true; }
 if (kind === 'neighbour') { greetNeighbour(o); return true; }
 if (kind === 'car') { driveFrom(o); return true; }
 if (kind === 'borrow') { borrowCycle(o); return true; }
@@ -27799,11 +27913,14 @@ storeTiled(-L,L,-d,0,h,'cedar',2,0xdbba96);
 box(0,0,-d+.055,bw,h,.11,paper);
 solid(0,-d+.055,bw,.11);
 floor(0,.029,-.44,1.51,.83,0x6e706a);
-floor(.17,.031,-d+1.74,3.12,1.63,0xb2a48a);
+const top=(x,y,z,w,l,cell)=>quad(pos(x-w/2,y,z+l/2),pos(x+w/2,y,z+l/2),
+pos(x+w/2,y,z-l/2),pos(x-w/2,y,z-l/2),white,'storeShell',...storeCell(cell));
+top(.17,.031,-d+1.74,3.12,1.63,'weave');
 box(0,h-.11,-d*.46,.84,.085,.53,0xffedc2,'storeLamp');
 luminaire(0,-d*.46,.72,h-.12);
 
 const back=-d+.63;
+box(0,.019,back,2.21,.08,.81,0x281d19);
 box(0,.08,back,2.36,.24,.9,0x513b32);
 box(0,.27,back-.32,2.32,.71,.25,sofa);
 for(const k of [-1,1]){
@@ -27813,21 +27930,26 @@ box(k*.76,.445,back-.09,.32,.32,.21,k===1?0xd99d58:0xd8c7ab);
 }
 solid(0,back,2.36,.86);
 box(0,1.21,-d+.141,1.34,.79,.057,timber);
-box(0,1.27,-d+.174,1.22,.67,.02,flat?0x475876:0xb7d6d6);
-box(-.23,1.54,-d+.188,.23,.23,.014,flat?0xf4ca8c:0xd88355);
-box(0,1.27,-d+.20,1.22,.17,.02,flat?0x29374b:0x587575);
-if(flat){
-for(let i=0;i<7;i++)box(.03+i*.084,1.43,-d+.215,.074,.05+((seed>>>i)%7)*.033,.016,0x243041);
-}
+const printZ=-d+.174;
+quad(pos(-.61,1.27,printZ),pos(.61,1.27,printZ),pos(.61,1.94,printZ),
+pos(-.61,1.94,printZ),white,'storeShell',...storeCell(flat?'evening':'morning'));
 
+box(-1.1,.018,-d+1.89,.7,.08,.53,0x342219);
 box(-1.1,.08,-d+1.89,.76,.28,.58,timber);
-box(-1.1,.36,-d+1.89,.88,.055,.7,0xa87954);
+box(-1.1,.36,-d+1.89,.88,.054,.7,0x976038);
+top(-1.1,.415,-d+1.89,.88,.7,'teaTop');
 solid(-1.1,-d+1.89,.88,.7);
 for(const v of [-1,1]){
-const x=-1.1+v*.17;
-pole(x,.418,-d+1.9,.05,.092,0xf2e4d0,10,.059);
-pole(x,.511,-d+1.9,.046,.003,0x69432a,10);
+const x=-1.1+v*.2,z=-d+2;
+pole(x,.416,z,.087,.009,0x513125,10);
+pole(x,.425,z,.048,.089,v===1?0xbb5b33:0x6da5a1,10,.061);
+pole(x,.514,z,.061,.004,0xf6ebd6,10);
+pole(x,.518,z,.053,.001,v===1?0x773919:0x989637,10);
 }
+pole(-1.1,.416,-d+1.69,.066,.128,0x355981,10,.093);
+pole(-1.1,.544,-d+1.69,.093,.075,0xebe3cd,10,.044);
+pole(-1.1,.619,-d+1.69,.045,.044,0x355981,10,.05);
+pole(-1.1,.663,-d+1.69,.04,.001,0x172130,10);
 box(L-.42,0,-1.81,.53,.86,1.62,timber);
 solid(L-.42,-1.81,.53,1.62);
 for(let i=0;i<8;i++)box(L-.41,.86,-2.4+i*.1,.28,.25+(i%3)*.04,.08,[0x883f3d,0xcdb895,0x485462][i%3]);
@@ -27845,6 +27967,7 @@ const dist=o=>Math.hypot(player.x-o.x,player.z-o.z);
 homes.near=Array.from(homes.rooms.values()).filter(o=>dist(o)<68)
 .sort((a,b)=>dist(a)-dist(b)).slice(0,16);
 for(const o of homes.near){
+teaAtHome(o);
 if(o.m)continue;
 o.m=localFigure([0x637f9a,0x984932,0x7e7d47,0xc19576][o.seed%4],o.seed);
 o.m.data[23]=.445;
@@ -27872,13 +27995,24 @@ if(o.away>end && !clear(x,z,.21))o.away=previous;
 else {m.x=x;m.z=z}
 const sit=!o.away && !o.alarm;
 m.pose=m.agent.state=sit?3:0;
-m.param=sit && o.clock<7 && !(o.hello>0)?1:0;
+const talking=o.hello>0 && !o.alarm;
+
+
+const lookingAtGift=talking && o.gift && o.hello>2.45;
+m.param=sit?(talking?(lookingAtGift?1:3):o.clock<7?1:0):0;
+m.talk=talking && !sit && !lookingAtGift;
 m.speed=t?Math.abs(o.away-previous)/t:0;
 m.h=Math.atan2(-o.s,-o.c)+(o.away<previous?PI:0);
 if(v>1.42)m.h+=(o.seed%2?-1:1)*PI/2;
 m.phase=(m.phase+Math.abs(o.away-previous)/1.53)%1;
-const eye=Math.atan2(player.x-m.x,m.z-player.z);
-m.hy=o.alarm>8.5 || o.hello>0?clamp(peopleRemoteWrap(eye-m.h),-1,1):.18*Math.sin(o.clock);
+let gaze=.18*Math.sin(o.clock);
+if(o.alarm>8.5 || talking){
+const [tx,tz]=lookingAtGift?homePoint(o,-1.1,-o.d+1.69):[player.x,player.z];
+const eye=Math.atan2(tx-m.x,m.z-tz);
+
+gaze=clamp(peopleRemoteWrap(m.h-eye),-.75,.75);
+}
+m.hy=t && Number.isFinite(m.hy)?m.hy+(gaze-m.hy)*(1-Math.exp(-7*t)):gaze;
 }
 function homeCast(list){
 
@@ -27887,30 +28021,40 @@ for(const o of homes.near)if(o.alarm>0 || !impactMissing(o.path.part))list.push(
 function visitHome(){
 if(impact.active)impactMode(false);
 const dist=o=>Math.hypot(o.x-player.x,o.z-player.z);
-const rows=Array.from(homes.rooms.values()).sort((a,b)=>dist(a)-dist(b));
+const host=houseTea.route?.o;
+const rows=host?[host]:Array.from(homes.rooms.values()).sort((a,b)=>dist(a)-dist(b));
 for(const o of rows){
-if(![1.8,1,.55,0,-.5,-1].every(v=>clear(...homePoint(o,0,v),.22)))continue;
+if(!host && ![1.8,1,.55,0,-.5,-1].every(v=>clear(...homePoint(o,0,v),.22)))continue;
 travel([o.name,'Taito',...homePoint(o,0,1.8),Math.atan2(o.s,o.c),-.07]);
-hint(o.name+' · Walk in through the open doorway');
+hint(host?'Welcome back · Look for the vase beside the cups':o.name+' · Walk inside for tea');
 return;
 }
 hint('Look for a lit brass plaque on a residential street');
 }
 function neighbourTarget(){
+for(const o of homes.near) {
+if(Math.abs(o.x-player.x)>9 || Math.abs(o.z-player.z)>9)continue;
+const target=houseTeaTarget(o);
+if(target)return target;
+}
 for(const o of homes.near){
-if(o.alarm>0 || o.returning && o.away>o.d-1.23)continue;
+if(o.alarm>0 || o.returning && o.away>o.d-1.23 || player.pitch<-.92 || player.pitch>.3)continue;
 const x=o.m.x-player.x,z=o.m.z-player.z,d=Math.hypot(x,z);
 if(d>.12 && d<2.8 && x*Math.sin(player.yaw)-z*Math.cos(player.yaw)>.65*d && streetReach(x/d,z/d,d-.25))
 return {kind:'neighbour',o,action:'Say hello'};
 }
 }
 function greetNeighbour(o){
+o.gift=false;
 o.hello=3;
 const key='tokyo-walk:taito:hello:'+o.key;
 let met=false;
 try{met=!!localStorage.getItem(key);localStorage.setItem(key,'1')}catch{}
 soundAt('voice',o.m,.83);
-hint(met?'Welcome back! Have you seen the lanterns by the river?':
+const tea=teaAtHome(o);
+if(tea.color>=0) hint('Welcome back! Your '+flowers.names[tea.color]+' are on the table.');
+else if(!met) hint('Join me for tea? Choose a cup on the low table.');
+else hint(tea.cup>=0?'Use the vase to find a florist.':
 ['I can hear the train from my sofa.','The sun warms this room all afternoon.','My neighbour folds a paper crane every morning.'][o.seed%3]);
 dirty=true;
 }
@@ -27983,6 +28127,7 @@ return true;
 return false;
 }
 function neighbourhoodStep(t){
+if(typeof homeBlooms==='function')homeBlooms();
 for(const o of homes.near){
 if(Math.hypot(player.x-o.x,player.z-o.z)>22)continue;
 if(o.alarm>0 || o.hello>0 || o.returning || look.life) {
@@ -46187,7 +46332,7 @@ function retailLights(n) {
 const storeCells = {
   vinyl: 0, oak: 1, slate: 2, terracotta: 3,
   boards: 4, cedar: 5, plaster: 6, wainscot: 7,
-  tiles: 8, paint: 9,
+  tiles: 8, paint: 9, evening: 10, morning: 11, weave: 12, teaTop: 13,
 };
 
 
@@ -46345,6 +46490,63 @@ function storeSheet() {
 	  c.fillStyle = '#d8d4ce';
 	  c.fillRect(0, 0, 256, 256);
 	  speckle(900, 0.06, 3);
+	});
+
+
+	for(const night of [false,true]) cell(night?storeCells.evening:storeCells.morning,()=>{
+	  const sky=c.createLinearGradient(0,0,0,256);
+	  sky.addColorStop(0,night?'#283058':'#8bc5cc');
+	  sky.addColorStop(.65,night?'#ce8a79':'#ffe9b1');
+	  sky.addColorStop(1,night?'#26314e':'#538285');
+	  c.fillStyle=sky;c.fillRect(0,0,256,256);
+	  c.fillStyle=night?'#fff3cb':'#e05b39';
+	  c.beginPath();c.ellipse(75,86,21,38,0,0,Math.PI*2);c.fill();
+	  for(let j=0;j<3;j++){
+		c.fillStyle=['#9f838e','#5c677a','#30455b'][j];
+		c.beginPath();c.moveTo(0,172);
+		for(let x=0;x<=256;x+=4)c.lineTo(x,115+j*22+17*Math.sin(x*.042+j*11)+rnd()*6);
+		c.lineTo(256,172);c.fill();
+	  }
+	  for(let i=0;i<230;i++){
+		c.fillStyle=i%2?'#f9d49470':'#24405250';
+		c.fillRect(rnd()*256,174+rnd()*82,rnd()*28,1+rnd()*2);
+	  }
+	  c.fillStyle='#172c3b';
+	  for(let i=0;i<5;i++){
+		const w=22-i*3,y=147-i*19;
+		c.fillRect(189-w*.55,y,w*1.1,20);
+		c.beginPath();c.moveTo(189-w,y+4);c.lineTo(189,y-13);c.lineTo(189+w,y+4);c.fill();
+	  }
+	  c.fillRect(188,34,2,35);
+	  speckle(3200,.09,1);
+	});
+	cell(storeCells.weave,()=>{
+	  c.fillStyle='#dfcaa1';c.fillRect(0,0,256,256);
+	  for(let i=0;i<256;i+=3){
+		c.fillStyle='#78492d32';c.fillRect(0,i,256,1);
+		c.fillStyle='#fffbe73a';c.fillRect(i,0,1,256);
+	  }
+	  for(const w of [6,11,14]){
+		c.strokeStyle=w===11?'#476164':'#754d37';c.lineWidth=w===11?4:1;
+		c.strokeRect(w,w,256-2*w,256-2*w);
+	  }
+	  const shade=c.createLinearGradient(0,0,0,48);
+	  shade.addColorStop(0,'#26191088');shade.addColorStop(1,'#26191000');
+	  c.fillStyle=shade;c.fillRect(0,0,256,48);
+	  speckle(1800,.08);
+	});
+	cell(storeCells.teaTop,()=>{
+	  c.fillStyle='#c38b5a';c.fillRect(0,0,256,256);
+	  for(let i=0;i<190;i++){
+		c.fillStyle=i%2?'#71371220':'#ffda9b22';
+		c.fillRect(rnd()*250-110,rnd()*256,60+rnd()*190,1+rnd());
+	  }
+
+	  for(const [x,y] of [[71,167],[185,167],[128,56]]) {
+		const g=c.createRadialGradient(x,y,10,x,y,39);
+		g.addColorStop(0,'#1d0d03c9');g.addColorStop(1,'#1d0d0300');
+		c.fillStyle=g;c.fillRect(x-40,y-40,80,80);
+	  }
 	});
   });
 }
@@ -46563,6 +46765,11 @@ for(const t of [0,.082]) {
 layer(t,.012,.19,0,-.36);
 layer(t,.021,.067,t?410:680);
 }
+} else if(name==='teacup') {
+layer(0,.012,.09,0,.6);
+layer(.002,.115,.121,1388);
+layer(.002,.066,.044,2617);
+layer(.003,.036,.028,4049);
 } else if(name==='chime') {
 layer(0,.211,.127,698.46);
 layer(0,.165,.054,1399);
@@ -46703,7 +46910,7 @@ hint('Audio is unavailable in this browser');
 };
 }
 const soundLabels = {
-cry:'Frightened shout', horn:'Car horn', cycleBell:'Bike bell', replyBell:'Cyclist rings back', brake:'Bike brakes',
+teacup:'Porcelain clinks', cry:'Frightened shout', horn:'Car horn', cycleBell:'Bike bell', replyBell:'Cyclist rings back', brake:'Bike brakes',
 shutter:'Camera clicks', chime:'Wind chime', sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
 punch:'Hit', blast:'Explosion', launch:'Rocket away', crunch:'Debris falls', swipe:'Swing',
 tab:'Can opens', tin:'Tin set down', cloth:'Paper rustles', rattle:'Can rattles',
@@ -62617,6 +62824,8 @@ function bicycleStream() {
   if (!bicycles.models || !bicycles.placed.size) return;
   const { x, z } = player,
 	lists = bicycles.models.map(() => [[], []]);
+  const reachable=bicycles.reachable??=[];
+  reachable.length=0;
   for (const b of bicycles.placed.values()) {
 	if (b.taken || b.borrowed) continue;
 	const d = Math.hypot(b.u - x, b.v - z);
@@ -62636,6 +62845,7 @@ function bicycleStream() {
 		fin = mesh.geometry.attributes.vehicleFinish;
 	  for (let j = 0; j < n; j++) {
 		const b = list[j][1];
+		if(mesh===m.near) reachable.push(b);
 		M.set(b.matrix, j * 16);
 		tint.array.set(b.tint, j * 3);
 		fin.array.set(b.finish, j * 2);
@@ -63466,11 +63676,18 @@ function vehicleStream() {
   if (!vehicleFleet.models) return;
   const { x, z } = player,
 	lists = vehicleFleet.models.map(() => [[], []]);
+
+
+  const reachable=vehicleFleet.reachable??=[];
+  reachable.length=0;
   for (const car of vehicleFleet.placed.values()) {
 	if (car.taken) continue;
 	const d = Math.hypot(car.u - x, car.v - z);
 	if (d > VEHICLE_FAR + 14) continue;
-	if (d < VEHICLE_NEAR + 14) lists[car.model][0].push([d, car]);
+	if (d < VEHICLE_NEAR + 14) {
+	  lists[car.model][0].push([d, car]);
+	  car.shadeSlot=undefined;
+	}
 	lists[car.model][1].push([d, car]);
   }
   const shade = vehicleFleet.shadow;
@@ -63495,7 +63712,10 @@ function vehicleStream() {
 		fin = mesh.geometry.attributes.vehicleFinish;
 	  for (let j = 0; j < n; j++) {
 		const car = list[j][1];
-		if(mesh===m.nearMesh) car.slot=j;
+		if(mesh===m.nearMesh) {
+		  car.slot=j;
+		  if(car.footprint) reachable.push(car);
+		}
 		M.set(car.matrix, j * 16);
 		tint.array.set(car.tint, j * 3);
 		fin.array.set(car.finish, j * 2);
@@ -67801,7 +68021,7 @@ arrow(c, px(player.x), pz(player.z), 1.12);
 function hud() {
 
 const visitor=typeof benchGuide==='function' && benchGuide();
-const destination=guide || visitor;
+const destination=guide || visitor || (typeof houseTeaGuide==='function' && houseTeaGuide());
 const markerGuide=(typeof photoGuide==='function' && photoGuide()) || destination;
 const { x, z, yaw } = player,
 c = $('mini').getContext('2d');
@@ -68074,6 +68294,7 @@ if(typeof streetRiding==='function') {
 $('bikeMap').hidden=sprint.active && !streetRiding();
 $('bikeMap').textContent=streetRiding()?'Dismount':'Cycle from here';
 }
+if(typeof houseTea==='object') $('homeMap').textContent=houseTea.route?'Return to host':'Open home';
 if(typeof marketMap==='function') marketMap();
 if(typeof printMap==='function') printMap();
 $('stopSearch').value = '';
@@ -68597,6 +68818,7 @@ if (k === 'KeyE' && overlay.hidden) return inspect();
 if (k === 'KeyJ') return menu(overlay.hidden ? 'together' : null);
 if (k === 'KeyC') return seeCredits();
 if (k === 'KeyR') {
+if(typeof houseTea==='object')houseTea.route=null;
 guide = null;
 return travel(stops[0]);
 }

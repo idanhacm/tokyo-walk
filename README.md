@@ -18,6 +18,12 @@ Walk through an open timber entrance with a lit brass plaque. Residents spend ti
 
 **Impact** is optional in solo play. Use **0** or the Impact button, **1** for fists or **2** for the launcher. Aim and press **Space** or **Fire**. **E** picks up or throws objects. Nearby people startle and flee. Exit Impact to restore damaged scenery. The map also offers Paper wishes, River lights and Six postcards.
 
+## Tea with a neighbour
+
+Find a brass plaque on a timber doorway or choose **Open home** on the map. Step inside and greet your host. Look down at the low table and use **E**, gamepad **A** or tap the action. The blue cup holds sencha and the terracotta cup holds roasted hōjicha. Listen to your host’s suggestion for flowers.
+
+Use the vase to start an optional walk to **Asakusa Florist**. Pick a bunch and follow the orange mark back or use **Return to host** on the map. Other active guides keep priority. Face the vase to leave your bouquet. The host reacts to the colours you chose. Try returning after a reload to see the flowers again. Each home remembers its own tea and arrangement when browser storage is available. Use the vase again before collecting a bunch or press **R** to end the walk and return to the starting point. There is no timer.
+
 ## Cycle from anywhere
 
 Press **V**, tap **Bike**, or use **D-pad right** on open ground. You start where you stand. Pedal with **W**, steer with **A/D** and brake with **S**, or use the left stick. Release the pedals to coast. Look around independently by dragging or using the right stick. Ring the bell with **E**, gamepad **A** or **Bell** to give people ahead a chance to step aside. Ring toward a passing cyclist for a return greeting. Slow down in crowds and yield to traffic.

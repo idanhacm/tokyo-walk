@@ -243,7 +243,7 @@ function promptStreet() {
   $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
   $('streetActions').toggleAttribute?.('data-vehicle',['borrow','bike','car'].includes(target?.kind));
-  $('streetActions').toggleAttribute?.('data-print',target?.kind==='flowers' || target?.kind==='gift' || target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
+  $('streetActions').toggleAttribute?.('data-print',target?.kind==='houseTea' || target?.kind==='flowers' || target?.kind==='gift' || target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
 function useStreet() {
@@ -256,6 +256,7 @@ function useStreet() {
   if (kind === 'visitor') { visitBench(target.person); return true; }
   if (kind === 'exhibit') { hangBird(target.i); return true; }
   if (kind === 'bird') { useBird(target); return true; }
+  if (kind === 'houseTea') { shareHomeTea(o,target.i); return true; }
   if (kind === 'neighbour') { greetNeighbour(o); return true; }
   if (kind === 'car') { driveFrom(o); return true; }
   if (kind === 'borrow') { borrowCycle(o); return true; }

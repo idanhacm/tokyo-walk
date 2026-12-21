@@ -70,6 +70,7 @@ function wrapFlowers(color) {
   flowerSave();
   streetSound('cloth',0,1.3,.84);
   if(color>=0) streetSound('cloth',.1,1.1,1.28,.16);
+  if(color>=0 && typeof houseTea==='object' && houseTea.route) return hint('Bring the bouquet back to the vase');
   hint(color<0?'Basket empty':'In your bike basket · Talk to Rin or Toki in Nakamise for a new frame colour');
 }
 function flowerOffer(m) {
@@ -91,7 +92,7 @@ function giveFlowers(m) {
 }
 // One vertex-colour mesh per bouquet. Fold the paper and fan out the
 // stems from a shared tie, inside the wire basket at y=.745 to .975.
-function flowerMesh(color) {
+function flowerMesh(color,unwrapped=false) {
   const p=[],rgb=[];
   function tri(a,b,c,tint) {
     p.push(...a,...b,...c);
@@ -99,7 +100,7 @@ function flowerMesh(color) {
   }
   const point=(r,h,a)=>[r*Math.cos(a),h,r*Math.sin(a)];
   const paper=new T.Color(0xd4ac79),green=new T.Color(0x55833c);
-  for(let i=0;i<16;i++) {
+  if(!unwrapped)for(let i=0;i<16;i++) {
     const a=i*PI/8,b=a+PI/8,lo=t=>point(.035,.757,t),hi=t=>point(.112,.963+.018*Math.sin(3*t),t);
     tri(lo(a),lo(b),hi(a),paper);
     tri(hi(a),lo(b),hi(b),paper);

@@ -172,7 +172,7 @@ function bigMap() {
 function hud() {
   // A nearby visitor's directions never replace a map pin or saved route.
   const visitor=typeof benchGuide==='function' && benchGuide();
-  const destination=guide || visitor;
+  const destination=guide || visitor || (typeof houseTeaGuide==='function' && houseTeaGuide());
   const markerGuide=(typeof photoGuide==='function' && photoGuide()) || destination;
   const { x, z, yaw } = player,
     c = $('mini').getContext('2d');
@@ -445,6 +445,7 @@ function menu(name) {
       $('bikeMap').hidden=sprint.active && !streetRiding();
       $('bikeMap').textContent=streetRiding()?'Dismount':'Cycle from here';
     }
+    if(typeof houseTea==='object') $('homeMap').textContent=houseTea.route?'Return to host':'Open home';
     if(typeof marketMap==='function') marketMap();
     if(typeof printMap==='function') printMap();
     $('stopSearch').value = '';
@@ -968,6 +969,7 @@ function bind() {
       if (k === 'KeyJ') return menu(overlay.hidden ? 'together' : null);
       if (k === 'KeyC') return seeCredits();
       if (k === 'KeyR') {
+        if(typeof houseTea==='object')houseTea.route=null;
         guide = null;
         return travel(stops[0]);
       }

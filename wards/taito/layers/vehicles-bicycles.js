@@ -569,6 +569,8 @@ function bicycleStream() {
   if (!bicycles.models || !bicycles.placed.size) return;
   const { x, z } = player,
     lists = bicycles.models.map(() => [[], []]);
+  const reachable=bicycles.reachable??=[];
+  reachable.length=0;
   for (const b of bicycles.placed.values()) {
     if (b.taken || b.borrowed) continue;
     const d = Math.hypot(b.u - x, b.v - z);
@@ -588,6 +590,7 @@ function bicycleStream() {
         fin = mesh.geometry.attributes.vehicleFinish;
       for (let j = 0; j < n; j++) {
         const b = list[j][1];
+        if(mesh===m.near) reachable.push(b);
         M.set(b.matrix, j * 16);
         tint.array.set(b.tint, j * 3);
         fin.array.set(b.finish, j * 2);

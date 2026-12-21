@@ -813,11 +813,18 @@ function vehicleStream() {
   if (!vehicleFleet.models) return;
   const { x, z } = player,
     lists = vehicleFleet.models.map(() => [[], []]);
+  // A hand prompt should only consider vehicles actually drawn up close.
+  // Rebuild on travel/streaming, never scan previously visited streets per frame.
+  const reachable=vehicleFleet.reachable??=[];
+  reachable.length=0;
   for (const car of vehicleFleet.placed.values()) {
     if (car.taken) continue;
     const d = Math.hypot(car.u - x, car.v - z);
     if (d > VEHICLE_FAR + 14) continue;
-    if (d < VEHICLE_NEAR + 14) lists[car.model][0].push([d, car]);
+    if (d < VEHICLE_NEAR + 14) {
+      lists[car.model][0].push([d, car]);
+      car.shadeSlot=undefined;
+    }
     lists[car.model][1].push([d, car]);
   }
   const shade = vehicleFleet.shadow;
@@ -842,7 +849,10 @@ function vehicleStream() {
         fin = mesh.geometry.attributes.vehicleFinish;
       for (let j = 0; j < n; j++) {
         const car = list[j][1];
-        if(mesh===m.nearMesh) car.slot=j;
+        if(mesh===m.nearMesh) {
+          car.slot=j;
+          if(car.footprint) reachable.push(car);
+        }
         M.set(car.matrix, j * 16);
         tint.array.set(car.tint, j * 3);
         fin.array.set(car.finish, j * 2);

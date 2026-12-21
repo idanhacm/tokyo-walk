@@ -13,7 +13,9 @@ function kerbTarget() {
   if(player.pitch>.64)return;
   const sx=Math.sin(player.yaw),sz=-Math.cos(player.yaw);
   let nearest=4,result;
-  for(const kind of ['borrow','car'])for(const o of kerbVehicles(kind)){
+  // Map shortcuts can search everywhere. A street action needs only the
+  // current instance lists, which already have a movement margin.
+  for(const kind of ['borrow','car'])for(const o of (kind==='car'?vehicleFleet:bicycles).reachable || []){
     const dx=o.u-player.x,dz=o.v-player.z;
     if(Math.abs(dx)>4 || Math.abs(dz)>4 || !kerbEligible(o,kind))continue;
     const d=Math.hypot(dx,dz);
