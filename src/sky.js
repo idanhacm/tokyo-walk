@@ -72,7 +72,34 @@ const skyUniforms = {
   // Stars (reflections.js turns them off for its capture), moon, unused.
   skyNight: { value: new T.Vector4() },
 };
-const skyEnv = [];
+const skyEnv = [], skyTargets = [], skyForecast = [];
+function skyWeatherKey(n) {
+  if (typeof weatherAt!=='function') return '';
+  const w=weatherAt(n);
+  return [w.cover,w.rain,w.fine,w.mist].join('/');
+}
+// Refresh only the current light at the end of a weather change. Keep
+// the old filtered probe through the fade. Other lights update on demand.
+function skyRefreshProbe(n) {
+  if(!skyDome || !skyTargets[n] || skyForecast[n]===skyWeatherKey(n)) return;
+  const env=new T.Scene(), pmrem=new T.PMREMGenerator(renderer);
+  env.add(new T.Mesh(skyDome.geometry,skyDirect));
+  const tone=renderer.toneMapping, steps=cloudUniforms.cloudSteps.value.clone();
+  try {
+    skyUniformsFor(n,true);
+    cloudUniforms.cloudSteps.value.set(20,3,0,0);
+    const target=pmrem.fromScene(env,0,.1,100,{size:128});
+    skyTargets[n].dispose();
+    skyTargets[n]=target;
+    scene.environment=skyEnv[n]=target.texture;
+    skyForecast[n]=skyWeatherKey(n);
+  } finally {
+    renderer.toneMapping=tone;
+    cloudUniforms.cloudSteps.value.copy(steps);
+    pmrem.dispose();
+    skyUniformsFor(n);
+  }
+}
 const farUniforms = {
   // The share of rooms lit, the strength of their light, the sky in the glass
   // and night (0 to 1).
@@ -333,7 +360,9 @@ function configureSky() {
   cloudUniforms.cloudSteps.value.set(20, 3, 0, 0);
   for (let n = 0; n < skyModes.length; n++) {
     skyUniformsFor(n, true);
-    skyEnv[n] = pmrem.fromScene(env, 0, 0.1, 100, { size: 128 }).texture;
+    skyTargets[n] = pmrem.fromScene(env, 0, 0.1, 100, { size: 128 });
+    skyEnv[n] = skyTargets[n].texture;
+    skyForecast[n] = skyWeatherKey(n);
   }
   renderer.toneMapping = tone;
   pmrem.dispose();
@@ -415,6 +444,8 @@ function skyUniformsFor(n, forEnvironment = false) {
   c.cloudSky.value.set(...s.shade, s.height);
   c.cloudGround.value.set(...s.below, s.mid);
   c.cloudLook.value.y = s.cover;
+  if (typeof weatherAt==='function')
+    c.cloudForm.value.z=weatherAt(n).cover-(cloudDay.weather?.overcast ? 1 : 0);
 }
 // Called by setLight() after the ward has set its own lighting.
 function skyLight(n) {
@@ -431,7 +462,10 @@ function skyLight(n) {
   farUniforms.farBeacon.value.set([0, 0.5, 1][n], s.density, 0, 0);
   farUniforms.farGlow.value = [0, 0.12, 1][n];
   // The weather's light, rain and wet ground (weather.js).
-  if (typeof weatherLight === 'function') weatherLight(n);
+  if (typeof weatherLight === 'function') {
+    weatherLight(n);
+    if (!weather.change) skyRefreshProbe(n);
+  }
 }
 
 // ---------------------------------------------------------------------------

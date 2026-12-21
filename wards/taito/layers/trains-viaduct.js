@@ -900,6 +900,7 @@ function trainGeometry(kind, far = false) {
 // view (one first met already on its way is shown at once), and it leaves
 // the end of its track the first time it is out of view.
 function trainsMove(dt, time) {
+  trains.audible=null;
   if (!trainsStart()) return false;
   trafficFrustum();
   const { x, z } = player,
@@ -954,7 +955,11 @@ function trainsMove(dt, time) {
         cars[o + 1] = cz;
         cars[o + 2] = (q[0] - r[0]) / hl;
         cars[o + 3] = (q[1] - r[1]) / hl;
-        if (Math.hypot(cx - x, cz - z) > 480 || !trafficInView(cx, cz, 12)) continue;
+        const distance=Math.hypot(cx-x,cz-z);
+        // A train behind the listener is audible even when culled visually.
+        if(streetAudio && run[1]===0 && distance<(trains.audible?.distance??185))
+          trains.audible={x:cx,z:cz,distance,time};
+        if (distance > 480 || !trafficInView(cx, cz, 12)) continue;
         cars[o + 4] = 1;
         seen = true;
       }

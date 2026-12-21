@@ -108,7 +108,8 @@ function fallTick(m,pos,h,free) {
     pos.y=ground;
     const impact=-m.vy;
     if(impact>.38) {
-      if(!m.impacts && !reduced) streetSound(m.kind+(road?'Road':'Tile'));
+      if(!m.impacts && !reduced) soundAt(m.kind+(road?'Road':'Tile'),pos,clamp(impact/3,.3,1));
+      else if(m.impacts===1 && !reduced && m.kind!=='box') soundAt('rattle',pos,.44);
       m.impacts++;
       m.vy=impact*p.bounce*(road?.77:1);
       m.speed*=1-p.friction;

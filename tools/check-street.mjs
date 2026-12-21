@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as T from '../vendor/three.module.min.js';
 
 const layer = (name) => 'wards/taito/layers/' + name + '.js';
-const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'objects', 'loose', 'routine', 'errand', 'street-audio'].map(layer)];
+const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'objects', 'loose', 'routine', 'errand', 'market-fronts', 'street-mix', 'street-audio'].map(layer)];
 const sources = files.map((p) => readFileSync(p, 'utf8')).join('\n');
 const test = `
 const white=0xffffff, wood=0x563d25, gold=0xea9830, registering=false;
@@ -35,16 +35,33 @@ function face(o,d,offset=0){
 function frames(n) {
   for (let i=0;i<n;i++) { streetStep(1/60); streetCamera(); }
 }
-for (const name of ['step','splash','track','stop','tray','tab']) {
+for (const name of ['step','wood','road','splash','squeak','cloth','bell','tin','voice','rattle','track','stop','tray','tab']) {
   const sample=streetSample(name,48000);
   assert.ok(sample.every(v=>Math.abs(v)<.6));
   assert.ok(sample.some(v=>Math.abs(v)>.01));
   approx(sample.at(-1),0);
 }
+for(const kind of ['rain','awning','rail','cycle']) {
+  const data=ambientSample(kind,48000);
+  assert.ok(data.every(v=>Math.abs(v)<.92));
+  assert.ok(data.some(v=>Math.abs(v)>.02));
+  approx(data[0],0); approx(data.at(-1),0);
+}
+assert.equal(streetAudio,null);
 const a=.71;
 combine(()=>at(2,4,a,slidingFront));
 const door=streetObjects.doors[0];
 assert.equal(clear(door.x,door.z),false);
+face(door,-1);
+const shutRoom=streetRoom();
+door.open=1;
+const roomOpen=streetRoom();
+assert.ok(shutRoom.gain<roomOpen.gain*.4 && shutRoom.cutoff<roomOpen.cutoff*.2);
+door.open=0;
+player.yaw=0;
+assert.ok(soundPose(player.x+1,player.z).pan>0);
+assert.ok(soundPose(player.x-1,player.z).pan<0);
+assert.ok(soundPose(player.x,player.z+1).gain>soundPose(player.x,player.z+5).gain);
 face(door,1.4);
 assert.equal(streetTarget().action,'Slide door open');
 overlay.hidden=false;
@@ -198,6 +215,9 @@ at(15.96,16.1,a,()=>{registerMachine(0,0);registerMachine(0,0)});
 const bucket=[...streetObjects.machines.values()][0];
 assert.equal(bucket.length,1);
 const machine=bucket[0], count=scene.children.length;
+// Record the animation hooks without a live audio device.
+const actualCue=soundAt, effects=[];
+soundAt=(name, ...args)=>{ effects.push(name); actualCue(name,...args); };
 for(let col=0;col<8;col++){
   camera.aspect = col%2 ? 390/844 : 16/9;
   camera.updateProjectionMatrix();
@@ -205,6 +225,7 @@ for(let col=0;col<8;col++){
   assert.equal(streetTarget().flavor,col%4);
   assert.ok(useStreet()); frames(40);
   assert.equal(streetObjects.drink.state,'tray');
+  assert.equal(effects.filter(e=>e==='tray').length,col+1);
   approx(streetObjects.drink.can.position.y,.224);
   player.yaw+=PI;
   assert.equal(streetTarget(),null);
@@ -447,13 +468,16 @@ for(const angle of [-.27,0,.27]) {
   assert.equal(guide,null);
 }
 face(home,1.15);
+effects.length=0;
 assert.ok(useStreet()); frames(42);
 face(destination,1.15);
 assert.ok(useStreet()); frames(42); verifyTin('destination');
+assert.deepEqual(effects,['cloth','tin']);
 assert.equal(guide,null);
 assert.equal(streetTarget().action,'Read thank-you note');
 assert.ok(useStreet()); frames(42); verifyTin('destination');
 assert.match(notes.at(-1),/Thank you/);
+assert.deepEqual(effects,['cloth','tin']);
 face(home,1.15);
 assert.equal(streetTarget(),null);
 `;

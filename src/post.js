@@ -789,7 +789,10 @@ function postAdapt(spec) {
   e.at.copy(camera.position);
   e.turn.copy(camera.quaternion);
   u.meter.value.set(spec.meter[0], spec.meter[1], 0, 0);
-  u.range.value.set(spec.range[0], spec.range[1], spec.adapt[0], spec.adapt[1]);
+  // At a covered threshold the bright street and a dark shelf can
+  // alternate within a single step. Limit the eye's gain progressively.
+  const room=typeof marketShade==='function' ? marketShade(camera.position.x,camera.position.z) : 0;
+  u.range.value.set(spec.range[0], spec.range[1]-.52*room, spec.adapt[0]-.2*room, spec.adapt[1]-.22*room);
   // At most a tenth of a second a frame: a frame after a pause (or a photo)
   // goes on from the exposure shown before it.
   u.pace.value.set(clamp((now - e.drawn) / 1000, 0, 0.1), POST_EYE_BRIGHTER, POST_EYE_DARKER, snap ? 1 : 0);

@@ -149,7 +149,23 @@ function weatherSky(n, s) {
 // the sky's light comes evenly from everywhere, soft, flat and a little
 // blue-grey by day, so shadows fade to a trace; the exposure opens up as a
 // camera's would. Then the rain, the wet ground and the halos follow.
-function weatherLight(n) {
+function weatherLight(n, live=false) {
+  // A light switch gives us a fresh base. Interpolating the weather must
+  // never multiply the previous frame's dimming or snap the eye meter.
+  if (!live) {
+    weather.base={sun:sun.intensity,ambient:ambient.intensity,
+      sky:ambient.color.clone(),ground:ambient.groundColor.clone(),exposure:renderer.toneMappingExposure};
+    if(weather.drying) {
+      const target=weatherAt(n);
+      weather.residual=target.name==='after' ? 0 : target.wet;
+      weather.moisture=Math.max(weather.moisture,weather.residual);
+    }
+  } else {
+    const b=weather.base;
+    sun.intensity=b.sun; ambient.intensity=b.ambient;
+    ambient.color.copy(b.sky); ambient.groundColor.copy(b.ground);
+    renderer.toneMappingExposure=b.exposure;
+  }
   const w = weatherAt(n),
     c = w.cover;
   rainState.weather = w;
@@ -162,7 +178,7 @@ function weatherLight(n) {
   }
   // Mist and the rain's veil soften the moon's light too.
   else if (c > 0) sun.intensity *= 1 - 0.7 * c;
-  if (typeof rainWeather === 'function') rainWeather();
+  if (typeof rainWeather === 'function') rainWeather(live);
   weatherHaloFrame();
 }
 // How many in the crowd carry an umbrella, for light n, as [open, open or

@@ -116,5 +116,6 @@ function talkTo(m) {
   rememberMarket(m,'met');
   saveMarket();
   speakMarket(m,japanese);
+  if(!market.spoken) soundAt('voice',m,.79,m.who.pitch);
   dirty=true;
 }

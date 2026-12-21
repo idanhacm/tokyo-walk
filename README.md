@@ -41,7 +41,9 @@ Conversations use written lines and work offline. In Help, turn on local Japanes
 
 **Tea delivery** · Look down at the green sencha tin by the tasting cups in the Nakamise tea shop. Use E, gamepad A or the on-screen action to pick it up. Inspect it like a drink, set it back on the tray or carry it north to the red tray at the fan stall on the east side. Use the action again there to read the note. Return tea, Esc or B sends the tin back before delivery. The game remembers the last completed handoff when local storage is available.
 
-Open Help (?) to turn on footsteps and object sounds or pick a weather preset. Applying weather reloads the street so the sky, wet surfaces, people and vehicles agree. Choose Rain and walk past a glass door to see droplets slide down the pane.
+**Weather** · Open Controls (?) and choose a preset, then Apply weather. Try drizzle, heavy rain and clear skies while carrying the tea. Watch umbrellas, runoff along the kerbs and droplets on the glass. Water in the street stays after the last drop falls and dries over the next couple of minutes of active simulation. Step under an awning to leave a short trail of damp prints. Reduced motion skips contact effects and shortens the weather change.
+
+**Sound** · Enable Street sounds in Controls to hear local, synthesized rain, trains, passing bicycles and shop greetings. Turn as a rider passes or step inside and close a sliding door. Footsteps change between stone, asphalt and the wooden tea stall. Full Japanese speech uses a separate opt-in device voice when available. Browser speech plays outside the spatial mix.
 
 Nearby glass reflects the street from a mirrored camera. The two most visible walls share colour and depth textures, with at most one new view drawn per frame. Other windows use an approximation. Turn off rich effects to skip these extra views.
 

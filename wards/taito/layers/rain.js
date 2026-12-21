@@ -67,7 +67,7 @@ const rainState = {
   covered: {
     get value() {
       const w = rainState.weather;
-      return rainState.show.ground && rainState.coverAt && (w.rain > 0 || w.wet > 0) ? 1 : 0;
+      return rainState.show.ground && rainState.coverAt && (w.rain > 0 || surfaceWet.value > 0) ? 1 : 0;
     },
   },
   // Life time, wrapped every 2048 s so the drops keep their precision.
@@ -861,11 +861,11 @@ function rainFrame(r, cam) {
 // The light's weather has been set (weatherLight in weather.js): show the
 // mesh while the rain falls or the ground is wet after it (for the cover
 // map), and light the drops for the light.
-function rainWeather() {
+function rainWeather(live=false) {
   const s = rainState,
     w = s.weather;
   if (!s.mesh) return;
-  s.mesh.visible = w.rain > 0 || w.wet > 0;
+  s.mesh.visible = w.rain > 0 || surfaceWet.value > 0;
   if (!s.mesh.visible) s.mesh.geometry.instanceCount = 0;
   s.fine.value = w.fine;
   s.lamps.value = typeof localLighting === 'object' ? Math.min(1, localLighting.amount.value / 1.55) : mode === 2 ? 1 : 0;
@@ -876,7 +876,7 @@ function rainWeather() {
   s.sky.value.setRGB(grey[0] * k, grey[1] * k, grey[2] * k);
   s.over.value = mode !== 2 ? 1 : 0;
   // A new light wants a new cover map.
-  s.coverMode = -1;
+  if (!live) s.coverMode = -1;
 }
 // The rain moves while it falls and life is awake.
 lifeMovers.push({

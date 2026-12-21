@@ -139,7 +139,7 @@ function reflectGlass(now) {
   const time = typeof lifeTime === 'undefined' ? 0 : lifeTime.value;
   if (typeof rainState !== 'undefined') {
     const w = rainState.weather;
-    g.rain.value.set(Math.max(w.rain, .38 * w.wet), w.rain, reduced ? 0 : time);
+    g.rain.value.set(Math.max(w.rain, .38 * surfaceWet.value), w.rain, reduced ? 0 : time);
   }
   if (typeof look === "object" && !look.rich) {
     if (g.target) g.target.dispose();

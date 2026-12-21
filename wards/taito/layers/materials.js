@@ -94,6 +94,33 @@ function lightShader(mat, key) {
     float ao=mix(wallAO,field.r,(1.-smoothstep(.0,1.15,site.y))*nearField);
     float lamp=lampPower*.88*nearField*field.g*exp(-abs(site.y-2.5)*.38);
     vec3 bounce=vec3(1.,.49,.18)*lamp;
+    // Warm bounce beneath the market eaves. Use the same rotated 5 m
+    // bays as landmarks.js, skipping the cross streets and back alleys.
+    if(nearField>0. && site.y<3.15 && site.z < -64. && site.z > -319.){
+      vec2 m=site.xz-vec2(-24.3,-52.);
+      float east=dot(m,vec2(.997113,.075927)), north=dot(m,vec2(.075927,-.997113));
+      float bay=floor((north-13.5)/5.), d=abs(east)-3.86;
+      bool shop=bay>=0. && bay<50. && bay!=12. && bay!=13. && bay!=25. && bay!=26.
+             && bay!=34. && bay!=35. && bay!=39. && bay!=40.;
+      if(shop && d>-.85 && d<3.95){
+        float along=north-16.-bay*5.;
+        float soffit=smoothstep(-.85,.62,d)*(1.-smoothstep(3.78,3.95,d))*nearField;
+        #if defined(STANDARD) || defined(PHONG) || defined(LAMBERT)
+        vec3 nw=inverseTransformDirection(normal,viewMatrix);
+        #else
+        vec3 nw=vec3(0.,1.,0.);
+        #endif
+        vec3 lightDir=vec3((1.48-d)*sign(east),2.95-site.y,along-clamp(along,-1.28,1.28));
+        float incidence=.25+.75*max(dot(nw,lightDir*inversesqrt(max(.0001,dot(lightDir,lightDir)))),0.);
+        float falloff=1./(1.+.17*dot(lightDir,lightDir));
+        vec3 fill=vec3(.92,.695,.46)*incidence*falloff*(.61+.16*lampPower);
+        // A strip of daylight entering the open side, strongest on
+        // merchandise facing into the street. Keep dark contact at the skirting.
+        fill+=vec3(.147,.16,.18)*(.55-.45*nw.x*sign(east))*(1.-.43*lampPower);
+        float edge=1.-.36*smoothstep(2.21,2.45,abs(along));
+        bounce+=fill*soffit*edge*(.48+.52*smoothstep(.02,.44,site.y));
+      }
+    }
     outgoingLight = outgoingLight * mix(.26,1.,ao) + diffuseColor.rgb*bounce;
     ${
       asphalt

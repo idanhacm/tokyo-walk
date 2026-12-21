@@ -207,14 +207,15 @@ function drinkStep(t) {
   if (['held','empty','tray'].includes(d.state)) return;
   const prev = d.t;
   d.t += reduced ? 2 : t;
-  if (d.state === 'drop' && prev < .41 && d.t >= .41) streetSound('tray');
+  if (d.state === 'drop' && prev < .41 && d.t >= .41) soundAt('tray',d.machine);
   if (d.state === 'sip' && prev < .16 && d.t >= .16) streetSound('tab');
   if (d.state === 'drop' && d.t >= .62) d.state = 'tray';
+  if (d.state === 'raise' && !d.resume && prev < .21 && d.t >= .21) streetSound('rattle',.12,.52);
   if (d.state === 'raise' && d.t >= .56) d.state = d.resume || 'held';
   if (d.state === 'sip' && d.t >= 1.62) d.state = 'empty';
   if (d.state === 'return' && d.t >= .42) removeDrink();
   if (d.state === 'recycle' && d.t >= .72) {
-    streetSound('emptyTile');
+    soundAt('emptyTile',d.bin);
     removeDrink();
     hint('Can recycled.');
   }

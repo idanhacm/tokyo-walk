@@ -432,6 +432,7 @@ function* journey([name, area, x, z, yaw, pitch]) {
   Object.assign(player, { x: p[0], z: p[1], yaw, pitch });
   if (typeof cancelStreet === 'function') cancelStreet(true,true);
   bob = stride = 0;
+  if (typeof resetWaterTrail==='function') resetWaterTrail();
   menu();
   cityStop();
   yield* cityWork(true);
@@ -570,21 +571,26 @@ function light() {
 }
 function bind() {
   if (typeof weatherAt === 'function') {
-    // The cloud field, sky probes and traffic are built together at startup.
-    // Only an explicit choice reloads the ward. Keep unrelated URL options.
     const pick = $('weatherPick'), apply = $('weatherApply');
-    const previous = new URL(location.href).searchParams.get('weather') || '';
+    const url = new URL(location.href);
     $('weatherChoice').hidden = false;
-    pick.value = previous;
+    pick.value = url.searchParams.get('weather') || '';
     if (pick.selectedIndex < 0) pick.value = '';
+    let previous = pick.value;
     pick.onchange = () => { apply.disabled = pick.value === previous; };
     apply.onclick = () => {
-      savePlace();
-      const url = new URL(location.href);
-      if (pick.value) url.searchParams.set('weather', pick.value);
-      else url.searchParams.delete('weather');
-      url.hash = savedPlace() ? '' : new URL(spotLink()).hash;
-      location.assign(url.href);
+      changeWeather(pick.value);
+      previous = pick.value;
+      apply.disabled = true;
+      // Do not navigate, even if file: history changes are disallowed.
+      try {
+        const next = new URL(location.href);
+        if (pick.value) next.searchParams.set('weather', pick.value);
+        else next.searchParams.delete('weather');
+        history.replaceState(history.state, '', next.href);
+      } catch {}
+      menu(null);
+      hint(pick.options[pick.selectedIndex].textContent);
     };
   }
   if (typeof bindStreetAudio === 'function') bindStreetAudio();
@@ -903,8 +909,8 @@ function step(t) {
     walked += distance;
     const foot = Math.floor(stride / (2 * PI));
     stride += distance * 4.19;
-    if (typeof streetSound === 'function' && stride >= (foot + 1) * 2 * PI)
-      streetSound(typeof streetWetStep === 'function' && streetWetStep() ? 'splash' : 'step', foot % 2 ? .14 : -.14);
+    if (typeof footContact === 'function' && stride >= (foot + 1) * 2 * PI)
+      footContact(foot % 2 ? 1 : -1);
     dirty = true;
   }
   const goal = distance && look.bob ? 0.021 * Math.sin(stride) : 0;
@@ -997,13 +1003,17 @@ function tick(now) {
     { x: x0, z: z0, yaw: yaw0, pitch: pitch0 } = player,
     bob0 = bob;
   if (session?.frame()) dirty = true;
+  if (clock && overlay.hidden && typeof weatherStep==='function' && weatherStep(t)) dirty=true;
   if (overlay.hidden && clock && typeof streetStep === 'function') streetStep(t);
   if (overlay.hidden && clock) step(t);
   else if (clock) gamepad(t);
   clock = now;
   // Only frames where the view itself moves may draw at a smaller scale.
   const moved = player.x !== x0 || player.z !== z0 || player.yaw !== yaw0 || player.pitch !== pitch0 || bob !== bob0;
+  const lifeBefore=lifeTime.value;
   if (lifeStep(now, moved, since, drewLastTick)) dirty = true;
+  if(overlay.hidden && typeof waterTick==='function' && waterTick(t,lifeTime.value!==lifeBefore)) dirty=true;
+  if(typeof streetMixTick==='function') streetMixTick();
   // After each 25 m walked the city streams in and out around you, a piece
   // at a time between frames (cityStep in src/city.js) rather than all of it
   // in one frame: a fifth of the time between frames, from 4 to 12 ms, and no

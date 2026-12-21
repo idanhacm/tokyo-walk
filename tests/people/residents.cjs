@@ -99,6 +99,7 @@ module.exports = function checkResidents() {
     placeCamera();
     check(streetTarget()?.action === action && useStreet(), 'Unable to ' + action);
     streetStep(1);
+    if(tray===teaTrip.home) window.checkLiveWeather();
   }
   for (const m of staff) m.visited = [];
   recallMarket();

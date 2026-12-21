@@ -194,12 +194,12 @@ dt{text-align:right}dd{margin:0}
     <label for="weatherPick">Weather</label>
     <select id="weatherPick">
      <option value="">Tokyo calendar</option><option value="fair">Clear</option><option value="overcast">Overcast</option>
-     <option value="drizzle">Drizzle</option><option value="mist">Mist</option><option value="rain">Rain</option><option value="after">After rain</option>
+     <option value="drizzle">Drizzle</option><option value="mist">Mist</option><option value="rain">Heavy rain</option><option value="after">After rain</option>
     </select>
-    <button id="weatherApply" disabled>Reload with this weather</button>
+    <button id="weatherApply" disabled>Apply weather</button>
    </div>
    <label><input id="marketVoices" type="checkbox"> Local Japanese greetings when a voice is installed</label>
-   <label><input id="streetSound" type="checkbox"> Footsteps, doors and drink sounds</label>
+   <label><input id="streetSound" type="checkbox"> Street sounds, footsteps and shop greetings</label>
    <dl>
     <dt><kbd>Q</kbd> or LB</dt><dd>Look closer at a drink. Drag sideways or use the look controls to turn it. Press E to lower it.</dd>
     <dt><kbd>X</kbd> or RB</dt><dd>Drop a can or the small carton beside the Kaminarimon machines. Look down and use the action to pick it up.</dd>
@@ -2298,7 +2298,10 @@ function postAdapt(spec) {
   e.at.copy(camera.position);
   e.turn.copy(camera.quaternion);
   u.meter.value.set(spec.meter[0], spec.meter[1], 0, 0);
-  u.range.value.set(spec.range[0], spec.range[1], spec.adapt[0], spec.adapt[1]);
+  // At a covered threshold the bright street and a dark shelf can
+  // alternate within a single step. Limit the eye's gain progressively.
+  const room=typeof marketShade==='function' ? marketShade(camera.position.x,camera.position.z) : 0;
+  u.range.value.set(spec.range[0], spec.range[1]-.52*room, spec.adapt[0]-.2*room, spec.adapt[1]-.22*room);
   // At most a tenth of a second a frame: a frame after a pause (or a photo)
   // goes on from the exposure shown before it.
   u.pace.value.set(clamp((now - e.drawn) / 1000, 0, 0.1), POST_EYE_BRIGHTER, POST_EYE_DARKER, snap ? 1 : 0);
@@ -3477,7 +3480,34 @@ const skyUniforms = {
   // Stars (reflections.js turns them off for its capture), moon, unused.
   skyNight: { value: new T.Vector4() },
 };
-const skyEnv = [];
+const skyEnv = [], skyTargets = [], skyForecast = [];
+function skyWeatherKey(n) {
+  if (typeof weatherAt!=='function') return '';
+  const w=weatherAt(n);
+  return [w.cover,w.rain,w.fine,w.mist].join('/');
+}
+// Refresh only the current light at the end of a weather change. Keep
+// the old filtered probe through the fade. Other lights update on demand.
+function skyRefreshProbe(n) {
+  if(!skyDome || !skyTargets[n] || skyForecast[n]===skyWeatherKey(n)) return;
+  const env=new T.Scene(), pmrem=new T.PMREMGenerator(renderer);
+  env.add(new T.Mesh(skyDome.geometry,skyDirect));
+  const tone=renderer.toneMapping, steps=cloudUniforms.cloudSteps.value.clone();
+  try {
+    skyUniformsFor(n,true);
+    cloudUniforms.cloudSteps.value.set(20,3,0,0);
+    const target=pmrem.fromScene(env,0,.1,100,{size:128});
+    skyTargets[n].dispose();
+    skyTargets[n]=target;
+    scene.environment=skyEnv[n]=target.texture;
+    skyForecast[n]=skyWeatherKey(n);
+  } finally {
+    renderer.toneMapping=tone;
+    cloudUniforms.cloudSteps.value.copy(steps);
+    pmrem.dispose();
+    skyUniformsFor(n);
+  }
+}
 const farUniforms = {
   // The share of rooms lit, the strength of their light, the sky in the glass
   // and night (0 to 1).
@@ -3738,7 +3768,9 @@ function configureSky() {
   cloudUniforms.cloudSteps.value.set(20, 3, 0, 0);
   for (let n = 0; n < skyModes.length; n++) {
     skyUniformsFor(n, true);
-    skyEnv[n] = pmrem.fromScene(env, 0, 0.1, 100, { size: 128 }).texture;
+    skyTargets[n] = pmrem.fromScene(env, 0, 0.1, 100, { size: 128 });
+    skyEnv[n] = skyTargets[n].texture;
+    skyForecast[n] = skyWeatherKey(n);
   }
   renderer.toneMapping = tone;
   pmrem.dispose();
@@ -3820,6 +3852,8 @@ function skyUniformsFor(n, forEnvironment = false) {
   c.cloudSky.value.set(...s.shade, s.height);
   c.cloudGround.value.set(...s.below, s.mid);
   c.cloudLook.value.y = s.cover;
+  if (typeof weatherAt==='function')
+    c.cloudForm.value.z=weatherAt(n).cover-(cloudDay.weather?.overcast ? 1 : 0);
 }
 // Called by setLight() after the ward has set its own lighting.
 function skyLight(n) {
@@ -3836,7 +3870,10 @@ function skyLight(n) {
   farUniforms.farBeacon.value.set([0, 0.5, 1][n], s.density, 0, 0);
   farUniforms.farGlow.value = [0, 0.12, 1][n];
   // The weather's light, rain and wet ground (weather.js).
-  if (typeof weatherLight === 'function') weatherLight(n);
+  if (typeof weatherLight === 'function') {
+    weatherLight(n);
+    if (!weather.change) skyRefreshProbe(n);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -4851,7 +4888,11 @@ float cloudPhase(float mu, float g) {
 // The weather at a point: how far inside the footprint of a cumulus (r), the
 // height of its turrets (g), altocumulus (b).
 vec4 cloudMap(vec2 xz) {
-  return textureLod(cloudWeather, xz * CLOUD_MAP, 0.);
+  vec4 w=textureLod(cloudWeather, xz * CLOUD_MAP, 0.);
+  // Slowly close or part the high cloud layer above the seeded cumulus.
+  // A map generated under a grey sky already has a continuous sheet.
+  w.b=mix(w.b,cloudForm.z>0. ? .91+.09*w.r : .035*w.r,abs(cloudForm.z));
+  return w;
 }
 // How far a cumulus rises above the base where the weather is w, in metres:
 // the tops of its turrets, highest over its towers.
@@ -7201,6 +7242,7 @@ async function landmarks() {
           at(s * 3.86, z, (s * PI) / 2, () => {
             if (s < 0 && i === 9) teaStall();
             else stall(k, true, s > 0 && i === 19);
+            nakamiseHardware(s,i);
             residentPost(s,i);
           });
           for (const end of [-1, 1])
@@ -12632,6 +12674,7 @@ function talkTo(m) {
   rememberMarket(m,'met');
   saveMarket();
   speakMarket(m,japanese);
+  if(!market.spoken) soundAt('voice',m,.79,m.who.pitch);
   dirty=true;
 }
 
@@ -12946,14 +12989,15 @@ function drinkStep(t) {
   if (['held','empty','tray'].includes(d.state)) return;
   const prev = d.t;
   d.t += reduced ? 2 : t;
-  if (d.state === 'drop' && prev < .41 && d.t >= .41) streetSound('tray');
+  if (d.state === 'drop' && prev < .41 && d.t >= .41) soundAt('tray',d.machine);
   if (d.state === 'sip' && prev < .16 && d.t >= .16) streetSound('tab');
   if (d.state === 'drop' && d.t >= .62) d.state = 'tray';
+  if (d.state === 'raise' && !d.resume && prev < .21 && d.t >= .21) streetSound('rattle',.12,.52);
   if (d.state === 'raise' && d.t >= .56) d.state = d.resume || 'held';
   if (d.state === 'sip' && d.t >= 1.62) d.state = 'empty';
   if (d.state === 'return' && d.t >= .42) removeDrink();
   if (d.state === 'recycle' && d.t >= .72) {
-    streetSound('emptyTile');
+    soundAt('emptyTile',d.bin);
     removeDrink();
     hint('Can recycled.');
   }
@@ -13167,6 +13211,7 @@ function teaStep(dt) {
   if (Math.hypot(tray.x-player.x,tray.z-player.z)>1.85) return settleTea(d.owner);
   d.t += dt;
   if (!reduced && d.t < .62) return;
+  soundAt(d.transfer==='held'?'cloth':'tin',tray);
   settleTea(d.transfer);
   if (d.owner === 'held') {
     if (!guide) guide = teaTrip.pin;
@@ -13640,7 +13685,7 @@ function reflectGlass(now) {
   const time = typeof lifeTime === 'undefined' ? 0 : lifeTime.value;
   if (typeof rainState !== 'undefined') {
     const w = rainState.weather;
-    g.rain.value.set(Math.max(w.rain, .38 * w.wet), w.rain, reduced ? 0 : time);
+    g.rain.value.set(Math.max(w.rain, .38 * surfaceWet.value), w.rain, reduced ? 0 : time);
   }
   if (typeof look === "object" && !look.rich) {
     if (g.target) g.target.dispose();
@@ -17853,7 +17898,8 @@ function fallTick(m,pos,h,free) {
     pos.y=ground;
     const impact=-m.vy;
     if(impact>.38) {
-      if(!m.impacts && !reduced) streetSound(m.kind+(road?'Road':'Tile'));
+      if(!m.impacts && !reduced) soundAt(m.kind+(road?'Road':'Tile'),pos,clamp(impact/3,.3,1));
+      else if(m.impacts===1 && !reduced && m.kind!=='box') soundAt('rattle',pos,.44);
       m.impacts++;
       m.vy=impact*p.bounce*(road?.77:1);
       m.speed*=1-p.friction;
@@ -19803,6 +19849,97 @@ function mainHallRoof() {
   for (const side of [-1, 1]) onigawara(side * 18.1, rise(26, 1) - 0.45, 0, -side * PI / 2, 2.3, 1.7, 0.5, ridge);
 }
 
+// Five-metre shop bays in the same frame as stall() and teaStall().
+// Use the existing wood, tile and metal batches. The drain and hardware
+// occupy the posts, never the accessible opening between them.
+function nakamiseHardware(side, bay) {
+  const tea=side<0 && bay===9;
+  const rnd=random((side+3)*1231+bay*17);
+  const aged=[0x625044,0x425557,0x625a51,0x52655b][Math.floor(rnd()*4)];
+  const iron=0x393938, lip=0xb9a785, post=tea?.15:0;
+  // A folded copper channel with a dark mouth and a turned drip edge.
+  box(0,3.273,1.486,5,.118,.125,aged);
+  box(0,3.384,1.546,5,.027,.026,lip);
+  box(0,3.283,1.558,5,.016,.014,iron);
+  for(const x of [-2.28,-.78,.78,2.28]) {
+    box(x,3.241,1.393,.04,.038,.35,iron);
+    box(x,3.246,1.556,.04,.132,.025,iron);
+  }
+  for(const s of [-1,1]) {
+    const x=s*2.35;
+    // Shoe, bottom band and top bracket of the timber uprights.
+    box(x,.013,post,.195,.205,.222,iron);
+    box(x,.209,post,.2,.028,.228,aged);
+    box(x,2.787,post,.2,.133,.24,aged);
+    strut([x,2.84,post+.08],[x,3.144,.83],.075,aged);
+    box(s*2.246,3.522,1.287,.086,.154,.156,iron);
+    // Each board bears on a bracket, with brass fixings at the corners.
+    for(const y of [3.728,4.685]) box(s*2.214,y,1.277,.038,.035,.019,lip);
+  }
+  if(!tea) {
+    // Roller shutter housing and guides above each existing display.
+    box(0,2.712,-.16,4.62,.324,.33,aged);
+    box(0,2.679,-.053,4.57,.042,.182,iron);
+    for(const s of [-1,1]) {
+      box(2.226*s,.938,-.05,.066,1.77,.086,iron);
+      box(2.22*s,.941,-.001,.016,1.74,.015,lip);
+    }
+  }
+  // Every other bay collects the water from a pair of roofs. Offset
+  // the shoe over a short slotted grate set flush in the stone paving.
+  if((bay+(side>0?1:0))%2===0 || tea) {
+    const x=2.35,z=post+.163;
+    strut([x,3.267,1.476],[x,3.012,z],.082,aged);
+    pole(x,.128,z,.045,2.9,aged,9);
+    for(const y of [.23,.92,2.28,2.91]) {
+      pole(x,y,z,.055,.044,iron,9);
+      box(x,y,post+.117,.066,.034,.061,iron);
+    }
+    pole(x,.116,z,.055,.10,aged,9,.051);
+    box(x,.023,z+.073,.255,.016,.285,iron);
+    for(let i=-3;i<=3;i++) box(x+i*.034,.039,z+.073,.016,.005,.256,aged);
+  }
+  // The service box sits against the blind back of the left upright.
+  if(rnd()<.55 || tea) {
+    const x=-2.35,z=post+.148;
+    box(x,1.22,z,.168,.31,.105,iron);
+    box(x,1.23,z+.055,.151,.289,.021,0x999388);
+    for(let j=0;j<4;j++) box(x,1.265+j*.018,z+.068,.09,.007,.008,iron);
+    box(x,1.413,z+.068,.104,.049,.008,0xeee4c2);
+    pole(x,1.525,post+.113,.014,1.264,aged,6);
+  }
+  if(tea) {
+    // Edge caps, toe recess, slatted cabinet and packet seals.
+    box(-.877,.082,-1.6,.033,.798,2.184,0x37201a);
+    for(let i=0;i<24;i++) box(-.846,.099,-2.635+i*.09,.033,.77,.046,i%3?0x75452c:0x845237);
+    for(const y of [.073,.837]) box(-.847,y,-1.6,.04,.054,2.18,0x573321);
+    for(let j=0;j<3;j++) for(let n=0;n<7;n++) {
+      const x=-1.4+n*.4,y=.8+j*.62,h=.28+((n+j)%3)*.04;
+      box(x,y+h-.026,-3.554,.244,.019,.024,aged);
+      wall(x,y+.058,-3.556,.099,.148,0xfff2ce,'signvお茶');
+    }
+    for(const s of [-1,1]) {
+      box(1.1*s,.044,-.26,.16,.22,.16,aged);
+      box(1.1*s,2.254,-.26,.191,.145,.2,0x583425);
+    }
+  }
+}
+
+// World metres to the same bay frame as the built stalls. Shade also
+// controls the acoustic transition from street to room.
+function marketSite(x,z) {
+  const dx=x+24.3,dz=z+52;
+  const along=dx*.0759269-dz*.9971134;
+  const bay=Math.floor((along-13.5)/5);
+  const across=dx*.9971134+dz*.0759269;
+  if(bay<0 || bay>=50 || [12,13,25,26,34,35,39,40].includes(bay) || Math.abs(across)>7.88) return null;
+  return {bay,side:Math.sign(across),u:(along-16-5*bay)*-Math.sign(across),depth:Math.abs(across)-3.86};
+}
+function marketShade(x,z) {
+  const p=marketSite(x,z);
+  return p ? T.MathUtils.smoothstep(p.depth,-.96,1.29) : 0;
+}
+
 // Market streets: Ameyoko's open stalls along the elevated line and the
 // kitchenware wholesalers of Kappabashi. Each market bay has one seeded plan
 // (marketPlan). marketBay draws it in the detail layer and marketBlocks
@@ -21124,6 +21261,33 @@ function lightShader(mat, key) {
     float ao=mix(wallAO,field.r,(1.-smoothstep(.0,1.15,site.y))*nearField);
     float lamp=lampPower*.88*nearField*field.g*exp(-abs(site.y-2.5)*.38);
     vec3 bounce=vec3(1.,.49,.18)*lamp;
+    // Warm bounce beneath the market eaves. Use the same rotated 5 m
+    // bays as landmarks.js, skipping the cross streets and back alleys.
+    if(nearField>0. && site.y<3.15 && site.z < -64. && site.z > -319.){
+      vec2 m=site.xz-vec2(-24.3,-52.);
+      float east=dot(m,vec2(.997113,.075927)), north=dot(m,vec2(.075927,-.997113));
+      float bay=floor((north-13.5)/5.), d=abs(east)-3.86;
+      bool shop=bay>=0. && bay<50. && bay!=12. && bay!=13. && bay!=25. && bay!=26.
+             && bay!=34. && bay!=35. && bay!=39. && bay!=40.;
+      if(shop && d>-.85 && d<3.95){
+        float along=north-16.-bay*5.;
+        float soffit=smoothstep(-.85,.62,d)*(1.-smoothstep(3.78,3.95,d))*nearField;
+        #if defined(STANDARD) || defined(PHONG) || defined(LAMBERT)
+        vec3 nw=inverseTransformDirection(normal,viewMatrix);
+        #else
+        vec3 nw=vec3(0.,1.,0.);
+        #endif
+        vec3 lightDir=vec3((1.48-d)*sign(east),2.95-site.y,along-clamp(along,-1.28,1.28));
+        float incidence=.25+.75*max(dot(nw,lightDir*inversesqrt(max(.0001,dot(lightDir,lightDir)))),0.);
+        float falloff=1./(1.+.17*dot(lightDir,lightDir));
+        vec3 fill=vec3(.92,.695,.46)*incidence*falloff*(.61+.16*lampPower);
+        // A strip of daylight entering the open side, strongest on
+        // merchandise facing into the street. Keep dark contact at the skirting.
+        fill+=vec3(.147,.16,.18)*(.55-.45*nw.x*sign(east))*(1.-.43*lampPower);
+        float edge=1.-.36*smoothstep(2.21,2.45,abs(along));
+        bounce+=fill*soffit*edge*(.48+.52*smoothstep(.02,.44,site.y));
+      }
+    }
     outgoingLight = outgoingLight * mix(.26,1.,ao) + diffuseColor.rgb*bounce;
     ${
       asphalt
@@ -22306,7 +22470,7 @@ function useStreet() {
     o.byResident=false;
     takePull(o,target.u,v);
     o.goal = 1 - o.goal;
-    if (!reduced) streetSound('track');
+    if (!reduced) soundAt('track',o);
   } else if (kind === 'bench') {
     sitAt(o,benchSpot(o,aim),Math.sign(v));
   } else if (kind === 'machine') dispense(o, flavor, aim);
@@ -22358,7 +22522,10 @@ function streetStep(t) {
   const a = streetObjects, seat = a.seat;
   for (const o of a.doors) if (doorStep(o, t)) {
     dirty = true;
-    if (o.open === o.goal) streetSound('stop');
+    if (o.open === o.goal) {
+      soundAt('stop',o);
+      if(o.goal) soundAt('bell',o,.68);
+    }
   }
   if (seat && (!seat.goal || seat.amount < 1)) {
     seat.amount = clamp(seat.amount + (seat.goal ? 1 : -1) * (reduced ? 1 : t * 1.9), 0, 1);
@@ -23581,7 +23748,7 @@ function pavingShader(shader) {
     // After rain the stone darkens; water stands in hollows and open joints.
     float pfield = gFine.a + .3 * (gWide.a - .5) + .15 * pavingSeam;
     float plevel = mix(1.7, .78, wetAmount);
-    puddleMask = smoothstep(plevel, plevel + .04, pfield);
+    puddleMask = smoothstep(plevel, plevel + .04, pfield) * (1.-rainShelter);
     diffuseColor.rgb *= mix(1., .55, wetAmount) * (1. - .55 * puddleMask);
     roughnessFactor = mix(roughnessFactor * mix(1., .6, wetAmount), .05, puddleMask);`,
     )
@@ -27371,7 +27538,7 @@ if (vPSite.z < -65. && vPSite.z > -317.) {
   float lift = mix(.22,1.,smoothstep(.15,1.6,vPSite.y - pFloor));
   vec3 lampDir = normalize(vec3(-sign(lateral),.8,.42));
   float wrap = max(0.,dot(inverseTransformDirection(normal,viewMatrix),lampDir) * .75 + .25);
-  outgoingLight += diffuseColor.rgb * vec3(.25,.208,.165) * spill * lift * (.22 + wrap) * pAo;
+  outgoingLight += diffuseColor.rgb * vec3(.198,.165,.132) * spill * lift * (.22 + wrap) * pAo;
 }
 `;
 
@@ -30530,7 +30697,7 @@ const rainState = {
   covered: {
     get value() {
       const w = rainState.weather;
-      return rainState.show.ground && rainState.coverAt && (w.rain > 0 || w.wet > 0) ? 1 : 0;
+      return rainState.show.ground && rainState.coverAt && (w.rain > 0 || surfaceWet.value > 0) ? 1 : 0;
     },
   },
   // Life time, wrapped every 2048 s so the drops keep their precision.
@@ -31324,11 +31491,11 @@ function rainFrame(r, cam) {
 // The light's weather has been set (weatherLight in weather.js): show the
 // mesh while the rain falls or the ground is wet after it (for the cover
 // map), and light the drops for the light.
-function rainWeather() {
+function rainWeather(live=false) {
   const s = rainState,
     w = s.weather;
   if (!s.mesh) return;
-  s.mesh.visible = w.rain > 0 || w.wet > 0;
+  s.mesh.visible = w.rain > 0 || surfaceWet.value > 0;
   if (!s.mesh.visible) s.mesh.geometry.instanceCount = 0;
   s.fine.value = w.fine;
   s.lamps.value = typeof localLighting === 'object' ? Math.min(1, localLighting.amount.value / 1.55) : mode === 2 ? 1 : 0;
@@ -31339,7 +31506,7 @@ function rainWeather() {
   s.sky.value.setRGB(grey[0] * k, grey[1] * k, grey[2] * k);
   s.over.value = mode !== 2 ? 1 : 0;
   // A new light wants a new cover map.
-  s.coverMode = -1;
+  if (!live) s.coverMode = -1;
 }
 // The rain moves while it falls and life is awake.
 lifeMovers.push({
@@ -31611,6 +31778,11 @@ const waterMirrorGlsl = `
     outgoingLight = mix(outgoingLight, waterR * mix(.8, 1., waterShore), waterF) + waterSun;`;
 // Wet or lamplit streets: the capture's lights and sheen, and mirror-like puddles.
 const streetMirrorGlsl = `
+    vec4 contact=vec4(0.);
+    if(distance(site.xz,cameraPosition.xz)<14. && wetness>.025){
+      contact=streetContact(site.xz,rainShelter,wetAmount);
+      outgoingLight*=1.-.56*clamp(contact.z,0.,1.);
+    }
     // Skip the capture lookups entirely in daylight away from water.
     if (mirrorAmount > 0.) {
     vec4 proj=mirrorTransform*vec4(site.x,0.,site.z,1.);
@@ -31622,7 +31794,8 @@ const streetMirrorGlsl = `
     // Reuse the normal map sample. Puddles mirror sharply.
     vec3 bumps=vec3(mapN.xy/max(normalScale,vec2(.01)),mapN.z);
     float mirrorLod=mix(2.4,.3,puddleMask);
-    vec2 wobble=bumps.xy*vec2(.009,.035)*(1.-.9*puddleMask);
+    vec2 wobble=bumps.xy*vec2(.009,.035)*(1.-.9*puddleMask)+contact.xy*vec2(.031,.045);
+    outgoingLight+=vec3(.085,.096,.11)*contact.w;
     // While it rains (rain.js), rings spread in the puddles and break the
     // mirror up, and drops splash on the wet ground, near the eye; farther
     // off the puddles' mirror only blurs.
@@ -38508,8 +38681,8 @@ function storeShell(room, path) {
   storeBlocks(room);
 }
 
-// Short mechanical sounds, synthesised once when enabled in Help. No files,
-// microphone or running oscillator. Each one-shot ends with its own buffer.
+// Mechanical sounds and footsteps, generated locally and cached by name.
+// Each one-shot ends with its own buffer. See street-mix.js for ambience.
 let streetAudio = null;
 function streetSample(name, rate) {
   const out = new Float32Array(Math.ceil(rate * (name === 'track' ? .88 : .55)));
@@ -38534,6 +38707,60 @@ function streetSample(name, rate) {
     if (name === 'splash') {
       layer(.018,.08,.083,0,-.16,.024);
       for (let i=0;i<18;i++) layer(.04+rand()*.13,.008,.018,650+rand()*2060);
+    }
+  } else if(name==='wood') {
+    layer(0,.049,.097,126);
+    layer(.004,.064,.065,244);
+    layer(.001,.023,.283,0,.31);
+    layer(.051,.042,.061,0,.16);
+  } else if(name==='road') {
+    layer(0,.027,.064,86);
+    layer(.004,.035,.34,0,.124);
+    layer(.033,.062,.09,0,-.63,.013);
+    for(let i=0;i<11;i++) layer(.02+rand()*.085,.005,.04,0,.54);
+  } else if(name==='squeak') {
+    layer(0,.041,.064,0,-.19,.011);
+    for(let i=0;i<out.length;i++){
+      const t=i/rate;
+      out[i]+=.038*Math.sin(2*PI*(1050*t+810*t*t))*Math.min(1,t/.023)*Math.exp(-t*32);
+    }
+  } else if(name==='cloth') {
+    layer(.004,.045,.081,0,-.26,.031);
+    layer(.074,.052,.069,0,.43,.027);
+  } else if(name==='rattle') {
+    for(const t of [0,.043,.069]) {
+      layer(t,.023,.044,973+rand()*130);
+      layer(t,.016,.055,2345);
+      layer(t,.011,.068,0,.44);
+    }
+  } else if(name==='tin') {
+    layer(0,.025,.108,152);
+    layer(0,.033,.19,0,.27);
+    layer(.009,.053,.045,621);
+    layer(.024,.051,.028,1459);
+  } else if(name==='bell') {
+    for(const f of [1087,1643,2324,3161]) {
+      layer(0,.158,.041,f);
+      layer(.103,.114,.025,f*1.006);
+    }
+    layer(.002,.021,.068,0,.63);
+  } else if(name==='voice') {
+    // A short two-vowel acknowledgment for the spatial mix. Optional
+    // installed Japanese speech replaces this cue for full lines.
+    layer(0,.045,.044,0,.34,.018);
+    let phase=0;
+    for(let i=0;i<out.length;i++){
+      const t=i/rate;
+      const vowel=T.MathUtils.smoothstep(t,.135,.236);
+      const f=171+50*Math.sin(t*8)-33*vowel;
+      phase+=2*PI*f/rate;
+      const env=T.MathUtils.smoothstep(t,.032,.096)*(1-T.MathUtils.smoothstep(t,.22,.38));
+      for(let j=1;j<19;j++){
+        const hz=f*j;
+        const peak=(center,width)=>Math.exp(-(((hz-center)/width)**2));
+        const g=.29/j+.46*peak(764-464*vowel,117)+.22*peak(1270+1050*vowel,179)+.09*peak(2850,183);
+        out[i]+=Math.sin(j*phase)*env*g*.103;
+      }
     }
   } else if (name === 'track') {
     layer(0,.025,.075,264);
@@ -38563,59 +38790,337 @@ function streetSample(name, rate) {
   return out;
 }
 function bindStreetAudio() {
-  const box = $('streetSound');
-  box.disabled = !window.AudioContext;
-  box.onchange = async () => {
-    if (!box.checked) {
-      const old = streetAudio;
-      streetAudio = null;
-      if (old) await old.ctx.close();
-      return;
-    }
+  const box=$('streetSound');
+  box.disabled=!window.AudioContext;
+  document.addEventListener('visibilitychange',()=>{
+    const ctx=streetAudio?.ctx;
+    if(!ctx) return;
+    (document.hidden?ctx.suspend():ctx.resume()).catch(()=>{});
+  });
+  box.onchange=async()=>{
+    const old=streetAudio;
+    streetAudio=null;
+    if(old) old.ctx.close().catch(()=>{});
+    if(!box.checked) return;
+    let ctx;
     try {
-      const ctx = new AudioContext();
-      streetAudio = { ctx, buffers: new Map() };
+      ctx=new AudioContext();
+      streetAudio=makeStreetMix(ctx);
       await ctx.resume();
-      if (streetAudio?.ctx === ctx) streetSound('stop');
+      if(streetAudio?.ctx===ctx) streetSound('stop');
     } catch {
-      box.checked = false;
-      streetAudio = null;
+      if(ctx && streetAudio && streetAudio.ctx!==ctx) return;
+      if(ctx?.state!=='closed') ctx?.close().catch(()=>{});
+      box.checked=false;
+      streetAudio=null;
       hint('Audio is unavailable in this browser');
     }
   };
 }
-function streetSound(name, pan = 0) {
-  if (!streetAudio) return;
-  const { ctx, buffers } = streetAudio;
-  if (ctx.state !== 'running') return;
-  if (!buffers.has(name)) {
-    const data = streetSample(name, ctx.sampleRate);
-    const sound = ctx.createBuffer(1, data.length, ctx.sampleRate);
-    sound.copyToChannel(data, 0);
-    buffers.set(name, sound);
+function streetSound(name,pan=0,level=1,pitch=1) {
+  const a=streetAudio;
+  if(!a || a.ctx.state!=='running' || level<.012 || a.active>=20) return;
+  const {ctx,buffers}=a;
+  if(!buffers.has(name)){
+    const data=streetSample(name,ctx.sampleRate);
+    const sound=ctx.createBuffer(1,data.length,ctx.sampleRate);
+    sound.copyToChannel(data,0);
+    buffers.set(name,sound);
   }
-  const source = ctx.createBufferSource();
-  source.buffer = buffers.get(name);
-  source.playbackRate.value = .95 + Math.random()*.1;
-  if (pan && ctx.createStereoPanner) {
-    const stereo = ctx.createStereoPanner();
-    stereo.pan.value = pan;
-    source.connect(stereo).connect(ctx.destination);
-  } else source.connect(ctx.destination);
+  const source=ctx.createBufferSource(), gain=ctx.createGain(), stereo=ctx.createStereoPanner();
+  gain.gain.value=level;
+  stereo.pan.value=pan;
+  source.buffer=buffers.get(name);
+  source.playbackRate.value=pitch*(.96+Math.random()*.08);
+  source.connect(gain).connect(stereo).connect(a.bus);
+  a.active++;
+  source.onended=()=>{ a.active--; stereo.disconnect(); };
   source.start();
 }
-
-// On a footfall only, sample the same shelter map as the falling rain.
-// The red channel stores the height of the canopy above the pavement.
-function streetWetStep() {
-  if (!streetAudio || typeof rainState === 'undefined' || rainState.weather.wet < .5) return false;
-  const { coverAt, coverCanvas } = rainState;
-  if (!coverAt || !coverCanvas) return true;
-  const k = coverCanvas.width / RAIN_COVER_SIZE;
-  const u = Math.floor(coverCanvas.width / 2 + (player.x - coverAt[0]) * k);
-  const v = Math.floor(coverCanvas.height / 2 + (player.z - coverAt[1]) * k);
-  return coverCanvas.getContext('2d').getImageData(u,v,1,1).data[0] < 12;
+function soundAt(name,o,level=1,pitch=1) {
+  if(!streetAudio || !o) return;
+  const p=soundPose(o.x,o.z,3.4);
+  if(p.d<20) streetSound(name,p.pan,level*p.gain,pitch);
 }
+function shoeSurface(x,z) {
+  const s=marketSite(x,z);
+  if(s && s.depth>.3 && s.side<0 && s.bay===9) return 'wood';
+  if(s || templeWay(x,z)) return 'step';
+  // Use the surveyed road width, excluding its sidewalk on either side.
+  for(let i=-1;i<=1;i++) for(let j=-1;j<=1;j++){
+    for(const [a,b,c,d,k] of sectors.get(hash(x+i*size,z+j*size,size))?.roads || []) {
+      const dx=c-a,dz=d-b;
+      const t=clamp(((x-a)*dx+(z-b)*dz)/(dx*dx+dz*dz||1),0,1);
+      if(Math.hypot(a+t*dx-x,b+t*dz-z)<widths[k]*.5) return 'road';
+    }
+  }
+  return 'step';
+}
+function stepSound(x,z,side,wet) {
+  if(!streetAudio) return;
+  const pan=side*.145, surface=shoeSurface(x,z);
+  // A single primary sound per heel strike. Wet rubber and loose
+  // clothing add a quieter tail on alternate steps.
+  streetSound(wet>.48?'splash':surface,pan,1,side>0?1.033:.976);
+  if(wet>.32 && side>0 && surface==='step') streetSound('squeak',pan,.59);
+  if(side<0) streetSound('cloth',-.1,.43);
+}
+
+// Local, procedural ambience. One shared room return, four bounded stereo
+// loops and short positional one-shots. Silence until explicitly enabled.
+function soundPose(x,z,radius=5) {
+  const dx=x-player.x,dz=z-player.z,d=Math.hypot(dx,dz);
+  return {pan:clamp((dx*Math.cos(player.yaw)+dz*Math.sin(player.yaw))/Math.max(1,d),-.96,.96),
+    gain:1/(1+(d/radius)**2), d};
+}
+function streetRoom() {
+  const shade=marketShade(player.x,player.z);
+  let shut=0;
+  for(const door of streetObjects.doors) {
+    if(Math.abs(door.x-player.x)>6 || Math.abs(door.z-player.z)>6) continue;
+    const [u,v]=relativeTo(door,player.x,player.z);
+    if(Math.abs(u)<2.43 && v<0 && v>-4)
+      shut=Math.max(shut,(1-door.open)*T.MathUtils.smoothstep(-v,.01,.38));
+  }
+  return {shade,shut,gain:(1-.34*shade)*(1-.69*shut),
+    cutoff:16500*(1-.53*shade)*(1-.85*shut)};
+}
+function ambientSample(kind,rate) {
+  const rnd=random(113+kind.charCodeAt(0)*53), frames=rate*4, data=new Float32Array(frames);
+  let bass=0,mid=0,treble=0,tap=0;
+  for(let i=0;i<frames;i++) {
+    const t=i/rate, n=2*rnd()-1;
+    bass+=(n-bass)*Math.min(.9,640/rate);
+    mid+=(n-mid)*Math.min(.9,5300/rate);
+    treble+=(n-treble)*Math.min(.9,19300/rate);
+    let v;
+    if(kind==='rail') {
+      const beat=Math.exp(-26*(t%.5))+.63*Math.exp(-30*((t+.38)%.5));
+      v=bass*(.82+beat)+mid*(.045+.21*beat)+.028*Math.sin(2*PI*77*t)+.014*Math.sin(2*PI*153*t);
+    } else if(kind==='cycle') {
+      const tick=Math.exp(-270*(t%.03125));
+      v=(mid-bass)*.21+(n-treble)*tick*.11+tick*.035*Math.sin(2*PI*1350*t);
+    } else {
+      const roof=kind==='awning';
+      if(rnd()<(roof?116:285)/rate) tap=.1+.9*rnd();
+      tap*=Math.exp(-(roof?99:210)/rate);
+      v=roof ? (.18*mid+.12*bass)+tap*(.29*mid+.08*Math.sin(2*PI*791*t)) :
+        mid*.125+.06*(treble-mid)+tap*.09*(n-mid);
+    }
+    data[i]=v*Math.min(1,i/(rate*.015),(frames-i-1)/(rate*.015));
+  }
+  return data;
+}
+function makeStreetMix(ctx) {
+  const bus=ctx.createGain(), outside=ctx.createBiquadFilter(), room=ctx.createGain(), master=ctx.createGain();
+  const mix={ctx,bus,outside,room,master,buffers:new Map(),loops:{},next:0,active:0};
+  master.gain.value=.84;
+  master.connect(ctx.destination);
+  bus.connect(master);
+  outside.type='lowpass';
+  outside.frequency.value=16500;
+  outside.Q.value=-3;
+  outside.connect(bus);
+  // Early reflections and a short diffuse tail, louder inside timber rooms.
+  const ir=ctx.createBuffer(2,Math.floor(ctx.sampleRate*.38),ctx.sampleRate);
+  for(let k=0;k<2;k++) {
+    const ch=ir.getChannelData(k),rand=random(817+k);
+    for(let i=0;i<ch.length;i++){
+      const t=i/ctx.sampleRate;
+      if(t>.019) ch[i]=(2*rand()-1)*.065*Math.exp(-t*17);
+    }
+    for(const [d,g] of [[.012,.6],[.019,-.41],[.033,.28],[.056,-.17]])
+      ch[Math.round((d+k*.0017)*ctx.sampleRate)]=g;
+  }
+  const echo=ctx.createConvolver();
+  echo.normalize=false;
+  echo.buffer=ir;
+  room.gain.value=.02;
+  bus.connect(echo).connect(room).connect(master);
+  return mix;
+}
+function ambientVoice(a,kind,level,pan,rate=1) {
+  let channel=a.loops[kind];
+  if(!channel && level<=.001) return;
+  const ctx=a.ctx;
+  if(!channel) {
+    const source=ctx.createBufferSource(), stereo=ctx.createStereoPanner(), gain=ctx.createGain();
+    const data=ambientSample(kind,ctx.sampleRate);
+    source.buffer=ctx.createBuffer(1,data.length,ctx.sampleRate);
+    source.buffer.copyToChannel(data,0);
+    source.loop=true;
+    gain.gain.value=0;
+    source.connect(gain).connect(stereo).connect(kind==='awning'?a.bus:a.outside);
+    source.start();
+    channel=a.loops[kind]={source,gain,stereo};
+  }
+  const time=ctx.currentTime;
+  if(level<=.001) {
+    channel.quiet??=time;
+    if(time-channel.quiet>.9) {
+      channel.source.stop();
+      channel.stereo.disconnect();
+      delete a.loops[kind];
+      return;
+    }
+  } else channel.quiet=null;
+  channel.gain.gain.setTargetAtTime(level,time,.103);
+  channel.stereo.pan.setTargetAtTime(pan,time,.082);
+  channel.source.playbackRate.setTargetAtTime(rate,time,.12);
+}
+function streetMixTick() {
+  const a=streetAudio;
+  if(!a || a.ctx.state!=='running') return;
+  const time=a.ctx.currentTime;
+  if(time<a.next) return;
+  a.next=time+.065;
+  const room=streetRoom(), w=rainState.weather;
+  a.outside.frequency.setTargetAtTime(room.cutoff,time,.11);
+  a.room.gain.setTargetAtTime(.025+.21*room.shade,time,.13);
+  const site=marketSite(player.x,player.z);
+  const inside=w.rain>0 && waterExposure(player.x,player.z)===0;
+  const lip=site ? Math.abs(site.depth+1.34) : 99;
+  const pan=site ? -site.side*Math.cos(player.yaw-.076)*Math.sign(site.depth+1.34) : 0;
+  ambientVoice(a,'rain',w.rain*(inside?.19:.56)*room.gain,0,.96-.17*w.fine);
+  ambientVoice(a,'awning',w.rain*(site?.41/(1+(lip/2.6)**2):inside?.14:0)*(1-.55*room.shut),pan*.68);
+  const moving=look.life && overlay.hidden && performance.now()-life.stirred<LIFE_REST;
+  let bike=null,pace=1;
+  if(moving) for(const b of crowd.agents) {
+    if(!b.on || !b.bike || b.v<.55) continue;
+    const p=soundPose(b.x,b.z,3.8);
+    if(p.d<18 && (!bike || p.d<bike.d)) {bike=p;pace=b.v;}
+  }
+  ambientVoice(a,'cycle',bike?.gain*.43*room.gain||0,bike?.pan||0,clamp(pace/3,.6,1.62));
+  const rail=moving && trains.audible;
+  const p=rail && Math.abs(lifeTime.value-rail.time)<.75 ? soundPose(rail.x,rail.z,44):null;
+  ambientVoice(a,'rail',p?.gain*.52*room.gain||0,p?.pan||0);
+}
+
+// Transient contacts live in a small ring of uniforms. No extra ground
+// sampler, including on 16-unit devices. A positive strength is open water,
+// a negative one is the damp sole left by a walker just inside a roof.
+const streetWater={
+  clock:{value:0}, events:{value:Array.from({length:12},()=>new T.Vector4(0,0,-100,0))},
+  index:0, soles:0, until:0, spray:null, next:0, random:random(2036)
+};
+function waterExposure(x,z) {
+  const shop=marketSite(x,z);
+  if(shop && shop.depth> -1.34) return 0;
+  return crowdCoverAt(x,z)>1.1 ? 0 : 1;
+}
+function waterContact(x,z,strength,yaw) {
+  const w=streetWater;
+  if(reduced || Math.abs(strength)<.04) return;
+  // The sign distinguishes marks from rings. Quantise the direction in
+  // turns into the integer part so a contact needs only four floats.
+  const heading=1+Math.floor((((yaw/(2*PI))%1+1)%1)*128);
+  const tag=Math.sign(strength)*(heading+Math.min(.99,Math.abs(strength)));
+  w.events.value[w.index++%w.events.value.length].set(x,z,w.clock.value,tag);
+  w.until=Math.max(w.until,w.clock.value+(strength<0?5:1.2));
+}
+function footContact(side) {
+  const x=player.x+.102*side*Math.cos(player.yaw),z=player.z+.102*side*Math.sin(player.yaw);
+  const wet=surfaceWet.value*waterExposure(x,z);
+  const w=streetWater;
+  if(wet>.21) {
+    w.soles=wet;
+    waterContact(x,z,wet,player.yaw);
+  } else if(w.soles>.08 && surfaceWet.value>.025) {
+    w.soles*=.58;
+    waterContact(x,z,-w.soles,player.yaw);
+  }
+  if(typeof stepSound==='function') stepSound(x,z,side,wet);
+}
+function resetWaterTrail() {
+  streetWater.soles=streetWater.until=streetWater.next=0;
+  for(const event of streetWater.events.value) event.w=0;
+  if(streetWater.spray) {
+    streetWater.spray.drops.length=0;
+    streetWater.spray.mesh.visible=false;
+  }
+}
+function wheelSpray() {
+  if(streetWater.spray) return streetWater.spray;
+  const geometry=new T.BufferGeometry();
+  const p=new T.BufferAttribute(new Float32Array(96*3),3);
+  p.setUsage(T.DynamicDrawUsage);
+  geometry.setAttribute('position',p);
+  const mesh=new T.Points(geometry,new T.PointsMaterial({
+    size:.021, color:0xd6e6ed, transparent:true, opacity:.52, depthWrite:false
+  }));
+  mesh.frustumCulled=false;
+  mesh.visible=false;
+  scene.add(mesh);
+  return streetWater.spray={mesh,p,drops:[]};
+}
+function waterTick(dt,lifeMoved) {
+  const w=streetWater;
+  if(reduced) return false;
+  w.clock.value+=dt;
+  const wet=surfaceWet.value;
+  if(lifeMoved && wet>.36 && w.clock.value>=w.next) {
+    w.next=w.clock.value+.093;
+    for(const a of crowd.agents) {
+      if(!a.on || !a.bike || a.v<1.45 || Math.hypot(a.x-player.x,a.z-player.z)>13) continue;
+      const dx=Math.sin(a.h),dz=-Math.cos(a.h),x=a.x-dx*.52,z=a.z-dz*.52;
+      if(!waterExposure(x,z)) continue;
+      const s=wheelSpray(), rand=w.random;
+      waterContact(x,z,.48*wet,a.h);
+      for(let i=0;i<5 && s.drops.length<96;i++) {
+        const out=(rand()-.5)*1.14, drag=(rand()-.82)*a.v*.52;
+        s.drops.push({x,y:crowdFloor(x,z)+.052,z,vx:drag*dx-out*dz,vz:drag*dz+out*dx,
+          vy:.44+rand()*Math.min(1.65,.42*a.v)*wet});
+      }
+    }
+  }
+  const s=w.spray;
+  if(s?.drops.length) {
+    let count=0;
+    for(const d of s.drops) {
+      d.x+=d.vx*dt; d.z+=d.vz*dt; d.y+=d.vy*dt-4.905*dt*dt; d.vy-=9.81*dt;
+      if(d.y<.012) continue;
+      s.drops[count]=d;
+      s.p.setXYZ(count++,d.x,d.y,d.z);
+    }
+    s.drops.length=count;
+    s.p.needsUpdate=true;
+    s.mesh.geometry.setDrawRange(0,count);
+    s.mesh.visible=count>0;
+    return true;
+  }
+  return w.until>0 && w.clock.value<=w.until+dt;
+}
+const contactGlsl=`
+uniform vec4 shoePrints[12];
+uniform float contactTime;
+// xy is the radial slope, z is an imprint, w is splash brightness.
+vec4 streetContact(vec2 p,float roof,float wet) {
+  vec4 sum=vec4(0.);
+  for(int i=0;i<12;i++){
+    vec4 e=shoePrints[i];
+    float t=contactTime-e.z;
+    if(e.w==0. || t<0. || t>(e.w<0.?5.:1.2))continue;
+    vec2 d=p-e.xy;
+    if(dot(d,d)>.47) continue;
+    float strength=fract(abs(e.w));
+    if(e.w<0.) {
+      float a=(floor(-e.w)-1.)*.0490873852;
+      vec2 q=mat2(cos(a),-sin(a),sin(a),cos(a))*d;
+      float sole=length((q-vec2(0.,-.056))*vec2(19.,10.9));
+      float heel=length((q-vec2(0.,.084))*vec2(23.,17.));
+      float tread=.82+.18*cos(274.*q.y);
+      sum.z+=tread*(1.-smoothstep(.7,1.06,min(sole,heel)))*strength*(1.-smoothstep(.5,5.,t));
+    } else {
+      float r=length(d);
+      float wave=(r-.035-.49*t);
+      float pulse=sin(112.*wave)*exp(-27.*abs(wave))*strength*(1.-t/1.2)*(1.-roof)*wet;
+      sum.xy+=d/max(.004,r)*pulse;
+      sum.w+=abs(pulse);
+    }
+  }
+  return sum;
+}
+`;
 
 // Street edges: bevelled kerb stones along pavements, concrete L-shaped
 // gutters along lanes without one, steel grates, tree pits, and the small
@@ -43443,6 +43948,7 @@ function facadeSurfaceShader(shader, key) {
 const surfaceTextures = {};
 const surfaceWet = {
   get value() {
+    if (typeof weather==='object' && weather.moisture!=null) return weather.moisture;
     return typeof rainState === 'object' && rainState ? rainState.weather.wet : 0;
   },
 };
@@ -43746,6 +44252,11 @@ function surfaceShader(shader, key) {
   const rain = (street || key === 'water') && typeof rainGroundShader === 'function'
     ? rainGroundShader(shader, street && renderer.capabilities.maxTextures < 17)
     : '';
+  if(street) {
+    shader.uniforms.shoePrints=streetWater.events;
+    shader.uniforms.contactTime=streetWater.clock;
+    shader.fragmentShader=contactGlsl+shader.fragmentShader;
+  }
   shader.fragmentShader = 'uniform sampler2D groundDetail;uniform float wetness, wetGloss;\n' + rain + shader.fragmentShader;
   // Every street, pavement and water shader can read these after the colour
   // pass; rainShelter is 1 under a cover, rainDrip 1 where its drips land.
@@ -43948,7 +44459,15 @@ function asphaltShader(shader, head) {
     wetAmount = max(wetAmount * (1. - .55 * rainShelter), wetness * rainDrip);
     float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerbZone + .22 * trackMask * ageC * dense - .08 * crack + .12 * inPatch * (1. - patchNew) - .2 * (1. - dense) + .25 * rainDrip - .5 * rainShelter;
     float level = mix(1.5, .73, wetness);
-    puddleMask = smoothstep(level, level + .035, field);
+    // A shallow stream runs along the kerb toward the nearest drain.
+    // Fine corrugations travel along it while runoff is still feeding it.
+    float channel=(1.-smoothstep(.055,.21,abs(halfW-abs(across)-.17+wavy)))*(1.-rainShelter);
+    float drift=alongM-.62*rainClock*sign(across);
+    float ridge=.5+.5*sin(38.*drift+6.*gFine.r+14.*across);
+    float flow=channel*smoothstep(.18,.82,wetness);
+    wetAmount=max(wetAmount,flow);
+    puddleMask = max(flow*(.82+.18*ridge),smoothstep(level, level + .035, field)*smoothstep(.08,.38,wetness));
+    c*=1.-.14*flow*(1.-ridge);
     float detail = 1. - smoothstep(.008, .03, fw);
     coverMask = hasCover * (1. - smoothstep(.355 - fw * .7, .355 + fw * .7, coverR));
     // Some covers sit in a ring of newer asphalt where the frame was reset.
@@ -45439,7 +45958,9 @@ function teaStall() {
         h = 0.2 + rnd() * 0.06;
       pole(1.68, y, z, 0.075, h, [tin, 0x3c5a3a, 0x7b2d26][(n + row) % 3], 12);
       pole(1.68, y + h, z, 0.079, 0.03, 0xc8ad6a, 12); // lid
-      box(1.6, y + h * 0.35, z, 0.012, h * 0.4, 0.09, paper); // label band
+      box(1.6, y + h * 0.29, z, 0.012, h * 0.56, 0.09, paper);
+      at(1.593,z,PI/2,()=>wall(0,y+h*.31,0,.074,h*.51,white,'signvお茶'));
+      pole(1.68,y+.009,z,.076,.012,0xa48954,12);
     }
   }
   // (2) Low display: a large glazed storage jar, a scale pan and boxed sets.
@@ -50882,6 +51403,7 @@ function trainGeometry(kind, far = false) {
 // view (one first met already on its way is shown at once), and it leaves
 // the end of its track the first time it is out of view.
 function trainsMove(dt, time) {
+  trains.audible=null;
   if (!trainsStart()) return false;
   trafficFrustum();
   const { x, z } = player,
@@ -50936,7 +51458,11 @@ function trainsMove(dt, time) {
         cars[o + 1] = cz;
         cars[o + 2] = (q[0] - r[0]) / hl;
         cars[o + 3] = (q[1] - r[1]) / hl;
-        if (Math.hypot(cx - x, cz - z) > 480 || !trafficInView(cx, cz, 12)) continue;
+        const distance=Math.hypot(cx-x,cz-z);
+        // A train behind the listener is audible even when culled visually.
+        if(streetAudio && run[1]===0 && distance<(trains.audible?.distance??185))
+          trains.audible={x:cx,z:cz,distance,time};
+        if (distance > 480 || !trafficInView(cx, cz, 12)) continue;
         cars[o + 4] = 1;
         seen = true;
       }
@@ -58236,6 +58762,109 @@ function warajiBay(span, side) {
     pos(-0.178, 4.93, 1.975), white, 'straw', 0.19, 0.96, 0.785, 0.02);
 }
 
+// Weather lives in the ward, independently of the movement clock. Only
+// explicit changes run with moving life disabled. No player, city or NPC
+// state is re-created, even when the next choice interrupts a transition.
+function changeWeather(name) {
+  if(!['','fair','overcast','drizzle','mist','rain','after'].includes(name)) return false;
+  const query = new URLSearchParams(typeof location==='object'?location.search:'');
+  if(name) query.set('weather',name);
+  else query.delete('weather');
+  const to=weatherPlan(cloudDay.day,cloudDay.warm,'?'+query);
+  const from=weather.plan.lights.map(w=>({...w}));
+  weather.plan={...to,lights:from.map(w=>({...w}))};
+  weather.change={to,from,time:0,duration:reduced ? .35 : 7,paint:0};
+  weather.moisture=surfaceWet.value;
+  weather.drying=false;
+  dirty=true;
+  return true;
+}
+function weatherStep(dt) {
+  const front=weather.change;
+  if(!front && !weather.drying) return false;
+  if(front) {
+    front.time+=dt;
+    front.paint-=dt;
+    const t=clamp(front.time/front.duration,0,1);
+    if(front.paint>0 && t<1) return true;
+    front.paint=1/15;
+    // Cloud builds first. Rain trails it on the way in, falls away
+    // first on the way out. Water lingers after the last falling drop.
+    for(let n=0;n<3;n++) {
+      const a=front.from[n], b=front.to.lights[n], w=weather.plan.lights[n];
+      for(const k of ['rain','fine','mist','cover','wet']) {
+        const fall=k==='rain'||k==='wet';
+        const delay=fall ? (b.rain>a.rain ? .19 : 0) : (b.cover<a.cover ? .18 : 0);
+        const f=T.MathUtils.smoothstep(t,delay,delay+.81);
+        w[k]=a[k]+(b[k]-a[k])*f;
+      }
+      w.name=t<.5?a.name:b.name;
+    }
+    if(t>=1) {
+      weather.change=null;
+      weather.plan=front.to;
+      weather.lastLife=lifeTime.value;
+    }
+    const w=weatherAt(mode);
+    weather.moisture=Math.max(weather.moisture,w.wet);
+    if(t>=1) {
+      weather.residual=w.name==='after' ? 0 : w.wet;
+      weather.drying=weather.moisture>weather.residual;
+    }
+    const s=weatherSky(mode,skyModes[mode]);
+    skyUniformsFor(mode);
+    scene.environmentIntensity=s.env;
+    scene.fog.color.setRGB(...s.away);
+    farUniforms.farBeacon.value.y=scene.fog.density=s.density;
+    weatherLight(mode,true);
+    cloudState.wanted=CLOUD_SETTLE;
+    if(t>=1) {
+      skyRefreshProbe(mode);
+      cloudReset();
+      if(!weather.drying) weather.moisture=null;
+    }
+    if(crowd.ready && crowd.drawMembers) {
+      for(const m of crowd.members) if(m.on) weatherClothing(m,w);
+      for(const m of market.people) residentDressForWeather(m,w.rain>.19);
+      crowdLists();
+    }
+    return true;
+  }
+  if(!look.life) return false;
+  if(!(weather.moisture>0)) { weather.drying=false; weather.moisture=null; return false; }
+  // Slow enough for a block's walk. Drying has no idle animation cost.
+  const elapsed=lifeTime.value-weather.lastLife;
+  if(elapsed<.1 && elapsed>=0) return false;
+  weather.lastLife=lifeTime.value;
+  const w=weatherAt(mode);
+  weather.moisture=Math.max(weather.residual,weather.moisture-clamp(elapsed,0,.5)/105);
+  if(w.name==='after') w.wet=weather.moisture;
+  if(weather.moisture===weather.residual) {
+    weather.drying=false;
+    weather.moisture=null;
+    rainWeather(true);
+  }
+  return true;
+}
+function weatherClothing(m,w) {
+  const Z=PEOPLE_ZONES,F=PEOPLE_F3,d=m.data;
+  const occupied=(d[27]&((1<<(Z.walker-8))|(1<<(Z.suitcase-8))|(1<<(Z.stick-8)))) ||
+    ((d[20]>>PEOPLE_F2.item)&3) || m.hold;
+  if(m.agent.bike || m.kind==='child' || m.pose===3 || m.kimono || occupied) return;
+  const open=w.rain>(.09+.97*((m.agent.seed*.01319+m.i*.77)%1));
+  const mask=1<<Z.umbrella;
+  if(open) {
+    if(!(d[4]&mask)) {
+      m.furl=1;
+      d[4]|=mask;
+      d[27]&=~((1<<(Z.folded-8))|(1<<F.pockets));
+    }
+  } else if(d[4]&mask) {
+    d[4]&=~mask;
+    d[27]|=1<<(Z.folded-8);
+  }
+}
+
 // The weather of the day. Tokyo in December is mostly dry and clear, with
 // grey days, the odd day of drizzle or mist and about five days of rain in
 // the month (more in the rainy season), and the streets stay wet for hours
@@ -58387,7 +59016,23 @@ function weatherSky(n, s) {
 // the sky's light comes evenly from everywhere, soft, flat and a little
 // blue-grey by day, so shadows fade to a trace; the exposure opens up as a
 // camera's would. Then the rain, the wet ground and the halos follow.
-function weatherLight(n) {
+function weatherLight(n, live=false) {
+  // A light switch gives us a fresh base. Interpolating the weather must
+  // never multiply the previous frame's dimming or snap the eye meter.
+  if (!live) {
+    weather.base={sun:sun.intensity,ambient:ambient.intensity,
+      sky:ambient.color.clone(),ground:ambient.groundColor.clone(),exposure:renderer.toneMappingExposure};
+    if(weather.drying) {
+      const target=weatherAt(n);
+      weather.residual=target.name==='after' ? 0 : target.wet;
+      weather.moisture=Math.max(weather.moisture,weather.residual);
+    }
+  } else {
+    const b=weather.base;
+    sun.intensity=b.sun; ambient.intensity=b.ambient;
+    ambient.color.copy(b.sky); ambient.groundColor.copy(b.ground);
+    renderer.toneMappingExposure=b.exposure;
+  }
   const w = weatherAt(n),
     c = w.cover;
   rainState.weather = w;
@@ -58400,7 +59045,7 @@ function weatherLight(n) {
   }
   // Mist and the rain's veil soften the moon's light too.
   else if (c > 0) sun.intensity *= 1 - 0.7 * c;
-  if (typeof rainWeather === 'function') rainWeather();
+  if (typeof rainWeather === 'function') rainWeather(live);
   weatherHaloFrame();
 }
 // How many in the crowd carry an umbrella, for light n, as [open, open or
@@ -59264,6 +59909,7 @@ function* journey([name, area, x, z, yaw, pitch]) {
   Object.assign(player, { x: p[0], z: p[1], yaw, pitch });
   if (typeof cancelStreet === 'function') cancelStreet(true,true);
   bob = stride = 0;
+  if (typeof resetWaterTrail==='function') resetWaterTrail();
   menu();
   cityStop();
   yield* cityWork(true);
@@ -59402,21 +60048,26 @@ function light() {
 }
 function bind() {
   if (typeof weatherAt === 'function') {
-    // The cloud field, sky probes and traffic are built together at startup.
-    // Only an explicit choice reloads the ward. Keep unrelated URL options.
     const pick = $('weatherPick'), apply = $('weatherApply');
-    const previous = new URL(location.href).searchParams.get('weather') || '';
+    const url = new URL(location.href);
     $('weatherChoice').hidden = false;
-    pick.value = previous;
+    pick.value = url.searchParams.get('weather') || '';
     if (pick.selectedIndex < 0) pick.value = '';
+    let previous = pick.value;
     pick.onchange = () => { apply.disabled = pick.value === previous; };
     apply.onclick = () => {
-      savePlace();
-      const url = new URL(location.href);
-      if (pick.value) url.searchParams.set('weather', pick.value);
-      else url.searchParams.delete('weather');
-      url.hash = savedPlace() ? '' : new URL(spotLink()).hash;
-      location.assign(url.href);
+      changeWeather(pick.value);
+      previous = pick.value;
+      apply.disabled = true;
+      // Do not navigate, even if file: history changes are disallowed.
+      try {
+        const next = new URL(location.href);
+        if (pick.value) next.searchParams.set('weather', pick.value);
+        else next.searchParams.delete('weather');
+        history.replaceState(history.state, '', next.href);
+      } catch {}
+      menu(null);
+      hint(pick.options[pick.selectedIndex].textContent);
     };
   }
   if (typeof bindStreetAudio === 'function') bindStreetAudio();
@@ -59735,8 +60386,8 @@ function step(t) {
     walked += distance;
     const foot = Math.floor(stride / (2 * PI));
     stride += distance * 4.19;
-    if (typeof streetSound === 'function' && stride >= (foot + 1) * 2 * PI)
-      streetSound(typeof streetWetStep === 'function' && streetWetStep() ? 'splash' : 'step', foot % 2 ? .14 : -.14);
+    if (typeof footContact === 'function' && stride >= (foot + 1) * 2 * PI)
+      footContact(foot % 2 ? 1 : -1);
     dirty = true;
   }
   const goal = distance && look.bob ? 0.021 * Math.sin(stride) : 0;
@@ -59829,13 +60480,17 @@ function tick(now) {
     { x: x0, z: z0, yaw: yaw0, pitch: pitch0 } = player,
     bob0 = bob;
   if (session?.frame()) dirty = true;
+  if (clock && overlay.hidden && typeof weatherStep==='function' && weatherStep(t)) dirty=true;
   if (overlay.hidden && clock && typeof streetStep === 'function') streetStep(t);
   if (overlay.hidden && clock) step(t);
   else if (clock) gamepad(t);
   clock = now;
   // Only frames where the view itself moves may draw at a smaller scale.
   const moved = player.x !== x0 || player.z !== z0 || player.yaw !== yaw0 || player.pitch !== pitch0 || bob !== bob0;
+  const lifeBefore=lifeTime.value;
   if (lifeStep(now, moved, since, drewLastTick)) dirty = true;
+  if(overlay.hidden && typeof waterTick==='function' && waterTick(t,lifeTime.value!==lifeBefore)) dirty=true;
+  if(typeof streetMixTick==='function') streetMixTick();
   // After each 25 m walked the city streams in and out around you, a piece
   // at a time between frames (cityStep in src/city.js) rather than all of it
   // in one frame: a fifth of the time between frames, from 4 to 12 ms, and no

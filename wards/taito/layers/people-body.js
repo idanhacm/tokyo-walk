@@ -3777,7 +3777,7 @@ if (vPSite.z < -65. && vPSite.z > -317.) {
   float lift = mix(.22,1.,smoothstep(.15,1.6,vPSite.y - pFloor));
   vec3 lampDir = normalize(vec3(-sign(lateral),.8,.42));
   float wrap = max(0.,dot(inverseTransformDirection(normal,viewMatrix),lampDir) * .75 + .25);
-  outgoingLight += diffuseColor.rgb * vec3(.25,.208,.165) * spill * lift * (.22 + wrap) * pAo;
+  outgoingLight += diffuseColor.rgb * vec3(.198,.165,.132) * spill * lift * (.22 + wrap) * pAo;
 }
 `;
 

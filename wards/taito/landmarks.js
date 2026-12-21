@@ -602,6 +602,7 @@ async function landmarks() {
           at(s * 3.86, z, (s * PI) / 2, () => {
             if (s < 0 && i === 9) teaStall();
             else stall(k, true, s > 0 && i === 19);
+            nakamiseHardware(s,i);
             residentPost(s,i);
           });
           for (const end of [-1, 1])

@@ -170,7 +170,11 @@ float cloudPhase(float mu, float g) {
 // The weather at a point: how far inside the footprint of a cumulus (r), the
 // height of its turrets (g), altocumulus (b).
 vec4 cloudMap(vec2 xz) {
-  return textureLod(cloudWeather, xz * CLOUD_MAP, 0.);
+  vec4 w=textureLod(cloudWeather, xz * CLOUD_MAP, 0.);
+  // Slowly close or part the high cloud layer above the seeded cumulus.
+  // A map generated under a grey sky already has a continuous sheet.
+  w.b=mix(w.b,cloudForm.z>0. ? .91+.09*w.r : .035*w.r,abs(cloudForm.z));
+  return w;
 }
 // How far a cumulus rises above the base where the weather is w, in metres:
 // the tops of its turrets, highest over its towers.

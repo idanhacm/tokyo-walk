@@ -131,7 +131,7 @@ function pavingShader(shader) {
     // After rain the stone darkens; water stands in hollows and open joints.
     float pfield = gFine.a + .3 * (gWide.a - .5) + .15 * pavingSeam;
     float plevel = mix(1.7, .78, wetAmount);
-    puddleMask = smoothstep(plevel, plevel + .04, pfield);
+    puddleMask = smoothstep(plevel, plevel + .04, pfield) * (1.-rainShelter);
     diffuseColor.rgb *= mix(1., .55, wetAmount) * (1. - .55 * puddleMask);
     roughnessFactor = mix(roughnessFactor * mix(1., .6, wetAmount), .05, puddleMask);`,
     )

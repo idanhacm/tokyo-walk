@@ -1,5 +1,5 @@
-// Short mechanical sounds, synthesised once when enabled in Help. No files,
-// microphone or running oscillator. Each one-shot ends with its own buffer.
+// Mechanical sounds and footsteps, generated locally and cached by name.
+// Each one-shot ends with its own buffer. See street-mix.js for ambience.
 let streetAudio = null;
 function streetSample(name, rate) {
   const out = new Float32Array(Math.ceil(rate * (name === 'track' ? .88 : .55)));
@@ -24,6 +24,60 @@ function streetSample(name, rate) {
     if (name === 'splash') {
       layer(.018,.08,.083,0,-.16,.024);
       for (let i=0;i<18;i++) layer(.04+rand()*.13,.008,.018,650+rand()*2060);
+    }
+  } else if(name==='wood') {
+    layer(0,.049,.097,126);
+    layer(.004,.064,.065,244);
+    layer(.001,.023,.283,0,.31);
+    layer(.051,.042,.061,0,.16);
+  } else if(name==='road') {
+    layer(0,.027,.064,86);
+    layer(.004,.035,.34,0,.124);
+    layer(.033,.062,.09,0,-.63,.013);
+    for(let i=0;i<11;i++) layer(.02+rand()*.085,.005,.04,0,.54);
+  } else if(name==='squeak') {
+    layer(0,.041,.064,0,-.19,.011);
+    for(let i=0;i<out.length;i++){
+      const t=i/rate;
+      out[i]+=.038*Math.sin(2*PI*(1050*t+810*t*t))*Math.min(1,t/.023)*Math.exp(-t*32);
+    }
+  } else if(name==='cloth') {
+    layer(.004,.045,.081,0,-.26,.031);
+    layer(.074,.052,.069,0,.43,.027);
+  } else if(name==='rattle') {
+    for(const t of [0,.043,.069]) {
+      layer(t,.023,.044,973+rand()*130);
+      layer(t,.016,.055,2345);
+      layer(t,.011,.068,0,.44);
+    }
+  } else if(name==='tin') {
+    layer(0,.025,.108,152);
+    layer(0,.033,.19,0,.27);
+    layer(.009,.053,.045,621);
+    layer(.024,.051,.028,1459);
+  } else if(name==='bell') {
+    for(const f of [1087,1643,2324,3161]) {
+      layer(0,.158,.041,f);
+      layer(.103,.114,.025,f*1.006);
+    }
+    layer(.002,.021,.068,0,.63);
+  } else if(name==='voice') {
+    // A short two-vowel acknowledgment for the spatial mix. Optional
+    // installed Japanese speech replaces this cue for full lines.
+    layer(0,.045,.044,0,.34,.018);
+    let phase=0;
+    for(let i=0;i<out.length;i++){
+      const t=i/rate;
+      const vowel=T.MathUtils.smoothstep(t,.135,.236);
+      const f=171+50*Math.sin(t*8)-33*vowel;
+      phase+=2*PI*f/rate;
+      const env=T.MathUtils.smoothstep(t,.032,.096)*(1-T.MathUtils.smoothstep(t,.22,.38));
+      for(let j=1;j<19;j++){
+        const hz=f*j;
+        const peak=(center,width)=>Math.exp(-(((hz-center)/width)**2));
+        const g=.29/j+.46*peak(764-464*vowel,117)+.22*peak(1270+1050*vowel,179)+.09*peak(2850,183);
+        out[i]+=Math.sin(j*phase)*env*g*.103;
+      }
     }
   } else if (name === 'track') {
     layer(0,.025,.075,264);
@@ -53,56 +107,78 @@ function streetSample(name, rate) {
   return out;
 }
 function bindStreetAudio() {
-  const box = $('streetSound');
-  box.disabled = !window.AudioContext;
-  box.onchange = async () => {
-    if (!box.checked) {
-      const old = streetAudio;
-      streetAudio = null;
-      if (old) await old.ctx.close();
-      return;
-    }
+  const box=$('streetSound');
+  box.disabled=!window.AudioContext;
+  document.addEventListener('visibilitychange',()=>{
+    const ctx=streetAudio?.ctx;
+    if(!ctx) return;
+    (document.hidden?ctx.suspend():ctx.resume()).catch(()=>{});
+  });
+  box.onchange=async()=>{
+    const old=streetAudio;
+    streetAudio=null;
+    if(old) old.ctx.close().catch(()=>{});
+    if(!box.checked) return;
+    let ctx;
     try {
-      const ctx = new AudioContext();
-      streetAudio = { ctx, buffers: new Map() };
+      ctx=new AudioContext();
+      streetAudio=makeStreetMix(ctx);
       await ctx.resume();
-      if (streetAudio?.ctx === ctx) streetSound('stop');
+      if(streetAudio?.ctx===ctx) streetSound('stop');
     } catch {
-      box.checked = false;
-      streetAudio = null;
+      if(ctx && streetAudio && streetAudio.ctx!==ctx) return;
+      if(ctx?.state!=='closed') ctx?.close().catch(()=>{});
+      box.checked=false;
+      streetAudio=null;
       hint('Audio is unavailable in this browser');
     }
   };
 }
-function streetSound(name, pan = 0) {
-  if (!streetAudio) return;
-  const { ctx, buffers } = streetAudio;
-  if (ctx.state !== 'running') return;
-  if (!buffers.has(name)) {
-    const data = streetSample(name, ctx.sampleRate);
-    const sound = ctx.createBuffer(1, data.length, ctx.sampleRate);
-    sound.copyToChannel(data, 0);
-    buffers.set(name, sound);
+function streetSound(name,pan=0,level=1,pitch=1) {
+  const a=streetAudio;
+  if(!a || a.ctx.state!=='running' || level<.012 || a.active>=20) return;
+  const {ctx,buffers}=a;
+  if(!buffers.has(name)){
+    const data=streetSample(name,ctx.sampleRate);
+    const sound=ctx.createBuffer(1,data.length,ctx.sampleRate);
+    sound.copyToChannel(data,0);
+    buffers.set(name,sound);
   }
-  const source = ctx.createBufferSource();
-  source.buffer = buffers.get(name);
-  source.playbackRate.value = .95 + Math.random()*.1;
-  if (pan && ctx.createStereoPanner) {
-    const stereo = ctx.createStereoPanner();
-    stereo.pan.value = pan;
-    source.connect(stereo).connect(ctx.destination);
-  } else source.connect(ctx.destination);
+  const source=ctx.createBufferSource(), gain=ctx.createGain(), stereo=ctx.createStereoPanner();
+  gain.gain.value=level;
+  stereo.pan.value=pan;
+  source.buffer=buffers.get(name);
+  source.playbackRate.value=pitch*(.96+Math.random()*.08);
+  source.connect(gain).connect(stereo).connect(a.bus);
+  a.active++;
+  source.onended=()=>{ a.active--; stereo.disconnect(); };
   source.start();
 }
-
-// On a footfall only, sample the same shelter map as the falling rain.
-// The red channel stores the height of the canopy above the pavement.
-function streetWetStep() {
-  if (!streetAudio || typeof rainState === 'undefined' || rainState.weather.wet < .5) return false;
-  const { coverAt, coverCanvas } = rainState;
-  if (!coverAt || !coverCanvas) return true;
-  const k = coverCanvas.width / RAIN_COVER_SIZE;
-  const u = Math.floor(coverCanvas.width / 2 + (player.x - coverAt[0]) * k);
-  const v = Math.floor(coverCanvas.height / 2 + (player.z - coverAt[1]) * k);
-  return coverCanvas.getContext('2d').getImageData(u,v,1,1).data[0] < 12;
+function soundAt(name,o,level=1,pitch=1) {
+  if(!streetAudio || !o) return;
+  const p=soundPose(o.x,o.z,3.4);
+  if(p.d<20) streetSound(name,p.pan,level*p.gain,pitch);
+}
+function shoeSurface(x,z) {
+  const s=marketSite(x,z);
+  if(s && s.depth>.3 && s.side<0 && s.bay===9) return 'wood';
+  if(s || templeWay(x,z)) return 'step';
+  // Use the surveyed road width, excluding its sidewalk on either side.
+  for(let i=-1;i<=1;i++) for(let j=-1;j<=1;j++){
+    for(const [a,b,c,d,k] of sectors.get(hash(x+i*size,z+j*size,size))?.roads || []) {
+      const dx=c-a,dz=d-b;
+      const t=clamp(((x-a)*dx+(z-b)*dz)/(dx*dx+dz*dz||1),0,1);
+      if(Math.hypot(a+t*dx-x,b+t*dz-z)<widths[k]*.5) return 'road';
+    }
+  }
+  return 'step';
+}
+function stepSound(x,z,side,wet) {
+  if(!streetAudio) return;
+  const pan=side*.145, surface=shoeSurface(x,z);
+  // A single primary sound per heel strike. Wet rubber and loose
+  // clothing add a quieter tail on alternate steps.
+  streetSound(wet>.48?'splash':surface,pan,1,side>0?1.033:.976);
+  if(wet>.32 && side>0 && surface==='step') streetSound('squeak',pan,.59);
+  if(side<0) streetSound('cloth',-.1,.43);
 }

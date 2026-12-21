@@ -204,7 +204,7 @@ function useStreet() {
     o.byResident=false;
     takePull(o,target.u,v);
     o.goal = 1 - o.goal;
-    if (!reduced) streetSound('track');
+    if (!reduced) soundAt('track',o);
   } else if (kind === 'bench') {
     sitAt(o,benchSpot(o,aim),Math.sign(v));
   } else if (kind === 'machine') dispense(o, flavor, aim);
@@ -256,7 +256,10 @@ function streetStep(t) {
   const a = streetObjects, seat = a.seat;
   for (const o of a.doors) if (doorStep(o, t)) {
     dirty = true;
-    if (o.open === o.goal) streetSound('stop');
+    if (o.open === o.goal) {
+      soundAt('stop',o);
+      if(o.goal) soundAt('bell',o,.68);
+    }
   }
   if (seat && (!seat.goal || seat.amount < 1)) {
     seat.amount = clamp(seat.amount + (seat.goal ? 1 : -1) * (reduced ? 1 : t * 1.9), 0, 1);

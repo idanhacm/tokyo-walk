@@ -83,7 +83,9 @@ function teaStall() {
         h = 0.2 + rnd() * 0.06;
       pole(1.68, y, z, 0.075, h, [tin, 0x3c5a3a, 0x7b2d26][(n + row) % 3], 12);
       pole(1.68, y + h, z, 0.079, 0.03, 0xc8ad6a, 12); // lid
-      box(1.6, y + h * 0.35, z, 0.012, h * 0.4, 0.09, paper); // label band
+      box(1.6, y + h * 0.29, z, 0.012, h * 0.56, 0.09, paper);
+      at(1.593,z,PI/2,()=>wall(0,y+h*.31,0,.074,h*.51,white,'signvお茶'));
+      pole(1.68,y+.009,z,.076,.012,0xa48954,12);
     }
   }
   // (2) Low display: a large glazed storage jar, a scale pan and boxed sets.

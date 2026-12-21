@@ -144,6 +144,7 @@ function teaStep(dt) {
   if (Math.hypot(tray.x-player.x,tray.z-player.z)>1.85) return settleTea(d.owner);
   d.t += dt;
   if (!reduced && d.t < .62) return;
+  soundAt(d.transfer==='held'?'cloth':'tin',tray);
   settleTea(d.transfer);
   if (d.owner === 'held') {
     if (!guide) guide = teaTrip.pin;

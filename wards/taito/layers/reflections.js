@@ -260,6 +260,11 @@ const waterMirrorGlsl = `
     outgoingLight = mix(outgoingLight, waterR * mix(.8, 1., waterShore), waterF) + waterSun;`;
 // Wet or lamplit streets: the capture's lights and sheen, and mirror-like puddles.
 const streetMirrorGlsl = `
+    vec4 contact=vec4(0.);
+    if(distance(site.xz,cameraPosition.xz)<14. && wetness>.025){
+      contact=streetContact(site.xz,rainShelter,wetAmount);
+      outgoingLight*=1.-.56*clamp(contact.z,0.,1.);
+    }
     // Skip the capture lookups entirely in daylight away from water.
     if (mirrorAmount > 0.) {
     vec4 proj=mirrorTransform*vec4(site.x,0.,site.z,1.);
@@ -271,7 +276,8 @@ const streetMirrorGlsl = `
     // Reuse the normal map sample. Puddles mirror sharply.
     vec3 bumps=vec3(mapN.xy/max(normalScale,vec2(.01)),mapN.z);
     float mirrorLod=mix(2.4,.3,puddleMask);
-    vec2 wobble=bumps.xy*vec2(.009,.035)*(1.-.9*puddleMask);
+    vec2 wobble=bumps.xy*vec2(.009,.035)*(1.-.9*puddleMask)+contact.xy*vec2(.031,.045);
+    outgoingLight+=vec3(.085,.096,.11)*contact.w;
     // While it rains (rain.js), rings spread in the puddles and break the
     // mirror up, and drops splash on the wet ground, near the eye; farther
     // off the puddles' mirror only blurs.

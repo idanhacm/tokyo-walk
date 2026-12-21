@@ -7,6 +7,7 @@
 const surfaceTextures = {};
 const surfaceWet = {
   get value() {
+    if (typeof weather==='object' && weather.moisture!=null) return weather.moisture;
     return typeof rainState === 'object' && rainState ? rainState.weather.wet : 0;
   },
 };
@@ -310,6 +311,11 @@ function surfaceShader(shader, key) {
   const rain = (street || key === 'water') && typeof rainGroundShader === 'function'
     ? rainGroundShader(shader, street && renderer.capabilities.maxTextures < 17)
     : '';
+  if(street) {
+    shader.uniforms.shoePrints=streetWater.events;
+    shader.uniforms.contactTime=streetWater.clock;
+    shader.fragmentShader=contactGlsl+shader.fragmentShader;
+  }
   shader.fragmentShader = 'uniform sampler2D groundDetail;uniform float wetness, wetGloss;\n' + rain + shader.fragmentShader;
   // Every street, pavement and water shader can read these after the colour
   // pass; rainShelter is 1 under a cover, rainDrip 1 where its drips land.
@@ -512,7 +518,15 @@ function asphaltShader(shader, head) {
     wetAmount = max(wetAmount * (1. - .55 * rainShelter), wetness * rainDrip);
     float field = gFine.a + .3 * (gWide.a - .5) + .24 * kerbZone + .22 * trackMask * ageC * dense - .08 * crack + .12 * inPatch * (1. - patchNew) - .2 * (1. - dense) + .25 * rainDrip - .5 * rainShelter;
     float level = mix(1.5, .73, wetness);
-    puddleMask = smoothstep(level, level + .035, field);
+    // A shallow stream runs along the kerb toward the nearest drain.
+    // Fine corrugations travel along it while runoff is still feeding it.
+    float channel=(1.-smoothstep(.055,.21,abs(halfW-abs(across)-.17+wavy)))*(1.-rainShelter);
+    float drift=alongM-.62*rainClock*sign(across);
+    float ridge=.5+.5*sin(38.*drift+6.*gFine.r+14.*across);
+    float flow=channel*smoothstep(.18,.82,wetness);
+    wetAmount=max(wetAmount,flow);
+    puddleMask = max(flow*(.82+.18*ridge),smoothstep(level, level + .035, field)*smoothstep(.08,.38,wetness));
+    c*=1.-.14*flow*(1.-ridge);
     float detail = 1. - smoothstep(.008, .03, fw);
     coverMask = hasCover * (1. - smoothstep(.355 - fw * .7, .355 + fw * .7, coverR));
     // Some covers sit in a ring of newer asphalt where the frame was reset.
