@@ -62,6 +62,12 @@ function streetSample(name, rate) {
       const t=i/rate;
       out[i]+=.038*Math.sin(2*PI*(1050*t+810*t*t))*Math.min(1,t/.023)*Math.exp(-t*32);
     }
+  } else if(name==='flutter') {
+    layer(0,.21,.28,0,.036,.08);
+    for(const t of [.015,.067,.133,.215,.329]){
+      layer(t,.033,.14,0,.48,.009);
+      layer(t+.012,.016,.065,0,-.42);
+    }
   } else if(name==='cloth') {
     layer(.004,.045,.081,0,-.26,.031);
     layer(.074,.052,.069,0,.43,.027);
@@ -224,7 +230,7 @@ const soundLabels = {
   teacup:'Porcelain clinks', cry:'Frightened shout', horn:'Car horn', cycleBell:'Bike bell', replyBell:'Cyclist rings back', brake:'Bike brakes',
   shutter:'Camera clicks', chime:'Wind chime', sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
   punch:'Hit', blast:'Explosion', launch:'Rocket away', crunch:'Debris falls', swipe:'Swing',
-  tab:'Can opens', tin:'Tin set down', cloth:'Paper rustles', rattle:'Can rattles',
+  tab:'Can opens', tin:'Tin set down', cloth:'Paper rustles', flutter:'Prints blow across the square', rattle:'Can rattles',
   emptyTile:'Empty can clatters', emptyRoad:'Empty can clatters',
   fullTile:'Can hits the tiles', fullRoad:'Can hits the road', boxRoad:'Carton drops', boxTile:'Carton drops',
 };

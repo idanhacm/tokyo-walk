@@ -290,6 +290,7 @@ function parkSquare() {
       if (Math.hypot(U - u, V - v) < 0.05 || parkOnPath(...world((u + U) / 2, (v + V) / 2))) return;
       segment(u, v, U, V, (len) => box(0, -0.02, 0, len + 0.04, 0.075, 0.12, i % 2 ? 0x898782 : 0x8a8881));
     });
+    parkEasel();
     // A pair of blue machines face the south approach, outside the
     // central riding line. The sand shader uses these same footprints.
     for(const side of [-1,1]) at(side*12.9,30,0,()=>{

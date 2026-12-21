@@ -67,14 +67,21 @@ function kerbVisit(kind) {
   }
   hint('Visit another street to find a clear parking space');
 }
+function unparkCar(car){
+  // A short drive can put the car back in the same cells before the next
+  // crowd step. Their counts then match but the cached boxes have moved.
+  for(const list of solids.values()){
+    const j=list.indexOf(car.footprint);
+    if(j===-1)continue;
+    list.splice(j,1);
+    if(typeof crowdCellBoxes!=='undefined')crowdCellBoxes.delete(list);
+  }
+  if(typeof fixedSolids!=='undefined')fixedSolids.delete(car.footprint);
+}
 function driveFrom(car){
   if(streetObjects.seat || streetObjects.drink || samples.held || teaTrip.item?.owner==='held')return;
   const model=vehicleFleet.models[car.model];
-  // Remove only this car's obstacle, including any sector-edge copies.
-  for(const list of solids.values()){
-    const j=list.indexOf(car.footprint);
-    if(j!==-1)list.splice(j,1);
-  }
+  unparkCar(car);
   const heading=Math.atan2(car.matrix[0],-car.matrix[2]);
   sprint.kit??=sprintKit();
   sprint.active=true;
@@ -107,6 +114,13 @@ function drivePose(r){
   $('cycleTrip').textContent=r.blocked || Math.floor(r.m)+' m';
   dirty=true;
 }
+// A car probes 33 points up to 80 times per second. Reuse the exact
+// shoreline, border and solid bounds already built for walking crowds.
+// Doors elsewhere in the ward also matter to a driver leaving Nakamise.
+function driveClear(x,z,r){
+  if(typeof crowdClear!=='function' || (typeof impact==='object' && impact.active))return clear(x,z,r);
+  return crowdClear(x,z,r) && (typeof doorBlocks!=='function' || !doorBlocks(x,z,r));
+}
 function driveSpace(r,x,z,h) {
   const {len,wid}=r.model,c=Math.sin(h),s=-Math.cos(h);
   for(const p of r.near){
@@ -127,7 +141,7 @@ function driveSpace(r,x,z,h) {
   // A grid inside the body including both bumpers and side panels.
   for(let j=-1;j<=1;j++)for(let i=-5;i<=5;i++){
     const u=i*(len/2-.13)/5,v=j*(wid/2-.13);
-    if(!clear(x+c*u-s*v,z+s*u+c*v,.16))return 'Blocked';
+    if(!driveClear(x+c*u-s*v,z+s*u+c*v,.16))return 'Blocked';
   }
   return '';
 }

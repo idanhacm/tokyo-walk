@@ -22,6 +22,7 @@ function streetCast() {
     Object.assign(m.agent,{bike:!!r,v:m.speed,lean:r?r.lateral*.05:0});
     list.push(m);
   }
+  if(typeof folio==='object' && folio.near)list.push(folio.person);
   if(typeof homeCast==='function')homeCast(list);
   return list;
 }
@@ -42,7 +43,8 @@ function followCamera(){
      streetObjects.seat || streetObjects.drink || samples.held || doorPull ||
      teaTrip.item?.owner==='held' || teaTrip.item?.transfer || fieldBook.raised ||
      market.talking || prints.active || postcards.current>=0 || riverFan.show ||
-     (!r && insideHome(player.x,player.z,.55)))return;
+     (!r && (insideHome(player.x,player.z,.55) ||
+       (folio.near && (player.pitch<-.46 || Math.hypot(player.x-folio.board.x,player.z-folio.board.z)<3.4)))))return;
   const {yaw,pitch,x,z}=player, sx=Math.sin(yaw), sz=-Math.cos(yaw);
   // Narrow fields of view need more room to keep both feet in shot.
   const target=(r?.car ? 6.8 : r ? 4.62 : 4.35)*clamp(51/camera.fov,1,1.3);

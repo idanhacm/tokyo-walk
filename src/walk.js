@@ -172,7 +172,8 @@ function bigMap() {
 function hud() {
   // A nearby visitor's directions never replace a map pin or saved route.
   const visitor=typeof benchGuide==='function' && benchGuide();
-  const destination=guide || visitor || (typeof houseTeaGuide==='function' && houseTeaGuide());
+  const destination=guide || visitor || (typeof houseTeaGuide==='function' && houseTeaGuide()) ||
+    (typeof folioGuide==='function' && folioGuide());
   const markerGuide=(typeof photoGuide==='function' && photoGuide()) || destination;
   const { x, z, yaw } = player,
     c = $('mini').getContext('2d');
@@ -969,6 +970,7 @@ function bind() {
       if (k === 'KeyJ') return menu(overlay.hidden ? 'together' : null);
       if (k === 'KeyC') return seeCredits();
       if (k === 'KeyR') {
+        if(typeof folio==='object')folio.help=false;
         if(typeof houseTea==='object')houseTea.route=null;
         guide = null;
         return travel(stops[0]);
@@ -1371,6 +1373,7 @@ function tick(now) {
   const lifeBefore=lifeTime.value;
   if (lifeStep(now, moved, since, drewLastTick)) dirty = true;
   if(typeof impactStep==='function')impactStep(t);
+  if(overlay.hidden && typeof folioStep==='function')folioStep(t);
   if(overlay.hidden && typeof neighbourhoodStep==='function')neighbourhoodStep(t);
   if(overlay.hidden && typeof waterTick==='function' && waterTick(t,lifeTime.value!==lifeBefore)) dirty=true;
   if(typeof streetMixTick==='function') streetMixTick();

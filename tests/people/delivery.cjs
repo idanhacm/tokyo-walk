@@ -42,6 +42,8 @@ module.exports=function checkDelivery(){
   use('Join Isao for tea');
   use('Read thank-you note');
   check(t.fan.visible && saved('shared').tea.read,'Lost invitation');
+  player.yaw-=Math.atan2(.375,1.115);
+  check(streetTarget()?.kind==='fan','Sunset fan beside the note is unreachable');
   const isao=market.people.find(m=>m.who.id==='isao');
   t.job.day=teaDay()-1;
   check(residentLine(isao)[0].includes('sunset fan'),'Missing next-day memory');
@@ -149,6 +151,9 @@ module.exports=function checkDelivery(){
       face(t.destination);
       use('Rewrap tea');
       saved('mended');
+      use('Read thank-you note');
+      player.pitch=-.22;
+      check(streetTarget()?.kind==='fan','Fan rack above the note is unreachable');
       check(guide===null && !t.fan.visible && residentLine(isao)[0].includes('indigo'),'Repair failed');
     } else {
       saved('invited');

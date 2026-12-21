@@ -174,7 +174,7 @@ function visitHome(){
 function neighbourTarget(){
   for(const o of homes.near) {
     if(Math.abs(o.x-player.x)>9 || Math.abs(o.z-player.z)>9)continue;
-    const target=houseTeaTarget(o);
+    const target=houseTeaTarget(o) || (typeof wallPrintTarget==='function' && wallPrintTarget(o));
     if(target)return target;
   }
   for(const o of homes.near){
@@ -209,6 +209,7 @@ function insideHome(x,z,margin=0){
 // no navigation edge to reverse, and when the idle crowd is asleep.
 function alarmNeighbours(x,z,radius){
   const voices=[];
+  if(typeof alarmArtist==='function')alarmArtist(x,z,radius,voices);
   for(const o of homes.near){
     const m=o.m;
     if(Math.hypot(m.x-x,m.z-z)>radius || o.alarm>0)continue;
@@ -267,6 +268,7 @@ function fleeStep(p,t,dt){
   return false;
 }
 function neighbourhoodStep(t){
+  if(typeof frameEditions==='function')frameEditions();
   if(typeof homeBlooms==='function')homeBlooms();
   for(const o of homes.near){
     if(Math.hypot(player.x-o.x,player.z-o.z)>22)continue;

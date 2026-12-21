@@ -100,6 +100,21 @@ function teaTray(place, x, z, y, angle) {
   teaTrip.start=teaPin('Tea shop','Tasting cups',teaTrip.home);
   teaPaperLook();
 }
+// Keep the note on the red tray usable after earning a fan. The sunset
+// sample sits to its left. Both endings also unlock the rack above it.
+function atIsaoFan() {
+  const {job, destination:o}=teaTrip;
+  if(!o || (job.stage!=='shared' && job.stage!=='mended'))return false;
+  if(Math.abs(player.x-o.x)>2.2 || Math.abs(player.z-o.z)>2.2)return false;
+  const [u,v]=relativeTo(o,player.x,player.z);
+  const angle=player.yaw-Math.atan2(o.s,o.c),c=Math.cos(angle);
+  if(v<.16 || v>1.75 || c<.46)return false;
+  const d=(v-.035)/c, x=u+d*Math.sin(angle), y=1.664+d*Math.tan(player.pitch);
+  if(d>1.9 || x<-.63 || x>.32)return false;
+  const sample=job.stage==='shared' && x<-.19 && y>=.86 && y<1.24;
+  if(!sample && (y<1.24 || y>1.63))return false;
+  return streetReach(Math.sin(player.yaw),-Math.cos(player.yaw),d-.25);
+}
 function teaTarget() {
   const d = teaTrip.item;
   if (!d || d.transfer) return null;

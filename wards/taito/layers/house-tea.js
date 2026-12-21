@@ -6,6 +6,7 @@ function teaAtHome(o) {
   const state=o.tea={cup:-1,color:-1};
   try {
     const v=JSON.parse(localStorage.getItem('tokyo-walk:taito:vase:'+o.key));
+    if(Number.isInteger(v?.print) && v.print>=0 && v.print<3) state.print=v.print;
     if(v?.cup===0 || v?.cup===1) state.cup=v.cup;
     if(Number.isInteger(v?.color) && v.color>=0 && v.color<8) state.color=v.color;
   } catch {}

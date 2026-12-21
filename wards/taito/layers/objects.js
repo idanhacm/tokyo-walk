@@ -140,6 +140,10 @@ function streetTarget() {
     if(bin) return bin;
   }
   if (!drink && !carry) {
+    if(typeof folioTarget==='function'){
+      const art=folioTarget();
+      if(art)return art;
+    }
     if(typeof parkedBikeTarget==='function') {
       const bike=parkedBikeTarget();
       if(bike) return bike;
@@ -170,9 +174,9 @@ function streetTarget() {
     if(bell) return bell;
   }
   if (!drink && parcel) {
-    const target = teaTarget();
-    if (target?.name==='destination' && ['shared','mended'].includes(teaTrip.job.stage) && typeof fanOpen==='function')
+    if (parcel.owner==='destination' && typeof fanOpen==='function' && atIsaoFan())
       return {kind:'fan', action:'Play Isao’s fan'};
+    const target = teaTarget();
     if (target) return target;
   }
   if (!drink && !carry) {
@@ -243,7 +247,7 @@ function promptStreet() {
   $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
   $('streetActions').toggleAttribute?.('data-vehicle',['borrow','bike','car'].includes(target?.kind));
-  $('streetActions').toggleAttribute?.('data-print',target?.kind==='houseTea' || target?.kind==='flowers' || target?.kind==='gift' || target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
+  $('streetActions').toggleAttribute?.('data-print',target?.kind==='folio' || target?.kind==='houseTea' || target?.kind==='flowers' || target?.kind==='gift' || target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
 function useStreet() {
@@ -251,6 +255,7 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'folio') { useFolio(target); return true; }
   if (kind === 'flowers') { wrapFlowers(target.color); return true; }
   if (kind === 'gift') { giveFlowers(target.person); return true; }
   if (kind === 'visitor') { visitBench(target.person); return true; }

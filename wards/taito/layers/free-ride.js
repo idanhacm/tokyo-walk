@@ -98,6 +98,8 @@ function bikeNeighbours(r) {
   if(typeof crowd!=='undefined') for(const m of crowd.drawMembers || crowd.members) {
     if(m.on && Math.abs(player.x-m.x)<5 && Math.abs(player.z-m.z)<5) r.near.push(m);
   }
+  if(typeof folio==='object' && folio.near && Math.abs(player.x-folio.person.x)<5 &&
+     Math.abs(player.z-folio.person.z)<5)r.near.push(folio.person);
   if(typeof traffic!=='undefined') for(const c of traffic.cars) {
     if(Math.abs(player.x-c.x)<5+c.len && Math.abs(player.z-c.z)<5+c.len) r.near.push(c);
   }
@@ -129,6 +131,7 @@ function bikeBell() {
   r.bell=1.45;
   soundAt('cycleBell',player,.75);
   if(typeof benchBreak!=='undefined' && benchBreak.mask===15) soundAt('cycleBell',player,.52,1.5,.17);
+  if(typeof folioBell==='function')folioBell();
   // Let one visible passing rider answer. Crowd slots are pooled, so
   // remember the spawn seed rather than greeting a replacement rider.
   let best=10;

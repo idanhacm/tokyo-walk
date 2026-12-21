@@ -529,11 +529,15 @@ dt{text-align:right}dd{margin:0}
 #freeStops .back:is(:hover,:focus-visible){background:var(--gold);color:var(--ink)}
 #hud:not(.impact) #impactSwitch{top:96px}
 @media(max-width:730px),(pointer:coarse){
- #hud:not(.impact) #impactSwitch{top:63px}
- #hud #bikeTouch,#hud:has(#streetActions:not([hidden])) #bikeTouch{top:63px;bottom:auto;left:15px;min-height:39px}
+ #hud:not(.impact) #impactSwitch{top:75px}
+ #hud #bikeTouch,#hud:has(#streetActions:not([hidden])) #bikeTouch{top:73px;bottom:auto;left:15px;min-height:39px}
  #hud:has(#streetActions[data-vehicle]) #bikeTouch{display:none}
 }
-@media(max-height:460px){#hud:not(.impact) #impactSwitch,#hud #bikeTouch{top:60px}}
+@media(pointer:coarse) and (min-width:731px){
+ #hud #bikeTouch,#hud:has(#streetActions:not([hidden])) #bikeTouch{top:calc(54px + clamp(34px,3.7vw,60px));left:20px}
+ #hud:not(.impact) #impactSwitch{top:calc(34px + clamp(44px,4vw,62px))}
+}
+@media(max-width:600px){#hud:not(.impact) #impactSwitch,#hud #bikeTouch,#hud:has(#streetActions:not([hidden])) #bikeTouch{top:60px}}
 
 @media(max-width:600px){#freeStops .back{padding:9px 7px;font-size:12px}#freeStops{gap:4px}#location{max-width:32vw}#location h1{font-size:18px}}
 @media(max-width:935px){#compass{display:none}}
@@ -750,6 +754,7 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>X</kbd> or RB</dt><dd>Drop a can or the small carton beside the Kaminarimon machines. Look down and use the action to pick it up.</dd>
     <dt>Shop samples</dt><dd>Tap a cup, caddy or vase on a wooden stand, or aim at it and press E or gamepad A. Drag, use the arrow keys or move the right stick to turn it. Use again to put it back.</dd>
     <dt>Talk</dt><dd>Look at a shopkeeper in Nakamise and choose Talk or press A on a gamepad. Say goodbye or walk away to leave.</dd>
+    <dt>Park prints</dt><dd>Walk from Ueno Park toward the jets. Look down at the loose prints, then return them to Yuri at the easel on the left. Use the easel to choose a print and face the frame above a neighbour’s sofa to hang it.</dd>
     <dt>Open homes</dt><dd>Walk through a timber doorway with a lit brass plaque, or choose Open home on the map. Face the resident to say hello. Use E, gamepad A or the action button on a cup to share tea. Use the vase to find flowers or leave a bouquet.</dd>
     <dt>Drive or ride</dt><dd>Face a parked car or bicycle and press E or A. Hold back to brake then reverse slowly. Tap Horn or Bell to signal. V, Esc or gamepad B parks.</dd>
     <dt>Camera · <kbd>Y</kbd> or RT</dt><dd>Follow your character or look through their eyes. Close interactions and aiming use first person.</dd>

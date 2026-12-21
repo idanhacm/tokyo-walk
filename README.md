@@ -36,6 +36,12 @@ Find **Asakusa Florist** on the map, about 50 metres south of Kaminarimon. Walk 
 
 Look down while cycling to see your bouquet. You can keep it or talk to Rin or Toki near the **Nakamise** stop. Use the action again to give the flowers. Rin matches the frame to the petals and Toki mixes a deeper shade. Walk away or cancel to keep the flowers. Your basket and latest finish stay in this browser when local storage is available.
 
+## Prints on the wind
+
+Walk towards the fountain from **Ueno Park**. Look down at the prints blown across the sand and use **E**, gamepad **A** or tap **Pick up**. A marker points to the next sheet when other guides are clear. Ask Yuri at the wooden easel on the left to switch guidance on or off. Ride up and ring the bell for a greeting.
+
+Return the three prints to Yuri. The first one you found goes on display. Use the easel to choose another, then talk to Yuri about that scene. In an open home, aim at the landscape above the sofa to hang a copy. Use the same print there to restore the landscape. The prints you find, the easel selection and each home’s copy are saved in this browser. There is no time limit.
+
 ## Take a break in Ueno
 
 Walk up to someone sitting by the fountain or on a bench and face them. Press **E**, gamepad **A** or tap **Chat** to find out what they like. With no other guide active, the orange mark points to a nearby vending machine. Aim at a can, dispense it and take it from the tray. Follow the mark back and offer the unopened drink. Try another flavour to hear a different response.
