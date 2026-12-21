@@ -127,9 +127,14 @@ function makeDrink(flavor) {
   const tab = part(new T.TorusGeometry(.006,.0015,6,16),metal,.0618);
   tab.rotation.x = -PI/2;
   tab.scale.y = 1.55;
+  tab.position.z = -.007;
+  part(new T.CylinderGeometry(.0024,.0024,.0017,18),metal,.061);
+  // Rolled inner recess catches a narrow moving highlight as the wrist turns.
+  part(new T.TorusGeometry(.0248,.00065,8,48),metal,.0602).rotation.x = PI/2;
   const hole = part(new T.CircleGeometry(.008,20),new T.MeshBasicMaterial({color:0x1e1616}),.0602);
   hole.rotation.x = -PI/2;
-  hole.position.z = -.013;
+  hole.position.z = .014;
+  hole.scale.x = 1.22;
   hole.visible = false;
   scene.add(can);
   return { can, tab, hole, metal };
@@ -145,6 +150,7 @@ function dispense(machine, flavor, aim) {
 }
 function removeDrink() {
   const d = streetObjects.drink;
+  if (d.grip) releaseDrink(d.grip);
   scene.remove(d.can, d.button);
   d.button.geometry.dispose();
   d.button.material.dispose();
@@ -156,6 +162,8 @@ function removeDrink() {
 function advanceDrink() {
   const d = streetObjects.drink;
   if (d.state === 'tray') {
+    d.grip = drinkGrip();
+    d.close = 0;
     d.state = 'raise';
     d.from = d.can.position.clone();
     d.rotation = d.can.quaternion.clone();
@@ -170,6 +178,14 @@ function drinkStep(t) {
     removeDrink();
     dirty = true;
     return;
+  }
+  if (d.grip) {
+    const target = d.inspect && d.state === 'held' ? 1 : 0;
+    const change = clamp(target - d.close, -t * 4, t * 4);
+    if (change) {
+      d.close = reduced ? target : d.close + change;
+      dirty = true;
+    }
   }
   if (['held','empty','tray'].includes(d.state)) return;
   const prev = d.t;
@@ -200,22 +216,40 @@ function positionDrink(d) {
   const down = state === 'return' ? T.MathUtils.smoothstep(t,0,.42) : 0;
   d.hole.visible = state === 'empty' || state === 'return' || state === 'sip' && t > .16;
   d.tab.rotation.x = -PI/2 + (state === 'sip' ? .8 * Math.sin(PI * clamp(t / .3,0,1)) : 0);
-  can.position.set(.112-.108*sip, -.083+.041*sip-.26*down, -.361+.217*sip);
+  const close = T.MathUtils.smoothstep(d.close,0,1);
+  const sway = typeof bob === 'number' && !reduced ? bob * (1-close) * (1-sip) : 0;
+  const side = Math.min(.112, camera.aspect * .088);
+  can.position.set((side*(1-close)+.004*close)*(1-sip) + sway*.19, -.073+.062*close+.033*sip-.34*down-sway*.48, -.361+.217*sip+.103*close);
   // Draw the can in towards the chest before it hits a solid surface.
   const reach = can.position.clone().applyQuaternion(camera.quaternion);
   for (let f = .5; f <= 1; f += .125) {
     if (!clear(camera.position.x + reach.x*f, camera.position.z + reach.z*f, .05)) {
-      can.position.multiplyScalar(Math.max(.5, f - .125));
+      can.position.multiplyScalar(Math.max(sip > .15 ? 1 : .66, f - .125));
       break;
     }
   }
   can.position.applyQuaternion(camera.quaternion).add(camera.position);
   can.quaternion.copy(camera.quaternion);
-  can.rotateX(.19+1.37*sip);
-  can.rotateZ(-.12);
+  can.rotateX(.19+1.37*sip-.15*close+sway*.42);
+  can.rotateZ(-.12+.1*close);
+  if (close) can.rotateY((.11 + (d.angle || 0)) * close);
   if (lift < 1) {
     can.position.lerp(d.from,1-lift);
     can.position.y += .11 * Math.sin(lift * PI);
     can.quaternion.slerp(d.rotation,1-lift);
   }
+  holdDrink(d,lift);
+}
+// A short focus pull to the near object, with the walking view kept clear.
+function closeFocus() {
+  const d = streetObjects.drink;
+  return d?.grip && !reduced ? T.MathUtils.smoothstep(d.close,0,1) : 0;
+}
+function examineDrink() {
+  const d = streetObjects.drink;
+  if (!overlay.hidden || d?.state !== 'held') return false;
+  d.inspect = !d.inspect;
+  d.angle = 0;
+  dirty = true;
+  return true;
 }

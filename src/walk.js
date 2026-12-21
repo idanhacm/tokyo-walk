@@ -366,7 +366,7 @@ function reset() {
 function menu(name) {
   reset();
   overlay.hidden = !name;
-  $('useObject').hidden = true;
+  $('streetActions').hidden = $('useObject').hidden = true;
   dirty = true;
   if (!name) {
     view.focus();
@@ -538,6 +538,12 @@ function followClock() {
 }
 function turn(dx, dy, speed) {
   speed *= look.speed;
+  if (typeof streetObjects !== 'undefined' && streetObjects.drink?.inspect) {
+    const d = streetObjects.drink;
+    d.angle = clamp(d.angle + dx * speed, -.54, .54);
+    dirty = true;
+    return;
+  }
   if (look.invert) dy = -dy;
   player.yaw += dx * speed;
   player.pitch = clamp(player.pitch - dy * speed, -1.45, 1.46);
@@ -554,7 +560,29 @@ function light() {
   hint(['Daylight', 'Golden hour', 'Night'][mode] + (following ? '. Light no longer follows your clock' : ''));
 }
 function bind() {
+  if (typeof weatherAt === 'function') {
+    // The cloud field, sky probes and traffic are built together at startup.
+    // Only an explicit choice reloads the ward. Keep unrelated URL options.
+    const pick = $('weatherPick'), apply = $('weatherApply');
+    const previous = new URL(location.href).searchParams.get('weather') || '';
+    $('weatherChoice').hidden = false;
+    pick.value = previous;
+    if (pick.selectedIndex < 0) pick.value = '';
+    pick.onchange = () => { apply.disabled = pick.value === previous; };
+    apply.onclick = () => {
+      savePlace();
+      const url = new URL(location.href);
+      if (pick.value) url.searchParams.set('weather', pick.value);
+      else url.searchParams.delete('weather');
+      url.hash = savedPlace() ? '' : new URL(spotLink()).hash;
+      location.assign(url.href);
+    };
+  }
   if (typeof bindStreetAudio === 'function') bindStreetAudio();
+  if (typeof examineDrink === 'function') $('examineDrink').onclick = () => {
+    examineDrink();
+    view.focus();
+  };
   if (typeof useStreet === 'function') $('useObject').onclick = () => {
     useStreet();
     view.focus();
@@ -668,10 +696,10 @@ function bind() {
   };
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.altKey || e.ctrlKey) return;
-    if (e.target.tagName === 'INPUT' && e.code !== 'Escape') return;
+    if (['INPUT', 'SELECT'].includes(e.target.tagName) && !['Escape', 'Tab'].includes(e.code)) return;
     const k = e.code;
     if (k === 'Tab' && !overlay.hidden) {
-      const a = [...overlay.querySelectorAll('button,a,input')].filter((t) => t.offsetParent);
+      const a = [...overlay.querySelectorAll('button,a,input,select')].filter((t) => t.offsetParent && !t.disabled);
       a[(a.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1) + a.length) % a.length].focus();
       e.preventDefault();
       return;
@@ -681,6 +709,7 @@ function bind() {
       if (k === 'Escape' && !overlay.hidden) return menu();
       if (k === 'KeyM' || k === 'Slash')
         return menu(overlay.hidden ? (k === 'KeyM' ? 'map' : 'help') : null);
+      if (k === 'KeyQ' && typeof examineDrink === 'function' && examineDrink()) return;
       if (k === 'KeyE' && overlay.hidden) return inspect();
       if (k === 'KeyJ') return menu(overlay.hidden ? 'together' : null);
       if (k === 'KeyC') return seeCredits();
@@ -807,6 +836,7 @@ function gamepad(t) {
   else if (pressed(8)) menu(overlay.hidden || $('help').hidden ? 'help' : null);
   else if (pressed(1) && !overlay.hidden) menu();
   else if (pressed(1) && typeof cancelStreet === 'function') cancelStreet();
+  else if (pressed(4) && overlay.hidden && typeof examineDrink === 'function') examineDrink();
   else if (pressed(3)) light();
   // A inspects the sign in front of you, or presses the focused menu button;
   // X saves a photo of the view.
@@ -827,6 +857,7 @@ function step(t) {
   const forward = key('KeyW') - key('KeyS') + stick[1] + pad.move[1],
     side = key('KeyD') - key('KeyA') + stick[0] + pad.move[0],
     len = Math.hypot(forward, side);
+  if (typeof streetObjects !== 'undefined' && streetObjects.drink?.inspect && len > .12) examineDrink();
   if (typeof streetObjects !== 'undefined' && streetObjects.seat) {
     if (len > .12) streetObjects.seat.goal = 0;
     bob = 0;
@@ -853,7 +884,7 @@ function step(t) {
     const foot = Math.floor(stride / (2 * PI));
     stride += distance * 4.19;
     if (typeof streetSound === 'function' && stride >= (foot + 1) * 2 * PI)
-      streetSound('step', foot % 2 ? .14 : -.14);
+      streetSound(typeof streetWetStep === 'function' && streetWetStep() ? 'splash' : 'step', foot % 2 ? .14 : -.14);
     dirty = true;
   }
   const goal = distance && look.bob ? 0.021 * Math.sin(stride) : 0;

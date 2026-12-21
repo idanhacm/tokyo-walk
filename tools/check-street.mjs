@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as T from '../vendor/three.module.min.js';
 
 const layer = (name) => 'wards/taito/layers/' + name + '.js';
-const files = ['src/engine.js', ...['glass', 'drinks', 'objects', 'street-audio'].map(layer)];
+const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'objects', 'street-audio'].map(layer)];
 const sources = files.map((p) => readFileSync(p, 'utf8')).join('\n');
 const test = `
 const white=0xffffff, wood=0x563d25, gold=0xea9830, registering=false;
@@ -27,7 +27,7 @@ function face(o,d,offset=0){
 function frames(n) {
   for (let i=0;i<n;i++) { streetStep(1/60); streetCamera(); }
 }
-for (const name of ['step','track','stop','tray','tab']) {
+for (const name of ['step','splash','track','stop','tray','tab']) {
   const sample=streetSample(name,48000);
   assert.ok(sample.every(v=>Math.abs(v)<.6));
   assert.ok(sample.some(v=>Math.abs(v)>.01));
@@ -73,12 +73,14 @@ renderer={extensions:{has:()=>false},shadowMap:{needsUpdate:true},
   setRenderTarget(v){target=v},getRenderTarget(){return target},
   render(){
     assert.equal(glazing.image.value,null);
+    assert.equal(glazing.depths.value,null);
     assert.ok(glazing.planes.value.every(p=>p.w===0));
     assert.equal(target,glazing.target);
   }};
 face(door,2,.15);
 assert.equal(reflectGlass(0),false);
 assert.equal(glazing.updates,1);
+assert.ok(glazing.depths.value.isDepthTexture);
 const eye=glazing.camera;
 approx(relativeTo(door,eye.position.x,eye.position.z)[1],-2);
 const point=new T.Vector3(door.x+.4*door.c,1.42,door.z+.4*door.s);
@@ -101,6 +103,7 @@ renderer.render=savedRender;
 look.rich=false;
 reflectGlass(60);
 assert.equal(glazing.target,null);
+assert.equal(glazing.depths.value,null);
 assert.equal(glazing.image.value,null);
 
 // A seat keeps the standing point clear, and looks out from the side used.
@@ -126,6 +129,8 @@ const bucket=[...streetObjects.machines.values()][0];
 assert.equal(bucket.length,1);
 const machine=bucket[0], count=scene.children.length;
 for(let col=0;col<8;col++){
+  camera.aspect = col%2 ? 390/844 : 16/9;
+  camera.updateProjectionMatrix();
   face(machine,1.2,(col-3.5)*.117);
   assert.equal(streetTarget().flavor,col%4);
   assert.ok(useStreet()); frames(40);
@@ -136,6 +141,25 @@ for(let col=0;col<8;col++){
   player.yaw-=PI;
   assert.equal(streetTarget().action,'Take drink');
   assert.ok(useStreet()); frames(38);
+  assert.equal(streetObjects.drink.state,'held');
+  assert.ok(streetObjects.drink.grip.hand.visible);
+  camera.updateMatrixWorld();
+  const inFrame=()=> {
+    const p=streetObjects.drink.can.position.clone().project(camera);
+    assert.ok(Math.abs(p.x)<.8 && Math.abs(p.y)<.8 && p.z<1 && p.z>-1);
+  };
+  inFrame();
+  assert.ok(examineDrink()); frames(20);
+  approx(closeFocus(), reduced ? 0 : 1);
+  inFrame();
+  const {hand,sleeve}=streetObjects.drink.grip;
+  for (const mesh of [...hand.children,...sleeve.children]) {
+    mesh.geometry.computeBoundingSphere();
+    assert.ok(Number.isFinite(mesh.geometry.boundingSphere.radius));
+  }
+  assert.equal(streetTarget().action,'Lower can');
+  assert.ok(useStreet()); frames(20);
+  approx(closeFocus(), 0);
   assert.equal(streetObjects.drink.state,'held');
   assert.ok(useStreet()); frames(100);
   assert.ok(streetObjects.drink.hole.visible);

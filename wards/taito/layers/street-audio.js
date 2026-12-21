@@ -17,10 +17,14 @@ function streetSample(name, rate) {
       out[i] += env * gain * sample;
     }
   }
-  if (name === 'step') {
+  if (name === 'step' || name === 'splash') {
     layer(0,.028,.093,97);
     layer(.006,.052,.32,0,.087);
     layer(.051,.032,.071,0,.46,.009);
+    if (name === 'splash') {
+      layer(.018,.08,.083,0,-.16,.024);
+      for (let i=0;i<18;i++) layer(.04+rand()*.13,.008,.018,650+rand()*2060);
+    }
   } else if (name === 'track') {
     layer(0,.025,.075,264);
     layer(0,.39,.17,0,.093,.12);
@@ -82,4 +86,16 @@ function streetSound(name, pan = 0) {
     source.connect(stereo).connect(ctx.destination);
   } else source.connect(ctx.destination);
   source.start();
+}
+
+// On a footfall only, sample the same shelter map as the falling rain.
+// The red channel stores the height of the canopy above the pavement.
+function streetWetStep() {
+  if (!streetAudio || typeof rainState === 'undefined' || rainState.weather.wet < .5) return false;
+  const { coverAt, coverCanvas } = rainState;
+  if (!coverAt || !coverCanvas) return true;
+  const k = coverCanvas.width / RAIN_COVER_SIZE;
+  const u = Math.floor(coverCanvas.width / 2 + (player.x - coverAt[0]) * k);
+  const v = Math.floor(coverCanvas.height / 2 + (player.z - coverAt[1]) * k);
+  return coverCanvas.getContext('2d').getImageData(u,v,1,1).data[0] < 12;
 }

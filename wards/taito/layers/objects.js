@@ -85,7 +85,7 @@ function streetTarget() {
   if (!overlay.hidden) return null;
   if (seat) return seat.goal ? { action: 'Stand up' } : null;
   if (drink) {
-    if (drink.state === 'held') return { action: 'Open & drink' };
+    if (drink.state === 'held') return { action: drink.inspect ? 'Lower can' : 'Open & drink' };
     if (drink.state === 'empty') return { action: 'Put can away' };
     if (drink.state !== 'tray') return null;
   }
@@ -131,6 +131,9 @@ function streetTarget() {
 function promptStreet() {
   const button = $('useObject'), target = streetTarget();
   button.hidden = !target;
+  const examine = $('examineDrink');
+  examine.hidden = !target || streetObjects.drink?.state !== 'held' || streetObjects.drink.inspect;
+  $('streetActions').hidden = !target;
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
 function useStreet() {
@@ -147,6 +150,7 @@ function useStreet() {
       yaw: Math.atan2(-o.s * side, -o.c * side), fromYaw: player.yaw, fromPitch: player.pitch };
   } else if (kind === 'machine') dispense(o, flavor, aim);
   else if (streetObjects.seat) streetObjects.seat.goal = 0;
+  else if (streetObjects.drink?.inspect) examineDrink();
   else advanceDrink();
   dirty = true;
   return true;
@@ -157,12 +161,13 @@ function cancelStreet(travel = false) {
     if (travel) a.seat = null;
     else a.seat.goal = 0;
   }
-  if (a.drink) removeDrink();
+  if (a.drink?.inspect && !travel) examineDrink();
+  else if (a.drink) removeDrink();
   if (travel) for (const o of a.doors) {
     o.goal = 0;
     doorStep(o, 1);
   }
-  $('useObject').hidden = true;
+  $('streetActions').hidden = $('useObject').hidden = true;
   dirty = true;
 }
 function streetStep(t) {

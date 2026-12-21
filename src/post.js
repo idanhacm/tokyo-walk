@@ -395,6 +395,7 @@ void main(){
 }`;
 const postFinalShader = `
 #include <tonemapping_pars_fragment>
+uniform float nearFocus;
 uniform sampler2D view,bloom,depth,occlusion,shafts;uniform vec2 viewTexel,occlusionTexel,clip,viewScale,viewLimit;
 uniform float strength,threshold,knee,kneeScale,sharpen,soften,contrast,pivot,saturation,vibrance,polarizer,vignette,exposure,occlude,seed;
 uniform vec3 lift,gamma,gain,shadows,highlights,shaftTint,bloomTint;
@@ -432,6 +433,29 @@ void main(){
   vec3 gx=(rt-lf)*.5,gy=(up-dn)*.5;
   c.r=clamp(c.r-vFringe.x*gx.r-vFringe.y*gy.r,lo.r,hi.r);
   c.b=clamp(c.b+vFringe.x*gx.b+vFringe.y*gy.b,lo.b,hi.b);
+  // Close inspection. A disk of taps approximates a circular aperture.
+  // Gather only beyond the focal plane so the silhouette stays crisp.
+  if(nearFocus>.001){
+    float range=clip.x*clip.y/(clip.y-(clip.y-clip.x)*zd);
+    float coc=nearFocus*smoothstep(.34,1.6,range);
+    if(coc>.01){
+      vec2 center=vUv*viewScale;
+      vec2 radius=vec2(viewTexel.x/viewTexel.y,1.)*viewScale*.007*coc;
+      vec3 disk=c;
+      float weight=1.;
+      vec2 dir=vec2(.985,.174);
+      for(int i=0;i<16;i++){
+        dir=mat2(-.73737,.67549,-.67549,-.73737)*dir;
+        vec2 uv=clamp(center+dir*radius*sqrt((float(i)+.5)/16.),vec2(0.),viewLimit);
+        float tap=textureLod(depth,uv,0.).r;
+        float z=clip.x*clip.y/(clip.y-(clip.y-clip.x)*tap);
+        float valid=smoothstep(.34,.65,z);
+        disk+=textureLod(view,uv,0.).rgb*valid;
+        weight+=valid;
+      }
+      c=mix(c,disk/weight,smoothstep(.0,.26,coc));
+    }
+  }
   // Occlusion, upsampled from the four nearest half-resolution pixels by how
   // close their depth is to this one's. It shades the light from the sky and
   // the surroundings, so practical lights and sunlit surfaces, which owe
@@ -605,6 +629,7 @@ function postSetup() {
     bloom: { value: null },
     depth: { value: null },
     occlusion: { value: null },
+    nearFocus: { value: 0 },
     shafts: { value: null },
     eye: { value: null },
     viewTexel: { value: new T.Vector2() },
@@ -848,6 +873,7 @@ function postGrade(look) {
   f.kneeScale.value = 1 / (4 * s.knee.value + 1e-4);
   f.trim.value = look.exposure;
   f.occlude.value = look.ao;
+  f.nearFocus.value = typeof closeFocus === 'function' ? closeFocus() : 0;
   const near = camera.near,
     far = camera.far,
     e = camera.projectionMatrix.elements;

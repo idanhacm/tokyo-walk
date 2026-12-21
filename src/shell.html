@@ -122,9 +122,15 @@ dt{text-align:right}dd{margin:0}
 @media(max-height:510px){#mapLayout{display:grid;grid-template-columns:1fr 1fr}#destinations{max-height:52vh}#big{width:min(100%,54vh)}}
 #hint{max-width:80vw;text-align:center}
 @media(max-width:450px){#location h1{max-width:56vw;line-height:1.05}#street{right:10px;left:auto}}
-#useObject{position:absolute;left:50%;transform:translateX(-50%);top:62%;display:flex;align-items:center;justify-content:center;gap:9px;border-radius:28px;min-height:46px;max-width:85vw;padding:10px 18px;white-space:nowrap;font-weight:600;touch-action:manipulation}
-#useObject kbd{color:var(--gold);border-color:#ffbc6380}
-@media(pointer:coarse){#useObject kbd{display:none}#useObject{top:57%}}
+#streetActions{position:absolute;left:50%;transform:translateX(-50%);bottom:clamp(86px,16vh,175px);display:flex;gap:8px}
+#streetActions button{display:flex;align-items:center;justify-content:center;gap:8px;border-radius:28px;min-height:46px;padding:10px 16px;white-space:nowrap;font-weight:600;touch-action:manipulation}
+#streetActions kbd{color:var(--gold);border-color:#ffbc6380}
+@media(pointer:coarse){#streetActions kbd{display:none}#streetActions{bottom:clamp(148px,26vh,220px)}}
+@media(max-width:600px){#streetActions button{padding:9px 13px;font-size:14px}}
+#weatherChoice{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:13px 0}
+#weatherChoice select,#weatherChoice button{font:inherit;border:1px solid #fff3;border-radius:10px;color:var(--light);background:#263339;padding:8px 12px}
+#weatherChoice button:disabled{opacity:.55;cursor:default}
+#weatherChoice button:not(:disabled):hover{border-color:var(--gold)}
 </style>
 </head>
 <body>
@@ -141,7 +147,10 @@ dt{text-align:right}dd{margin:0}
   <button id="photoBtn" class="glass icon" title="Save a photo (P)" aria-label="Save a photo"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></button>
   <button id="helpBtn" class="glass icon" title="Controls (?)" aria-label="Controls"><svg viewBox="0 0 24 24"><path d="M7.8 8a4.2 4.2 0 1 1 6.6 3.7c-1.7 1.1-2.4 1.5-2.4 3.1m0 4.5h.01" stroke-width="2.4"/></svg></button>
  </nav>
- <button class="glass" id="useObject" hidden><kbd>E</kbd><span>Use</span></button>
+ <div id="streetActions" hidden>
+  <button class="glass" id="useObject" hidden><kbd>E</kbd><span>Use</span></button>
+  <button class="glass" id="examineDrink" hidden><kbd>Q</kbd><span>Look closer</span></button>
+ </div>
  <div id="reticle"></div>
  <button id="minimap" aria-label="Open ward map" title="Map (M)"><canvas id="mini" width="360" height="360"></canvas></button>
  <div id="street">Tokyo</div>
@@ -173,8 +182,17 @@ dt{text-align:right}dd{margin:0}
   </div>
   <div id="help" hidden>
    <p>Choose a route on the map or turn around at the starting point to find the Hall of Fame. On touchscreens use the left stick to move and swipe to turn.</p>
+   <div id="weatherChoice" hidden>
+    <label for="weatherPick">Weather</label>
+    <select id="weatherPick">
+     <option value="">Tokyo calendar</option><option value="fair">Clear</option><option value="overcast">Overcast</option>
+     <option value="drizzle">Drizzle</option><option value="mist">Mist</option><option value="rain">Rain</option><option value="after">After rain</option>
+    </select>
+    <button id="weatherApply" disabled>Reload with this weather</button>
+   </div>
    <label><input id="streetSound" type="checkbox"> Footsteps, doors and drink sounds</label>
    <dl>
+    <dt><kbd>Q</kbd> or LB</dt><dd>Look closer at a drink. Drag sideways or use the look controls to turn it. Press E to lower it.</dd>
     <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Esc or B puts a drink away or gets you up.</dd>
     <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back or right</dd>
     <dt>Mouse</dt><dd>Click the street to look freely, or drag to turn</dd>

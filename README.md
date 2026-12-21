@@ -29,9 +29,11 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 | Fullscreen or hide controls | F or H |
 | Help or release the pointer | ? or Esc |
 
-Look for wooden sliding doors along Nakamise, benches in Ueno Park and by the Sumida, and drink machines beside the Hall of Fame at Kaminarimon. Aim at a column of cans to choose a drink, then use the action again to pick it up and drink. The machines are simulated and charge no money. Enable footsteps, door and can sounds in Help (?).
+Look for wooden sliding doors along Nakamise, benches in Ueno Park and by the Sumida, and drink machines beside the Hall of Fame at Kaminarimon. Aim at a column of cans to choose a drink, then use the action again to pick it up and drink. The machines are simulated and charge no money. Press Q, gamepad LB or Look closer to examine the can. Drag sideways to turn it and use E to lower it. Rich effects bring the label into focus.
 
-Nearby glass reflects the street from a mirrored camera. Two wall planes can share the reflection texture, with at most one new view drawn per frame. Other windows use an approximation. Turn off rich effects to skip these extra views.
+Open Help (?) to turn on footsteps and object sounds or pick a weather preset. Applying weather reloads the street so the sky, wet surfaces, people and vehicles agree. Choose Rain and walk past a glass door to see droplets slide down the pane.
+
+Nearby glass reflects the street from a mirrored camera. The two most visible walls share colour and depth textures, with at most one new view drawn per frame. Other windows use an approximation. Turn off rich effects to skip these extra views.
 
 On touchscreens, move with the left stick and swipe the scene to turn. With a gamepad, the left stick walks, the right stick looks, LT runs, Start opens the map, Back shows help, A inspects a sign or presses the focused menu button, X saves a photo, Y changes the light and B closes menus. The game remembers your spot and lighting in this browser, so a reload picks up where you left off. Press R to start again at the spawn, and P or the camera button to save a photo of the view (H hides the display first). Help shows how far you have walked in the ward on foot and how many stops you have visited, and the map ticks each stop you have stood at.
 
