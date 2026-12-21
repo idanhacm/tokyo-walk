@@ -167,7 +167,21 @@ dt{text-align:right}dd{margin:0}
 .larger kbd{font-size:15px}
 @media(max-width:510px){.larger dl{grid-template-columns:1fr;gap:10px}.larger dt{text-align:left;margin-top:9px}.larger #streetActions button{white-space:normal;max-width:94vw}}
 @media(max-height:520px){#soundCaption{top:auto;bottom:12px;max-width:48vw}}
-#rideShortcut{display:flex;align-items:center;gap:6px;background:none;font-weight:600;color:var(--gold);padding:0}
+#cycleHud{position:absolute;bottom:25px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:6px 8px 6px 16px;border-radius:28px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#cycleHud button,#bikeTouch{min-height:44px;padding:6px 13px;border-radius:22px;background:#ffffff24;font-weight:600}
+#cycleHud #cycleExit{background:var(--gold);color:var(--ink)}
+#cycleSpeed{color:var(--gold)}
+#cycleTrip{display:block;font-size:12px}
+#bikeTouch{display:none;position:absolute;left:22px;bottom:150px;background:#15222dde}
+#hud:has(#cycleHud:not([hidden])) :is(#guide,#bikeTouch,#reticle,#streetActions,#teaButton,#inspectBtn),#hud:has(#rideHud:not([hidden])) #bikeTouch{display:none}
+@media(pointer:coarse),(max-width:730px){#bikeTouch{display:block}#cycleHud kbd{display:none}}
+@media(max-width:590px){#hud:has(#streetActions:not([hidden])) #bikeTouch{bottom:90px;left:136px}}
+@media(min-width:731px) and (max-width:1100px){#guide > span:last-child{display:none}}
+@media(max-width:600px){#cycleHud{bottom:155px;gap:6px;font-size:13px;padding-left:12px}}
+@media(max-height:460px){#cycleHud{bottom:10px;gap:5px;padding-left:10px;font-size:12px}#cycleHud button{padding:5px 9px}#cycleHud kbd{display:none}}
+#hud:has(#cycleHud:not([hidden])) #soundCaption{bottom:auto;top:68px}
+@media(max-width:510px) and (max-height:460px){#cycleHud{bottom:144px}}
+#bikeShortcut,#rideShortcut{display:flex;align-items:center;gap:6px;background:none;font-weight:600;color:var(--gold);padding:0}
 #rideKeys[hidden]+dd{display:none}
 #hud:has(#rideHud:not([hidden])) :is(#location,#guide,#compass,#reticle,#streetActions,#teaButton,#inspectBtn){display:none}
 #rideHud{position:absolute;top:22px;left:24px;width:min(calc(100vw - 48px),356px);padding:14px 16px 11px;border-radius:18px;line-height:1.35;font-size:14px;background:#0c1c29ec;font-variant-numeric:tabular-nums}
@@ -200,6 +214,12 @@ dt{text-align:right}dd{margin:0}
   <button id="photoBtn" class="glass icon" title="Save a photo (P)" aria-label="Save a photo"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></button>
   <button id="helpBtn" class="glass icon" title="Controls (?)" aria-label="Controls"><svg viewBox="0 0 24 24"><path d="M7.8 8a4.2 4.2 0 1 1 6.6 3.7c-1.7 1.1-2.4 1.5-2.4 3.1m0 4.5h.01" stroke-width="2.4"/></svg></button>
  </nav>
+ <button id="bikeTouch" class="glass" hidden>Bike</button>
+ <section id="cycleHud" class="glass" aria-label="City bike" hidden>
+  <div><b id="cycleSpeed"></b><span id="cycleTrip"></span></div>
+  <button id="cycleBell"><kbd>E</kbd> Bell</button>
+  <button id="cycleExit">Dismount</button>
+ </section>
  <section id="rideHud" class="glass" aria-label="Sumida Sprint" hidden>
   <div id="rideTitle"><b>SUMIDA SPRINT</b><strong id="rideTime"></strong><span id="rideSpeed"></span></div>
   <div id="rideBar"><div id="rideTrack"></div><i id="ridePace" hidden></i></div>
@@ -219,7 +239,8 @@ dt{text-align:right}dd{margin:0}
  <button id="minimap" aria-label="Open ward map" title="Map (M)"><canvas id="mini" width="360" height="360"></canvas></button>
  <div id="street">Tokyo</div>
  <div id="guide" class="glass">
-  <button id="rideShortcut" hidden title="Ride the Sumida Sprint"><kbd>B</kbd> Ride</button>
+  <button id="bikeShortcut" hidden title="Cycle from here"><kbd>V</kbd> Bike</button>
+  <button id="rideShortcut" hidden title="Ride the Sumida Sprint"><kbd>B</kbd> Race</button>
   <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><b>Walk</b></span>
   <span><kbd>Shift</kbd> Run</span><span><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg><span id="look">Drag to look</span></span><span><kbd>M</kbd> Map</span>
  </div>
@@ -238,8 +259,8 @@ dt{text-align:right}dd{margin:0}
   </div>
   <div id="mapLayout">
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
-   <div id="destinations"><p>Select a stop or tap any street on the map.</p><label id="guideRow"><input type="checkbox" id="guideMe"> Guide me there on foot</label><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
-   <p id="share"><button class="back" id="printMap" hidden>Photo walk</button> <button class="back" id="printCard" hidden>Save postcard</button> <button class="back" id="marketMap" hidden>Market walk</button> <button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
+   <div id="destinations"><p>Select a stop or tap any street on the map.</p><label id="guideRow"><input type="checkbox" id="guideMe"> Guide me there</label><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
+   <p id="share"><button class="back" id="printMap" hidden>Photo walk</button> <button class="back" id="printCard" hidden>Save postcard</button> <button class="back" id="marketMap" hidden>Market walk</button> <button class="back" id="bikeMap" hidden>Cycle from here</button> <button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
   <div id="together" hidden>
@@ -288,7 +309,8 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>X</kbd> or RB</dt><dd>Drop a can or the small carton beside the Kaminarimon machines. Look down and use the action to pick it up.</dd>
     <dt>Shop samples</dt><dd>Tap a cup, caddy or vase on a wooden stand, or aim at it and press E or gamepad A. Drag, use the arrow keys or move the right stick to turn it. Use again to put it back.</dd>
     <dt>Talk</dt><dd>Look at a shopkeeper in Nakamise and choose Talk or press A on a gamepad. Say goodbye or walk away to leave.</dd>
-    <dt id="rideKeys" hidden><kbd>B</kbd> Bike</dt><dd>Start or retry with <kbd>B</kbd> or D-pad down. Pedal forward and steer sideways through the flags. Brake by pulling back. A miss costs 1.5 seconds. Clear all 12 gates under 27 seconds for gold. Esc or gamepad B dismounts.</dd>
+    <dt id="rideKeys" hidden><kbd>V</kbd> City bike</dt><dd>Start here with <kbd>V</kbd>, D-pad right or Bike. Steer with <kbd>A</kbd>/<kbd>D</kbd>, pedal with <kbd>W</kbd> and brake with <kbd>S</kbd>, or use the left stick. <kbd>E</kbd> or gamepad A rings the bell. Esc or gamepad B dismounts.</dd>
+    <dt><kbd>B</kbd> Race</dt><dd>Start or retry with <kbd>B</kbd> or D-pad down. Pedal forward and steer sideways through the flags. Brake by pulling back. A miss costs 1.5 seconds. Clear all 12 gates under 27 seconds for gold. Esc or gamepad B dismounts.</dd>
     <dt><kbd>T</kbd> Tea delivery</dt><dd>Visit Nami under the navy curtains in Nakamise. Use D-pad up or Tea delivery on the map. Choose a route with arrows and Enter or D-pad and A. Look down by the cups to take the tin. Pause to free your hands or resume from the same menu. Return tea, Esc or B sends the tin back.</dd>
     <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Sip on a bench, then recycle the can in a blue-banded bin. Esc or B puts a drink away or gets you up.</dd>
     <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back or right</dd>
@@ -1830,6 +1852,9 @@ void main(){
   vec3 b0=(j+k+l+m)*.25,b1=(a+b+d+e)*.25,b2=(b+c+e+f)*.25,b3=(d+e+g+h)*.25,b4=(e+f+h+i)*.25;
   float w0=.5*weight(b0),w1=.125*weight(b1),w2=.125*weight(b2),w3=.125*weight(b3),w4=.125*weight(b4);
   vec3 s=(b0*w0+b1*w1+b2*w2+b3*w3+b4*w4)/(w0+w1+w2+w3+w4);
+  // A single non-finite HDR highlight would spread across hundreds of
+  // pixels through the bloom chain, then poison the eye adaptation.
+  if(any(isnan(s)) || any(isinf(s))) s=vec3(0.);
   float meter=log2(max(dot(s,vec3(.2126,.7152,.0722)),1e-5));
   float bright=max(s.r,max(s.g,s.b))*exposure;
   float soft=clamp(bright-threshold+knee,0.,2.*knee);
@@ -14205,6 +14230,294 @@ function fanDisplay(k) {
   }
 }
 
+// The street bike shares the race bike's wheels, gloves and camera. It
+// never moves the player to the race course or reserves the riverside.
+function streetRiding() {
+  return sprint.active && sprint.run.free === true;
+}
+function bikeOdometer() {
+  try {
+	const value=Number(localStorage.getItem('tokyo-walk:taito:cycled'));
+	if(Number.isFinite(value) && value>=0 && value<1e10) return value;
+  } catch {}
+  return 0;
+}
+function bikeCheckpoint() {
+  const r=sprint.run;
+  try { localStorage.setItem('tokyo-walk:taito:cycled',r.total.toFixed(2)); }
+  catch {}
+}
+function bikeMount(parked=false) {
+  if(streetRiding()) return sprintEnd();
+  if(sprint.active) return;
+  menu();
+  if(streetObjects.drink || streetObjects.seat || samples.held ||
+	 teaTrip.item?.owner==='held' || teaTrip.item?.transfer)
+	return hint('Stand up and free your hands to cycle');
+  const heading=parked && sprint.parked?.visible ? sprint.parked.userData.heading : player.yaw;
+  if(!bikeSpace(player.x,player.z,heading))
+	return hint('Turn towards open ground or walk a few steps first');
+  sprint.kit??=sprintKit();
+  if(sprint.parked) sprint.parked.visible=false;
+  player.yaw=heading;
+  const r=sprint.run={free:true,heading,look:0,m:0,total:bikeOdometer(),
+	speed:0,lateral:0,bar:0,bell:0,crank:0,blocked:'',stamp:-1,near:[]};
+  sprint.active=sprint.kit.root.visible=true;
+  for(const gate of sprint.kit.gates) gate.visible=false;
+  player.pitch=-.24;
+  bob=0;
+  $('hud').hidden=$('cycleHud').hidden=false;
+  bikePose(r);
+  bikeHud(r);
+  hint('Pedal forward · Steer sideways · Pull back to brake');
+  dirty=true;
+}
+function bikePose(r) {
+  const {bike,axles}=sprint.kit;
+  const x=Math.sin(r.heading),z=-Math.cos(r.heading);
+  bike.position.set(player.x+x*.36,.026,player.z+z*.36);
+  bike.rotation.set(0,Math.PI-r.heading,reduced?0:r.lateral*.052,'YXZ');
+  axles[1].rotation.x=axles[2].rotation.x=r.m/.33;
+  axles[1].rotation.order='YXZ';
+  axles[1].rotation.y=r.bar;
+  axles[3].rotation.x=r.crank;
+}
+function bikeHud(r) {
+  const speed=Math.round(r.speed*3.6), metres=Math.floor(r.total);
+  if(r.stamp===metres && r.displaySpeed===speed && r.note===r.blocked) return;
+  r.stamp=metres;
+  r.displaySpeed=speed;
+  r.note=r.blocked;
+  $('cycleSpeed').textContent=speed+' km/h';
+  $('cycleTrip').textContent=r.blocked || (metres<1000 ? metres+' m' : (metres/1000).toFixed(2)+' km');
+}
+// Test the rear wheel, frame, bars and front wheel. Use the same scene
+// boundaries, doors and water as walking. No camera relocation on impact.
+function bikeSpace(x,z,heading) {
+  const sx=Math.sin(heading),sz=-Math.cos(heading);
+  if(!clear(x,z,.29) || !clear(x-.36*sx,z-.36*sz,.235) ||
+	 !clear(x+.45*sx,z+.45*sz,.30) || !clear(x+.91*sx,z+.91*sz,.25)) return false;
+  // A narrow railing can sit entirely between the walker's sample points.
+  // Clip nearby polygon edges against the bike's footprint, including the
+  // far side of a sector seam. Door openings stay traversable.
+  const left=Math.floor((x-1.3)/16),right=Math.floor((x+1.3)/16);
+  const top=Math.floor((z-1.3)/16),bottom=Math.floor((z+1.3)/16);
+  for(let i=left;i<=right;i++) for(let j=top;j<=bottom;j++) {
+	const paths=solids.get(i*10000+j);
+	if(!paths) continue;
+	for(const p of paths) {
+	  if(openings.has(p)) continue;
+	  let dx=p[p.length-2]-x,dz=p[p.length-1]-z;
+	  let a=dx*sx+dz*sz,b=dx*sz-dz*sx;
+	  for(let k=0;k<p.length;k+=2) {
+		dx=p[k]-x;dz=p[k+1]-z;
+		const u=dx*sx+dz*sz,v=dx*sz-dz*sx;
+		// Separating axes of a segment and the oriented rectangle.
+		if(Math.min(a,u)<1.2 && Math.max(a,u)>-.55 && Math.min(b,v)<.24 && Math.max(b,v)>-.24 &&
+		   Math.abs((a-.325)*(v-b)-b*(u-a))<=.875*Math.abs(v-b)+.24*Math.abs(u-a)) return false;
+		a=u;b=v;
+	  }
+	}
+  }
+  return true;
+}
+function bikeNeighbours(r) {
+  // Once per drawn frame, outside the small physics steps.
+  r.near.length=0;
+  if(typeof crowd!=='undefined') for(const m of crowd.drawMembers || crowd.members) {
+	if(m.on && Math.abs(player.x-m.x)<5 && Math.abs(player.z-m.z)<5) r.near.push(m);
+  }
+  if(typeof traffic!=='undefined') for(const c of traffic.cars) {
+	if(Math.abs(player.x-c.x)<5+c.len && Math.abs(player.z-c.z)<5+c.len) r.near.push(c);
+  }
+}
+function bikeTraffic(r,x,z,heading) {
+  // A swept front-wheel probe against oriented vehicle bodies. A person
+  // stepping up beside a stopped bike must still let the rider turn away.
+  const fx=Math.sin(heading),fz=-Math.cos(heading);
+  for(const p of r.near) {
+	const dx=p.x-x,dz=p.z-z;
+	if(p.len && p.wid) {
+	  const u=dx-.94*fx,v=dz-.94*fz;
+	  if(Math.abs(u*p.hx+v*p.hz)<p.len*.5+.36 &&
+		 Math.abs(v*p.hx-u*p.hz)<p.wid*.5+.37) return 'Traffic';
+	} else {
+	  const ahead=dx*fx+dz*fz;
+	  if(ahead>.08 && ahead<(p.agent?.bike?2.08:1.48) && Math.abs(dx*fz-dz*fx)<.61) return 'Yield';
+	}
+  }
+  return '';
+}
+function bikeBell() {
+  const r=sprint.run;
+  if(r.bell>.85) return;
+  r.bell=1.45;
+  soundAt('cycleBell',player,.75);
+  // Let one visible passing rider answer. Crowd slots are pooled, so
+  // remember the spawn seed rather than greeting a replacement rider.
+  let best=10;
+  for(const m of crowd.members) {
+	if(!m.on || !m.agent?.bike || m.greeted===m.agent.seed) continue;
+	const dx=m.x-player.x,dz=m.z-player.z,d=Math.hypot(dx,dz);
+	if(d<.5 || d>=best || dx*Math.sin(player.yaw)-dz*Math.cos(player.yaw)<.56*d ||
+	   !streetReach(dx/d,dz/d,d-.2)) continue;
+	r.reply={m,seed:m.agent.seed,wait:.48};
+	best=d;
+  }
+  dirty=true;
+}
+// Give walking groups time to move to the open side of their route.
+// The existing path follower still checks pavement edges and obstacles.
+function bikeGiveWay(a,ux,uz) {
+  if(!streetRiding() || !sprint.run.bell || a.bike) return;
+  const r=sprint.run, dx=a.x-player.x,dz=a.z-player.z;
+  if(Math.abs(dx)>8 || Math.abs(dz)>8) return;
+  const sx=Math.sin(r.heading),sz=-Math.cos(r.heading);
+  const ahead=dx*sx+dz*sz,across=dx*sz-dz*sx;
+  const room=1.05+a.spread, align=ux*sx+uz*sz;
+  if(ahead<=0 || ahead>7 || Math.abs(across)>=room || Math.abs(align)<.45) return;
+  const sign=across<0?-1:1;
+  a.ot=a.o+clamp((sign*room-across)/align,-1.3,1.3);
+  a.squeeze=.9;
+}
+// Steering turns the whole bicycle. Looking around moves the camera
+// independently so a rider can check a cross street without veering.
+function bikeStep(dt,pedal,steer) {
+  const r=sprint.run;
+  if(dt<=0) return;
+  const before=r.m,heading=r.heading,bar=r.bar,oldLook=r.look||0;
+  r.bell=Math.max(0,r.bell-dt);
+  if(r.reply && (r.reply.wait-=dt)<=0) {
+	const {m,seed}=r.reply;
+	r.reply=null;
+	if(m.on && m.agent?.bike && m.agent.seed===seed && Math.hypot(m.x-player.x,m.z-player.z)<12) {
+	  m.greeted=seed;
+	  m.glance=1.3;
+	  soundAt('replyBell',m,1.2,.81);
+	  hint('A passing cyclist rings back');
+	}
+  }
+  // On slow displays life normally sleeps at rest. Let pedestrians
+  // finish moving aside even when the rider holds both brakes.
+  if(r.bell && look.life) dirty=true;
+  if(r.hold>0) r.hold-=dt;
+  else if(!reduced && r.look) r.look=Math.abs(r.look)<.001?0:r.look*Math.exp(-dt*4);
+  pedal=clamp(pedal,-1,1);
+  steer=clamp(steer,-1,1);
+  if(Math.abs(steer)<.035) steer=0;
+  if(Math.abs(pedal)<.035) pedal=0;
+  if(!pedal && !steer && !r.speed && !bar && (!oldLook || reduced)) {
+	if(r.blocked) { r.blocked=''; bikeHud(r); }
+	return;
+  }
+  r.blocked='';
+  bikeNeighbours(r);
+  const wet=typeof surfaceWet==='object'?clamp(surfaceWet.value,0,1):0;
+  const n=Math.max(1,Math.ceil(dt*60)),h=dt/n;
+  for(let i=0;i<n;i++) {
+	const thrust=pedal>0 ? 3.65*pedal : pedal*(7.8-1.65*wet)-.39;
+	r.speed=clamp(r.speed+(thrust-.047*r.speed*r.speed)*h,0,8.8);
+	r.bar+=(-.44*steer-r.bar)*(1-Math.exp(-h*11));
+	if(Math.abs(r.bar)<.0004 && !steer) r.bar=0;
+	const yaw=-r.bar*4.65/(1+(.115+.035*wet)*r.speed);
+	const next=r.heading+yaw*h;
+	if(yaw && (r.speed || bikeSpace(player.x,player.z,next))) r.heading=next;
+	if(!r.speed) continue;
+	const d=r.speed*h,x=player.x+Math.sin(r.heading)*d,z=player.z-Math.cos(r.heading)*d;
+	r.blocked=bikeTraffic(r,x,z,r.heading);
+	if(!r.blocked && !bikeSpace(x,z,r.heading)) r.blocked='Blocked';
+	if(r.blocked) {
+	  if(yaw) r.heading-=yaw*h;
+	  if(r.speed>2) soundAt('brake',player,.48);
+	  r.speed=0;
+	  break;
+	}
+	player.x=x;
+	player.z=z;
+	r.m+=d;
+	r.total+=d;
+	if(pedal>0) r.crank+=d/1.32;
+  }
+  r.lateral=clamp(-r.bar*r.speed,-3,3);
+  player.yaw=r.heading+(r.look||0);
+  if(before!==r.m || heading!==r.heading || bar!==r.bar || oldLook!==(r.look||0) || r.blocked) {
+	bikePose(r);
+	dirty=true;
+  }
+  if(Math.floor(before/50)!==Math.floor(r.m/50)) bikeCheckpoint();
+  bikeHud(r);
+}
+function bindBike() {
+  for(const id of ['bikeMap','bikeTouch','bikeShortcut']) {
+	$(id).hidden=false;
+	$(id).onclick=()=>{if(!overlay.hidden) menu();bikeMount();view.focus();};
+  }
+  $('cycleBell').onclick=()=>{bikeBell();view.focus();};
+  $('cycleExit').onclick=()=>{sprintEnd();view.focus();};
+}
+
+// Keep one stationary copy. The frame, wheels and cranks share the
+// rider's geometry, without copying gloves, sleeves or race furniture.
+function bikeStand() {
+  const group=new T.Group();
+  for(const pivot of sprint.kit.axles) {
+	const part=pivot.clone();
+	part.rotation.set(0,0,0);
+	part.children[0].castShadow=true;
+	group.add(part);
+  }
+  const leg=new T.Mesh(new T.CylinderGeometry(.009,.012,.36,6),
+	new T.MeshStandardMaterial({color:0x453f3a,metalness:.45,roughness:.59}));
+  leg.position.set(-.126,.126,-.16);
+  leg.rotation.z=-.77;
+  group.add(leg);
+  // Soft ambient occlusion at both tyres, even outside the sun cascade.
+  const map=paint(96,192,(ctx,w,h)=>{
+	for(const [y,rx,ry,a] of [[.5,.42,.5,.24],[.25,.104,.095,.61],[.75,.104,.095,.61]]) {
+	  ctx.save();
+	  ctx.translate(w/2,h*y);
+	  ctx.scale(w*rx,h*ry);
+	  const g=ctx.createRadialGradient(0,0,0,0,0,1);
+	  g.addColorStop(0,'rgba(0,0,0,'+a+')');
+	  g.addColorStop(1,'rgba(0,0,0,0)');
+	  ctx.fillStyle=g;
+	  ctx.fillRect(-1,-1,2,2);
+	  ctx.restore();
+	}
+  });
+  const shade=new T.Mesh(new T.PlaneGeometry(1.12,2.2),
+	new T.MeshBasicMaterial({map,transparent:true,depthWrite:false}));
+  shade.rotation.x=-Math.PI/2;
+  shade.position.y=.024;
+  group.add(shade);
+  scene.add(group);
+  return group;
+}
+function bikePark() {
+  const r=sprint.run,fx=Math.sin(r.heading),fz=-Math.cos(r.heading);
+  bikeNeighbours(r);
+  for(const side of [-.86,.86]) {
+	const x=player.x-fz*side,z=player.z+fx*side;
+	if(!clear((player.x+x)*.5,(player.z+z)*.5,.18) || !bikeSpace(x,z,r.heading)) continue;
+	if(bikeTraffic(r,x-.6*fx,z-.6*fz,r.heading) || bikeTraffic(r,x,z,r.heading)) continue;
+	const stand=sprint.parked??=bikeStand();
+	stand.position.set(x+.36*fx,.022,z+.36*fz);
+	stand.rotation.y=Math.PI-r.heading;
+	stand.userData.heading=r.heading;
+	stand.visible=true;
+	return;
+  }
+}
+function parkedBikeTarget() {
+  const stand=sprint.parked;
+  if(!stand?.visible || player.pitch>-.12) return null;
+  const dx=stand.position.x-player.x,dz=stand.position.z-player.z;
+  const d=Math.hypot(dx,dz);
+  if(d<.1 || d>2.1 || dx*Math.sin(player.yaw)-dz*Math.cos(player.yaw)<.87*d ||
+	 !streetReach(dx/d,dz/d,d-.16)) return null;
+  return {kind:'bike',action:'Ride bike'};
+}
+
 // Public realm along the pond, museum forecourt and river walk.
 function gardenMaterials() {
   const randomValue = random(14);
@@ -23551,6 +23864,10 @@ function streetTarget() {
 	if(bin) return bin;
   }
   if (!drink && !carry) {
+	if(typeof parkedBikeTarget==='function') {
+	  const bike=parkedBikeTarget();
+	  if(bike) return bike;
+	}
 	const pickup=looseTarget();
 	if (pickup) return pickup;
   }
@@ -23636,6 +23953,7 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'bike') { bikeMount(true); return true; }
   if (kind === 'print') { usePrint(target); return true; }
   if (kind === 'chime') { useChime(target.note); return true; }
   if (kind === 'finish') { chooseFinish(target.person); return true; }
@@ -29845,7 +30163,7 @@ function crowdSpawn(rnd, far) {
 		speed = crowdLook(rnd, kind, place, mode, m.data, 0);
 	  slowest = Math.min(slowest, speed);
 	  Object.assign(m, {
-		on: true, agent, i, kind, phase: rnd(), speed: 0, x, z, h: agent.h, pose: 0, param: 0,
+		on: true, agent, i, kind, glance:0, greeted:null, phase: rnd(), speed: 0, x, z, h: agent.h, pose: 0, param: 0,
 		lat: size === 1 ? 0 : size === 2 ? (i ? 0.3 : -0.3) : (i - 1) * 0.55, fore: size === 3 && i === 1 ? -0.25 : (rnd() - 0.5) * 0.2 * (size > 1), turn: 0,
 		kimono: !!(m.data[4] & (1 << PEOPLE_ZONES.obi)), hold: null, talk: size > 1 && !bike && rnd() < 0.55, hy: 0,
 	  });
@@ -30205,6 +30523,13 @@ function crowdUpdate(dt) {
 	  if (a.bike) {
 		m.phase = (m.phase + (a.v / (4 * PI * peopleBikeGeometry.wheel)) * dt) % 1;
 		m.speed = a.v;
+		if(m.glance>0 || m.hy) {
+		  const angle=crowdAngle(Math.atan2(player.x-m.x,m.z-player.z)-m.h);
+		  const goal=m.glance>0 && Math.abs(angle)<2.2 ? -clamp(angle,-.66,.66) : 0;
+		  m.hy+=(goal-m.hy)*Math.min(1,dt*5);
+		  m.glance=Math.max(0,m.glance-dt);
+		  if(!m.glance && Math.abs(m.hy)<.001) m.hy=0;
+		}
 	  } else {
 		// The ankle in pFoot travels back exactly one scaled stride per
 		// cycle in stance. Advance by the ground the body covered, even
@@ -30355,6 +30680,7 @@ function crowdWalk(a, dt, E, cells) {
   // The carrot: a point ahead on the walk line, on the next edge if needed;
   // quicker to the side with the walker close ahead.
   if(typeof freightAvoid==='function') freightAvoid(a,ux,uz);
+  if(typeof bikeGiveWay==='function') bikeGiveWay(a,ux,uz);
   const quick = a.squeeze > 0 ? 1.5 : 0.7;
   a.o += clamp(a.ot - a.o, -quick * dt, quick * dt);
   if (a.squeeze > 0) a.squeeze -= dt;
@@ -33297,7 +33623,7 @@ function sprintPoint(m, lane) {
 // Treat the cordoned section as a temporary obstacle in the pedestrian
 // planner, including the initial population during fast travel.
 function sprintReserved(x,z,r) {
-  if(!(sprint.active || sprint.arriving) || x<179 || x>340) return false;
+  if(!((sprint.active && !sprint.run.free) || sprint.arriving) || x<179 || x>340) return false;
   const s=Math.sin(sprint.heading), c=Math.cos(sprint.heading);
   const along=(x-187)*s-(z+22)*c;
   const across=(x-187)*c+(z+22)*s-.76;
@@ -33562,7 +33888,7 @@ function sprintStep(dt,forward,side) {
   if(r.hold>0) r.hold-=dt;
   else if(!reduced && r.look) r.look=Math.abs(r.look)<.001?0:r.look*Math.exp(-dt*4);
   sprintMove(r,dt,forward,side,hit=>{
-	soundAt('bell',player,hit ? .59 : .34,r.finished?1.5:hit?1+r.chain*.034:.64);
+	soundAt('cycleBell',player,hit ? .59 : .34,r.finished?1.5:hit?1+r.chain*.034:.64);
   });
   if(r.finished) {
 	if(!sprint.best || r.splits.at(-1)<sprint.best.at(-1)) {
@@ -33583,6 +33909,12 @@ function sprintStep(dt,forward,side) {
 }
 function sprintEnd() {
   if(!sprint.active) return;
+  if(sprint.run.free) {
+	bikeCheckpoint();
+	bikePark();
+	$('cycleHud').hidden=true;
+	sprint.kit.axles[1].rotation.y=0;
+  }
   if(sprint.run.record) sprint.best=sprint.run.splits.slice();
   sprint.active=false;
   sprint.kit.root.visible=false;
@@ -33604,6 +33936,7 @@ function sprintStart() {
   finally { sprint.arriving=false; }
   if(Math.hypot(player.x-p.x,player.z-p.z)>.1) return hint('The start line is blocked.');
   sprint.kit??=sprintKit();
+  if(sprint.parked) sprint.parked.visible=false;
   sprint.run=sprintNew();
   const best=sprintRecord();
   if(best && (!sprint.best || best.at(-1)<sprint.best.at(-1))) sprint.best=best;
@@ -40727,6 +41060,13 @@ function streetSample(name, rate) {
 	layer(0,.033,.19,0,.27);
 	layer(.009,.053,.045,621);
 	layer(.024,.051,.028,1459);
+  } else if(name==='cycleBell' || name==='replyBell') {
+	// A sprung thumb striker and two close rim modes that beat as they decay.
+	layer(0,.009,.11,0,-.47);
+	for(const f of [1728,1734,2842,4190]) layer(.006,.19,.064,f);
+  } else if(name==='brake') {
+	layer(0,.052,.19,0,.25);
+	layer(.016,.045,.024,721);
   } else if(name==='bell') {
 	for(const f of [1087,1643,2324,3161]) {
 	  layer(0,.158,.041,f);
@@ -40807,6 +41147,7 @@ function bindStreetAudio() {
   };
 }
 const soundLabels = {
+  cycleBell:'Bike bell', replyBell:'Cyclist rings back', brake:'Bike brakes',
   shutter:'Camera clicks', chime:'Wind chime', sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
   tab:'Can opens', tin:'Tin set down', cloth:'Paper rustles', rattle:'Can rattles',
   emptyTile:'Empty can clatters', emptyRoad:'Empty can clatters',
@@ -40993,7 +41334,9 @@ function streetMixTick() {
 	const p=soundPose(b.x,b.z,3.8);
 	if(p.d<18 && (!bike || p.d<bike.d)) {bike=p;pace=b.v;}
   }
-  ambientVoice(a,'cycle',bike?.gain*.43*room.gain||0,bike?.pan||0,clamp(pace/3,.6,1.62));
+  const own=overlay.hidden && typeof streetRiding==='function' && streetRiding() ? sprint.run.speed : 0;
+  if(own>.45) ambientVoice(a,'cycle',Math.min(.31,own*.065)*room.gain,0,clamp(.58+own*.134,.6,1.8));
+  else ambientVoice(a,'cycle',bike?.gain*.43*room.gain||0,bike?.pan||0,clamp(pace/3,.6,1.62));
   const rail=moving && trains.audible;
   const p=rail && Math.abs(lifeTime.value-rail.time)<.75 ? soundPose(rail.x,rail.z,44):null;
   ambientVoice(a,'rail',p?.gain*.52*room.gain||0,p?.pan||0);
@@ -62035,7 +62378,10 @@ function promptInspect(target) {
   if (target) $('inspectBtn').lastChild.textContent = 'Inspect ' + target.label;
 }
 function inspect() {
-  if (typeof sprint !== 'undefined' && sprint.active) return;
+  if (typeof sprint !== 'undefined' && sprint.active) {
+	if (sprint.run.free) bikeBell();
+	return;
+  }
   if (overlay.hidden && typeof useStreet === 'function' && useStreet()) return;
   if (!inspectTarget) return;
   const target = inspectTarget;
@@ -62076,6 +62422,10 @@ function menu(name) {
   $('inspect').hidden = name !== 'inspect';
   $('together').hidden = name !== 'together';
   if (name === 'map') {
+	if(typeof streetRiding==='function') {
+	  $('bikeMap').hidden=sprint.active && !streetRiding();
+	  $('bikeMap').textContent=streetRiding()?'Dismount':'Cycle from here';
+	}
 	if(typeof marketMap==='function') marketMap();
 	if(typeof printMap==='function') printMap();
 	$('stopSearch').value = '';
@@ -62107,10 +62457,10 @@ function safe(x, z, limit = 50) {
 // Guide mode marks a stop on the compass and counts down the distance
 // instead of jumping there. Choosing the same stop again, or R, clears it.
 function setGuide(s) {
-  if (typeof sprintEnd === 'function') sprintEnd();
+  if (typeof sprintEnd === 'function' && !sprint.run?.free) sprintEnd();
   guide = guide === s ? null : s;
   menu();
-  hint(guide ? 'Walk to ' + (stops.includes(s) || s.marketTrail ? s[0] : 'the map pin') + '. Follow the orange mark on the compass' : 'Guide cleared');
+  hint(guide ? (typeof streetRiding==='function' && streetRiding() ? 'Ride to ' : 'Walk to ') + (stops.includes(s) || s.marketTrail ? s[0] : 'the map pin') + '. Follow the orange mark on the compass' : 'Guide cleared');
 }
 function travel(stop) {
   for (const _ of journey(stop));
@@ -62137,14 +62487,14 @@ function* journey([name, area, x, z, yaw, pitch], snapshot) {
 }
 // Look preferences apply to mouse, touch, arrow keys and gamepad alike.
 const remappable = { W: 'Forward', A: 'Left', S: 'Back', D: 'Right', E: 'Use', Q: 'Inspect item', X: 'Drop', T: 'Delivery',
-  ...(typeof sprintStart === 'function' ? { B: 'Bike' } : {}) };
+  ...(typeof sprintStart === 'function' ? { B: 'Race', V: 'Free ride' } : {}) };
 const letterKeys = 'ABDEIKLOQSTUVWXYZ';
 function validKeys(input) {
   const map = {};
   for (const action of Object.keys(remappable)) {
-	// Preserve older custom mappings, including players who already used B.
-	const letter = action==='B' && !input?.B
-	  ? [...letterKeys].find(k=>k==='B' && !Object.values(map).includes(k)) ||
+	// Preserve older mappings that already use B or V for another action.
+	const letter = (action==='B' || action==='V') && !input?.[action]
+	  ? [...letterKeys].find(k=>k===action && !Object.values(map).includes(k)) ||
 		[...letterKeys].find(k=>!Object.values(map).includes(k))
 	  : input?.[action];
 	if (typeof letter !== 'string' || letter.length !== 1 || !letterKeys.includes(letter) ||
@@ -62346,7 +62696,7 @@ function turn(dx, dy, speed) {
   if (typeof sprint !== 'undefined' && sprint.active) {
 	sprint.run.hold=.55;
 	sprint.run.look=clamp(sprint.run.look+dx*speed,-1.24,1.24);
-	player.yaw=sprint.heading+sprint.run.look;
+	player.yaw=(sprint.run.free?sprint.run.heading:sprint.heading)+sprint.run.look;
   } else player.yaw += dx * speed;
   player.pitch = clamp(player.pitch - dy * speed, -1.45, 1.46);
   dirty = true;
@@ -62363,6 +62713,7 @@ function light() {
 }
 function bind() {
   if (typeof bindSprint === 'function') bindSprint();
+  if (typeof bindBike === 'function') bindBike();
   if (typeof bindTea === 'function') bindTea();
   if (typeof weatherAt === 'function') {
 	const pick = $('weatherPick'), apply = $('weatherApply');
@@ -62527,6 +62878,7 @@ function bind() {
 	}
 	if (!e.repeat) {
 	  if (overlay.hidden && typeof sprint !== 'undefined') {
+		if (k==='KeyV') return bikeMount();
 		if (k==='KeyB') return sprintStart();
 		if (sprint.active && k==='Escape') return sprintEnd();
 	  }
@@ -62594,7 +62946,7 @@ function bind() {
 	if (drag && !drag.moved && overlay.hidden) {
 	  const u=e.clientX/innerWidth, v=e.clientY/innerHeight;
 	  let used=false;
-	  if (typeof samples==='object' && !streetObjects.drink && !streetObjects.seat &&
+	  if ((typeof sprint==='undefined' || !sprint.active) && typeof samples==='object' && !streetObjects.drink && !streetObjects.seat &&
 		  !market.talking && !teaTrip.item?.transfer && teaTrip.item?.owner!=='held') {
 		const ray=new T.Vector3(2*u-1,1-2*v,.5).unproject(camera).sub(camera.position).normalize();
 		const hit=samples.held || sampleTarget(ray);
@@ -62678,6 +63030,7 @@ function gamepad(t) {
   else if (pressed(8)) menu(overlay.hidden || $('help').hidden ? 'help' : null);
   else if (pressed(1) && !overlay.hidden) menu();
   else if (pressed(1) && typeof sprint !== 'undefined' && sprint.active) sprintEnd();
+  else if (pressed(15) && overlay.hidden && typeof bikeMount==='function') bikeMount();
   else if (pressed(13) && overlay.hidden && typeof sprintStart==='function') sprintStart();
   else if (pressed(1) && typeof cancelStreet === 'function') cancelStreet();
   else if (pressed(4) && overlay.hidden && typeof examineDrink === 'function') examineDrink();
@@ -62745,7 +63098,8 @@ function step(t) {
   const forward = key('KeyW') - key('KeyS') + stick[1] + pad.move[1],
 	side = key('KeyD') - key('KeyA') + stick[0] + pad.move[0],
 	len = Math.hypot(forward, side);
-  if (typeof sprint !== 'undefined' && sprint.active) return sprintStep(t,forward,side);
+  if (typeof sprint !== 'undefined' && sprint.active)
+	return sprint.run.free ? bikeStep(t,forward,side) : sprintStep(t,forward,side);
   if (typeof samples === 'object' && samples.held && len > .12) sampleReset();
   if (typeof streetObjects !== 'undefined' && streetObjects.drink?.inspect && len > .12) examineDrink();
   if (typeof teaTrip !== 'undefined' && teaTrip.item?.inspect && len > .12) examineTea();
@@ -62824,7 +63178,14 @@ function dynamicResScale(now, since) {
   const target = look.cap ? Math.max(1000 / 60, d.refresh) : d.refresh;
   d.gaps.push(since);
   if (d.gaps.length > 6) d.gaps.shift();
-  if (d.gaps.length === 6) {
+  // Three consecutive GPU-bound stalls are long enough to cost a turn.
+  // Skip the intermediate resolution only when every sample is severe.
+  if (d.gaps.length === 3 && d.level < d.scales.length-1 &&
+	  d.gaps.every(ms => ms > Math.max(65, target*3, d.script*1.5))) {
+	d.level = d.scales.length-1;
+	d.gaps.length = 0;
+	d.held = 0;
+  } else if (d.gaps.length === 6) {
 	const median = [...d.gaps].sort((a, b) => a - b)[3];
 	if (median > target * 1.25 && d.level < d.scales.length - 1 && d.script < median * 0.8) {
 	  if (now - d.raised < 3000) d.wait = Math.min(d.wait * 2, 32000);
@@ -62967,6 +63328,7 @@ function shareSpot() {
 }
 function savePlace() {
   const { x, z, yaw, pitch } = player;
+  if(typeof streetRiding==='function' && streetRiding()) bikeCheckpoint();
   // Drop a spot link from the address bar once you walk away, so a reload
   // resumes where you are rather than where the link pointed. A new link
   // whose hashchange has not been handled yet stays: dropping it then would

@@ -122,7 +122,9 @@ function streetMixTick() {
     const p=soundPose(b.x,b.z,3.8);
     if(p.d<18 && (!bike || p.d<bike.d)) {bike=p;pace=b.v;}
   }
-  ambientVoice(a,'cycle',bike?.gain*.43*room.gain||0,bike?.pan||0,clamp(pace/3,.6,1.62));
+  const own=overlay.hidden && typeof streetRiding==='function' && streetRiding() ? sprint.run.speed : 0;
+  if(own>.45) ambientVoice(a,'cycle',Math.min(.31,own*.065)*room.gain,0,clamp(.58+own*.134,.6,1.8));
+  else ambientVoice(a,'cycle',bike?.gain*.43*room.gain||0,bike?.pan||0,clamp(pace/3,.6,1.62));
   const rail=moving && trains.audible;
   const p=rail && Math.abs(lifeTime.value-rail.time)<.75 ? soundPose(rail.x,rail.z,44):null;
   ambientVoice(a,'rail',p?.gain*.52*room.gain||0,p?.pan||0);

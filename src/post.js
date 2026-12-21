@@ -233,6 +233,9 @@ void main(){
   vec3 b0=(j+k+l+m)*.25,b1=(a+b+d+e)*.25,b2=(b+c+e+f)*.25,b3=(d+e+g+h)*.25,b4=(e+f+h+i)*.25;
   float w0=.5*weight(b0),w1=.125*weight(b1),w2=.125*weight(b2),w3=.125*weight(b3),w4=.125*weight(b4);
   vec3 s=(b0*w0+b1*w1+b2*w2+b3*w3+b4*w4)/(w0+w1+w2+w3+w4);
+  // A single non-finite HDR highlight would spread across hundreds of
+  // pixels through the bloom chain, then poison the eye adaptation.
+  if(any(isnan(s)) || any(isinf(s))) s=vec3(0.);
   float meter=log2(max(dot(s,vec3(.2126,.7152,.0722)),1e-5));
   float bright=max(s.r,max(s.g,s.b))*exposure;
   float soft=clamp(bright-threshold+knee,0.,2.*knee);

@@ -128,6 +128,10 @@ function streetTarget() {
     if(bin) return bin;
   }
   if (!drink && !carry) {
+    if(typeof parkedBikeTarget==='function') {
+      const bike=parkedBikeTarget();
+      if(bike) return bike;
+    }
     const pickup=looseTarget();
     if (pickup) return pickup;
   }
@@ -213,6 +217,7 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'bike') { bikeMount(true); return true; }
   if (kind === 'print') { usePrint(target); return true; }
   if (kind === 'chime') { useChime(target.note); return true; }
   if (kind === 'finish') { chooseFinish(target.person); return true; }

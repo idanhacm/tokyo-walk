@@ -830,7 +830,7 @@ function crowdSpawn(rnd, far) {
         speed = crowdLook(rnd, kind, place, mode, m.data, 0);
       slowest = Math.min(slowest, speed);
       Object.assign(m, {
-        on: true, agent, i, kind, phase: rnd(), speed: 0, x, z, h: agent.h, pose: 0, param: 0,
+        on: true, agent, i, kind, glance:0, greeted:null, phase: rnd(), speed: 0, x, z, h: agent.h, pose: 0, param: 0,
         lat: size === 1 ? 0 : size === 2 ? (i ? 0.3 : -0.3) : (i - 1) * 0.55, fore: size === 3 && i === 1 ? -0.25 : (rnd() - 0.5) * 0.2 * (size > 1), turn: 0,
         kimono: !!(m.data[4] & (1 << PEOPLE_ZONES.obi)), hold: null, talk: size > 1 && !bike && rnd() < 0.55, hy: 0,
       });
@@ -1190,6 +1190,13 @@ function crowdUpdate(dt) {
       if (a.bike) {
         m.phase = (m.phase + (a.v / (4 * PI * peopleBikeGeometry.wheel)) * dt) % 1;
         m.speed = a.v;
+        if(m.glance>0 || m.hy) {
+          const angle=crowdAngle(Math.atan2(player.x-m.x,m.z-player.z)-m.h);
+          const goal=m.glance>0 && Math.abs(angle)<2.2 ? -clamp(angle,-.66,.66) : 0;
+          m.hy+=(goal-m.hy)*Math.min(1,dt*5);
+          m.glance=Math.max(0,m.glance-dt);
+          if(!m.glance && Math.abs(m.hy)<.001) m.hy=0;
+        }
       } else {
         // The ankle in pFoot travels back exactly one scaled stride per
         // cycle in stance. Advance by the ground the body covered, even
@@ -1340,6 +1347,7 @@ function crowdWalk(a, dt, E, cells) {
   // The carrot: a point ahead on the walk line, on the next edge if needed;
   // quicker to the side with the walker close ahead.
   if(typeof freightAvoid==='function') freightAvoid(a,ux,uz);
+  if(typeof bikeGiveWay==='function') bikeGiveWay(a,ux,uz);
   const quick = a.squeeze > 0 ? 1.5 : 0.7;
   a.o += clamp(a.ot - a.o, -quick * dt, quick * dt);
   if (a.squeeze > 0) a.squeeze -= dt;
