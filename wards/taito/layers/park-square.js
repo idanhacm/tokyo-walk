@@ -226,6 +226,11 @@ float parkPrint(vec2 p, float cell, float seed, float turn, out float rim) {
     sand *= mix(1., .62, sWet);
     float sPuddle = parkWet * smoothstep(.7, .8, sWide.b * .7 + sMid.g * .4 - sPrint * .2) * (1. - sDrain);
     sand *= 1. - .45 * sPuddle;
+    // Sky occlusion fades away from the lip and machine plinths.
+    vec2 foot = vec2(abs(sq.x)-12.9,sq.y-30.);
+    float baseDist = length(max(abs(foot)-vec2(.54,.36),0.));
+    float binDist = length(foot-vec2(.98,0.))-.24;
+    sand *= .66 + .34 * smoothstep(0.,.27,min(kerbDist,min(baseDist,binDist)));
     diffuseColor.rgb *= sand;
     float sHeight = (grit - .5) * .0016 * sNear + sPeb.a * .004 * sNear - sPrint * .007 + sRim * .002 + sBars * .006;`,
       )
@@ -284,6 +289,16 @@ function parkSquare() {
       const [U, V] = ring[(i + 1) % ring.length];
       if (Math.hypot(U - u, V - v) < 0.05 || parkOnPath(...world((u + U) / 2, (v + V) / 2))) return;
       segment(u, v, U, V, (len) => box(0, -0.02, 0, len + 0.04, 0.075, 0.12, i % 2 ? 0x898782 : 0x8a8881));
+    });
+    // A pair of blue machines face the south approach, outside the
+    // central riding line. The sand shader uses these same footprints.
+    for(const side of [-1,1]) at(side*12.9,30,0,()=>{
+      obstacle(0,0,1.08,.72);
+      drinksMachine(2);
+      registerMachine(0,.36).park=true;
+      glassFront(1.02,1.86,.348);
+      luminaire(0,.72,.4,1.18);
+      parkBin(side*.98,0);
     });
     // The kerb: a body of granite blocks under a coping of slabs that
     // overhangs it a little on both sides.
@@ -362,12 +377,12 @@ function parkSquare() {
 // armrest.
 function parkBench(x, z) {
   for (const e of [-0.78, 0.78]) {
-    box(x, 0, z + e, 0.56, 0.47, 0.2, 0x8a8881);
-    box(x, 0.47, z + e, 0.64, 0.05, 0.12, dark);
+    box(x, 0, z + e, 0.56, 0.28, 0.2, 0x8a8881);
+    box(x, 0.28, z + e, 0.64, 0.05, 0.12, dark);
   }
-  for (let k = -2; k <= 2; k++) box(x + k * 0.128, 0.52, z, 0.108, 0.12, 2.1, wood);
-  box(x, 0.64, z, 0.4, 0.17, 0.045, dark);
-  box(x, 0.79, z, 0.44, 0.035, 0.07, dark);
+  for (let k = -2; k <= 2; k++) box(x + k * 0.128, 0.33, z, 0.108, 0.12, 2.1, wood);
+  box(x, 0.45, z, 0.4, 0.17, 0.045, dark);
+  box(x, 0.60, z, 0.44, 0.035, 0.07, dark);
 }
 // A litter bin of green-grey steel with its lid.
 function parkBin(x, z) {

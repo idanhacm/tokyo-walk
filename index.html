@@ -7529,7 +7529,7 @@ async function landmarks() {
 		at(-1973 + i * 4 + s * 19, -655 - i * 6.95 + s * 11, 0.51, () => {
 		  if (i % 2 === 0) {
 			lamp(0, 0, true);
-			benchSeat(0, 2.6, 2.1, .64);
+			benchSeat(0, 2.6, 2.1, .45, true);
 			parkBench(0, 2.6);
 			if (i % 4 === 2) parkBin(0.1, 4.35);
 		  } else tree(0, 0, 8);
@@ -7657,6 +7657,104 @@ function marketSpan(z, k) {
 	}
 	luminaire(0, 0, 0.89, 4.06);
   });
+}
+
+// A visitor can point out a machine, but only while that same person
+// is resting here. Only the four favourite drinks survive a new crowd.
+const benchBreak={key:'tokyo-walk:taito:round',mask:0,guest:null};
+try {
+  const mask=Number(localStorage.getItem(benchBreak.key));
+  if(Number.isInteger(mask) && mask>=0 && mask<=15) benchBreak.mask=mask;
+} catch {}
+function benchFavourite(m) {
+  return (m.agent.seed+m.i)&3;
+}
+function benchVisitor() {
+  if(player.pitch>.12 || player.pitch<-.95) return null;
+  const fx=Math.sin(player.yaw),fz=-Math.cos(player.yaw);
+  let best=Infinity,person;
+  for(const m of crowd.members) {
+	if(!m.on || m.pose!==3 || Math.abs(m.x-player.x)>3.8 || Math.abs(m.z-player.z)>3.8) continue;
+	// The root is between the shoes. Aim at the seated torso behind them.
+	const sx=Math.sin(m.h),sz=-Math.cos(m.h);
+	const dx=m.x-.4*sx-player.x,dz=m.z-.4*sz-player.z;
+	const d=dx*fx+dz*fz,side=Math.abs(dx*fz-dz*fx);
+	if(d<.55 || d>3.65 || side>.34 || dx*sx+dz*sz>-.35*d) continue;
+	const y=1.664+Math.tan(player.pitch)*d-m.data[23];
+	if(y<-.24 || y>1.13 || side+.05*d>=best) continue;
+	const dist=Math.hypot(dx,dz);
+	if(!streetReach(dx/dist,dz/dist,dist-.45)) continue;
+	best=side+.05*d;
+	person=m;
+  }
+  if(!person) return null;
+  const drink=streetObjects.drink, name=drinkTypes[benchFavourite(person)][0];
+  const action=person.shared!=null ? 'Chat again' : drink ? 'Offer '+drinkTypes[drink.flavor][0] :
+	benchBreak.guest===person ? 'Cancel · '+name : 'Chat · '+name+'?'+
+	(benchBreak.mask&(1<<benchFavourite(person))?' ✓':'');
+  return {kind:'visitor',person,action};
+}
+function benchGuide() {
+  const m=benchBreak.guest;
+  if(!m) return null;
+  if(!m.on || m.pose!==3 || m.agent.seed!==benchBreak.seed || Math.hypot(m.x-player.x,m.z-player.z)>85) {
+	benchBreak.guest=null;
+	return null;
+  }
+  const d=streetObjects.drink;
+  if(d && !d.box && (d.state==='held' || d.state==='raise')) {
+	benchBreak.back[0]=d.flavor===benchFavourite(m)?'Offer '+drinkTypes[d.flavor][0]:'Visitor wants '+drinkTypes[benchFavourite(m)][0];
+	return benchBreak.back;
+  }
+  return benchBreak.out;
+}
+function visitBench(m) {
+  const b=benchBreak,want=benchFavourite(m),name=drinkTypes[want][0],d=streetObjects.drink;
+  const count=()=>drinkTypes.filter((_,i)=>b.mask&(1<<i)).length+'/4';
+  m.param=3;
+  m.chat=4;
+  m.hy=-clamp(crowdAngle(Math.atan2(player.x-m.x,m.z-player.z)-m.h),-.62,.62);
+  soundAt('voice',m,.75,.9+.07*want);
+  dirty=true;
+  if(m.shared!=null) {
+	hint(m.shared===want ? ['That tea goes well with a warm senbei.','Just what I needed after the ride here.',
+	  'Listen to the fizz. It sounds like the jets!','That tastes like summer. Thank you!'][want] : 'Next time I’d love '+name+'.');
+  } else if(d) {
+	const unlocked=b.mask===15;
+	m.shared=d.flavor;
+	m.data[20]=(m.data[20]&~(3<<PEOPLE_F2.item)) | (2<<PEOPLE_F2.item);
+	removeDrink();
+	b.guest=null;
+	if(m.shared===want) {
+	  b.mask|=1<<want;
+	  try { localStorage.setItem(b.key,String(b.mask)); } catch {}
+	  if(!unlocked && b.mask===15) {
+		soundAt('cycleBell',m,.6,1,.15);
+		soundAt('cycleBell',m,.48,1.5,.33);
+		hint('4/4 favourites · Two-tone bike bell unlocked');
+	  } else hint(unlocked?'My favourite! Thanks for stopping.':'My favourite! · '+count()+' for a two-tone bike bell');
+	} else hint('I usually get '+name+'. I’ll try this instead!');
+	savePlace();
+  } else if(b.guest===m) {
+	b.guest=null;
+	hint('No worries. Enjoy your walk!');
+  } else {
+	b.guest=null;
+	let best=80,machine;
+	for(const bucket of streetObjects.machines.values()) for(const o of bucket) {
+	  const dist=Math.hypot(o.x-m.x,o.z-m.z);
+	  if(dist<best && clear(o.x-o.s,o.z+o.c,.23)) { best=dist; machine=o; }
+	}
+	if(machine) {
+	  b.guest=m;
+	  b.seed=m.agent.seed;
+	  b.out=['Find '+name,'Machine',machine.x,machine.z];
+	  b.back=['Offer '+name,'Visitor',m.x,m.z];
+	}
+	hint('I’d love '+name+'. '+(machine && !guide?'Follow the orange mark.':'Try a vending machine.'));
+  }
+  // Upload the changed pose even if ambient animation has gone to sleep.
+  crowdLists();
 }
 
 // Birds, part one: the bodies. One procedural bird, modelled at the size of
@@ -13633,7 +13731,11 @@ function drinkStep(t) {
   if (d.state === 'sip' && prev < .16 && d.t >= .16) streetSound('tab');
   if (d.state === 'drop' && d.t >= .62) d.state = 'tray';
   if (d.state === 'raise' && !d.resume && prev < .21 && d.t >= .21) streetSound('rattle',.12,.52);
-  if (d.state === 'raise' && d.t >= .56) d.state = d.resume || 'held';
+  if (d.state === 'raise' && d.t >= .56) {
+	d.state = d.resume || 'held';
+	if(!d.resume && d.machine?.park && !benchBreak.guest)
+	  hint('Offer a drink to someone resting by the fountain');
+  }
   if (d.state === 'sip' && d.t >= 1.62) d.state = 'empty';
   if (d.state === 'return' && d.t >= .42) removeDrink();
   if (d.state === 'recycle' && d.t >= .72) {
@@ -14601,6 +14703,7 @@ function bikeBell() {
   if(r.bell>.85) return;
   r.bell=1.45;
   soundAt('cycleBell',player,.75);
+  if(typeof benchBreak!=='undefined' && benchBreak.mask===15) soundAt('cycleBell',player,.52,1.5,.17);
   // Let one visible passing rider answer. Crowd slots are pooled, so
   // remember the spawn seed rather than greeting a replacement rider.
   let best=10;
@@ -23998,9 +24101,9 @@ function placeAt(o, mesh, x, y, z) {
   mesh.position.set(o.x + o.c * x - o.s * z, y, o.z + o.s * x + o.c * z);
   mesh.rotation.set(0, -Math.atan2(o.s, o.c), 0);
 }
-function benchSeat(x, z, length, top) {
+function benchSeat(x, z, length, top, divider=false) {
   obstacle(x, z, .65, length);
-  streetObjects.benches.push({ ...streetObject(x, z, -PI / 2), length, top });
+  streetObjects.benches.push({ ...streetObject(x, z, -PI / 2), length, top, divider });
 }
 function slidingFront() {
   const door = { ...streetObject(0, .078), open: 0, goal: 0, leaves: [] };
@@ -24079,9 +24182,11 @@ function registerMachine(x, z, width = .936, glassZ) {
   if (!streetObjects.machines.has(id)) streetObjects.machines.set(id, []);
   const bucket = streetObjects.machines.get(id);
   // The street detail pass may rebuild a sector after a walk away and back.
-  if (bucket.some((m) => Math.hypot(m.x - o.x, m.z - o.z) < .01)) return;
+  const existing=bucket.find(m=>Math.hypot(m.x-o.x,m.z-o.z)<.01);
+  if(existing) return existing;
   bucket.push(o);
   if (glassZ !== undefined) glassFront(width, 1.74, glassZ);
+  return o;
 }
 function nearMachine(o) {
   const [u, v] = relativeTo(o, player.x, player.z);
@@ -24176,6 +24281,10 @@ function streetTarget() {
 	return choice;
   }
   for (const o of doors) consider(o, 'door');
+  if (!choice && !carry && (!drink || sip) && typeof benchVisitor==='function') {
+	const visitor=benchVisitor();
+	if(visitor) return visitor;
+  }
   for (const o of benches) consider(o, 'bench');
   if (!reading && !choice && typeof residentTarget==='function') {
 	const talk=residentTarget();
@@ -24197,7 +24306,7 @@ function promptStreet() {
   $('dropItem').hidden = target?.kind==='talk' || !droppingAllowed() || !!item?.box;
   $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
-  $('streetActions').toggleAttribute?.('data-print',target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit');
+  $('streetActions').toggleAttribute?.('data-print',target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
 function useStreet() {
@@ -24205,6 +24314,7 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'visitor') { visitBench(target.person); return true; }
   if (kind === 'exhibit') { hangBird(target.i); return true; }
   if (kind === 'bird') { useBird(target); return true; }
   if (kind === 'bike') { bikeMount(true); return true; }
@@ -24233,6 +24343,7 @@ function useStreet() {
   return true;
 }
 function cancelStreet(travel = false, carry = false) {
+  if(typeof benchBreak!=='undefined') benchBreak.guest=null;
   if(typeof birdLens==='function') birdLens(false);
   chimeReset();
   grillReset();
@@ -24897,6 +25008,11 @@ float parkPrint(vec2 p, float cell, float seed, float turn, out float rim) {
 	sand *= mix(1., .62, sWet);
 	float sPuddle = parkWet * smoothstep(.7, .8, sWide.b * .7 + sMid.g * .4 - sPrint * .2) * (1. - sDrain);
 	sand *= 1. - .45 * sPuddle;
+	// Sky occlusion fades away from the lip and machine plinths.
+	vec2 foot = vec2(abs(sq.x)-12.9,sq.y-30.);
+	float baseDist = length(max(abs(foot)-vec2(.54,.36),0.));
+	float binDist = length(foot-vec2(.98,0.))-.24;
+	sand *= .66 + .34 * smoothstep(0.,.27,min(kerbDist,min(baseDist,binDist)));
 	diffuseColor.rgb *= sand;
 	float sHeight = (grit - .5) * .0016 * sNear + sPeb.a * .004 * sNear - sPrint * .007 + sRim * .002 + sBars * .006;`,
 	  )
@@ -24955,6 +25071,16 @@ function parkSquare() {
 	  const [U, V] = ring[(i + 1) % ring.length];
 	  if (Math.hypot(U - u, V - v) < 0.05 || parkOnPath(...world((u + U) / 2, (v + V) / 2))) return;
 	  segment(u, v, U, V, (len) => box(0, -0.02, 0, len + 0.04, 0.075, 0.12, i % 2 ? 0x898782 : 0x8a8881));
+	});
+	// A pair of blue machines face the south approach, outside the
+	// central riding line. The sand shader uses these same footprints.
+	for(const side of [-1,1]) at(side*12.9,30,0,()=>{
+	  obstacle(0,0,1.08,.72);
+	  drinksMachine(2);
+	  registerMachine(0,.36).park=true;
+	  glassFront(1.02,1.86,.348);
+	  luminaire(0,.72,.4,1.18);
+	  parkBin(side*.98,0);
 	});
 	// The kerb: a body of granite blocks under a coping of slabs that
 	// overhangs it a little on both sides.
@@ -25033,12 +25159,12 @@ function parkSquare() {
 // armrest.
 function parkBench(x, z) {
   for (const e of [-0.78, 0.78]) {
-	box(x, 0, z + e, 0.56, 0.47, 0.2, 0x8a8881);
-	box(x, 0.47, z + e, 0.64, 0.05, 0.12, dark);
+	box(x, 0, z + e, 0.56, 0.28, 0.2, 0x8a8881);
+	box(x, 0.28, z + e, 0.64, 0.05, 0.12, dark);
   }
-  for (let k = -2; k <= 2; k++) box(x + k * 0.128, 0.52, z, 0.108, 0.12, 2.1, wood);
-  box(x, 0.64, z, 0.4, 0.17, 0.045, dark);
-  box(x, 0.79, z, 0.44, 0.035, 0.07, dark);
+  for (let k = -2; k <= 2; k++) box(x + k * 0.128, 0.33, z, 0.108, 0.12, 2.1, wood);
+  box(x, 0.45, z, 0.4, 0.17, 0.045, dark);
+  box(x, 0.60, z, 0.44, 0.035, 0.07, dark);
 }
 // A litter bin of green-grey steel with its lid.
 function parkBin(x, z) {
@@ -27358,7 +27484,7 @@ if (pCycle) {
   oP = vec3(0., pHip, -.47 / pHs);
   pTilt = -.12;
   pLean = .16 + pLook.z + .01 * sin(pT * 1.3);
-  pHeadTurn = .5 * sin(pT * .19) * smoothstep(.1, .8, sin(pT * .07 + pLook.w * 9.)) + pLookYaw;
+  pHeadTurn = pParam == 3. ? pLookYaw : .5 * sin(pT * .19) * smoothstep(.1, .8, sin(pT * .07 + pLook.w * 9.)) + pLookYaw;
 } else {
   fL = pFoot(pPhase, pS, pBeta, pWidthK, pWalk, pSpeed, pRun);
   fR = pFoot(fract(pPhase + .5), pS, pBeta, -pWidthK, pWalk, pSpeed, pRun);
@@ -27399,7 +27525,7 @@ if (pCycle) {
 }
 Rp = pRy(pYaw) * pRz(pRoll) * pRx(pTilt);
 if (pPhone || (pSit && abs(pParam - 1.) < .5)) pHeadDown = .45;
-else if (pSit) pHeadDown = .1;
+else if (pSit) pHeadDown = pParam == 3. ? -.19 + .06 * sin(pT * 4.) : .1;
 if (pIdle > .5 && !pSit && pParam > .5 && pParam < 2.5) pHeadDown += .18;
 pHeadDown += .045 * sin(pT * 4.3) * pTalk;
 if (pStand > 0. && pParam < .5 && pGest > .65 && pGest < .73) pHeadDown += .32 * pGenv;
@@ -27441,6 +27567,12 @@ if (pBone == 13) {
 	if (pCycle) { swing = .95; elbow = .3; abd = .17; twist = 0.; }
 	// Seated: forearms on the thighs, or a phone held up.
 	if (pSit) { swing = .46; elbow = .95; abd = .1; twist = .12; if (side < 0. && abs(pParam - 1.) < .5) { swing = .5; elbow = 1.75; abd = .16; twist = 0.; } }
+	if (pSit && side < 0. && pItem == 2u && pParam != 1.) {
+	  // Keep the drink upright and lift it in greeting.
+	  swing = pParam == 3. ? .48 : .27;
+	  elbow = 1.46 - swing;
+	  abd = .18;
+	}
 	if (side < 0. && pPhone) { swing = .42; elbow = 1.8; abd = .16; }
 	if (side < 0. && pUmb > .5 && !pSit) { swing = mix(.36, swing, pLower); elbow = mix(1.42, elbow, pLower); abd = mix(.12, abd, pLower); }
 	if (side > 0. && pIdle > .5 && !pSit && pParam > 1.5 && pParam < 2.5 && !handBag) { swing = .25; elbow = 1.6; abd = .2; }
@@ -29481,7 +29613,7 @@ function peopleShadowMaterial() {
 	vertexShader: `attribute vec4 sMove;
 attribute vec4 sSize;
 uniform vec4 peopleLod;
-varying vec3 vS;
+varying vec4 vS;
 void main() {
   vec2 away = sMove.xz - cameraPosition.xz;
   float d2 = dot(away, away);
@@ -29489,13 +29621,19 @@ void main() {
   float c = cos(sMove.w), s = sin(sMove.w);
   vec2 q = position.xz * sSize.xy;
   vec3 w = vec3(sMove.x - c * q.x + s * q.y, sMove.y + .012, sMove.z - s * q.x - c * q.y);
-  vS = vec3(position.xz, sSize.z * (1. - smoothstep(.45, 1., sqrt(d2) / sqrt(peopleLod.y))));
+  // Seated shadows extend from behind the seat to both planted feet.
+  float seated = float(abs(sSize.y - .65) < .001);
+  vS = vec4(position.xz, sSize.z * (1. - smoothstep(.45, 1., sqrt(d2) / sqrt(peopleLod.y))), seated);
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.);
 }`,
-	fragmentShader: `varying vec3 vS;
+	fragmentShader: `varying vec4 vS;
 void main() {
   float r = length(vS.xy);
   float a = vS.z * (1. - smoothstep(.15, 1., r)) * (.75 + .25 * (1. - smoothstep(0., .35, r)));
+  if(vS.w > .5) {
+	vec2 shoe = vec2(abs(vS.x)-.28, vS.y-.52) * vec2(3.5,3.05);
+	a = max(a*.66, vS.z * (1.-smoothstep(.22,1.,length(shoe))));
+  }
   gl_FragColor = vec4(vec3(1. - a), 1.);
 }`,
 	transparent: true,
@@ -30809,6 +30947,12 @@ function crowdUpdate(dt) {
 // shop fronts now and then on a shopping street. Positive is to the left.
 function crowdHead(a, m, dt) {
   let want = 0;
+  if(a.state===3 && m.chat>0) {
+	m.chat=Math.max(0,m.chat-dt);
+	const rel=crowdAngle(Math.atan2(player.x-m.x,m.z-player.z)-m.h);
+	if(Math.abs(rel)<1.55) want=-clamp(rel,-.62,.62);
+	if(!m.chat) m.param=0;
+  }
   if (a.state === 0 || a.state === 2) {
 	want = -clamp((a.lead || 0) * 0.9, -0.7, 0.7);
 	const dx = player.x - m.x,
@@ -31246,14 +31390,22 @@ function crowdLists() {
 	// A sitter's shade lies under the seat, behind the feet.
 	const back = a.state === 3 ? 0.28 : 0;
 	shade[0] = m.x - Math.sin(m.h) * back;
-	shade[1] = y;
+	// The square's sand is at zero, 16 mm above the street base.
+	// Lift the decals there without changing the seat height or gait.
+	let floor=y;
+	if(y<0 && Math.abs(m.x+1951)<70 && Math.abs(m.z+692)<85) {
+	  const dx=m.x+1951,dz=m.z+692;
+	  const u=dx*.872745+dz*.488177,v=dz*.872745-dx*.488177;
+	  if(Math.abs(u)<30 && v> -48 && v<72) floor=0;
+	}
+	shade[1] = floor;
 	shade[2] = m.z + Math.cos(m.h) * back;
 	shade[3] = m.h;
 	const H = m.data[0];
 	shade[4] = a.bike ? 0.36 : 0.28 + 0.06 * H;
-	shade[5] = a.bike ? 1.0 : 0.3 + 0.18 * Math.min(1, m.speed);
+	shade[5] = back ? .65 : a.bike ? 1.0 : 0.3 + 0.18 * Math.min(1, m.speed);
 	shade[6] = dark;
-	shade[7] = a.bike ? 1.75 : H;
+	shade[7] = back ? m.data[23]+.53*H : a.bike ? 1.75 : H;
 	write(sh, shade);
 	if (a.bike) {
 	  bike[0] = m.x;
@@ -31713,7 +31865,7 @@ function crowdFixedSeats() {
 	  const ox = -1973 + i * 4 + s * 19,
 		oz = -655 - i * 6.95 + s * 11;
 	  for (const side of [-1, 1])
-		add([-0.5, 0.5].map((t) => (side > 0 ? crowdSeatAt(ox, oz, a - PI / 2, -(2.6 + t), 0.1, 0.64) : crowdSeatAt(ox, oz, a + PI / 2, 2.6 + t, 0.1, 0.64))));
+		add([-0.5, 0.5].map((t) => (side > 0 ? crowdSeatAt(ox, oz, a - PI / 2, -(2.6 + t), 0.1, 0.45) : crowdSeatAt(ox, oz, a + PI / 2, 2.6 + t, 0.1, 0.45))));
 	}
   return (crowdSeats.fixed = out);
 }
@@ -31777,7 +31929,7 @@ function crowdSitDown(rnd, S, far) {
 	// Nobody sits under an open umbrella.
 	m.data[4] = m.data[4] & ~(1 << PEOPLE_ZONES.umbrella);
 	Object.assign(m, {
-	  on: true, agent, i, kind, phase: rnd(), speed: 0, x: p.x, z: p.z, h: p.h, pose: 3, param: rnd() < 0.35 ? 1 : 0,
+	  on: true, agent, i, kind, shared:null, chat:0, phase: rnd(), speed: 0, x: p.x, z: p.z, h: p.h, pose: 3, param: rnd() < 0.35 ? 1 : 0,
 	  lat: 0, fore: 0, turn: 0, kimono: !!(m.data[4] & (1 << PEOPLE_ZONES.obi)),
 	});
 	agent.members.push(m);
@@ -31787,6 +31939,8 @@ function crowdSitDown(rnd, S, far) {
 }
 // Seated: the time runs; when it is up they go while nobody is looking.
 function crowdSit(a, dt) {
+  if(typeof benchBreak!=='undefined' && benchBreak.guest?.agent===a && benchBreak.seed===a.seed &&
+	  Math.hypot(a.x-player.x,a.z-player.z)<85) return;
   a.timer -= dt;
   if (a.timer > 0) return;
   if (Math.hypot(a.x - player.x, a.z - player.z) > 25 && !crowdSeen(a.x, a.z)) crowdDrop(a);
@@ -36044,7 +36198,7 @@ function benchFree(o,u) {
 }
 function benchSpot(o,aim) {
   const u=clamp(aim,-.76,.76);
-  if (o.top<=.62 || Math.abs(u)>=.32) return u;
+  if ((!o.divider && o.top<=.62) || Math.abs(u)>=.32) return u;
   const preferred=u<-.001 ? -.46 : .46;
   return benchFree(o,preferred) ? preferred : -preferred;
 }
@@ -62452,17 +62606,20 @@ function bigMap() {
   arrow(c, px(player.x), pz(player.z), 1.12);
 }
 function hud() {
+  // A nearby visitor's directions never replace a map pin or saved route.
+  const visitor=typeof benchGuide==='function' && benchGuide();
+  const destination=guide || visitor;
   const { x, z, yaw } = player,
 	c = $('mini').getContext('2d');
   c.fillStyle = '#13242e';
   c.fillRect(0, 0, 360, 360);
   c.drawImage(mapImage, px(x) * 3 - 69, pz(z) * 3 - 69, 138, 138, 0, 0, 360, 360);
-  if (guide) {
+  if (destination) {
 	// Mark the guided stop on the north-up minimap, pinned to the rim when
 	// it lies beyond the visible area.
 	const k = (3 * 360) / 138,
-	  gx = (px(guide[2]) - px(x)) * k,
-	  gz = (pz(guide[3]) - pz(z)) * k,
+	  gx = (px(destination[2]) - px(x)) * k,
+	  gz = (pz(destination[3]) - pz(z)) * k,
 	  far = Math.hypot(gx, gz),
 	  r = far > 160 ? 160 / far : 1;
 	c.beginPath();
@@ -62487,9 +62644,9 @@ function hud() {
 	if (i % 4 === 0 && X > 15 && X < 597)
 	  ctx.fillText(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][(((i / 4) % 8) + 8) % 8], X, 34);
   }
-  if (guide) {
+  if (destination) {
 	// Bearing to the guided stop, clockwise from north (z points south).
-	const b = (Math.atan2(guide[2] - x, -(guide[3] - z)) * 180) / PI,
+	const b = (Math.atan2(destination[2] - x, -(destination[3] - z)) * 180) / PI,
 	  off = ((((b - d) % 360) + 540) % 360) - 180,
 	  gx = 306 + clamp(off, -98, 98) * 2.97;
 	ctx.fillStyle = '#ff8f5c';
@@ -62543,14 +62700,17 @@ function hud() {
 	$('announce').textContent = place + ', ' + (nearest < 175 ? stop[1] : ward.japanese);
   }
   $('street').textContent = nearest < 175 ? stop[1] : 'Tokyo · ' + ward.japanese;
-  if (guide) {
-	const left = Math.hypot(guide[2] - x, guide[3] - z);
+  if (destination && destination!==guide) {
+	const left=Math.hypot(destination[2]-x,destination[3]-z);
+	$('street').textContent=destination[0]+' · '+Math.round(left)+' m';
+  } else if (destination) {
+	const left = Math.hypot(destination[2] - x, destination[3] - z);
 	const delivery = typeof teaGuiding === 'function' && teaGuiding();
-	if ((delivery && left < 3) || (guide.marketTrail && left < 1.8)) $('street').textContent = guide[0] + ' · ' + guide[1];
+	if ((delivery && left < 3) || (guide.marketTrail && left < 1.8)) $('street').textContent = destination[0] + ' · ' + destination[1];
 	else if (!delivery && !guide.marketTrail && left < 15) {
-	  hint('You reached ' + (stops.includes(guide) ? guide[0] : 'the map pin'));
+	  hint('You reached ' + (stops.includes(guide) ? destination[0] : 'the map pin'));
 	  guide = null;
-	} else $('street').textContent = guide[0] + ' · ' + (delivery || guide.marketTrail ? Math.round(left) + ' m' : left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
+	} else $('street').textContent = destination[0] + ' · ' + (delivery || guide.marketTrail ? Math.round(left) + ' m' : left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
   }
 }
 // Puts the camera at the player's eye.

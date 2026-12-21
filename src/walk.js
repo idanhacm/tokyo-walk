@@ -170,17 +170,20 @@ function bigMap() {
   arrow(c, px(player.x), pz(player.z), 1.12);
 }
 function hud() {
+  // A nearby visitor's directions never replace a map pin or saved route.
+  const visitor=typeof benchGuide==='function' && benchGuide();
+  const destination=guide || visitor;
   const { x, z, yaw } = player,
     c = $('mini').getContext('2d');
   c.fillStyle = '#13242e';
   c.fillRect(0, 0, 360, 360);
   c.drawImage(mapImage, px(x) * 3 - 69, pz(z) * 3 - 69, 138, 138, 0, 0, 360, 360);
-  if (guide) {
+  if (destination) {
     // Mark the guided stop on the north-up minimap, pinned to the rim when
     // it lies beyond the visible area.
     const k = (3 * 360) / 138,
-      gx = (px(guide[2]) - px(x)) * k,
-      gz = (pz(guide[3]) - pz(z)) * k,
+      gx = (px(destination[2]) - px(x)) * k,
+      gz = (pz(destination[3]) - pz(z)) * k,
       far = Math.hypot(gx, gz),
       r = far > 160 ? 160 / far : 1;
     c.beginPath();
@@ -205,9 +208,9 @@ function hud() {
     if (i % 4 === 0 && X > 15 && X < 597)
       ctx.fillText(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][(((i / 4) % 8) + 8) % 8], X, 34);
   }
-  if (guide) {
+  if (destination) {
     // Bearing to the guided stop, clockwise from north (z points south).
-    const b = (Math.atan2(guide[2] - x, -(guide[3] - z)) * 180) / PI,
+    const b = (Math.atan2(destination[2] - x, -(destination[3] - z)) * 180) / PI,
       off = ((((b - d) % 360) + 540) % 360) - 180,
       gx = 306 + clamp(off, -98, 98) * 2.97;
     ctx.fillStyle = '#ff8f5c';
@@ -261,14 +264,17 @@ function hud() {
     $('announce').textContent = place + ', ' + (nearest < 175 ? stop[1] : ward.japanese);
   }
   $('street').textContent = nearest < 175 ? stop[1] : 'Tokyo · ' + ward.japanese;
-  if (guide) {
-    const left = Math.hypot(guide[2] - x, guide[3] - z);
+  if (destination && destination!==guide) {
+    const left=Math.hypot(destination[2]-x,destination[3]-z);
+    $('street').textContent=destination[0]+' · '+Math.round(left)+' m';
+  } else if (destination) {
+    const left = Math.hypot(destination[2] - x, destination[3] - z);
     const delivery = typeof teaGuiding === 'function' && teaGuiding();
-    if ((delivery && left < 3) || (guide.marketTrail && left < 1.8)) $('street').textContent = guide[0] + ' · ' + guide[1];
+    if ((delivery && left < 3) || (guide.marketTrail && left < 1.8)) $('street').textContent = destination[0] + ' · ' + destination[1];
     else if (!delivery && !guide.marketTrail && left < 15) {
-      hint('You reached ' + (stops.includes(guide) ? guide[0] : 'the map pin'));
+      hint('You reached ' + (stops.includes(guide) ? destination[0] : 'the map pin'));
       guide = null;
-    } else $('street').textContent = guide[0] + ' · ' + (delivery || guide.marketTrail ? Math.round(left) + ' m' : left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
+    } else $('street').textContent = destination[0] + ' · ' + (delivery || guide.marketTrail ? Math.round(left) + ' m' : left < 1000 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1) + ' km');
   }
 }
 // Puts the camera at the player's eye.

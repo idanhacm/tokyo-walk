@@ -702,7 +702,7 @@ async function landmarks() {
         at(-1973 + i * 4 + s * 19, -655 - i * 6.95 + s * 11, 0.51, () => {
           if (i % 2 === 0) {
             lamp(0, 0, true);
-            benchSeat(0, 2.6, 2.1, .64);
+            benchSeat(0, 2.6, 2.1, .45, true);
             parkBench(0, 2.6);
             if (i % 4 === 2) parkBin(0.1, 4.35);
           } else tree(0, 0, 8);

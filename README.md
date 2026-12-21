@@ -14,6 +14,12 @@ Press **V**, tap **Bike**, or use **D-pad right** on open ground. You start wher
 
 Pick a map guide while riding, or just explore. Press **Esc**, gamepad **B** or **Dismount** to keep exploring on foot. Where there’s room, the bike stays beside you. Look down at it and use the action to ride again. Your total cycling distance is stored locally when storage is available. Fast travel and reloading return you to walking. **B** on the keyboard still starts the separate Sumida Sprint.
 
+## Take a break in Ueno
+
+Walk up to someone sitting by the fountain or on a bench and face them. Press **E**, gamepad **A** or tap **Chat** to find out what they like. With no other guide active, the orange mark points to a nearby vending machine. Aim at a can, dispense it and take it from the tray. Follow the mark back and offer the unopened drink. Try another flavour to hear a different response.
+
+Match all four favourites to unlock a two-tone bell on the street bike. A check mark means you already matched that flavour. The set stays in this browser when storage is available. You can cancel with the same visitor or just walk away. There’s no timer, and the directions disappear when you leave the area.
+
 ## Three Lights
 
 Choose **Photo walk** on the map with empty hands. Isao needs three pictures for a folding fan. Centre the Kaminarimon lantern, turn right and look up for Skytree from the Sumida, and frame the fountain in Ueno Park. Press **E**, gamepad **A** or tap **Capture** when lined up. Return to **Photo walk** for the next stop, or walk to it yourself.

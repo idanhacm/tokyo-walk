@@ -14,9 +14,9 @@ function placeAt(o, mesh, x, y, z) {
   mesh.position.set(o.x + o.c * x - o.s * z, y, o.z + o.s * x + o.c * z);
   mesh.rotation.set(0, -Math.atan2(o.s, o.c), 0);
 }
-function benchSeat(x, z, length, top) {
+function benchSeat(x, z, length, top, divider=false) {
   obstacle(x, z, .65, length);
-  streetObjects.benches.push({ ...streetObject(x, z, -PI / 2), length, top });
+  streetObjects.benches.push({ ...streetObject(x, z, -PI / 2), length, top, divider });
 }
 function slidingFront() {
   const door = { ...streetObject(0, .078), open: 0, goal: 0, leaves: [] };
@@ -95,9 +95,11 @@ function registerMachine(x, z, width = .936, glassZ) {
   if (!streetObjects.machines.has(id)) streetObjects.machines.set(id, []);
   const bucket = streetObjects.machines.get(id);
   // The street detail pass may rebuild a sector after a walk away and back.
-  if (bucket.some((m) => Math.hypot(m.x - o.x, m.z - o.z) < .01)) return;
+  const existing=bucket.find(m=>Math.hypot(m.x-o.x,m.z-o.z)<.01);
+  if(existing) return existing;
   bucket.push(o);
   if (glassZ !== undefined) glassFront(width, 1.74, glassZ);
+  return o;
 }
 function nearMachine(o) {
   const [u, v] = relativeTo(o, player.x, player.z);
@@ -192,6 +194,10 @@ function streetTarget() {
     return choice;
   }
   for (const o of doors) consider(o, 'door');
+  if (!choice && !carry && (!drink || sip) && typeof benchVisitor==='function') {
+    const visitor=benchVisitor();
+    if(visitor) return visitor;
+  }
   for (const o of benches) consider(o, 'bench');
   if (!reading && !choice && typeof residentTarget==='function') {
     const talk=residentTarget();
@@ -213,7 +219,7 @@ function promptStreet() {
   $('dropItem').hidden = target?.kind==='talk' || !droppingAllowed() || !!item?.box;
   $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
-  $('streetActions').toggleAttribute?.('data-print',target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit');
+  $('streetActions').toggleAttribute?.('data-print',target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
 function useStreet() {
@@ -221,6 +227,7 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'visitor') { visitBench(target.person); return true; }
   if (kind === 'exhibit') { hangBird(target.i); return true; }
   if (kind === 'bird') { useBird(target); return true; }
   if (kind === 'bike') { bikeMount(true); return true; }
@@ -249,6 +256,7 @@ function useStreet() {
   return true;
 }
 function cancelStreet(travel = false, carry = false) {
+  if(typeof benchBreak!=='undefined') benchBreak.guest=null;
   if(typeof birdLens==='function') birdLens(false);
   chimeReset();
   grillReset();

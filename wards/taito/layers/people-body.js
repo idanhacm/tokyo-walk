@@ -1832,7 +1832,7 @@ if (pCycle) {
   oP = vec3(0., pHip, -.47 / pHs);
   pTilt = -.12;
   pLean = .16 + pLook.z + .01 * sin(pT * 1.3);
-  pHeadTurn = .5 * sin(pT * .19) * smoothstep(.1, .8, sin(pT * .07 + pLook.w * 9.)) + pLookYaw;
+  pHeadTurn = pParam == 3. ? pLookYaw : .5 * sin(pT * .19) * smoothstep(.1, .8, sin(pT * .07 + pLook.w * 9.)) + pLookYaw;
 } else {
   fL = pFoot(pPhase, pS, pBeta, pWidthK, pWalk, pSpeed, pRun);
   fR = pFoot(fract(pPhase + .5), pS, pBeta, -pWidthK, pWalk, pSpeed, pRun);
@@ -1873,7 +1873,7 @@ if (pCycle) {
 }
 Rp = pRy(pYaw) * pRz(pRoll) * pRx(pTilt);
 if (pPhone || (pSit && abs(pParam - 1.) < .5)) pHeadDown = .45;
-else if (pSit) pHeadDown = .1;
+else if (pSit) pHeadDown = pParam == 3. ? -.19 + .06 * sin(pT * 4.) : .1;
 if (pIdle > .5 && !pSit && pParam > .5 && pParam < 2.5) pHeadDown += .18;
 pHeadDown += .045 * sin(pT * 4.3) * pTalk;
 if (pStand > 0. && pParam < .5 && pGest > .65 && pGest < .73) pHeadDown += .32 * pGenv;
@@ -1915,6 +1915,12 @@ if (pBone == 13) {
     if (pCycle) { swing = .95; elbow = .3; abd = .17; twist = 0.; }
     // Seated: forearms on the thighs, or a phone held up.
     if (pSit) { swing = .46; elbow = .95; abd = .1; twist = .12; if (side < 0. && abs(pParam - 1.) < .5) { swing = .5; elbow = 1.75; abd = .16; twist = 0.; } }
+    if (pSit && side < 0. && pItem == 2u && pParam != 1.) {
+      // Keep the drink upright and lift it in greeting.
+      swing = pParam == 3. ? .48 : .27;
+      elbow = 1.46 - swing;
+      abd = .18;
+    }
     if (side < 0. && pPhone) { swing = .42; elbow = 1.8; abd = .16; }
     if (side < 0. && pUmb > .5 && !pSit) { swing = mix(.36, swing, pLower); elbow = mix(1.42, elbow, pLower); abd = mix(.12, abd, pLower); }
     if (side > 0. && pIdle > .5 && !pSit && pParam > 1.5 && pParam < 2.5 && !handBag) { swing = .25; elbow = 1.6; abd = .2; }
@@ -3955,7 +3961,7 @@ function peopleShadowMaterial() {
     vertexShader: `attribute vec4 sMove;
 attribute vec4 sSize;
 uniform vec4 peopleLod;
-varying vec3 vS;
+varying vec4 vS;
 void main() {
   vec2 away = sMove.xz - cameraPosition.xz;
   float d2 = dot(away, away);
@@ -3963,13 +3969,19 @@ void main() {
   float c = cos(sMove.w), s = sin(sMove.w);
   vec2 q = position.xz * sSize.xy;
   vec3 w = vec3(sMove.x - c * q.x + s * q.y, sMove.y + .012, sMove.z - s * q.x - c * q.y);
-  vS = vec3(position.xz, sSize.z * (1. - smoothstep(.45, 1., sqrt(d2) / sqrt(peopleLod.y))));
+  // Seated shadows extend from behind the seat to both planted feet.
+  float seated = float(abs(sSize.y - .65) < .001);
+  vS = vec4(position.xz, sSize.z * (1. - smoothstep(.45, 1., sqrt(d2) / sqrt(peopleLod.y))), seated);
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.);
 }`,
-    fragmentShader: `varying vec3 vS;
+    fragmentShader: `varying vec4 vS;
 void main() {
   float r = length(vS.xy);
   float a = vS.z * (1. - smoothstep(.15, 1., r)) * (.75 + .25 * (1. - smoothstep(0., .35, r)));
+  if(vS.w > .5) {
+    vec2 shoe = vec2(abs(vS.x)-.28, vS.y-.52) * vec2(3.5,3.05);
+    a = max(a*.66, vS.z * (1.-smoothstep(.22,1.,length(shoe))));
+  }
   gl_FragColor = vec4(vec3(1. - a), 1.);
 }`,
     transparent: true,

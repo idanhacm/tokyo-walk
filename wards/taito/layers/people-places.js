@@ -297,7 +297,7 @@ function crowdFixedSeats() {
       const ox = -1973 + i * 4 + s * 19,
         oz = -655 - i * 6.95 + s * 11;
       for (const side of [-1, 1])
-        add([-0.5, 0.5].map((t) => (side > 0 ? crowdSeatAt(ox, oz, a - PI / 2, -(2.6 + t), 0.1, 0.64) : crowdSeatAt(ox, oz, a + PI / 2, 2.6 + t, 0.1, 0.64))));
+        add([-0.5, 0.5].map((t) => (side > 0 ? crowdSeatAt(ox, oz, a - PI / 2, -(2.6 + t), 0.1, 0.45) : crowdSeatAt(ox, oz, a + PI / 2, 2.6 + t, 0.1, 0.45))));
     }
   return (crowdSeats.fixed = out);
 }
@@ -361,7 +361,7 @@ function crowdSitDown(rnd, S, far) {
     // Nobody sits under an open umbrella.
     m.data[4] = m.data[4] & ~(1 << PEOPLE_ZONES.umbrella);
     Object.assign(m, {
-      on: true, agent, i, kind, phase: rnd(), speed: 0, x: p.x, z: p.z, h: p.h, pose: 3, param: rnd() < 0.35 ? 1 : 0,
+      on: true, agent, i, kind, shared:null, chat:0, phase: rnd(), speed: 0, x: p.x, z: p.z, h: p.h, pose: 3, param: rnd() < 0.35 ? 1 : 0,
       lat: 0, fore: 0, turn: 0, kimono: !!(m.data[4] & (1 << PEOPLE_ZONES.obi)),
     });
     agent.members.push(m);
@@ -371,6 +371,8 @@ function crowdSitDown(rnd, S, far) {
 }
 // Seated: the time runs; when it is up they go while nobody is looking.
 function crowdSit(a, dt) {
+  if(typeof benchBreak!=='undefined' && benchBreak.guest?.agent===a && benchBreak.seed===a.seed &&
+      Math.hypot(a.x-player.x,a.z-player.z)<85) return;
   a.timer -= dt;
   if (a.timer > 0) return;
   if (Math.hypot(a.x - player.x, a.z - player.z) > 25 && !crowdSeen(a.x, a.z)) crowdDrop(a);

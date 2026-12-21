@@ -121,6 +121,7 @@ function bikeBell() {
   if(r.bell>.85) return;
   r.bell=1.45;
   soundAt('cycleBell',player,.75);
+  if(typeof benchBreak!=='undefined' && benchBreak.mask===15) soundAt('cycleBell',player,.52,1.5,.17);
   // Let one visible passing rider answer. Crowd slots are pooled, so
   // remember the spawn seed rather than greeting a replacement rider.
   let best=10;

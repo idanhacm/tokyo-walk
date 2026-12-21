@@ -11,7 +11,7 @@ function benchFree(o,u) {
 }
 function benchSpot(o,aim) {
   const u=clamp(aim,-.76,.76);
-  if (o.top<=.62 || Math.abs(u)>=.32) return u;
+  if ((!o.divider && o.top<=.62) || Math.abs(u)>=.32) return u;
   const preferred=u<-.001 ? -.46 : .46;
   return benchFree(o,preferred) ? preferred : -preferred;
 }

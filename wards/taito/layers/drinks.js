@@ -211,7 +211,11 @@ function drinkStep(t) {
   if (d.state === 'sip' && prev < .16 && d.t >= .16) streetSound('tab');
   if (d.state === 'drop' && d.t >= .62) d.state = 'tray';
   if (d.state === 'raise' && !d.resume && prev < .21 && d.t >= .21) streetSound('rattle',.12,.52);
-  if (d.state === 'raise' && d.t >= .56) d.state = d.resume || 'held';
+  if (d.state === 'raise' && d.t >= .56) {
+    d.state = d.resume || 'held';
+    if(!d.resume && d.machine?.park && !benchBreak.guest)
+      hint('Offer a drink to someone resting by the fountain');
+  }
   if (d.state === 'sip' && d.t >= 1.62) d.state = 'empty';
   if (d.state === 'return' && d.t >= .42) removeDrink();
   if (d.state === 'recycle' && d.t >= .72) {

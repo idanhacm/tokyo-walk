@@ -52,6 +52,15 @@ async function main(){
       }
       return values;
     };
+    window.padRide=()=>{
+      const pad={mapping:'standard',buttons:Array.from({length:17},()=>({pressed:false})),axes:[0,0,0,0]};
+      Object.defineProperty(navigator,'getGamepads',{value:()=>[pad],configurable:true});
+      for(const i of [15,0]) {
+        pad.buttons[i].pressed=true;gamepad(.02);
+        pad.buttons[i].pressed=false;gamepad(.02);
+      }
+      return rideState();
+    };
     window.cycleTest=()=>{
       for(let i=0;i<6;i++)bikeStep(.25,1,i<2?.33:0);
       for(let i=0;i<4;i++)bikeStep(.25,-1,0);
@@ -93,6 +102,22 @@ async function main(){
     assert.ok(!race.active && race.sprint && race.gates);
     await page.keyboard.press('Escape');
     assert.ok(!(await read()).sprint);
+    const pad=await page.evaluate(()=>{parkStart();return padRide()});
+    assert.ok(pad.active && pad.bell>0,'D-pad right and A');
+    if(process.argv[3]) {
+      await page.keyboard.down('w');
+      const gaps=await page.evaluate(async()=>{
+        const times=[];
+        for(let i=0;i<10;i++) {
+          await new Promise(requestAnimationFrame);
+          times.push(performance.now());
+        }
+        return times.slice(1).map((t,i)=>Math.round(t-times[i]));
+      });
+      await page.screenshot({path:process.argv[3]});
+      await page.keyboard.up('w');
+      console.log('Moving frame gaps in ms',gaps);
+    }
     assert.deepEqual(errors,[]);
     console.log('Ueno ride, parking, remount, touch bell and race transition passed',endRide);
   } finally {

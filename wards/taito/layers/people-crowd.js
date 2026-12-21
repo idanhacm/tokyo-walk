@@ -1221,6 +1221,12 @@ function crowdUpdate(dt) {
 // shop fronts now and then on a shopping street. Positive is to the left.
 function crowdHead(a, m, dt) {
   let want = 0;
+  if(a.state===3 && m.chat>0) {
+    m.chat=Math.max(0,m.chat-dt);
+    const rel=crowdAngle(Math.atan2(player.x-m.x,m.z-player.z)-m.h);
+    if(Math.abs(rel)<1.55) want=-clamp(rel,-.62,.62);
+    if(!m.chat) m.param=0;
+  }
   if (a.state === 0 || a.state === 2) {
     want = -clamp((a.lead || 0) * 0.9, -0.7, 0.7);
     const dx = player.x - m.x,
@@ -1658,14 +1664,22 @@ function crowdLists() {
     // A sitter's shade lies under the seat, behind the feet.
     const back = a.state === 3 ? 0.28 : 0;
     shade[0] = m.x - Math.sin(m.h) * back;
-    shade[1] = y;
+    // The square's sand is at zero, 16 mm above the street base.
+    // Lift the decals there without changing the seat height or gait.
+    let floor=y;
+    if(y<0 && Math.abs(m.x+1951)<70 && Math.abs(m.z+692)<85) {
+      const dx=m.x+1951,dz=m.z+692;
+      const u=dx*.872745+dz*.488177,v=dz*.872745-dx*.488177;
+      if(Math.abs(u)<30 && v> -48 && v<72) floor=0;
+    }
+    shade[1] = floor;
     shade[2] = m.z + Math.cos(m.h) * back;
     shade[3] = m.h;
     const H = m.data[0];
     shade[4] = a.bike ? 0.36 : 0.28 + 0.06 * H;
-    shade[5] = a.bike ? 1.0 : 0.3 + 0.18 * Math.min(1, m.speed);
+    shade[5] = back ? .65 : a.bike ? 1.0 : 0.3 + 0.18 * Math.min(1, m.speed);
     shade[6] = dark;
-    shade[7] = a.bike ? 1.75 : H;
+    shade[7] = back ? m.data[23]+.53*H : a.bike ? 1.75 : H;
     write(sh, shade);
     if (a.bike) {
       bike[0] = m.x;
