@@ -8,6 +8,12 @@ Walk through Tokyo’s 23 special wards in first person. The first playable ward
 
 ![The first-person view of Kaminarimon, with visitors walking through the gate, in the playable Taitō prototype](docs/taito.jpg)
 
+## Cycle from anywhere
+
+Press **V**, tap **Bike**, or use **D-pad right** on open ground. You start where you stand. Pedal with **W**, steer with **A/D** and brake with **S**, or use the left stick. Release the pedals to coast. Look around independently by dragging or using the right stick. Ring the bell with **E**, gamepad **A** or **Bell** to give people ahead a chance to step aside. Slow down in crowds and yield to traffic.
+
+Pick a map guide while riding, or just explore. Press **Esc**, gamepad **B** or **Dismount** to keep exploring on foot. Where there’s room, the bike stays beside you. Look down at it and use the action to ride again. Your total cycling distance is stored locally when storage is available. Fast travel and reloading return you to walking. **B** on the keyboard still starts the separate Sumida Sprint.
+
 ## Three Lights
 
 Choose **Photo walk** on the map with empty hands. Isao needs three pictures for a folding fan. Centre the Kaminarimon lantern, turn right and look up for Skytree from the Sumida, and frame the fountain in Ueno Park. Press **E**, gamepad **A** or tap **Capture** when lined up. Return to **Photo walk** for the next stop, or walk to it yourself.
@@ -32,6 +38,7 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 
 | Action | Control |
 | --- | --- |
+| Mount or dismount here | V, D-pad right or Bike on the screen |
 | Start or restart Sumida Sprint | B, D-pad down or the map |
 | Walk or run | W A S D, hold Shift to run |
 | Open or close a sliding door, use a machine, sit or stand | Face it at arm’s length and press E, gamepad A or the on-screen action |

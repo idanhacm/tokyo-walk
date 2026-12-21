@@ -351,7 +351,10 @@ function promptInspect(target) {
   if (target) $('inspectBtn').lastChild.textContent = 'Inspect ' + target.label;
 }
 function inspect() {
-  if (typeof sprint !== 'undefined' && sprint.active) return;
+  if (typeof sprint !== 'undefined' && sprint.active) {
+    if (sprint.run.free) bikeBell();
+    return;
+  }
   if (overlay.hidden && typeof useStreet === 'function' && useStreet()) return;
   if (!inspectTarget) return;
   const target = inspectTarget;
@@ -392,6 +395,10 @@ function menu(name) {
   $('inspect').hidden = name !== 'inspect';
   $('together').hidden = name !== 'together';
   if (name === 'map') {
+    if(typeof streetRiding==='function') {
+      $('bikeMap').hidden=sprint.active && !streetRiding();
+      $('bikeMap').textContent=streetRiding()?'Dismount':'Cycle from here';
+    }
     if(typeof marketMap==='function') marketMap();
     if(typeof printMap==='function') printMap();
     $('stopSearch').value = '';
@@ -423,7 +430,7 @@ function safe(x, z, limit = 50) {
 // Guide mode marks a stop on the compass and counts down the distance
 // instead of jumping there. Choosing the same stop again, or R, clears it.
 function setGuide(s) {
-  if (typeof sprintEnd === 'function') sprintEnd();
+  if (typeof sprintEnd === 'function' && !sprint.run?.free) sprintEnd();
   guide = guide === s ? null : s;
   menu();
   hint(guide ? 'Walk to ' + (stops.includes(s) || s.marketTrail ? s[0] : 'the map pin') + '. Follow the orange mark on the compass' : 'Guide cleared');
@@ -453,14 +460,14 @@ function* journey([name, area, x, z, yaw, pitch], snapshot) {
 }
 // Look preferences apply to mouse, touch, arrow keys and gamepad alike.
 const remappable = { W: 'Forward', A: 'Left', S: 'Back', D: 'Right', E: 'Use', Q: 'Inspect item', X: 'Drop', T: 'Delivery',
-  ...(typeof sprintStart === 'function' ? { B: 'Bike' } : {}) };
+  ...(typeof sprintStart === 'function' ? { B: 'Race', V: 'Free ride' } : {}) };
 const letterKeys = 'ABDEIKLOQSTUVWXYZ';
 function validKeys(input) {
   const map = {};
   for (const action of Object.keys(remappable)) {
-    // Preserve older custom mappings, including players who already used B.
-    const letter = action==='B' && !input?.B
-      ? [...letterKeys].find(k=>k==='B' && !Object.values(map).includes(k)) ||
+    // Preserve older mappings that already use B or V for another action.
+    const letter = (action==='B' || action==='V') && !input?.[action]
+      ? [...letterKeys].find(k=>k===action && !Object.values(map).includes(k)) ||
         [...letterKeys].find(k=>!Object.values(map).includes(k))
       : input?.[action];
     if (typeof letter !== 'string' || letter.length !== 1 || !letterKeys.includes(letter) ||
@@ -662,7 +669,7 @@ function turn(dx, dy, speed) {
   if (typeof sprint !== 'undefined' && sprint.active) {
     sprint.run.hold=.55;
     sprint.run.look=clamp(sprint.run.look+dx*speed,-1.24,1.24);
-    player.yaw=sprint.heading+sprint.run.look;
+    player.yaw=(sprint.run.free?sprint.run.heading:sprint.heading)+sprint.run.look;
   } else player.yaw += dx * speed;
   player.pitch = clamp(player.pitch - dy * speed, -1.45, 1.46);
   dirty = true;
@@ -679,6 +686,7 @@ function light() {
 }
 function bind() {
   if (typeof bindSprint === 'function') bindSprint();
+  if (typeof bindBike === 'function') bindBike();
   if (typeof bindTea === 'function') bindTea();
   if (typeof weatherAt === 'function') {
     const pick = $('weatherPick'), apply = $('weatherApply');
@@ -843,6 +851,7 @@ function bind() {
     }
     if (!e.repeat) {
       if (overlay.hidden && typeof sprint !== 'undefined') {
+        if (k==='KeyV') return bikeMount();
         if (k==='KeyB') return sprintStart();
         if (sprint.active && k==='Escape') return sprintEnd();
       }
@@ -910,7 +919,7 @@ function bind() {
     if (drag && !drag.moved && overlay.hidden) {
       const u=e.clientX/innerWidth, v=e.clientY/innerHeight;
       let used=false;
-      if (typeof samples==='object' && !streetObjects.drink && !streetObjects.seat &&
+      if ((typeof sprint==='undefined' || !sprint.active) && typeof samples==='object' && !streetObjects.drink && !streetObjects.seat &&
           !market.talking && !teaTrip.item?.transfer && teaTrip.item?.owner!=='held') {
         const ray=new T.Vector3(2*u-1,1-2*v,.5).unproject(camera).sub(camera.position).normalize();
         const hit=samples.held || sampleTarget(ray);
@@ -994,6 +1003,7 @@ function gamepad(t) {
   else if (pressed(8)) menu(overlay.hidden || $('help').hidden ? 'help' : null);
   else if (pressed(1) && !overlay.hidden) menu();
   else if (pressed(1) && typeof sprint !== 'undefined' && sprint.active) sprintEnd();
+  else if (pressed(15) && overlay.hidden && typeof bikeMount==='function') bikeMount();
   else if (pressed(13) && overlay.hidden && typeof sprintStart==='function') sprintStart();
   else if (pressed(1) && typeof cancelStreet === 'function') cancelStreet();
   else if (pressed(4) && overlay.hidden && typeof examineDrink === 'function') examineDrink();
@@ -1061,7 +1071,8 @@ function step(t) {
   const forward = key('KeyW') - key('KeyS') + stick[1] + pad.move[1],
     side = key('KeyD') - key('KeyA') + stick[0] + pad.move[0],
     len = Math.hypot(forward, side);
-  if (typeof sprint !== 'undefined' && sprint.active) return sprintStep(t,forward,side);
+  if (typeof sprint !== 'undefined' && sprint.active)
+    return sprint.run.free ? bikeStep(t,forward,side) : sprintStep(t,forward,side);
   if (typeof samples === 'object' && samples.held && len > .12) sampleReset();
   if (typeof streetObjects !== 'undefined' && streetObjects.drink?.inspect && len > .12) examineDrink();
   if (typeof teaTrip !== 'undefined' && teaTrip.item?.inspect && len > .12) examineTea();
@@ -1283,6 +1294,7 @@ function shareSpot() {
 }
 function savePlace() {
   const { x, z, yaw, pitch } = player;
+  if(typeof streetRiding==='function' && streetRiding()) bikeCheckpoint();
   // Drop a spot link from the address bar once you walk away, so a reload
   // resumes where you are rather than where the link pointed. A new link
   // whose hashchange has not been handled yet stays: dropping it then would

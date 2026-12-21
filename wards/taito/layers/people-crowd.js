@@ -1340,6 +1340,7 @@ function crowdWalk(a, dt, E, cells) {
   // The carrot: a point ahead on the walk line, on the next edge if needed;
   // quicker to the side with the walker close ahead.
   if(typeof freightAvoid==='function') freightAvoid(a,ux,uz);
+  if(typeof bikeGiveWay==='function') bikeGiveWay(a,ux,uz);
   const quick = a.squeeze > 0 ? 1.5 : 0.7;
   a.o += clamp(a.ot - a.o, -quick * dt, quick * dt);
   if (a.squeeze > 0) a.squeeze -= dt;

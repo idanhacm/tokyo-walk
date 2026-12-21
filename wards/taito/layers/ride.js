@@ -14,7 +14,7 @@ function sprintPoint(m, lane) {
 // Treat the cordoned section as a temporary obstacle in the pedestrian
 // planner, including the initial population during fast travel.
 function sprintReserved(x,z,r) {
-  if(!(sprint.active || sprint.arriving) || x<179 || x>340) return false;
+  if(!((sprint.active && !sprint.run.free) || sprint.arriving) || x<179 || x>340) return false;
   const s=Math.sin(sprint.heading), c=Math.cos(sprint.heading);
   const along=(x-187)*s-(z+22)*c;
   const across=(x-187)*c+(z+22)*s-.76;
@@ -300,6 +300,12 @@ function sprintStep(dt,forward,side) {
 }
 function sprintEnd() {
   if(!sprint.active) return;
+  if(sprint.run.free) {
+    bikeCheckpoint();
+    bikePark();
+    $('cycleHud').hidden=true;
+    sprint.kit.axles[1].rotation.y=0;
+  }
   if(sprint.run.record) sprint.best=sprint.run.splits.slice();
   sprint.active=false;
   sprint.kit.root.visible=false;
@@ -321,6 +327,7 @@ function sprintStart() {
   finally { sprint.arriving=false; }
   if(Math.hypot(player.x-p.x,player.z-p.z)>.1) return hint('The start line is blocked.');
   sprint.kit??=sprintKit();
+  if(sprint.parked) sprint.parked.visible=false;
   sprint.run=sprintNew();
   const best=sprintRecord();
   if(best && (!sprint.best || best.at(-1)<sprint.best.at(-1))) sprint.best=best;
