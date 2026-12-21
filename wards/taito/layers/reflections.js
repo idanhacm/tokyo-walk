@@ -72,7 +72,7 @@ function prepareReflection() {
   const make = () =>
     new T.WebGLRenderTarget(512, 320, {
       // Multisampling keeps small lights from crawling between captures.
-      samples: 4,
+      samples: typeof look==='object' && look.quality==='high' ? 4 : 0,
       minFilter: T.LinearMipmapLinearFilter,
       generateMipmaps: true,
       type: renderer.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType,
@@ -114,6 +114,7 @@ function reflectWard(steady = false) {
     return false;
   }
   const fast = r.pace < 0.05;
+  const step = look.quality==='high' ? .05 : look.quality==='speed' ? .46 : .22;
   if (r.blend.value < 1) {
     r.blend.value = Math.min(1, r.blend.value + dt / FADE_SECONDS);
   }
@@ -124,7 +125,7 @@ function reflectWard(steady = false) {
     Math.hypot(x - r.last.x, z - r.last.z) > TELEPORT_METRES;
   if (
     !snap &&
-    Math.hypot(x - r.last.x, z - r.last.z) < (fast ? 0.05 : 0.62) &&
+    Math.hypot(x - r.last.x, z - r.last.z) < (fast ? step : 0.62) &&
     Math.abs(yaw - r.last.aim) < 0.11 &&
     Math.abs(pitch - r.last.pitch) < 0.09
   )

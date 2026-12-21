@@ -296,7 +296,7 @@ function house(building, details) {
   // A ward can choose the wall finish, roof line and signs per building.
   const look = typeof facadeLook === 'function' ? facadeLook(building) : null,
     // Guards of the walk-in rooms on walls already built (storeRoom).
-    taken = [];
+    taken = [], cases = [];
   if (look) buildingTop(building, look);
   else {
     horizontal([p], h, 0x827e78);
@@ -333,8 +333,7 @@ function house(building, details) {
           for (let i = 0; i < bays; i++) {
             const center = ((i + 0.5) * w) / bays - w * 0.5;
             const picture = (k + i * 7) % 16;
-            // A bay you can walk into gets a room behind glass; the others
-            // keep the painted storefront.
+            // Prefer a walk-in room, then a sealed display in shallow lots.
             let room = null;
             if (typeof storeRoom === 'function')
               at(center, 0, 0, () => {
@@ -344,10 +343,22 @@ function house(building, details) {
                   storeShell(room, registering ? p : null, details);
                 }
               });
-            if (!room)
-              closing(() =>
-                wall(center, -0.08, 0, w / bays, first + 0.08, white, 'shop' + (typeof shopWallPicture === 'function' ? shopWallPicture(center, picture) : picture)),
-              );
+            if (!room) {
+              const flat = () => closing(() =>
+                wall(center, -0.08, 0, w / bays, first + 0.08, white, 'shop' + (typeof shopWallPicture === 'function' ? shopWallPicture(center, picture) : picture)));
+              // Give walk-in rooms on every other wall first choice of space.
+              if (typeof storeCase !== 'function') flat();
+              else cases.push(() => segment(c, d, a, b, () => {
+                let display;
+                at(center, 0, 0, () => {
+                  display = storeRoom(p, w / bays, first, picture, seed + i, taken, true);
+                  if (!display) return;
+                  taken.push(display.guard);
+                  storeShell(display, null, details);
+                });
+                if (!display) flat();
+              }));
+            }
             box(center - w / (2 * bays) + 0.06, 0, 0.05, 0.125, first, 0.16, dark);
             if (typeof buildingDetail !== 'function' && i % 3 === 1)
               box(center, 2.43, 0.27, w / bays, 0.17, 0.58, seed % 2 ? red : jade);
@@ -380,6 +391,7 @@ function house(building, details) {
     },
     true,
   );
+  for (const draw of cases) draw();
 }
 function tree(x, z, h = 7) {
   if (registering) obstacle(x, z, 0.06 * h, 0.06 * h);
@@ -507,7 +519,7 @@ function* cityWork(force) {
   for (const s of sectors.values()) {
     if (s.group || Math.hypot(s.x - player.x, s.z - player.z) > 312) continue;
     const group = yield* cityPieces(citySector(s), !s.registered);
-    s.group = group;
+    s.group = streetBatch(group);
     s.registered = true;
     loaded.add(s);
     if (typeof glazing === 'object') { glazing.view = null; glazing.revision++; }
@@ -543,6 +555,7 @@ function* cityWork(force) {
         ),
         false,
       );
+      streetBatch(s.detailGroup);
       if (typeof glazing === 'object') glazing.revision++;
       dirty = true;
       yield;

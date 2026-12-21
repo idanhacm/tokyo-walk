@@ -104,7 +104,9 @@ function visibleGlass() {
   return visible.filter((f) => f.score > 1.6).sort((a, b) => b.score - a.score).slice(0, 2);
 }
 function glassWidth() {
-  return Math.min(1024, Math.max(448, Math.round(innerWidth * .8)));
+  const quality = typeof look === 'object' && look.quality;
+  const cap = quality === 'high' ? 1024 : quality === 'speed' ? 384 : 640;
+  return Math.min(cap, Math.max(384, Math.round(innerWidth * .8)));
 }
 function captureGlass(f, index, now) {
   const g = glazing, eye = g.camera, { x, y, z } = camera.position, { nx, nz, depth } = f;
@@ -204,6 +206,8 @@ function reflectGlass(now) {
   g.lastFrame = now;
   const fade = reduced || dt > 350 ? 1 : Math.min(1, dt / 125);
   let fading = false;
+  const quality = typeof look === 'object' && look.quality;
+  const period = quality === 'speed' ? 150 : quality === 'high' ? 32 : 88;
   const slow = typeof life === 'object' && life.pace > 42;
   for (const f of faces) {
     const i = g.slots.findIndex((s) => sameGlass(s, f));
@@ -235,6 +239,12 @@ function reflectGlass(now) {
     const live = fresh && time - s.life > (slow ? .28 : .09);
     const moved = !fresh || s.revision !== g.revision || Math.abs(g.rain.value.x - s.wet) > .04 ||
       shift > (slow ? .105 : .035) || turn > (slow ? .11 : .065);
+    // Reproject between captures. Large camera changes and object
+    // interactions bypass the interval. Always schedule a settling frame.
+    if (fresh && s.revision === g.revision && shift < .32 && turn < .24 && now - s.now < period) {
+      if (moved) fading = true;
+      continue;
+    }
     if (moved || live)
       pending.push({ f, i, moved, weight, priority: fresh ? now - s.now : 1e6 + f.score });
   }
@@ -311,9 +321,9 @@ vec4 paneSample(vec3 p, vec3 normalW, vec3 ray, float blur, vec4 bead) {
   if (dot(ray,normalW)<=.0) return vec4(0.);
   for (int i=0; i<2; i++) {
     vec4 plane=panePlanes[i];
-    if (plane.w<.001 || dot(plane.xy,normalW.xz)<.9998) continue;
+    if (plane.w<.001 || dot(plane.xy,normalW.xz)<.99996) continue;
     float gap=dot(p.xz,plane.xy)-plane.z;
-    if (abs(gap)>.13) continue;
+    if (abs(gap)>.075) continue;
     vec2 right=vec2(-plane.y,plane.x);
     vec3 delta=p-paneEyes[i];
     vec2 atPane=vec2(dot(delta.xz,right),delta.y);

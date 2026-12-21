@@ -109,6 +109,10 @@ function shopBayDetail(w, first, seed) {
     if (typeof shopFrontBay === 'function') shopFrontBay(bw, first, picture, bay, false, vend, room);
     if (typeof shopGoodsBay === 'function') shopGoodsBay(bw, first, picture, bay, vend);
     if (room) storeFurnish(room);
+    else {
+      const display = storeCases.get(storeKeyHere());
+      if (display) caseGoods(display);
+    }
   });
 }
 // Runs in house()'s wall frame in the city layer, once per edge, only while a
@@ -186,7 +190,7 @@ const storeKinds = ['tea', 'ramen', 'mart', 'cafe', 'izakaya', 'books', 'florist
   storeRetailKinds = ['tea', 'mart', 'books', 'florist', 'bakery'],
   // The depth each trade would like, in metres; shallower buildings get less.
   storeDepth = { tea: 5, ramen: 6, mart: 8, cafe: 6.5, izakaya: 6.5, books: 7, florist: 4.5, bakery: 5.5 },
-  storeRooms = new Map();
+  storeRooms = new Map(), storeCases = new Map();
 function storeKeyHere() {
   const [u, v] = world(0, 0);
   return Math.round(u * 20) + ',' + Math.round(v * 20);
@@ -196,7 +200,7 @@ function storeKeyHere() {
 // a room grown by 0.3 m, and 0.6 m at the back) of rooms already cut into
 // other walls of this building, so rooms on two walls never meet. Bays of one
 // wall sit side by side with a 0.24 m partition between their rooms.
-function storeRoom(p, bw, first, picture, bay, taken) {
+function storeRoom(p, bw, first, picture, bay, taken, displayOnly = false) {
   const kind = shopKind(picture),
     [u, v] = world(0, 0);
   if (!storeKinds.includes(kind) || first < 2.9 || bw < 2.8 || kitchenTown(u, v) || ameyokoLane(u, v)) return null;
@@ -214,6 +218,7 @@ function storeRoom(p, bw, first, picture, bay, taken) {
       return inside(a, b, p) && !taken.some((ring) => inside(a, b, ring)) && free(x, z);
     },
     mid = (shopDoor(bw)[0] + shopDoor(bw)[1]) / 2;
+  if (displayOnly) return storeCase(bw, first, picture, bay, fits);
   for (const [x, z] of [[mid, 0.45], [mid - 0.35, 0.9], [mid + 0.35, 0.9], [mid, 1.5], [mid, 2.2]])
     if (!free(x, z) || inside(...world(x, z), p)) return null;
   let depth = 0;
@@ -239,6 +244,53 @@ function storeRoom(p, bw, first, picture, bay, taken) {
   storeRooms.set(room.key, room);
   return room;
 }
+// A shallow, sealed display fits many tapered lots where a full room
+// would go through the neighbouring wall. Keep the building solid there.
+function storeCase(bw, first, picture, bay, fits) {
+  for (const d of [.91, .57]) {
+    const w=bw-.68;
+    let ok=true;
+    for(let i=0;i<=Math.ceil(w/.4) && ok;i++) {
+      const x=-w/2+w*i/Math.ceil(w/.4);
+      for(const z of [-.06,-d/2,-d-.08]) if(!fits(x,z)) { ok=false; break; }
+    }
+    if(!ok) continue;
+    const display = {display:true,at:[...frame],kind:shopKind(picture),bay,w,bw,d,first,
+      head:frontFrame(bw,first,picture,bay).head,
+      guard:[...world(-w/2-.1,.1),...world(w/2+.1,.1),...world(w/2+.1,-d-.15),...world(-w/2-.1,-d-.15)]};
+    storeCases.set(storeKeyHere(),display);
+    return display;
+  }
+  return null;
+}
+function caseGoods({w,d,kind,bay,head}) {
+  const stock={
+    tea:['tins','teaBoxes'],ramen:['noodles','bottles'],mart:['snacks','sundries','bottles'],
+    cafe:['tins','cakes'],izakaya:['bottles','tins'],books:['oldSpines','spines','mags'],
+    florist:['leaves','flowers'],bakery:['breads','cakes','bagged']
+  };
+  const r=random(bay*413+79);
+  at(-w/2+.015,-d+.02,0,()=>retailShelves(w-.03,.25,head-.1,6,stock[kind],0x634533,0xaa764e,0xdbb682,r));
+  // A stepped front row, with real silhouettes and gaps at grazing angles.
+  for (let i=0;i<2;i++) {
+    const span=w*.45, x=(i-.5)*w*.49, top=.72+i*.18;
+    box(x,.03,-.156,span,top-.03,.22,0x754530);
+    box(x,top,-.156,span+.04,.033,.235,0xe2b783);
+    const n=Math.floor(span/.24);
+    for(let j=0;j<n;j++) {
+      const cx=x+((j+.5)/n-.5)*span, y=top+.033;
+      const tint=[0x265851,0xa6422a,0xd6b875,0x233751,0xdbb992][Math.floor(r()*5)];
+      const h=.12+r()*.16;
+      if (kind==='books' || kind==='bakery' || j%3) {
+        box(cx,y,-.15,.162,h,.13,tint);
+        box(cx,y+h*.33,-.081,.124,.063,.008,0xf9edcd);
+      } else {
+        pole(cx,y,-.15,.075,h,tint,8,.053);
+        pole(cx,y+h,-.15,.055,.025,0xb38a46,8);
+      }
+    }
+  }
+}
 // The furniture of a room, as boxes in the bay frame ({ x, z, w, d, solid }
 // and whatever the drawing needs), from the retail or dining layer. The plan
 // is seeded by the bay, so both layers get the same one.
@@ -254,7 +306,20 @@ function storePlan(room) {
 }
 // City layer, while the sector registers: solid furniture becomes obstacles.
 function storeBlocks(room) {
-  for (const it of storePlan(room)) if (it.solid) obstacle(it.x, it.z, it.w, it.d);
+  for (const it of storePlan(room)) {
+    if (it.solid) obstacle(it.x, it.z, it.w, it.d);
+    if (it.t==='bar' || it.t==='counter' || it.t==='register') {
+      at(...it.f, () => {
+        if (it.t==='bar') {
+          // The front quarter metre of the solid plan represents stools.
+          const top=it.kind==='ramen' ? .97 : it.kind==='cafe' ? 1.02 : 1;
+          sampleAt((it.len/2-.12)*it.open,it.W+it.C-.066,0,false,top,.38);
+        } else if(it.len>.6) {
+          sampleAt(it.len-.105,it.dep-.043,room.kind==='tea'?1:2,false,it.h);
+        }
+      });
+    }
+  }
 }
 // Detail layer: the furniture and goods inside.
 function storeFurnish(room) {

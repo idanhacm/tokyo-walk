@@ -226,7 +226,8 @@ dt{text-align:right}dd{margin:0}
   <div id="help" hidden>
    <p>Choose a route on the map or turn around at the starting point to find the Hall of Fame. On touchscreens use the left stick to move and swipe to turn.</p>
    <div id="reflectionStops" hidden>
-    <strong>Window reflections</strong>
+    <strong>Shops and windows</strong>
+    <button id="browseShop">Browse a shop</button>
     <button id="windowStreet">Visit Kaminarimon windows</button>
     <button id="windowShop">Visit Nakamise glass doors</button>
    </div>
@@ -240,7 +241,9 @@ dt{text-align:right}dd{margin:0}
    </div>
    <label><input id="marketVoices" type="checkbox"> Local Japanese greetings when a voice is installed</label>
    <label><input id="streetSound" type="checkbox"> Street sounds, footsteps and shop greetings</label>
-   <div id="lookPrefs"><label>Look speed <input type="range" id="lookSpeed" min="0.4" max="2.5" step="0.1" value="1"> <output id="lookSpeedOut">1.0×</output></label> <label><input type="checkbox" id="invertY"> Invert vertical look</label> <label><input type="checkbox" id="headBob" checked> Head bob</label> <label><input type="checkbox" id="lightClock"> Light follows my clock</label> <label><input type="checkbox" id="showStats"> Show frame time</label> <label><input type="checkbox" id="richEffects" checked> Rich effects and live window reflections</label> <label><input type="checkbox" id="frameCap" checked> Limit to 60 fps</label> <label><input type="checkbox" id="movingLife" checked> Moving people and traffic</label>
+   <div id="lookPrefs">
+    <label>Graphics quality <select id="graphicsQuality"><option value="speed">Performance</option><option value="balanced" selected>Balanced</option><option value="high">High</option></select></label>
+    <label>Look speed <input type="range" id="lookSpeed" min="0.4" max="2.5" step="0.1" value="1"> <output id="lookSpeedOut">1.0×</output></label> <label><input type="checkbox" id="invertY"> Invert vertical look</label> <label><input type="checkbox" id="headBob" checked> Head bob</label> <label><input type="checkbox" id="lightClock"> Light follows my clock</label> <label><input type="checkbox" id="showStats"> Show frame time</label> <label><input type="checkbox" id="richEffects" checked> Rich effects and live window reflections</label> <label><input type="checkbox" id="frameCap" checked> Limit to 60 fps</label> <label><input type="checkbox" id="movingLife" checked> Moving people and traffic</label>
     <label><input type="checkbox" id="lessMotion"> Reduce motion</label>
     <label><input type="checkbox" id="largeText"> Larger text</label>
     <label><input type="checkbox" id="soundText"> Sound captions</label>
@@ -253,6 +256,7 @@ dt{text-align:right}dd{margin:0}
    <dl>
     <dt><kbd>Q</kbd> or LB</dt><dd>Look closer at a drink. Drag sideways or use the look controls to turn it. Use the action button to lower it.</dd>
     <dt><kbd>X</kbd> or RB</dt><dd>Drop a can or the small carton beside the Kaminarimon machines. Look down and use the action to pick it up.</dd>
+    <dt>Shop samples</dt><dd>Tap a cup, caddy or vase on a wooden stand, or aim at it and press E or gamepad A. Drag, use the arrow keys or move the right stick to turn it. Use again to put it back.</dd>
     <dt>Talk</dt><dd>Look at a shopkeeper in Nakamise and choose Talk or press A on a gamepad. Say goodbye or walk away to leave.</dd>
     <dt><kbd>T</kbd> Tea delivery</dt><dd>Visit Nami under the navy curtains in Nakamise. Use D-pad up or Tea delivery on the map. Choose a route with arrows and Enter or D-pad and A. Look down by the cups to take the tin. Pause to free your hands or resume from the same menu. Return tea, Esc or B sends the tin back.</dd>
     <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Sip on a bench, then recycle the can in a blue-banded bin. Esc or B puts a drink away or gets you up.</dd>

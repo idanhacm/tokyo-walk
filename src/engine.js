@@ -70,14 +70,12 @@ function fit() {
   const output = $('fieldViewOut');
   if (output) output.textContent = Math.round(camera.fov) + '°';
   camera.updateProjectionMatrix();
-  // At most 2.4 million pixels: on a very sharp screen more resolution is
-  // hard to see through the multisampling, yet the GPU pays for it in every
-  // pass and every effect. Without a GPU every pixel is shaded on the CPU,
-  // where a phone's view at twice its size takes seconds a frame: there the
-  // view draws one pixel per CSS pixel at most (softwareRendered()).
-  renderer.setPixelRatio(
-    Math.min(softwareRendered() ? 1 : 2, devicePixelRatio, Math.sqrt(2400000 / innerWidth / innerHeight)),
-  );
+  // Bound both retina scaling and total shaded pixels across all passes.
+  const quality = typeof look === 'object' && look.quality;
+  const [pixels, ratio] = quality === 'high' ? [2400000, 2] :
+    quality === 'speed' ? [720000, .9] : [1400000, 1.25];
+  renderer.setPixelRatio(Math.min(softwareRendered() ? 1 : ratio, devicePixelRatio,
+    Math.sqrt(pixels / innerWidth / innerHeight)));
   renderer.setSize(innerWidth, innerHeight, false);
   dirty = true;
 }
@@ -206,7 +204,7 @@ async function setup() {
   await loadStep('open');
   renderer = new T.WebGLRenderer({
     canvas: $('view'),
-    antialias: !softwareProbe(),
+    antialias: !softwareProbe() && look.quality === 'high',
     powerPreference: 'high-performance',
   });
   // Opaque meshes draw grouped by material in the order the materials were

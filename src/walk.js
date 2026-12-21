@@ -467,7 +467,7 @@ const lookKey = 'tokyo-walk:look';
 // Head bob starts off when the system asks for reduced motion. Rich effects
 // (bloom and grading, src/post.js), the 60 fps limit and moving people and
 // traffic start on.
-let look = { speed: 1, invert: false, bob: !reduced, clock: false, rich: true, cap: true, life: true };
+let look = { quality: 'balanced', speed: 1, invert: false, bob: !reduced, clock: false, rich: true, cap: true, life: true };
 try {
   const saved = JSON.parse(localStorage.getItem(lookKey));
   if (saved && Number.isFinite(saved.speed)) look = {
@@ -476,6 +476,7 @@ try {
       bob: typeof saved.bob === 'boolean' ? saved.bob : !reduced,
       clock: !!saved.clock,
       stats: !!saved.stats,
+      quality: ['speed', 'high'].includes(saved.quality) ? saved.quality : 'balanced',
       rich: saved.rich !== false,
       cap: saved.cap !== false,
       life: saved.life !== false,
@@ -494,6 +495,7 @@ function bindLook() {
     bobBox = $('headBob'),
     clockBox = $('lightClock'),
     statsBox = $('showStats'),
+    qualityBox = $('graphicsQuality'),
     richBox = $('richEffects'),
     capBox = $('frameCap'),
     lifeBox = $('movingLife'),
@@ -539,6 +541,7 @@ function bindLook() {
   bobBox.checked = look.bob;
   clockBox.checked = look.clock;
   statsBox.checked = look.stats;
+  qualityBox.value = look.quality;
   richBox.checked = look.rich;
   capBox.checked = look.cap;
   lifeBox.checked = look.life;
@@ -547,7 +550,7 @@ function bindLook() {
   $('stats').hidden = !look.stats;
   show();
   const save = () => {
-    const rich = look.rich, previousFov = look.fov || 0;
+    const rich = look.rich, previousQuality = look.quality, previousFov = look.fov || 0;
     reduced = motion.checked;
     bobBox.disabled = reduced;
     if (reduced) bob = 0;
@@ -560,6 +563,7 @@ function bindLook() {
       bob: bobBox.checked,
       clock: clockBox.checked,
       stats: statsBox.checked,
+      quality: qualityBox.value,
       rich: richBox.checked,
       cap: capBox.checked,
       life: lifeBox.checked,
@@ -567,8 +571,9 @@ function bindLook() {
     };
     $('stats').hidden = !look.stats;
     // The practical lights burn brighter with the effects on.
-    if (rich !== look.rich) setLight(mode);
-    if (previousFov !== look.fov) fit();
+    if (rich !== look.rich || previousQuality !== look.quality) setLight(mode);
+    if (previousQuality !== look.quality) postRelease();
+    if (previousFov !== look.fov || previousQuality !== look.quality) fit();
     dirty = true;
     show();
     followClock();
@@ -576,7 +581,7 @@ function bindLook() {
       localStorage.setItem(lookKey, JSON.stringify(look));
     } catch {}
   };
-  speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = statsBox.onchange = richBox.onchange = capBox.onchange =
+  qualityBox.onchange = speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = statsBox.onchange = richBox.onchange = capBox.onchange =
     motion.onchange = large.onchange = captions.onchange = fov.oninput = voicesBox.onchange = lifeBox.onchange = save;
   if (typeof reflectGlass === 'function' && Number(ward.code) === 13106) {
     $('reflectionStops').hidden = false;
@@ -584,6 +589,7 @@ function bindLook() {
       travel(stop);
       hint(look.rich ? 'Step sideways to follow the reflections' : 'Turn on Rich effects in Controls for live reflections');
     };
+    $('browseShop').onclick = browseShop;
     $('windowStreet').onclick = () => visit(['Kaminarimon windows', '', -16, -12, 1.98, .36]);
     $('windowShop').onclick = () => visit(['Nakamise glass doors', '', -9.6954, -209.5258, 2.6468, -.12]);
   }
@@ -625,6 +631,12 @@ function followClock() {
 }
 function turn(dx, dy, speed) {
   speed *= look.speed;
+  if (typeof samples === 'object' && samples.held) {
+    samples.held.angle += dx * speed * 2.5;
+    samples.held.tilt = clamp(samples.held.tilt + dy * speed * 1.4, -.86, .84);
+    dirty=true;
+    return;
+  }
   const held = typeof streetObjects === 'undefined' ? null : streetObjects.drink || (typeof teaTrip !== 'undefined' && teaTrip.item);
   if (held?.inspect) {
     const d = held;
@@ -854,7 +866,11 @@ function bind() {
     $('look').textContent = locked() ? 'Esc to release' : 'Drag to look';
   });
   view.onpointerdown = (e) => {
-    if (e.button || locked()) return;
+    if (e.button) return;
+    if (locked()) {
+      if (overlay.hidden && typeof useStreet==='function') useStreet();
+      return;
+    }
     view.focus();
     view.setPointerCapture(e.pointerId);
     drag = { x: e.clientX, y: e.clientY, moved: false };
@@ -869,8 +885,19 @@ function bind() {
   };
   view.onpointercancel = () => (drag = null);
   view.onpointerup = (e) => {
-    if (drag && !drag.moved && e.pointerType === 'mouse')
-      view.requestPointerLock?.()?.catch(() => hint('Drag to look'));
+    if (drag && !drag.moved && overlay.hidden) {
+      const u=e.clientX/innerWidth, v=e.clientY/innerHeight;
+      let used=false;
+      if (typeof samples==='object' && !streetObjects.drink && !streetObjects.seat &&
+          !market.talking && !teaTrip.item?.transfer && teaTrip.item?.owner!=='held') {
+        const ray=new T.Vector3(2*u-1,1-2*v,.5).unproject(camera).sub(camera.position).normalize();
+        const hit=samples.held || sampleTarget(ray);
+        if(hit) { sampleTake(hit.o); used=true; }
+      }
+      if(!used && Math.hypot(u-.5,v-.5)<.14 && typeof useStreet==='function') used=useStreet();
+      if(!used && e.pointerType==='mouse')
+        view.requestPointerLock?.()?.catch(() => hint('Drag to look'));
+    }
     drag = null;
   };
   document.addEventListener('mousemove', (e) => {
@@ -970,6 +997,7 @@ function step(t) {
   const forward = key('KeyW') - key('KeyS') + stick[1] + pad.move[1],
     side = key('KeyD') - key('KeyA') + stick[0] + pad.move[0],
     len = Math.hypot(forward, side);
+  if (typeof samples === 'object' && samples.held && len > .12) sampleReset();
   if (typeof streetObjects !== 'undefined' && streetObjects.drink?.inspect && len > .12) examineDrink();
   if (typeof teaTrip !== 'undefined' && teaTrip.item?.inspect && len > .12) examineTea();
   if (typeof streetObjects !== 'undefined' && streetObjects.seat) {
@@ -1040,7 +1068,7 @@ const dynamicRes = {
 function dynamicResScale(now, since) {
   const d = dynamicRes;
   // The first frame after a pause draws at full scale: it may be the only one.
-  if (!drewLastTick || !look.rich) {
+  if (!drewLastTick || !postEnabled()) {
     d.gaps.length = 0;
     return 1;
   }

@@ -551,7 +551,7 @@ function postSetup() {
   let samples = 0;
   try {
     const list = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES);
-    samples = Math.min(4, renderer.capabilities.maxSamples, list && list.length ? list[0] : 0);
+    if (look.quality === "high") samples = Math.min(4, renderer.capabilities.maxSamples, list && list.length ? list[0] : 0);
   } catch {}
   renderer.getDrawingBufferSize(postFx.size);
   const { x: w, y: h } = postFx.size;
@@ -844,7 +844,7 @@ function postSettling(steady) {
     dt = now - e.asked;
   e.asked = now;
   if (steady) e.pace = !e.pace || dt > e.pace ? dt : e.pace * 0.9 + dt * 0.1;
-  return look.rich && !!postFx.view && e.pace > 0 && e.pace <= 50 && !e.unreadable && e.gap > 0.02 && now - e.still < 4000;
+  return postEnabled() && !!postFx.view && e.pace > 0 && e.pace <= 50 && !e.unreadable && e.gap > 0.02 && now - e.still < 4000;
 }
 // The sun's place on screen for the shafts, and how strongly they show: they
 // fade out as the sun leaves the view and are off behind the camera.
@@ -930,10 +930,15 @@ function postFog(color, exposure) {
 // With postScale below 1 the scene draws with that share of the pixels on
 // each axis and the passes after it at their usual size. Returns the scale
 // drawn: 1 without the effects, which always draw directly at full size.
+// Performance keeps live shop glass and room depth but skips the
+// half-float scene, bloom pyramid, shafts, occlusion and exposure passes.
+function postEnabled() {
+  return look.rich && look.quality !== 'speed';
+}
 function renderView(ahead = false) {
   const scale = postScale;
-  if (!look.rich || !postSetup()) {
-    if (!look.rich) postRelease();
+  if (!postEnabled() || !postSetup()) {
+    if (!postEnabled()) postRelease();
     if (!ahead) renderer.render(scene, camera);
     return 1;
   }
@@ -999,7 +1004,7 @@ function renderView(ahead = false) {
 // are ready; where the browser cannot report that, the loader waits for the
 // GPU instead. The shadow map's own programs still compile on first use.
 function compileView() {
-  const rich = look.rich && postSetup();
+  const rich = postEnabled() && postSetup();
   if (rich) postResize();
   renderer.setRenderTarget(rich ? postFx.view : null);
   const ready = renderer.compileAsync ? renderer.compileAsync(scene, camera) : renderer.compile(scene, camera);
@@ -1019,7 +1024,7 @@ function postLights(n) {
   if (postToneCurve.ready) renderer.toneMapping = T.CustomToneMapping;
   // A new light: the eye takes its exposure at once.
   postEye.snap = true;
-  if (!look.rich) return;
+  if (!postEnabled()) return;
   const seen = new Set();
   for (const [k, m] of Object.entries(materials)) {
     const rule = postPractical.find(([test]) => test.test(k));

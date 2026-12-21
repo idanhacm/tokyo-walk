@@ -484,7 +484,7 @@ function skyLight(n) {
 const FAR = { punched: 0, slab: 1, ribbon: 2, glass: 3, tower: 4, house: 5, plant: 6, board: 7 };
 // Chunk sizes per tier: low buildings (drawn only near the eye), the rest of
 // the ward, and the rest of the generated city outside it.
-const farChunks = [660, 1760, 3520],
+const farChunks = [240, 1050, 2850],
   farNear = [],
   // Sync groups of the flashing aviation lights: a bounding sphere and the
   // quarter of the period each flashes in. The period is in life seconds.
@@ -912,11 +912,51 @@ vec3 farOffice(float storey, float u, float seed, float share, float r) {
   #endif`,
       );
 }
+// Small consecutive parts of a long batch are usually neighbours in the
+// street (e.g. one counter after another in Nakamise). Skip whole prefixes
+// and suffixes without splitting a single material into more draw calls.
+// The range is conservative: include every vertex of every indexed triangle.
+const streetFrustum = new T.Frustum(), streetClip = new T.Matrix4();
+function streetBatch(group) {
+  // Only static groups built in world coordinates, never a moving vehicle,
+  // a sliding sash or foliage with shader-displaced vertices.
+  for (const mesh of group.children) {
+    const g=mesh.geometry;
+    if(!g.index || g.index.count<4608 || g.attributes.wind) continue;
+    g.userData.streetParts=streetBounds(g);
+  }
+  return group;
+}
+function streetBounds(g) {
+  const p=g.attributes.position, index=g.index.array, parts=[];
+  const point=new T.Vector3();
+  for(let start=0;start<index.length;start+=1536) {
+    const end=Math.min(index.length,start+1536), bounds=new T.Box3();
+    for(let k=start;k<end;k++) bounds.expandByPoint(point.fromBufferAttribute(p,index[k]));
+    parts.push({start,end,bounds:bounds.expandByScalar(.18)});
+  }
+  return parts;
+}
+function streetRange(g, shadows) {
+  if (shadows) {
+    g.setDrawRange(0,Infinity);
+    return true;
+  }
+  const parts=g.userData.streetParts;
+  let a=0,b=parts.length-1;
+  while(a<=b && !streetFrustum.intersectsBox(parts[a].bounds)) a++;
+  if(a>b) return false;
+  while(b>a && !streetFrustum.intersectsBox(parts[b].bounds)) b--;
+  g.setDrawRange(parts[a].start,parts[b].end-parts[a].start);
+  return true;
+}
 // Before each render: leave out batches beyond 640 m, as the old far plane
 // did, and low far buildings away from the eye; then fold away the far
 // massing of every sector the city has streamed in detail.
 function farSync(renderer, scene, camera) {
   const eye = camera.position;
+  streetFrustum.setFromProjectionMatrix(streetClip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  const shadows = renderer.shadowMap.enabled && (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate);
   for (const child of scene.children) {
     // Only static batches from combine(): moving figures keep their own state.
     if (!child.isGroup || child.position.lengthSq()) continue;
@@ -928,7 +968,12 @@ function farSync(renderer, scene, camera) {
       const sphere = m.geometry.boundingSphere;
       // A batch its owner has set aside (a park's distant trees once its
       // near ones are built) stays hidden.
-      if (sphere && !m.userData.setAside) m.visible = sphere.distanceToPoint(eye) < 640;
+      if (sphere && !m.userData.setAside) {
+        m.visible = sphere.distanceToPoint(eye) < 640;
+        const g=m.geometry;
+        if(m.visible && g.userData.streetParts)
+          m.visible=streetRange(g,shadows && m.castShadow);
+      }
     }
   }
   for (const m of farNear) m.visible = m.geometry.boundingSphere.distanceToPoint(eye) < 380;

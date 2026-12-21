@@ -112,6 +112,7 @@ function streetTarget() {
   const { seat, drink, doors, benches, machines } = streetObjects;
   if (!overlay.hidden) return null;
   if (typeof market!=='undefined' && market.talking) return residentTarget();
+  if (samples.held) return {kind:'sample', action:'Put back '+samples.names[samples.held.o.style]};
   const parcel = typeof teaTrip === 'undefined' ? null : teaTrip.item;
   if (seat && !seat.goal || parcel?.transfer) return null;
   const sip = drink?.state === 'held', empty = drink?.state === 'empty';
@@ -136,6 +137,10 @@ function streetTarget() {
   if (!drink && parcel) {
     const target = teaTarget();
     if (target) return target;
+  }
+  if (!drink && !carry) {
+    const sample=sampleTarget();
+    if (sample) return sample;
   }
   const { x, z, yaw, pitch } = player, fx = Math.sin(yaw), fz = -Math.cos(yaw);
   let best = 2.3, choice = null;
@@ -199,6 +204,7 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'sample') { sampleTake(o); return true; }
   if (kind === 'talk') { talkTo(target.person); return true; }
   if (kind === 'recycle') { recycleCan(o); dirty=true; return true; }
   if (kind === 'pickup') { recoverItem(target.d); dirty=true; return true; }
@@ -219,6 +225,7 @@ function useStreet() {
   return true;
 }
 function cancelStreet(travel = false, carry = false) {
+  sampleReset();
   endPull();
   const a = streetObjects;
   if (typeof market!=='undefined' && market.talking) {
@@ -255,6 +262,7 @@ function cancelStreet(travel = false, carry = false) {
   dirty = true;
 }
 function streetStep(t) {
+  sampleStep(t);
   pullStep(t);
   looseStep(t);
   const a = streetObjects, seat = a.seat;
@@ -280,6 +288,7 @@ function streetStep(t) {
   if (typeof freightStep === 'function') freightStep(t);
 }
 function streetCamera() {
+  samplePose();
   positionPull();
   const seat = streetObjects.seat;
   if (seat) {

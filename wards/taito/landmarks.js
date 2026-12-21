@@ -390,7 +390,9 @@ function stall(k, nakamise = false, acceptsTea = false) {
   obstacle(0, -3.87, 5, 0.22);
   for (let s of [-1, 1]) {
     box(s * 2.46, 0, -2, 0.09, 3.4, 4, 0xb68b65, 'weathered_brown_planks');
-    if (!nakamise) at(s * 2.38, -2, (-s * PI) / 2, () => wall(0, 0.38, 0, 3.48, 2.39, white, wares));
+    if (!nakamise) at(s * 2.39, -2.06, s * PI / 2, () => {
+      at(-1.04,0,0,()=>retailShelves(2.08,.23,2.43,6,['tins','bagged','teaBoxes'],timber,wood,gold,random(k+47)));
+    });
     obstacle(s * 2.46, -2, 0.13, 4);
     box(s * 2.35, 0, 0, 0.17, 3.55, 0.2, red);
     box(s * 1.62, 0, -0.49, 1.38, 0.87, 0.89, timber);
@@ -415,11 +417,15 @@ function stall(k, nakamise = false, acceptsTea = false) {
       }
       box(s * 1.62, y + 0.048, z + 0.196, 1.36, 0.03, 0.024, gold);
     }
-    for (let j = 0; j < 3; j++) box(s * 2.29, 0.56 + j * 0.76, -2, 0.25, 0.044, 3.53, timber);
+    obstacle(s * 2.275,-2.06,.23,2.08);
   }
   // Fan displays join the block's batches: about 3k triangles each, cheaper
   // drawn with the block than as four draw calls of their own.
   // The east fan merchant keeps the delivery tray outside the display.
+  // The sample is outside the sliding track, clear of the central aisle.
+  sampleStand(1.56, .361);
+  obstacle(1.56, .361, .35, .29);
+  sampleAt(1.56, .361, k, nakamise && k===6);
   if (fans && acceptsTea) {
     box(-1.46,.05,.16,.41,.88,.32,timber);
     obstacle(-1.46,.16,.41,.32);
@@ -436,8 +442,13 @@ function stall(k, nakamise = false, acceptsTea = false) {
   else if (textiles) textileDisplay(k);
   else if (tea) teaDisplay(k);
   else {
-    wall(0, 0.16, -3.76, 4.92, 2.99, white, wares);
-    for (let j = 0; j < 3; j++) box(0, 0.55 + j * 0.65, -3.47, 4.85, 0.09, 0.55, timber);
+    const goods=[['tins','teaBoxes'],['mags','bagged'],['snacks','breads'],['cakes','bagged'],['sundries','teaBoxes'],['tins','bottles']][k%6];
+    at(-2.32,-3.75,0,()=>retailShelves(4.64,.46,2.54,7,goods,timber,wood,gold,random(k+135)));
+    for(let i=-6;i<=6;i++) {
+      const x=i*.33, h=.11+random(115+k+i)()*.18;
+      pole(x,2.54,-3.51,.105,h,i%2?0xf6e6bd:0x355262,8,.078);
+      pole(x,2.54+h,-3.51,.08,.025,gold,8);
+    }
   }
   obstacle(0, -3.45, 4.85, 0.59);
   box(0, 3.14, -1.58, 5, 0.24, 5.85, timber);
@@ -560,6 +571,7 @@ function arch(x, z, a, w, label) {
 // The loader awaits this; pauses between the larger pieces let the loading
 // card repaint.
 async function landmarks() {
+  for(let i=0;i<3;i++) sampleStyle(i);
   inspectGateSigns();
   templeMaterials();
   templeLanterns();
@@ -568,7 +580,7 @@ async function landmarks() {
   await loadPause();
   combine(plazaGardens);
   if (typeof waterEdges === 'function') waterEdges();
-  templeFinish(combine(() =>
+  streetBatch(templeFinish(combine(() =>
     at(-24.3, -52, 0.076, () => {
       gate(false);
       floor(0, 0.024, -180, 16, 392, 0xfff7ed, 'paving', 5.2);
@@ -590,12 +602,12 @@ async function landmarks() {
         }
       }
     }),
-  ));
+  )));
   buildFreight();
   const gap = (i) => i < 0 || i >= 50 || [12, 13, 25, 26, 34, 35, 39, 40].includes(i);
   // The whole street is one batch per material: the street is seen whole from
   // either end, and five 50 m batches cost some 180 more draws a frame there.
-  templeFinish(combine(() =>
+  streetBatch(templeFinish(combine(() =>
     at(-24.3, -52, 0.076, () => {
       teaStreet();
       for (let i = 0; i < 50; i++) {
@@ -617,7 +629,7 @@ async function landmarks() {
         }
       }
     }),
-  ));
+  )));
   await loadPause();
   hozomon(axis(-341), -341, 0.076);
   mainHall(8, -453, 0.08);

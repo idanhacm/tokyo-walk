@@ -11,10 +11,8 @@
 // The crowd at a place is made from seeds, so arriving there twice gives the
 // same first view. Nobody blocks the walker: people are not obstacles. The
 // close version, with fingers and the finest face and hair, is drawn within
-// 4.5 m; the near one, with half its triangles, to 15 m. The far version
-// takes over at 30 m, where a figure stands some 55 pixels tall on a 1080p
-// screen and it looks the same as the mid one: most of a busy view's people
-// are beyond it, at a sixth of the mid one's triangles.
+// 4.5 m. The near one extends to 11 m, then the mid one to 24 m.
+// The far figure takes a sixth of the mid one's triangles.
 
 // Each step of the crowd runs these for everyone, so they make no garbage:
 // a plain length (Math.hypot allocates in V8) and, for crowdPoint, an
@@ -24,8 +22,8 @@ const crowdLen = (x, z) => Math.sqrt(x * x + z * z),
   crowdAt = [0, 0];
 const PEOPLE_RANGE = 165,
   PEOPLE_CLOSE = 4.5,
-  PEOPLE_NEAR = 15,
-  PEOPLE_MID = 30,
+  PEOPLE_NEAR = 11,
+  PEOPLE_MID = 24,
   // How far past its band (and the band's fade) a level's list reaches: a
   // list is remade whenever life moves and each half metre the eye moves.
   PEOPLE_MARGIN = 2,
@@ -670,6 +668,12 @@ function crowdReady() {
     return false;
   }
   const renderCap = PEOPLE_CAP + market.people.length;
+  // Pose once per simulation step. Each eye can see a different set of
+  // people, at different distances, even when the player is standing still.
+  const poses = (cap, stride) => ({ cap, stride, count: 0, buffer: { array: new Float32Array(cap * stride) } });
+  crowd.poses = poses(renderCap, 40);
+  crowd.cycles = poses(PEOPLE_BIKES, 8);
+  crowd.bounds = new T.Sphere(new T.Vector3(), 1.6);
   crowd.bands = [[0, PEOPLE_CLOSE], [PEOPLE_CLOSE, PEOPLE_NEAR], [PEOPLE_NEAR, PEOPLE_MID], [PEOPLE_MID, PEOPLE_RANGE]];
   crowd.lods = crowd.bands.map(([a, b], level) => crowdMesh(peopleBody(level), peopleMaterial(level), a, b, renderCap, 40, [
     ['pMove', 0], ['pGait', 4], ['pBody', 8], ['pStyle', 12], ['pLook', 16], ['pColA', 20], ['pColB', 24], ['pExtra', 28], ['pWear', 32], ['pAct', 36],
@@ -701,10 +705,13 @@ function crowdReady() {
   const before = scene.onBeforeRender;
   scene.onBeforeRender = function (r, s, view, target) {
     before.call(this, r, s, view, target);
-    if (view !== camera || !crowd.local) return;
-    if (typeof shadowAim === 'function') crowd.sun.material.userData.sun.value.set(...shadowAim()).normalize();
-    if (crowd.mode !== mode) peopleStream(true);
-    else if (crowdLen(view.position.x - crowd.listAt[0], view.position.z - crowd.listAt[1]) > 0.5) crowdLists();
+    if (!crowd.local) return;
+    if (view === camera) {
+      if (typeof shadowAim === 'function') crowd.sun.material.userData.sun.value.set(...shadowAim()).normalize();
+      if (crowd.mode !== mode) peopleStream(true);
+      else if (crowdLen(view.position.x - crowd.listAt[0], view.position.z - crowd.listAt[1]) > 0.5) crowdLists();
+    }
+    crowdView(view);
   };
   for (let i = 0; i < PEOPLE_AGENTS; i++) crowd.agents.push({ on: false, members: [] });
   for (let i = 0; i < PEOPLE_CAP; i++) crowd.members.push({ on: false, data: new Float32Array(28), agent: null, hold: null, talk: false, hy: 0 });
@@ -1560,8 +1567,41 @@ function crowdPopulate(full) {
     if (rnd() < 0.15) crowdSeatPeople(rnd, true);
   }
 }
-// Fills each level's list (with a margin so a list a few frames old still
-// covers everyone; the shaders pick each person's level by distance).
+// Compact only visible instances into GPU buffers. The former vertex-only
+// discard still ran the full vertex shader for every offscreen pedestrian.
+// Keep the shadow list intact since a shadow can enter from outside the view.
+function crowdView(view) {
+  const sphere = crowd.bounds, c = view.position;
+  crowd.matrix.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse);
+  crowd.frustum.setFromProjectionMatrix(crowd.matrix);
+  function stream(source, meshes) {
+    const { stride, count, buffer: { array } } = source;
+    for (const m of meshes) m.userData.count = 0;
+    for (let i = 0; i < count * stride; i += stride) {
+      sphere.center.set(array[i], array[i + 1] + .9, array[i + 2]);
+      if (!crowd.frustum.intersectsSphere(sphere)) continue;
+      const d2 = (array[i] - c.x) ** 2 + (array[i + 2] - c.z) ** 2;
+      for (const mesh of meshes) {
+        const band = mesh.material.userData.lod.value;
+        if (d2 < band.x || d2 >= band.y) continue;
+        const l = mesh.userData, out = l.buffer.array, start = l.count++ * stride;
+        for (let k = 0; k < stride; k++) out[start + k] = array[i + k];
+      }
+    }
+    for (const m of meshes) crowdUpload(m);
+  }
+  stream(crowd.poses, crowd.lods);
+  stream(crowd.cycles, crowd.bikeLods);
+}
+function crowdUpload(mesh) {
+  const { buffer, count, stride } = mesh.userData;
+  mesh.geometry.instanceCount = count;
+  mesh.visible = count > 0;
+  if (!count) return;
+  buffer.clearUpdateRanges();
+  buffer.addUpdateRange(0, count * stride);
+  buffer.needsUpdate = true;
+}
 const crowdRow = new Float32Array(40),
   crowdBikeRow = new Float32Array(8),
   crowdShadeRow = new Float32Array(8);
@@ -1572,18 +1612,13 @@ function crowdWrite(L, values) {
 }
 function crowdLists() {
   const c = camera.position,
-    L = crowd.lods.map((m) => m.userData),
-    bands = crowd.bands,
-    B0 = crowd.bikeLods[0].userData,
-    B1 = crowd.bikeLods[1].userData,
     sh = crowd.shadow.userData,
     write = crowdWrite,
     row = crowdRow,
     bike = crowdBikeRow,
     shade = crowdShadeRow,
     dark = [0.6, 0.5, 0.36][mode];
-  for (const l of L) l.count = 0;
-  B0.count = B1.count = sh.count = 0;
+  crowd.poses.count = crowd.cycles.count = sh.count = 0;
   // The crowd's time since the last lists (a new crowd: none, all at once).
   const dt = crowd.listT === undefined || crowd.t < crowd.listT ? -1 : crowd.t - crowd.listT;
   crowd.listT = crowd.t;
@@ -1610,7 +1645,7 @@ function crowdLists() {
     // Under a roof an umbrella comes down furled (pExtra.w, a seat's height
     // on a seat, which holds no umbrella).
     if (kind !== 3 && m.data[4] & (1 << PEOPLE_ZONES.umbrella)) row[31] = crowdFurl(m, dt);
-    for (let i = 0; i < L.length; i++) if (d > bands[i][0] - PEOPLE_MARGIN && d < bands[i][1] + PEOPLE_MARGIN) write(L[i], row);
+    write(crowd.poses, row);
     // A sitter's shade lies under the seat, behind the feet.
     const back = a.state === 3 ? 0.28 : 0;
     shade[0] = m.x - Math.sin(m.h) * back;
@@ -1634,18 +1669,10 @@ function crowdLists() {
       bike[7] = a.lean;
       // The frame colour rides in the rider's bottom colour slot's place.
       bike[6] = a.frame ?? (a.frame = crowdPick(random(a.seed), crowdColours.frame));
-      if (d < 42 + PEOPLE_MARGIN) write(B0, bike);
-      if (d > 42 - PEOPLE_MARGIN) write(B1, bike);
+      write(crowd.cycles, bike);
     }
   }
-  for (const mesh of crowd.meshes) {
-    const L = mesh.userData;
-    mesh.geometry.instanceCount = L.count;
-    mesh.visible = L.count > 0;
-    L.buffer.clearUpdateRanges();
-    L.buffer.addUpdateRange(0, Math.max(1, L.count) * L.stride);
-    L.buffer.needsUpdate = true;
-  }
+  crowdUpload(crowd.shadow);
   crowd.sun.geometry.instanceCount = sh.count;
   crowd.sun.visible = sh.count > 0 && mode !== 2;
   // At night it rains: umbrellas and the uncovered wet, drops falling.

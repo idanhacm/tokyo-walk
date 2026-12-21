@@ -230,6 +230,19 @@ function storeDisc(x, y, z, r, tint) {
   }
 }
 function storeShell(room, path, details) {
+  if (room.display) {
+    const {w,bw,d,first,head}=room;
+    wall(0,0,-d,w,head,0x634534);
+    wall(0,head,0,bw,first-head,0x6b5142);
+    floor(0,.015,-d/2,w,d,0x795540);
+    floor(0,head,-d/2,w,d,0xc5a678);
+    for (const side of [-1,1]) {
+      box(side*(bw+w)/4,0,-d/2,(bw-w)/2,head,d,0x635048);
+      box(side*w*.25,head-.055,-d*.51,w*.38,.04,.083,0xffe8c1,'storeLamp');
+    }
+    wall(0,0,.04,w,head,white,'storeGlass');
+    return;
+  }
   const { w, d, h, bw, head, doorTop } = room,
     [d0, d1] = room.door,
     [floorCell, floorTint, wallCell, wallTint, ceilCell, ceilTint, lamps, lampTint, power] = storeShells[room.kind],

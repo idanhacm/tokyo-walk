@@ -210,6 +210,10 @@ function goodsPlan(bw, picture, bay, vend) {
       s: bay,
     });
   let x = door1 + 0.1;
+  if (kind !== 'shutter' && x+.49 < end) {
+    const display = {t:'sample', rot:0, x:x+.25, z:.36, w:.38, d:.305, h:1.046, s:bay};
+    if (goodsFree(display)) { items.push(display); x+=.49; }
+  }
   for (const it of goodsWants(kind, r)) {
     const gap = 0.05 + r() * 0.2,
       s = Math.floor(r() * 1e6);
@@ -221,7 +225,10 @@ function goodsPlan(bw, picture, bay, vend) {
   return items.filter(goodsFree);
 }
 function goodsBlocks(bw, first, picture, bay, vend) {
-  for (const it of goodsPlan(bw, picture, bay, vend)) if (it.h > 0.4) obstacle(it.x, it.z, it.w, it.d);
+  for (const it of goodsPlan(bw, picture, bay, vend)) {
+    if (it.h > 0.4) obstacle(it.x, it.z, it.w, it.d);
+    if (it.t==='sample') sampleAt(it.x,it.z,it.s);
+  }
 }
 function shopGoodsBay(bw, first, picture, bay, vend) {
   for (const it of goodsPlan(bw, picture, bay, vend))
@@ -230,6 +237,7 @@ function shopGoodsBay(bw, first, picture, bay, vend) {
 
 // Drawing, each item centred on 0 in its own frame, +z towards the street.
 function goodsDraw(it, r) {
+  if (it.t==='sample') return sampleStand(0,0);
   const { w, d } = it;
   switch (it.t) {
     case 'mat':

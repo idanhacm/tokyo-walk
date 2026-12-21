@@ -163,6 +163,12 @@ def build(slug):
     local = [folder / "scene.js", folder / "landmarks.js"]
     local.extend(sorted((ROOT / folder / "layers").glob("*.js")))
     js = "\n".join(read(p) for p in engine + local + ["src/walk.js"])
+    # Compact indentation only in the generated bundle. Preserve every
+    # line, including GLSL directives, and leave the source files intact.
+    def indent(line):
+        spaces = len(line) - len(line.lstrip(" "))
+        return "\t" * (spaces // 4) + line[spaces - spaces % 4:]
+    js = "\n".join(indent(line) for line in js.split("\n"))
     shell = read("src/shell.html").replace("@@WARD@@",ward["name"]).replace("@@JP@@",ward["japanese"])
     survey = read(folder / "attribution.html") if (ROOT / folder / "attribution.html").exists() else ""
     shell = shell.replace("@@SURVEY@@", survey.strip())

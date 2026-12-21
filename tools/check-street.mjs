@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as T from '../vendor/three.module.min.js';
 
 const layer = (name) => 'wards/taito/layers/' + name + '.js';
-const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'objects', 'loose', 'routine', 'errand', 'errand-route', 'errand-journal', 'errand-cart', 'market-fronts', 'street-mix', 'street-audio'].map(layer)];
+const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'shop-samples', 'objects', 'loose', 'routine', 'errand', 'errand-route', 'errand-journal', 'errand-cart', 'market-fronts', 'street-mix', 'street-audio'].map(layer)];
 const sources = files.map((p) => readFileSync(p, 'utf8')).join('\n');
 const test = `
 const white=0xffffff, wood=0x563d25, gold=0xea9830, registering=false;
@@ -513,8 +513,45 @@ assert.match(notes.at(-1),/Thank you/);
 assert.deepEqual(effects,['cloth','bell','tin']);
 face(home,1.15);
 assert.equal(streetTarget(),null);
+
+// Exercise all sample shapes in a rotated shop. Looking away, an intervening
+// wall, carrying an item, and travel each need to leave the display intact.
+for(let k=0;k<3;k++) {
+  at(50+k*5,48,.59,()=>sampleAt(0,0,k));
+  const o=samples.cells.get(hash(50+k*5,48)).at(-1);
+  face(o,1.19);
+  player.pitch=-.44;
+  streetCamera();
+  assert.equal(streetTarget()?.kind,'sample');
+  const homePos=o.mesh.position.clone(),homeRot=o.mesh.quaternion.clone();
+  const ray=homePos.clone().sub(camera.position).normalize();
+  assert.equal(sampleTarget(ray)?.o,o);
+  assert.equal(sampleTarget(ray.negate()),null);
+  player.yaw+=PI;
+  assert.equal(sampleTarget(),null);
+  player.yaw-=PI;
+  const baseline=scene.children.length;
+  assert.ok(useStreet());
+  frames(32);
+  assert.ok(samples.held);
+  assert.ok(o.mesh.position.distanceTo(camera.position)<.38);
+  samples.held.angle=2;
+  frames(1);
+  assert.ok(o.mesh.quaternion.angleTo(homeRot)>.2);
+  assert.ok(useStreet());
+  frames(32);
+  assert.equal(samples.held,null);
+  assert.ok(o.mesh.position.distanceTo(homePos)<.0001);
+  assert.equal(scene.children.length,baseline);
+  assert.ok(useStreet());
+  cancelStreet(true);
+  assert.equal(samples.held,null);
+  assert.equal(scene.children.length,baseline);
+  at(o.x,o.z,.59,()=>obstacle(0,.6,1.2,.13));
+  assert.equal(sampleTarget(),null);
+}
 `;
 for (const reduced of [false,true]) {
   new Function('T','assert','matchMedia',sources+'\n'+test)(T,assert,()=>({matches:reduced}));
 }
-console.log('Glass, doors, benches, loose objects, drink saves, recycling and tea delivery passed with normal and reduced motion.');
+console.log('Glass, shop samples, doors, benches, loose objects, drink saves, recycling and tea delivery passed with normal and reduced motion.');

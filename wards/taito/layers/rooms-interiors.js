@@ -101,49 +101,16 @@ function roomKey(key) {
 const roomVertex = `
     roomRel = (modelMatrix * vec4(transformed, 1.)).xyz - cameraPosition;
     roomNormal = normalize(mat3(modelMatrix) * objectNormal);`;
-// The street outside a window, for a ray r leaving the glass at p (world) on
-// a wall whose outward normal is n: pavements and road below, the row of
-// buildings across the street up to its roofline, and nothing (a = 0) where
-// the ray clears the roofs into the sky. amb is the light a wall gets from
-// the sky and the street (radiance per unit albedo), sun the sunlight on the
-// far walls. The street's width comes from the wall's plane and the lots
-// across it from where the ray lands, so neighbouring panes agree and the
-// picture keeps its parallax as you walk. At night the far windows, shops
-// and lamps are lit by the lamp level of the light field.
+// Outside the live captures use diffuse light only. A sharp reflection
+// must always come from the real scene on this window's own wall plane.
 const roomStreetGlsl = `
 float roomHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}
 vec4 roomStreet(vec3 r,vec3 p,vec3 n,vec3 amb,vec3 sun){
-  vec2 nh=normalize(n.xz+vec2(1e-5,0.));
-  float away=dot(r.xz,nh);
-  if(away<.03)return vec4(0.);
-  float plane=floor(dot(p.xz,nh)*.25);
-  float wide=9.+16.*roomHash(vec2(plane,3.7));
-  float t=wide/away,y=p.y+r.y*t,night=lampPower;
-  if(y<0.){
-    float out_=away*p.y/max(-r.y,1e-4);
-    float walk=max(step(out_,2.6),step(wide-2.6,out_));
-    vec3 alb=mix(vec3(.07,.072,.075),vec3(.26,.25,.235),walk);
-    return vec4(alb*(amb+sun*.5)+night*alb*vec3(.9,.6,.35)*.4,1.);
-  }
-  float s=dot(p.xz+r.xz*t,vec2(-nh.y,nh.x));
-  float lot=floor(s/8.5),ls=s-lot*8.5;
-  float k=roomHash(vec2(lot,plane)),k2=fract(k*7.31),k3=fract(k*13.17);
-  if(y>6.5+30.*k*k||(k3>.8&&ls<1.3))return vec4(0.);
-  vec3 wall=k2<.3?vec3(.56,.5,.42):k2<.5?vec3(.5,.5,.49):k2<.7?vec3(.66,.64,.6):k2<.85?vec3(.36,.27,.22):vec3(.42,.44,.46);
-  vec2 g=vec2(ls/mix(1.7,2.83,step(.5,k3)),(y-3.4)/(3.+.4*k3));
-  vec2 f=fract(g);
-  float soft=clamp(t*.002,.006,.08);
-  float win=step(0.,g.y)*smoothstep(.18-soft,.18+soft,f.x)*(1.-smoothstep(.82-soft,.82+soft,f.x))
-    *smoothstep(.3-soft,.3+soft,f.y)*(1.-smoothstep(.85-soft,.85+soft,f.y));
-  float on=roomHash(floor(g)+lot*17.31);
-  vec3 lamp=mix(vec3(1.,.64,.36),vec3(.72,.82,1.),step(.72,fract(on*9.7)))*step(.6,on);
-  vec3 c=wall*(amb+sun)*mix(.55,1.,smoothstep(0.,7.,y));
-  c=mix(c,vec3(.045,.05,.055)*(amb*2.2+sun*.3)+night*lamp*.9,win);
-  // The street storey: shopfronts under a sign band, lit at night.
-  float low=step(y,3.4);
-  c=mix(c,vec3(.04,.045,.05)*amb*2.+night*vec3(1.,.82,.6)*(.4+.8*k3),low*step(.5,y));
-  c=mix(c,mix(vec3(.75,.72,.66),vec3(.62,.2,.16),step(.6,k2))*(amb+sun*.5)*1.1+night*.45,low*step(2.7,y)*step(.35,k));
-  return vec4(c,1.);
+  float ground=1.-smoothstep(-.32,.05,r.y);
+  vec3 tint=mix(vec3(.17,.18,.19),vec3(.11,.105,.10),ground);
+  vec3 fill=tint*(amb+sun*.28)+lampPower*vec3(.036,.025,.014);
+  float horizon=.12-.18*smoothstep(4.,26.,p.y);
+  return vec4(fill,1.-smoothstep(horizon-.18,horizon+.36,r.y));
 }`;
 // Shapes for the rooms, inserted before main(). roomBox: the distance along
 // the ray P + t d (id = 1 / d) at which it enters the box lo..hi, or 1e4 if
@@ -417,7 +384,7 @@ function roomShopGlsl(layered) {
   return `
   {
   int rp = ${layered ? 'int(vLayer + .5)' : 'int(roomPicture + .5)'};
-  if (roomOn > .5 && rp != 8) {
+  if (rp != 8 && (roomOn > .5 || dot(roomRel,roomRel) < 900.)) {
     int rk = rp > 15 ? rp - 8 : rp > 8 ? rp - 9 : rp;
     float roomSeed = roomSeedA[rp / 4][rp % 4];
     vec4 roomRect = roomRectA[rk];

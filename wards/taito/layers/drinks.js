@@ -269,7 +269,7 @@ function positionDrink(d) {
 }
 // A short focus pull to the near object, with the walking view kept clear.
 function closeFocus() {
-  const d = streetObjects.drink || (typeof teaTrip === 'undefined' ? null : teaTrip.item);
+  const d = samples.held || streetObjects.drink || (typeof teaTrip === 'undefined' ? null : teaTrip.item);
   return d?.grip && !reduced ? T.MathUtils.smoothstep(d.close,0,1) : 0;
 }
 function examineDrink() {
