@@ -8,14 +8,14 @@ const fanPrints = [
   [68, 471, 94], [190, 471, 91], [319, 471, 92], [439, 471, 92],
 ];
 
-function displayFan(x, y, z, r, turn, print) {
+function displayFan(x, y, z, r, turn, print, triptych = false) {
   at(x, z, turn, () => {
     const design = print % fanPrints.length,
       [cx, cy, radius] = fanPrints[design];
     const folds = 24, pivot = y + 0.035;
     // Lean the leaf back on its foot. Peaks and valleys separate towards
     // the rim, with a bamboo rib tucked into every second crease.
-    const leaf = buf('wares1');
+    const leaf = buf(triptych ? 'triptych' : 'wares1');
     for (let i = 0; i <= folds; i++) {
       const a = (i / folds - 0.5) * 2.32,
         s = Math.sin(a), c = Math.cos(a),
@@ -29,7 +29,8 @@ function displayFan(x, y, z, r, turn, print) {
       for (const t of [0.43, 1]) {
         leaf.p.push(...point(t));
         leaf.c.push(shade, shade, shade);
-        leaf.u.push((cx + radius * t * Math.sin(angle)) / 506, 1 - (cy - radius * t * Math.cos(angle)) / 506);
+        if (triptych) leaf.u.push(i/folds,(t-.43)/.57);
+        else leaf.u.push((cx + radius * t * Math.sin(angle)) / 506, 1 - (cy - radius * t * Math.cos(angle)) / 506);
       }
       if (i) leaf.i.push(n - 2, n, n + 1, n - 2, n + 1, n - 1);
       if (i % 2 === 0) {

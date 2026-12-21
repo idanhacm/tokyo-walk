@@ -8,6 +8,12 @@ Walk through Tokyo’s 23 special wards in first person. The first playable ward
 
 ![The first-person view of Kaminarimon, with visitors walking through the gate, in the playable Taitō prototype](docs/taito.jpg)
 
+## Three Lights
+
+Choose **Photo walk** on the map with empty hands. Isao needs three pictures for a folding fan. Centre the Kaminarimon lantern, turn right and look up for Skytree from the Sumida, and frame the fountain in Ueno Park. Press **E**, gamepad **A** or tap **Capture** when lined up. Return to **Photo walk** for the next stop, or walk to it yourself.
+
+Use daylight, golden hour and night once each, in any order. Change light with **N**, gamepad **Y** or the sun icon. On the map choose **Isao’s photo fan**, aim at one of the three pictures and use the action again to feature it in the middle. Talk to Isao about your choice. **Save postcard** on the map downloads the three pictures in fan order. Pictures stay in this browser when local storage is available. The ordinary **P** camera still saves a full view separately.
+
 ## Sumida Sprint
 
 Press **B** or choose **Sumida Sprint** on the map to ride a city bike along the river. The clock starts when you pedal. Use **W** to pedal, **A/D** to steer across the path and **S** to brake. On a phone or controller, push the left stick forward and steer sideways. D-pad down starts or restarts the event. Choose **Dismount**, press **Esc** or use gamepad **B** to continue on foot.

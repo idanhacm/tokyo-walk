@@ -393,6 +393,7 @@ function menu(name) {
   $('together').hidden = name !== 'together';
   if (name === 'map') {
     if(typeof marketMap==='function') marketMap();
+    if(typeof printMap==='function') printMap();
     $('stopSearch').value = '';
     $('stopSearch').oninput?.();
     $('shareNote').textContent = 'Anyone who opens the link starts where you stand.';
@@ -1218,6 +1219,7 @@ function tick(now) {
     postScale = moved ? dynamicResScale(now, since) : 1;
     try {
       dynamicRes.drawn = renderView();
+      if (typeof printFrame === 'function') printFrame();
     } finally {
       postScale = 1;
     }

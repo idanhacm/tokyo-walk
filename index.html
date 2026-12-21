@@ -130,6 +130,7 @@ dt{text-align:right}dd{margin:0}
 @media(max-height:520px){#conversation{bottom:auto;top:58px;width:min(390px,65vw);padding:8px 13px}#speech{font-size:14px}}
 #streetActions{position:absolute;left:50%;transform:translateX(-50%);bottom:clamp(86px,16vh,175px);display:flex;gap:8px;flex-wrap:wrap;width:max-content;max-width:96vw;justify-content:center}
 #streetActions button{display:flex;align-items:center;justify-content:center;gap:8px;border-radius:28px;min-height:46px;padding:10px 16px;white-space:nowrap;font-weight:600;touch-action:manipulation}
+@media(max-height:530px){#hud #streetActions[data-print]{bottom:15px}}
 #streetActions kbd{color:var(--gold);border-color:#ffbc6380}
 @media(pointer:coarse){#streetActions kbd{display:none}#streetActions{bottom:clamp(148px,26vh,220px)}}
 @media(max-width:600px){#streetActions button{padding:9px 13px;font-size:14px}}
@@ -238,7 +239,7 @@ dt{text-align:right}dd{margin:0}
   <div id="mapLayout">
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
    <div id="destinations"><p>Select a stop or tap any street on the map.</p><label id="guideRow"><input type="checkbox" id="guideMe"> Guide me there on foot</label><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
-   <p id="share"><button class="back" id="marketMap" hidden>Market walk</button> <button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
+   <p id="share"><button class="back" id="printMap" hidden>Photo walk</button> <button class="back" id="printCard" hidden>Save postcard</button> <button class="back" id="marketMap" hidden>Market walk</button> <button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
   <div id="together" hidden>
@@ -7220,6 +7221,7 @@ function stall(k, nakamise = false, acceptsTea = false) {
   obstacle(1.56, .361, .35, .29);
   sampleAt(1.56, .361, k, nakamise && k>=6 && k<=8);
   if (fans && acceptsTea) {
+	printStand();
 	box(-1.46,.05,.16,.41,.88,.32,timber);
 	obstacle(-1.46,.16,.41,.32);
 	teaTray('destination',-1.46,.16,.93,0);
@@ -12954,6 +12956,13 @@ function residentLine(m) {
 	if(response) return response;
   }
   if(r.id==='nami' && teaTrip.job?.stage==='accepted') return ['The tin is by the cups. Take it north to Isao’s red tray at the fan stall.','湯のみの横の缶を、扇子屋さんへお願いします。'];
+  if(r.id==='isao' && prints.lead>=0) return [
+	['That red lantern ties the whole fan together. I’ll use a scarlet cord.','赤い提灯に合わせて、赤い紐にしましょう。'],
+	['The tower rises right out of the bamboo ribs. That’s my favourite.','竹の骨から塔が伸びているみたいですね。'],
+	['Open it quickly. The fountain looks like it’s spraying over the paper!','さっと開くと、噴水の水が飛び出しそうですね。']
+  ][prints.lead];
+  if(r.id==='isao' && printCount()===3)
+	return ['Look above my right counter. Pick the picture that belongs in the middle.','右の扇子に飾る写真を選んでください。'];
   if(r.id==='isao' && teaTrip.item?.owner==='destination') {
 	if(heardMarket(m,'delivery')) return ['Thank you for carrying that tea. I’ll put the kettle on as soon as we close.','お茶を届けてくれて、ありがとう。'];
 	return ['There’s a tin of sencha on the tray. A nice surprise for closing time.','お茶が届いていますね。'];
@@ -12962,6 +12971,8 @@ function residentLine(m) {
 	return ['The fan stall is up the lane on the right. Leave the tin on the little red tray.','右手の扇子屋さんまでお願いします。'];
   if(r.id==='nami' && teaTrip.item?.owner==='home' && heardMarket(m,'returned'))
 	return ['I’ll keep the tea here until you’re ready.','ここに置いておきますね。'];
+  if(r.id==='isao' && (known || prints.active))
+	return ['I need three views for a fan. Find Photo walk on the map. Try a different light for each picture.','扇子に使う写真を三枚、違う時間帯に撮ってきてください。'];
   if(!known) return [r.hello,r.voice];
   if(heardMarket(m,'delivery')) return ['I saw you bring the tea over. Isao has been working since sunrise.','お茶を届けてくれたんですね。'];
   if(m.shift==='lunch') return ['I have a few minutes for lunch. Then it’s back to the counter.','今はちょっとお昼休みです。'];
@@ -14123,14 +14134,14 @@ const fanPrints = [
   [68, 471, 94], [190, 471, 91], [319, 471, 92], [439, 471, 92],
 ];
 
-function displayFan(x, y, z, r, turn, print) {
+function displayFan(x, y, z, r, turn, print, triptych = false) {
   at(x, z, turn, () => {
 	const design = print % fanPrints.length,
 	  [cx, cy, radius] = fanPrints[design];
 	const folds = 24, pivot = y + 0.035;
 	// Lean the leaf back on its foot. Peaks and valleys separate towards
 	// the rim, with a bamboo rib tucked into every second crease.
-	const leaf = buf('wares1');
+	const leaf = buf(triptych ? 'triptych' : 'wares1');
 	for (let i = 0; i <= folds; i++) {
 	  const a = (i / folds - 0.5) * 2.32,
 		s = Math.sin(a), c = Math.cos(a),
@@ -14144,7 +14155,8 @@ function displayFan(x, y, z, r, turn, print) {
 	  for (const t of [0.43, 1]) {
 		leaf.p.push(...point(t));
 		leaf.c.push(shade, shade, shade);
-		leaf.u.push((cx + radius * t * Math.sin(angle)) / 506, 1 - (cy - radius * t * Math.cos(angle)) / 506);
+		if (triptych) leaf.u.push(i/folds,(t-.43)/.57);
+		else leaf.u.push((cx + radius * t * Math.sin(angle)) / 506, 1 - (cy - radius * t * Math.cos(angle)) / 506);
 	  }
 	  if (i) leaf.i.push(n - 2, n, n + 1, n - 2, n + 1, n - 1);
 	  if (i % 2 === 0) {
@@ -23547,6 +23559,8 @@ function streetTarget() {
   const reading=typeof nearInspectable==='function' && nearInspectable();
   if(!drink && reading && player.pitch>-.16) return null;
   if (!drink && !carry) {
+	const shot=printTarget();
+	if(shot) return shot;
 	const bell=chimeTarget();
 	if(bell) return bell;
   }
@@ -23614,6 +23628,7 @@ function promptStreet() {
   $('dropItem').hidden = target?.kind==='talk' || !droppingAllowed() || !!item?.box;
   $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
+  $('streetActions').toggleAttribute?.('data-print',target?.kind==='print');
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
 function useStreet() {
@@ -23621,6 +23636,7 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'print') { usePrint(target); return true; }
   if (kind === 'chime') { useChime(target.note); return true; }
   if (kind === 'finish') { chooseFinish(target.person); return true; }
   if (kind === 'grill') { useGrill(); return true; }
@@ -24701,6 +24717,10 @@ void main() {
   vec3 albedo = vec3(.86, .89, .92);
   vLit = vec4(albedo * sunLight * forward / 3.14159, alpha);
   vAmb = albedo * (skyLight * .85 + groundLight * .4) * 1.2 / 3.14159;
+  // Submerged lights scatter through the jets and mist. The same
+  // vertex colours reach the mirrored camera beneath the pool.
+  float uplight = smoothstep(.4, 1.5, lampPower) / (1. + .29 * max(W.y, 0.));
+  vAmb += mix(vec3(.18,.83,1.52), vec3(1.38,.6,.22), smoothstep(2.8,4.,H)) * uplight;
   vec2 fuv = (W.xz - streetCenter) / 96. + .5;
   float nearField = 1. - smoothstep(24., 35., distance(W.xz, eye.xz));
   if (lampPower > 0. && nearField > 0.) vAmb += albedo * vec3(1., .49, .18) * lampPower * .88 * nearField * textureLod(streetField, clamp(fuv, 0., 1.), 0.).g * exp(-abs(W.y - 2.5) * .38);
@@ -32789,10 +32809,17 @@ function reflectionWaterInView() {
   return r.water.some(({ box: [a, b, c, d] }) => r.frustum.intersectsBox(r.box.set(r.box.min.set(a, -4, b), r.box.max.set(c, 2, d))));
 }
 function prepareReflection() {
+  // Performance mode keeps the same field of view with 44% fewer
+  // pixels. A quality change must also release any old MSAA attachments.
+  const quality=typeof look==='object'?look.quality:'balanced';
+  reflection.quality=quality;
+  reflection.last=null;
+  for(const target of reflection.targets||[]) target.dispose();
+  const width=quality==='speed'?384:512;
   const make = () =>
-	new T.WebGLRenderTarget(512, 320, {
+	new T.WebGLRenderTarget(width, width*5/8, {
 	  // Multisampling keeps small lights from crawling between captures.
-	  samples: typeof look==='object' && look.quality==='high' ? 4 : 0,
+	  samples: quality==='high' ? 4 : 0,
 	  minFilter: T.LinearMipmapLinearFilter,
 	  generateMipmaps: true,
 	  type: renderer.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType,
@@ -32807,7 +32834,11 @@ function prepareReflection() {
 // drawing frames until it completes even when the player stands still.
 // steady: the caller's previous tick drew a frame too.
 function reflectWard(steady = false) {
-  const { x, z, yaw, pitch } = player;
+  // A seated eye is well away from the standing position. Include
+  // height in the refresh test, with a dead zone above normal head bob.
+  const { x, y, z } = camera.position;
+  const { yaw, pitch } = player;
+  if(reflection.quality!==look.quality) prepareReflection();
   const r = reflection;
   const now = performance.now() / 1000;
   const gap = r.seen ? now - r.seen.t : Infinity,
@@ -32841,17 +32872,18 @@ function reflectWard(steady = false) {
   const snap =
 	!r.last ||
 	mode !== r.last.mode ||
-	camera.aspect !== r.last.aspect ||
+	camera.aspect !== r.last.aspect || camera.fov !== r.last.fov ||
 	Math.hypot(x - r.last.x, z - r.last.z) > TELEPORT_METRES;
   if (
 	!snap &&
 	Math.hypot(x - r.last.x, z - r.last.z) < (fast ? step : 0.62) &&
+	Math.abs(y - r.last.y) < .095 &&
 	Math.abs(yaw - r.last.aim) < 0.11 &&
 	Math.abs(pitch - r.last.pitch) < 0.09
   )
 	return r.blend.value < 1;
   const lead = snap ? 0 : Math.max(-0.1, Math.min(0.1, r.rate * 0.18));
-  r.last = { x, z, aim: yaw + lead, pitch, mode, aspect: camera.aspect };
+  r.last = { x, y, z, fov:camera.fov, aim: yaw + lead, pitch, mode, aspect: camera.aspect };
   // Keep the outgoing image and its projection for the cross-fade.
   r.matrixOld.value.copy(r.matrix.value);
   r.imageOld.value = r.targets[r.front].texture;
@@ -33012,9 +33044,14 @@ const streetMirrorGlsl = `
 	}
 	#endif
 	vec3 imageN=textureLod(mirrorImage,uvR+wobble,mirrorLod).rgb;
-	vec3 imageO=textureLod(mirrorImageOld,uvO+wobble,mirrorLod).rgb;
-	float valid=mix(validO,validN,mirrorBlend)*mirrorAmount;
-	vec3 imageR=mix(imageO*validO,imageN*validN,mirrorBlend)/max(.001,mix(validO,validN,mirrorBlend));
+	vec3 imageR=imageN;
+	float valid=validN*mirrorAmount;
+	if(mirrorBlend<1.){
+	  vec3 imageO=textureLod(mirrorImageOld,uvO+wobble,mirrorLod).rgb;
+	  float weight=mix(validO,validN,mirrorBlend);
+	  valid=weight*mirrorAmount;
+	  imageR=mix(imageO*validO,imageN*validN,mirrorBlend)/max(.001,weight);
+	}
 	float fresnel=.02+.98*pow(1.-max(dot(normalize(vViewPosition),normal),0.),5.);
 	float sheen=.074+.08*clamp(bumps.y+.4,0.,1.);
 	// Lamplight, or by day the grey sky in a wet street (weather.js).
@@ -40667,6 +40704,11 @@ function streetSample(name, rate) {
 	  layer(t,.016,.055,2345);
 	  layer(t,.011,.068,0,.44);
 	}
+  } else if(name==='shutter') {
+	for(const t of [0,.082]) {
+	  layer(t,.012,.19,0,-.36);
+	  layer(t,.021,.067,t?410:680);
+	}
   } else if(name==='chime') {
 	layer(0,.211,.127,698.46);
 	layer(0,.165,.054,1399);
@@ -40765,7 +40807,7 @@ function bindStreetAudio() {
   };
 }
 const soundLabels = {
-  chime:'Wind chime', sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
+  shutter:'Camera clicks', chime:'Wind chime', sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
   tab:'Can opens', tin:'Tin set down', cloth:'Paper rustles', rattle:'Can rattles',
   emptyTile:'Empty can clatters', emptyRoad:'Empty can clatters',
   fullTile:'Can hits the tiles', fullRoad:'Can hits the road', boxRoad:'Carton drops', boxTile:'Carton drops',
@@ -49525,6 +49567,201 @@ function textileDisplay(k) {
 	box(0, y, -3.47, 4.73, 0.058, 0.58, wood);
 	for (let i = 0; i < 7; i++) stack((i - 3) * 0.65, y + 0.058, -3.31, 0.63, 0.107, 3 + Math.floor(rnd() * 2));
   }
+}
+
+// Isao's commission. Keep the pictures separate from the frequent position
+// checkpoints. The only pixels read are from the game's own drawing buffer.
+const prints={
+  key:'tokyo-walk:taito:three-lights:1',
+  shots:[null,null,null], lead:-1, active:false, pending:null,
+  spot:null, fan:null, paper:null,
+  lights:['Day','Gold','Night'],
+  views:[
+	['Lantern','Kaminarimon',-24.3,3.85,-52],
+	['Skytree','Sumida River',1283,320,59],
+	['Fountain','Ueno Park',-1951,2,-692]
+  ]
+};
+function printCount() { return prints.shots.filter(Boolean).length; }
+function printSave() {
+  try {
+	const {shots,lead,active}=prints;
+	localStorage.setItem(prints.key,JSON.stringify({shots,lead,active}));
+	return true;
+  } catch { return false; }
+}
+function printLoad() {
+  try {
+	const data=JSON.parse(localStorage.getItem(prints.key));
+	if(!Array.isArray(data?.shots) || data.shots.length!==3) return;
+	const seen=new Set();
+	prints.shots=data.shots.map(s=>{
+	  if(!s || ![0,1,2].includes(s.light) || seen.has(s.light) ||
+		 typeof s.src!=='string' || s.src.length>200000 || !/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(s.src)) return null;
+	  seen.add(s.light);
+	  return {light:s.light,src:s.src};
+	});
+	prints.lead=seen.size===3 && [0,1,2].includes(data.lead)?data.lead:-1;
+	prints.active=data.active===true && seen.size<3;
+  } catch {}
+}
+function printStand() {
+  printLoad();
+  prints.spot=streetObject(1.55,.24);
+  if(printCount()===3) printFan(true);
+}
+function printFan(inStall=false) {
+  const p=prints;
+  if(!p.fan) {
+	const paper=p.paper=document.createElement('canvas');
+	paper.width=960;
+	paper.height=320;
+	const map=new T.CanvasTexture(paper);
+	map.colorSpace=T.SRGBColorSpace;
+	materials.triptych=new T.MeshLambertMaterial({map,vertexColors:true,emissiveMap:map,emissive:0x686158});
+	const o=p.spot;
+	// Build in the fixture frame even if the final shot was taken in Ueno.
+	p.fan=combine(()=>{
+	  at(...(inStall?[1.55,.24,0]:[o.x,o.z,Math.atan2(o.s,o.c)]),()=>{
+		for(const x of [-.44,.44]) pole(x,1.51,-.15,.009,1.23,gold,6);
+		box(0,1.47,-.15,1.07,.04,.33,wood);
+		displayFan(0,1.51,0,.54,0,0,true);
+	  });
+	});
+  }
+  const ctx=p.paper.getContext('2d'), order=printOrder();
+  ctx.fillStyle='#ecd6a4';
+  ctx.fillRect(0,0,960,320);
+  order.forEach((i,col)=>{
+	const img=new Image();
+	img.onload=()=>{
+	  if(printOrder()[col]!==i) return;
+	  // Lift shadows on night prints so the paper stays legible under the awning.
+	  ctx.filter=p.shots[i].light===2?'brightness(185%)':'none';
+	  ctx.drawImage(img,col*320+3,5,314,310);
+	  materials.triptych.map.needsUpdate=dirty=true;
+	  glazing.view=null;
+	};
+	img.src=p.shots[i].src;
+  });
+}
+function printOrder() {
+  const mid=prints.lead<0?1:prints.lead;
+  return [(mid+2)%3,mid,(mid+1)%3];
+}
+function printMap() {
+  const b=$('printMap'),p=prints,n=printCount();
+  b.hidden=false;
+  $('printCard').hidden=p.lead<0;
+  $('printCard').onclick=printCard;
+  b.textContent=n===3?'Isao’s photo fan · Visit':'Photo walk · '+n+'/3 · '+p.views[p.shots.indexOf(null)][1];
+  b.onclick=()=>{
+	if(n===3) {
+	  const o=p.spot;
+	  travel(['Photo fan','Nakamise',o.x-o.s*1.13,o.z+o.c*1.13,Math.atan2(o.s,o.c),.18]);
+	  hint('Isao · Aim at a picture to put it in the middle');
+	} else {
+	  travel(stops.find(s=>s[0]===p.views[p.shots.indexOf(null)][1]));
+	  p.active=true;
+	  printSave();
+	  hint('Isao · One picture in each light. Change with the sun button.');
+	}
+  };
+}
+function printTarget() {
+  const p=prints;
+  if(p.fan) {
+	if(Math.abs(p.spot.x-player.x)>2.6 || Math.abs(p.spot.z-player.z)>2.6) return null;
+	const [u,v]=relativeTo(p.spot,player.x,player.z);
+	const a=player.yaw-Math.atan2(p.spot.s,p.spot.c);
+	if(v<.32 || v>2 || Math.cos(a)<.45) return null;
+	const d=v/Math.cos(a),x=u+Math.sin(a)*d,y=1.664+d*Math.tan(player.pitch);
+	if(Math.abs(x)>.53 || y<1.51 || y>2.14 || !streetReach(Math.sin(player.yaw),-Math.cos(player.yaw),d-.28)) return null;
+	const i=printOrder()[x<-.14?0:x>.14?2:1];
+	return {kind:'print',i,action:p.lead===i?'Featured · '+p.views[i][0]:'Feature '+p.views[i][0]};
+  }
+  if(!p.active || p.pending) return null;
+  for(let i=0;i<3;i++) {
+	if(p.shots[i]) continue;
+	const [name,stop,x,y,z]=p.views[i],s=stops.find(o=>o[0]===stop);
+	if(Math.hypot(player.x-s[2],player.z-s[3])>8) continue;
+	const dx=x-player.x,dz=z-player.z,a=Math.atan2(dx,-dz)-player.yaw;
+	const yaw=Math.atan2(Math.sin(a),Math.cos(a));
+	const pitch=Math.atan2(y-1.664,Math.hypot(dx,dz))-player.pitch;
+	const dir=Math.abs(yaw)>.10 ? yaw>0?'right':'left' : Math.abs(pitch)>.10 ? pitch>0?'up':'down' : '';
+	if(dir) return {kind:'print',dir,i,action:name+' · Look '+dir};
+	if(p.shots.some(s=>s?.light===mode)) return {kind:'print',switch:true,i,action:'Light used · Change light'};
+	return {kind:'print',i,action:'Capture '+name+' · '+p.lights[mode]};
+  }
+  return null;
+}
+function usePrint(t) {
+  const p=prints;
+  if(p.fan) {
+	if(p.lead===t.i) return hint('Map → Save postcard');
+	p.lead=t.i;
+	printFan();
+	streetSound('cloth');
+	hint(printSave()?'Isao · '+p.views[t.i][0]+' takes centre stage':'Fan changed for this session');
+  } else if(t.dir) hint('Turn '+t.dir+' until the capture prompt appears');
+  else if(t.switch) light();
+  else p.pending={i:t.i,light:mode};
+  dirty=true;
+}
+// Read once just after rendering, before WebGL discards the frame. No
+// extra scene draw or permanent preserveDrawingBuffer on slower devices.
+function printFrame() {
+  const p=prints,job=p.pending;
+  if(!job) return;
+  p.pending=null;
+  const target=streetTarget();
+  if(target?.kind!=='print' || target.dir || target.switch || target.i!==job.i || job.light!==mode) return;
+  const view=renderer.domElement, side=Math.min(view.width,view.height);
+  try {
+	const tile=document.createElement('canvas');
+	tile.width=tile.height=320;
+	tile.getContext('2d').drawImage(view,(view.width-side)/2,(view.height-side)/2,side,side,0,0,320,320);
+	p.shots[job.i]={light:mode,src:tile.toDataURL('image/jpeg',.86)};
+  } catch { return hint('Could not capture this view. Try again.'); }
+  streetSound('shutter');
+  const n=printCount();
+  if(n===3) { p.active=false; printFan(); }
+  hint(!printSave()?'Photo kept for this session only':n===3?'Fan ready · Map → Isao’s photo fan':
+	n+'/3 · Map → Photo walk · '+p.views[p.shots.indexOf(null)][1]);
+}
+
+// Lay out the three original square exposures in the order on the fan.
+// Only an explicit press on the map downloads a file.
+async function printCard() {
+  const card=document.createElement('canvas');
+  card.width=1080; card.height=486;
+  const c=card.getContext('2d'), order=printOrder();
+  c.fillStyle='#f7f0de';
+  c.fillRect(0,0,1080,486);
+  c.fillStyle='#192f3d';
+  c.font='bold 29px serif';
+  c.fillText('Taitō   /   Three Lights',36,49);
+  c.textAlign='right';
+  c.font='bold 17px sans-serif';
+  c.fillText('TOKYO WALK     •     NAKAMISE',1044,47);
+  c.textAlign='left';
+  try {
+	await Promise.all(order.map(async (i,col)=>{
+	  const img=new Image(),shot=prints.shots[i],x=36+344*col;
+	  img.src=shot.src;
+	  await img.decode();
+	  c.drawImage(img,x,76);
+	  c.fillStyle=col===1?'#a53525':'#192f3d';
+	  c.font='bold 22px serif';
+	  c.fillText(prints.views[i][1],x,430);
+	  c.font='16px sans-serif';
+	  c.fillText(prints.views[i][0]+'  /  '+prints.lights[shot.light],x,455);
+	}));
+	const a=document.createElement('a');
+	a.download='tokyo-walk-three-lights.png';
+	a.href=card.toDataURL('image/png');
+	a.click();
+  } catch { $('shareNote').textContent='Could not read the saved pictures.'; }
 }
 
 // Façade systems of Taitō's mid- and high-rise blocks, painted as extra cells
@@ -61840,6 +62077,7 @@ function menu(name) {
   $('together').hidden = name !== 'together';
   if (name === 'map') {
 	if(typeof marketMap==='function') marketMap();
+	if(typeof printMap==='function') printMap();
 	$('stopSearch').value = '';
 	$('stopSearch').oninput?.();
 	$('shareNote').textContent = 'Anyone who opens the link starts where you stand.';
@@ -62665,6 +62903,7 @@ function tick(now) {
 	postScale = moved ? dynamicResScale(now, since) : 1;
 	try {
 	  dynamicRes.drawn = renderView();
+	  if (typeof printFrame === 'function') printFrame();
 	} finally {
 	  postScale = 1;
 	}

@@ -136,6 +136,8 @@ function streetTarget() {
   const reading=typeof nearInspectable==='function' && nearInspectable();
   if(!drink && reading && player.pitch>-.16) return null;
   if (!drink && !carry) {
+    const shot=printTarget();
+    if(shot) return shot;
     const bell=chimeTarget();
     if(bell) return bell;
   }
@@ -203,6 +205,7 @@ function promptStreet() {
   $('dropItem').hidden = target?.kind==='talk' || !droppingAllowed() || !!item?.box;
   $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
+  $('streetActions').toggleAttribute?.('data-print',target?.kind==='print');
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
 function useStreet() {
@@ -210,6 +213,7 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'print') { usePrint(target); return true; }
   if (kind === 'chime') { useChime(target.note); return true; }
   if (kind === 'finish') { chooseFinish(target.person); return true; }
   if (kind === 'grill') { useGrill(); return true; }

@@ -130,6 +130,7 @@ dt{text-align:right}dd{margin:0}
 @media(max-height:520px){#conversation{bottom:auto;top:58px;width:min(390px,65vw);padding:8px 13px}#speech{font-size:14px}}
 #streetActions{position:absolute;left:50%;transform:translateX(-50%);bottom:clamp(86px,16vh,175px);display:flex;gap:8px;flex-wrap:wrap;width:max-content;max-width:96vw;justify-content:center}
 #streetActions button{display:flex;align-items:center;justify-content:center;gap:8px;border-radius:28px;min-height:46px;padding:10px 16px;white-space:nowrap;font-weight:600;touch-action:manipulation}
+@media(max-height:530px){#hud #streetActions[data-print]{bottom:15px}}
 #streetActions kbd{color:var(--gold);border-color:#ffbc6380}
 @media(pointer:coarse){#streetActions kbd{display:none}#streetActions{bottom:clamp(148px,26vh,220px)}}
 @media(max-width:600px){#streetActions button{padding:9px 13px;font-size:14px}}
@@ -238,7 +239,7 @@ dt{text-align:right}dd{margin:0}
   <div id="mapLayout">
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
    <div id="destinations"><p>Select a stop or tap any street on the map.</p><label id="guideRow"><input type="checkbox" id="guideMe"> Guide me there on foot</label><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
-   <p id="share"><button class="back" id="marketMap" hidden>Market walk</button> <button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
+   <p id="share"><button class="back" id="printMap" hidden>Photo walk</button> <button class="back" id="printCard" hidden>Save postcard</button> <button class="back" id="marketMap" hidden>Market walk</button> <button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
   <div id="together" hidden>

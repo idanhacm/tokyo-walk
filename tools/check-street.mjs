@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as T from '../vendor/three.module.min.js';
 
 const layer = (name) => 'wards/taito/layers/' + name + '.js';
-const files = ['src/engine.js', ...['glass', 'chimes', 'grill', 'hand', 'drinks', 'shop-samples', 'objects', 'loose', 'routine', 'errand', 'errand-route', 'errand-journal', 'errand-cart', 'market-fronts', 'market-trail', 'street-mix', 'street-audio', 'conversation'].map(layer)];
+const files = ['src/engine.js', ...['three-lights', 'glass', 'chimes', 'grill', 'hand', 'drinks', 'shop-samples', 'objects', 'loose', 'routine', 'errand', 'errand-route', 'errand-journal', 'errand-cart', 'market-fronts', 'market-trail', 'street-mix', 'street-audio', 'conversation'].map(layer)];
 const sources = files.map((p) => readFileSync(p, 'utf8')).join('\n');
 const test = `
 const white=0xffffff, wood=0x563d25, gold=0xea9830, registering=false;
@@ -40,7 +40,7 @@ function face(o,d,offset=0){
 function frames(n) {
   for (let i=0;i<n;i++) { streetStep(1/60); streetCamera(); }
 }
-for (const name of ['step','wood','road','splash','squeak','cloth','bell','tin','voice','rattle','track','stop','tray','tab','sizzle','seal','chime']) {
+for (const name of ['step','wood','road','splash','squeak','cloth','bell','tin','voice','rattle','track','stop','tray','tab','sizzle','seal','chime','shutter']) {
   const sample=streetSample(name,48000);
   assert.ok(sample.every(v=>Math.abs(v)<.6));
   assert.ok(sample.some(v=>Math.abs(v)>.01));
@@ -765,8 +765,73 @@ assert.equal(guide,null);
 guide=teaTrip.pin;
 marketAdvance();
 assert.equal(guide,teaTrip.pin);
+// A live view qualifies only near its stop and with the subject framed.
+// Check yaw wrap, mid-capture movement, storage failure and duplicate light.
+const stops=[['Kaminarimon','',-25.61,-34.9],['Sumida River','',196,-34],['Ueno Park','',-1977,-648]];
+const photoPose=i=>{
+  const [,,x,y,z]=prints.views[i];
+  player.x=stops[i][2];
+  player.z=stops[i][3];
+  player.yaw=2*PI+Math.atan2(x-player.x,player.z-z);
+  player.pitch=Math.atan2(y-1.664,Math.hypot(x-player.x,z-player.z));
+};
+mode=0;
+photoPose(0);
+assert.equal(printTarget(),null);
+prints.active=true;
+player.pitch-=.24;
+assert.equal(printTarget().dir,'up');
+player.pitch+=.24;
+assert.match(printTarget().action,/Capture Lantern/);
+usePrint(printTarget());
+player.z+=10;
+printFrame();
+assert.equal(printCount(),0);
+assert.equal(printTarget(),null);
+renderer={domElement:{width:640,height:400}};
+document.createElement=()=>({
+  getContext:()=>({drawImage:(view,...args)=>assert.deepEqual(args,[120,0,400,400,0,0,320,320])}),
+  toDataURL:()=>'data:image/jpeg;base64,YQ=='
+});
+mode=0;
+photoPose(0);
+assert.equal(streetTarget().kind,'print');
+useStreet();
+printFrame();
+assert.equal(printCount(),1);
+assert.equal(printTarget(),null);
+photoPose(1);
+assert.ok(printTarget().switch);
+mode=1;
+assert.match(printTarget().action,/Skytree/);
+useStreet();
+printFrame();
+assert.equal(printCount(),2);
+prints.shots.fill(null);
+printLoad();
+assert.equal(printCount(),2);
+blocked=true;
+assert.equal(printSave(),false);
+blocked=false;
+const partial=prints.shots;
+storage.set(prints.key,JSON.stringify({shots:[partial[0],partial[0],{light:1,src:'https://example.invalid/'}],lead:1}));
+printLoad();
+assert.equal(printCount(),1);
+assert.equal(prints.lead,-1);
+prints.shots=partial;
+prints.active=true;
+photoPose(2);
+mode=2;
+assert.match(printTarget().action,/Fountain/);
+prints.shots[2]={...partial[0],light:2};
+prints.lead=2;
+assert.ok(printSave());
+prints.lead=-1;
+printLoad();
+assert.deepEqual(printOrder(),[1,2,0]);
+assert.match(residentLine({who:{id:'isao'},visited:[]})[0],/fountain/);
 `;
 for (const reduced of [false,true]) {
   new Function('T','assert','matchMedia',sources+'\n'+test)(T,assert,()=>({matches:reduced}));
 }
-console.log('Wind chimes, glass, senbei grill, pottery seals, resident reactions, shop samples, doors, benches, loose objects, drink saves, recycling and tea delivery passed with normal and reduced motion.');
+console.log('Three Lights, wind chimes, glass, senbei grill, pottery seals, resident reactions, shop samples, doors, benches, loose objects, drink saves, recycling and tea delivery passed with normal and reduced motion.');

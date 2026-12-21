@@ -86,6 +86,13 @@ function residentLine(m) {
     if(response) return response;
   }
   if(r.id==='nami' && teaTrip.job?.stage==='accepted') return ['The tin is by the cups. Take it north to Isao’s red tray at the fan stall.','湯のみの横の缶を、扇子屋さんへお願いします。'];
+  if(r.id==='isao' && prints.lead>=0) return [
+    ['That red lantern ties the whole fan together. I’ll use a scarlet cord.','赤い提灯に合わせて、赤い紐にしましょう。'],
+    ['The tower rises right out of the bamboo ribs. That’s my favourite.','竹の骨から塔が伸びているみたいですね。'],
+    ['Open it quickly. The fountain looks like it’s spraying over the paper!','さっと開くと、噴水の水が飛び出しそうですね。']
+  ][prints.lead];
+  if(r.id==='isao' && printCount()===3)
+    return ['Look above my right counter. Pick the picture that belongs in the middle.','右の扇子に飾る写真を選んでください。'];
   if(r.id==='isao' && teaTrip.item?.owner==='destination') {
     if(heardMarket(m,'delivery')) return ['Thank you for carrying that tea. I’ll put the kettle on as soon as we close.','お茶を届けてくれて、ありがとう。'];
     return ['There’s a tin of sencha on the tray. A nice surprise for closing time.','お茶が届いていますね。'];
@@ -94,6 +101,8 @@ function residentLine(m) {
     return ['The fan stall is up the lane on the right. Leave the tin on the little red tray.','右手の扇子屋さんまでお願いします。'];
   if(r.id==='nami' && teaTrip.item?.owner==='home' && heardMarket(m,'returned'))
     return ['I’ll keep the tea here until you’re ready.','ここに置いておきますね。'];
+  if(r.id==='isao' && (known || prints.active))
+    return ['I need three views for a fan. Find Photo walk on the map. Try a different light for each picture.','扇子に使う写真を三枚、違う時間帯に撮ってきてください。'];
   if(!known) return [r.hello,r.voice];
   if(heardMarket(m,'delivery')) return ['I saw you bring the tea over. Isao has been working since sunrise.','お茶を届けてくれたんですね。'];
   if(m.shift==='lunch') return ['I have a few minutes for lunch. Then it’s back to the counter.','今はちょっとお昼休みです。'];

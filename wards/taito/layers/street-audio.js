@@ -50,6 +50,11 @@ function streetSample(name, rate) {
       layer(t,.016,.055,2345);
       layer(t,.011,.068,0,.44);
     }
+  } else if(name==='shutter') {
+    for(const t of [0,.082]) {
+      layer(t,.012,.19,0,-.36);
+      layer(t,.021,.067,t?410:680);
+    }
   } else if(name==='chime') {
     layer(0,.211,.127,698.46);
     layer(0,.165,.054,1399);
@@ -148,7 +153,7 @@ function bindStreetAudio() {
   };
 }
 const soundLabels = {
-  chime:'Wind chime', sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
+  shutter:'Camera clicks', chime:'Wind chime', sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
   tab:'Can opens', tin:'Tin set down', cloth:'Paper rustles', rattle:'Can rattles',
   emptyTile:'Empty can clatters', emptyRoad:'Empty can clatters',
   fullTile:'Can hits the tiles', fullRoad:'Can hits the road', boxRoad:'Carton drops', boxTile:'Carton drops',

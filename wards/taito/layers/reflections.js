@@ -69,10 +69,17 @@ function reflectionWaterInView() {
   return r.water.some(({ box: [a, b, c, d] }) => r.frustum.intersectsBox(r.box.set(r.box.min.set(a, -4, b), r.box.max.set(c, 2, d))));
 }
 function prepareReflection() {
+  // Performance mode keeps the same field of view with 44% fewer
+  // pixels. A quality change must also release any old MSAA attachments.
+  const quality=typeof look==='object'?look.quality:'balanced';
+  reflection.quality=quality;
+  reflection.last=null;
+  for(const target of reflection.targets||[]) target.dispose();
+  const width=quality==='speed'?384:512;
   const make = () =>
-    new T.WebGLRenderTarget(512, 320, {
+    new T.WebGLRenderTarget(width, width*5/8, {
       // Multisampling keeps small lights from crawling between captures.
-      samples: typeof look==='object' && look.quality==='high' ? 4 : 0,
+      samples: quality==='high' ? 4 : 0,
       minFilter: T.LinearMipmapLinearFilter,
       generateMipmaps: true,
       type: renderer.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType,
@@ -87,7 +94,11 @@ function prepareReflection() {
 // drawing frames until it completes even when the player stands still.
 // steady: the caller's previous tick drew a frame too.
 function reflectWard(steady = false) {
-  const { x, z, yaw, pitch } = player;
+  // A seated eye is well away from the standing position. Include
+  // height in the refresh test, with a dead zone above normal head bob.
+  const { x, y, z } = camera.position;
+  const { yaw, pitch } = player;
+  if(reflection.quality!==look.quality) prepareReflection();
   const r = reflection;
   const now = performance.now() / 1000;
   const gap = r.seen ? now - r.seen.t : Infinity,
@@ -121,17 +132,18 @@ function reflectWard(steady = false) {
   const snap =
     !r.last ||
     mode !== r.last.mode ||
-    camera.aspect !== r.last.aspect ||
+    camera.aspect !== r.last.aspect || camera.fov !== r.last.fov ||
     Math.hypot(x - r.last.x, z - r.last.z) > TELEPORT_METRES;
   if (
     !snap &&
     Math.hypot(x - r.last.x, z - r.last.z) < (fast ? step : 0.62) &&
+    Math.abs(y - r.last.y) < .095 &&
     Math.abs(yaw - r.last.aim) < 0.11 &&
     Math.abs(pitch - r.last.pitch) < 0.09
   )
     return r.blend.value < 1;
   const lead = snap ? 0 : Math.max(-0.1, Math.min(0.1, r.rate * 0.18));
-  r.last = { x, z, aim: yaw + lead, pitch, mode, aspect: camera.aspect };
+  r.last = { x, y, z, fov:camera.fov, aim: yaw + lead, pitch, mode, aspect: camera.aspect };
   // Keep the outgoing image and its projection for the cross-fade.
   r.matrixOld.value.copy(r.matrix.value);
   r.imageOld.value = r.targets[r.front].texture;
@@ -292,9 +304,14 @@ const streetMirrorGlsl = `
     }
     #endif
     vec3 imageN=textureLod(mirrorImage,uvR+wobble,mirrorLod).rgb;
-    vec3 imageO=textureLod(mirrorImageOld,uvO+wobble,mirrorLod).rgb;
-    float valid=mix(validO,validN,mirrorBlend)*mirrorAmount;
-    vec3 imageR=mix(imageO*validO,imageN*validN,mirrorBlend)/max(.001,mix(validO,validN,mirrorBlend));
+    vec3 imageR=imageN;
+    float valid=validN*mirrorAmount;
+    if(mirrorBlend<1.){
+      vec3 imageO=textureLod(mirrorImageOld,uvO+wobble,mirrorLod).rgb;
+      float weight=mix(validO,validN,mirrorBlend);
+      valid=weight*mirrorAmount;
+      imageR=mix(imageO*validO,imageN*validN,mirrorBlend)/max(.001,weight);
+    }
     float fresnel=.02+.98*pow(1.-max(dot(normalize(vViewPosition),normal),0.),5.);
     float sheen=.074+.08*clamp(bumps.y+.4,0.,1.);
     // Lamplight, or by day the grey sky in a wet street (weather.js).

@@ -619,6 +619,10 @@ void main() {
   vec3 albedo = vec3(.86, .89, .92);
   vLit = vec4(albedo * sunLight * forward / 3.14159, alpha);
   vAmb = albedo * (skyLight * .85 + groundLight * .4) * 1.2 / 3.14159;
+  // Submerged lights scatter through the jets and mist. The same
+  // vertex colours reach the mirrored camera beneath the pool.
+  float uplight = smoothstep(.4, 1.5, lampPower) / (1. + .29 * max(W.y, 0.));
+  vAmb += mix(vec3(.18,.83,1.52), vec3(1.38,.6,.22), smoothstep(2.8,4.,H)) * uplight;
   vec2 fuv = (W.xz - streetCenter) / 96. + .5;
   float nearField = 1. - smoothstep(24., 35., distance(W.xz, eye.xz));
   if (lampPower > 0. && nearField > 0.) vAmb += albedo * vec3(1., .49, .18) * lampPower * .88 * nearField * textureLod(streetField, clamp(fuv, 0., 1.), 0.).g * exp(-abs(W.y - 2.5) * .38);

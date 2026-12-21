@@ -427,6 +427,7 @@ function stall(k, nakamise = false, acceptsTea = false) {
   obstacle(1.56, .361, .35, .29);
   sampleAt(1.56, .361, k, nakamise && k>=6 && k<=8);
   if (fans && acceptsTea) {
+    printStand();
     box(-1.46,.05,.16,.41,.88,.32,timber);
     obstacle(-1.46,.16,.41,.32);
     teaTray('destination',-1.46,.16,.93,0);
