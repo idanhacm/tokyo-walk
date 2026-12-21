@@ -579,7 +579,8 @@ function roomShopGlsl(layered) {
       }
     }
     // Glass: Fresnel reflection of the street below the skyline and the sky above.
-    float F = floatGlass(facing) * glassOn;
+    float R = floatGlass(facing);
+    float F = 2. * R / (1. + R) * glassOn;
     vec3 refl = roomMirror(rV, rN, r1 + roomSeed, site);
     float grime = .1 * (1. - smoothstep(.05, .35, ruv.y)) * roomReflect.w * glassOn;
     vec3 filterC = mix(vec3(1.), vec3(.93, .975, .955), glassOn);

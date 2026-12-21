@@ -229,7 +229,7 @@ function storeDisc(x, y, z, r, tint) {
     quad(pos(x, y, z), corner(i), corner(i + 1), corner(i + 2), tint, 'storeLamp');
   }
 }
-function storeShell(room, path) {
+function storeShell(room, path, details) {
   const { w, d, h, bw, head, doorTop } = room,
     [d0, d1] = room.door,
     [floorCell, floorTint, wallCell, wallTint, ceilCell, ceilTint, lamps, lampTint, power] = storeShells[room.kind],
@@ -261,7 +261,11 @@ function storeShell(room, path) {
     quad(pos(a, 0, 0.006), pos(b, 0, 0.006), pos(b, head, 0.006), pos(a, head, 0.006), 0x8b8783, 'storeShell', ...storeCell('paint', 0.1, 0.5));
   // Glass beside and above the door.
   const glass = (a, b, y0, y1) => {
-    if (b - a > 0.04 && y1 - y0 > 0.03) quad(pos(a, y0, 0.04), pos(b, y0, 0.04), pos(b, y1, 0.04), pos(a, y1, 0.04), 0xdde6ea, 'storeGlass');
+    if (b - a <= .04 || y1 - y0 <= .03) return;
+    // Reverse only the glazed spans. Leave the open doorway clear. These
+    // coordinates are dropped with the corresponding streamed sector.
+    (details.insideGlass ??= []).push([...world(b, .04), ...world(a, .04), y1, y0]);
+    quad(pos(a, y0, 0.04), pos(b, y0, 0.04), pos(b, y1, 0.04), pos(a, y1, 0.04), 0xdde6ea, 'storeGlass');
   };
   glass(L + 0.15, d0 + 0.01, 0, head);
   glass(d1 + 0.05, R - 0.15, 0, head);

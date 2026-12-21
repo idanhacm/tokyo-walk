@@ -8,6 +8,12 @@ Walk through Tokyo’s 23 special wards in first person. The first playable ward
 
 ![The first-person view of Kaminarimon, with visitors walking through the gate, in the playable Taitō prototype](docs/taito.jpg)
 
+## Try the window reflections
+
+Use the [offline build from main](https://github.com/idanhacm/tokyo-walk/raw/refs/heads/main/index.html) for the latest renderer. Open **Controls (?)** and enable **Rich effects and live window reflections**. Choose **Visit Kaminarimon windows** to see the buildings across the street or **Visit Nakamise glass doors** to see the lanterns along the market. Step sideways, turn, then enter a shop and look back through the glass. These shortcuts travel to another location and end a seated or carried-item interaction.
+
+The two most visible wall planes get live reflections. Other surfaces use an approximation of the street and sky. The game has no full-body model of the local walker. The hosted site and the offline file have independent release dates.
+
 ## How to play
 
 Use a browser with WebGL 2 and hardware acceleration. Software rendering can make walking very slow. To play offline, save index.html and open it locally. If your browser displays source, [download the repository ZIP](https://github.com/idanhacm/tokyo-walk/archive/refs/heads/main.zip), extract it and open index.html. The game includes Three.js r180, textures and geometry. It needs no account, server, location permission or AI key.

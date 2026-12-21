@@ -151,6 +151,20 @@ dt{text-align:right}dd{margin:0}
 #teaChoices span{font-size:14px;line-height:1.4;color:#e1eae5}
 @media(pointer:coarse),(max-width:730px){#teaButton{right:10px;top:68px;padding:8px 11px;font-size:13px}#teaButton kbd{display:none}}
 @media(max-height:520px){#teaChoices{grid-template-columns:1fr 1fr}#teaButton{top:62px}}
+#reflectionStops{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0 16px}
+#reflectionStops button,#keyPrefs select,#restoreKeys{background:#182931;border:1px solid #ffffff45;border-radius:8px;color:var(--light);min-height:40px;padding:6px 12px;font:inherit;cursor:pointer}
+#reflectionStops button:hover,#restoreKeys:hover{border-color:var(--gold)}
+#keyPrefs{display:flex;flex-wrap:wrap;gap:10px 16px;margin:12px 0}
+#keyPrefs label{display:flex;align-items:center;gap:6px}
+#keyPrefs select{padding-right:28px;appearance:none;background:linear-gradient(45deg,transparent 50%,#fff 50%) right 13px center/5px 5px no-repeat,linear-gradient(135deg,#fff 50%,transparent 50%) right 8px center/5px 5px no-repeat #182931}
+#help details{margin:16px 0}#help summary{cursor:pointer;color:var(--gold)}
+#lookPrefs{margin-bottom:16px}#lookPrefs label{flex-wrap:wrap;min-height:30px}
+#soundCaption{position:absolute;top:clamp(66px,16vh,150px);left:50%;transform:translateX(-50%);max-width:84vw;width:max-content;background:#12161dee;border-radius:9px;padding:8px 14px;line-height:1.4;text-align:center}
+.larger #panel :is(p,dt,dd,label,button,select,input,summary),.larger #speaker,.larger #guide,.larger #street,.larger #hint,.larger #streetActions button,.larger #inspectBtn,.larger #teaButton,.larger #soundCaption,.larger #destinations small{font-size:18px}
+.larger #speech,.larger #teaJournal button{font-size:20px}
+.larger kbd{font-size:15px}
+@media(max-width:510px){.larger dl{grid-template-columns:1fr;gap:10px}.larger dt{text-align:left;margin-top:9px}.larger #streetActions button{white-space:normal;max-width:94vw}}
+@media(max-height:520px){#soundCaption{top:auto;bottom:12px;max-width:48vw}}
 </style>
 </head>
 <body>
@@ -168,6 +182,7 @@ dt{text-align:right}dd{margin:0}
   <button id="helpBtn" class="glass icon" title="Controls (?)" aria-label="Controls"><svg viewBox="0 0 24 24"><path d="M7.8 8a4.2 4.2 0 1 1 6.6 3.7c-1.7 1.1-2.4 1.5-2.4 3.1m0 4.5h.01" stroke-width="2.4"/></svg></button>
  </nav>
  <button id="teaButton" class="glass" aria-haspopup="dialog" hidden><kbd>T</kbd><span>Tea delivery</span></button>
+ <div id="soundCaption" role="status" hidden></div>
  <div id="conversation" class="glass" role="status" aria-live="polite" hidden><span id="speaker"></span><span id="speech"></span></div>
  <div id="streetActions" hidden>
   <button class="glass" id="useObject" hidden><kbd>E</kbd><span>Use</span></button>
@@ -210,6 +225,11 @@ dt{text-align:right}dd{margin:0}
   </div>
   <div id="help" hidden>
    <p>Choose a route on the map or turn around at the starting point to find the Hall of Fame. On touchscreens use the left stick to move and swipe to turn.</p>
+   <div id="reflectionStops" hidden>
+    <strong>Window reflections</strong>
+    <button id="windowStreet">Visit Kaminarimon windows</button>
+    <button id="windowShop">Visit Nakamise glass doors</button>
+   </div>
    <div id="weatherChoice" hidden>
     <label for="weatherPick">Weather</label>
     <select id="weatherPick">
@@ -220,11 +240,21 @@ dt{text-align:right}dd{margin:0}
    </div>
    <label><input id="marketVoices" type="checkbox"> Local Japanese greetings when a voice is installed</label>
    <label><input id="streetSound" type="checkbox"> Street sounds, footsteps and shop greetings</label>
+   <div id="lookPrefs"><label>Look speed <input type="range" id="lookSpeed" min="0.4" max="2.5" step="0.1" value="1"> <output id="lookSpeedOut">1.0×</output></label> <label><input type="checkbox" id="invertY"> Invert vertical look</label> <label><input type="checkbox" id="headBob" checked> Head bob</label> <label><input type="checkbox" id="lightClock"> Light follows my clock</label> <label><input type="checkbox" id="showStats"> Show frame time</label> <label><input type="checkbox" id="richEffects" checked> Rich effects and live window reflections</label> <label><input type="checkbox" id="frameCap" checked> Limit to 60 fps</label> <label><input type="checkbox" id="movingLife" checked> Moving people and traffic</label>
+    <label><input type="checkbox" id="lessMotion"> Reduce motion</label>
+    <label><input type="checkbox" id="largeText"> Larger text</label>
+    <label><input type="checkbox" id="soundText"> Sound captions</label>
+    <label>Field of view <input id="fieldView" type="range" min="-12" max="18" step="1" value="0"> <output id="fieldViewOut" for="fieldView"></output></label>
+   </div>
+   <details><summary>Change keyboard controls</summary>
+    <div id="keyPrefs"></div>
+    <button id="restoreKeys">Reset keys</button>
+   </details>
    <dl>
-    <dt><kbd>Q</kbd> or LB</dt><dd>Look closer at a drink. Drag sideways or use the look controls to turn it. Press E to lower it.</dd>
+    <dt><kbd>Q</kbd> or LB</dt><dd>Look closer at a drink. Drag sideways or use the look controls to turn it. Use the action button to lower it.</dd>
     <dt><kbd>X</kbd> or RB</dt><dd>Drop a can or the small carton beside the Kaminarimon machines. Look down and use the action to pick it up.</dd>
-    <dt>Talk</dt><dd>Look at a shopkeeper in Nakamise and use E, A on a gamepad or Talk. Say goodbye or walk away to leave.</dd>
-    <dt><kbd>T</kbd> Tea delivery</dt><dd>Visit Nami under the navy curtains in Nakamise. Press T, D-pad up or Tea delivery on the map. Choose a route with arrows and Enter or D-pad and A. Look down by the cups to take the tin. Pause to free your hands or resume from the same menu. Return tea, Esc or B sends the tin back.</dd>
+    <dt>Talk</dt><dd>Look at a shopkeeper in Nakamise and choose Talk or press A on a gamepad. Say goodbye or walk away to leave.</dd>
+    <dt><kbd>T</kbd> Tea delivery</dt><dd>Visit Nami under the navy curtains in Nakamise. Use D-pad up or Tea delivery on the map. Choose a route with arrows and Enter or D-pad and A. Look down by the cups to take the tin. Pause to free your hands or resume from the same menu. Return tea, Esc or B sends the tin back.</dd>
     <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Sip on a bench, then recycle the can in a blue-banded bin. Esc or B puts a drink away or gets you up.</dd>
     <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back or right</dd>
     <dt>Mouse</dt><dd>Click the street to look freely, or drag to turn</dd>
@@ -241,7 +271,6 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>Esc</kbd></dt><dd>Release the mouse or close a menu</dd>
     <dt>Gamepad</dt><dd>Left stick walks, right stick looks, LT runs, Start opens the map, A inspects or presses the focused button, X saves a photo, Y changes light, B closes</dd>
    </dl>
-   <div id="lookPrefs"><label>Look speed <input type="range" id="lookSpeed" min="0.4" max="2.5" step="0.1" value="1"> <output id="lookSpeedOut">1.0×</output></label> <label><input type="checkbox" id="invertY"> Invert vertical look</label> <label><input type="checkbox" id="headBob" checked> Head bob</label> <label><input type="checkbox" id="lightClock"> Light follows my clock</label> <label><input type="checkbox" id="showStats"> Show frame time</label> <label><input type="checkbox" id="richEffects" checked> Rich effects</label> <label><input type="checkbox" id="frameCap" checked> Limit to 60 fps</label> <label><input type="checkbox" id="movingLife" checked> Moving people and traffic</label></div>
    <p id="progress"><span id="walked"></span> <button id="resetProgress" class="link">Reset</button></p>
    <button class="back" id="creditsBtn">Hall of Fame (C)</button> <button class="back" id="resume">Back to the street</button>
   </div>

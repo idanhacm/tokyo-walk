@@ -283,6 +283,7 @@ function placeCamera() {
 // drawing buffer is still intact without preserveDrawingBuffer.
 function photo() {
   placeCamera();
+  if (typeof reflectGlass === 'function') reflectGlass(performance.now());
   renderView();
   const url = renderer.domElement.toDataURL('image/png'),
     place = document.querySelector('h1').textContent,
@@ -445,6 +446,23 @@ function* journey([name, area, x, z, yaw, pitch], snapshot) {
   dirty = true;
 }
 // Look preferences apply to mouse, touch, arrow keys and gamepad alike.
+const remappable = { W: 'Forward', A: 'Left', S: 'Back', D: 'Right', E: 'Use', Q: 'Inspect item', X: 'Drop', T: 'Delivery' };
+const letterKeys = 'ABDEIKLOQSTUVWXYZ';
+function validKeys(input) {
+  const map = {};
+  for (const action of Object.keys(remappable)) {
+    const letter = input?.[action];
+    if (typeof letter !== 'string' || letter.length !== 1 || !letterKeys.includes(letter) ||
+        Object.values(map).includes(letter)) return {};
+    map[action] = letter;
+  }
+  return map;
+}
+function walkKey(code) {
+  if (!code.startsWith('Key') || !look.bindings) return code;
+  for (const action in look.bindings) if (look.bindings[action] === code.slice(3)) return 'Key' + action;
+  return remappable[code.slice(3)] ? '' : code;
+}
 const lookKey = 'tokyo-walk:look';
 // Head bob starts off when the system asks for reduced motion. Rich effects
 // (bloom and grading, src/post.js), the 60 fps limit and moving people and
@@ -462,8 +480,14 @@ try {
       cap: saved.cap !== false,
       life: saved.life !== false,
       voices: saved.voices === true,
+      bindings: validKeys(saved.bindings),
+      fov: Number.isFinite(saved.fov) ? clamp(saved.fov, -12, 18) : 0,
+      large: saved.large === true,
+      captions: saved.captions === true,
+      reduced: typeof saved.reduced === 'boolean' ? saved.reduced : reduced,
     };
 } catch {}
+reduced = look.reduced ?? reduced;
 function bindLook() {
   const speed = $('lookSpeed'),
     invert = $('invertY'),
@@ -475,6 +499,41 @@ function bindLook() {
     lifeBox = $('movingLife'),
     voicesBox = $('marketVoices'),
     show = () => ($('lookSpeedOut').textContent = look.speed.toFixed(1) + '×');
+  const motion = $('lessMotion'), large = $('largeText'), captions = $('soundText'), fov = $('fieldView');
+  const bindings = Object.fromEntries(Object.keys(remappable).map((a) => [a, look.bindings?.[a] || a]));
+  const selectors = {};
+  const prompts = [...document.querySelectorAll('kbd')].map(k => [k, k.textContent]);
+  function refreshKeys() {
+    keys.clear();
+    for (const a in selectors) selectors[a].value = bindings[a];
+    for (const [k, a] of prompts) if (bindings[a]) k.textContent = bindings[a];
+  }
+  for (const [a, label] of Object.entries(remappable)) {
+    const row = document.createElement('label'), select = document.createElement('select');
+    selectors[a] = select;
+    for (const letter of letterKeys) select.add(new Option(letter, letter));
+    row.append(label, select);
+    $('keyPrefs').append(row);
+    select.onchange = () => {
+      const other = Object.keys(bindings).find(k => bindings[k] === select.value);
+      if (other) bindings[other] = bindings[a];
+      bindings[a] = select.value;
+      refreshKeys();
+      save();
+    };
+  }
+  $('restoreKeys').onclick = () => {
+    for (const a in bindings) bindings[a] = a;
+    refreshKeys();
+    save();
+  };
+  refreshKeys();
+  motion.checked = reduced;
+  large.checked = !!look.large;
+  captions.checked = !!look.captions;
+  fov.value = look.fov || 0;
+  document.body.classList.toggle('larger', large.checked);
+  bobBox.disabled = reduced;
   speed.value = look.speed;
   invert.checked = look.invert;
   bobBox.checked = look.bob;
@@ -488,8 +547,14 @@ function bindLook() {
   $('stats').hidden = !look.stats;
   show();
   const save = () => {
-    const rich = look.rich;
+    const rich = look.rich, previousFov = look.fov || 0;
+    reduced = motion.checked;
+    bobBox.disabled = reduced;
+    if (reduced) bob = 0;
+    document.body.classList.toggle('larger', large.checked);
+    if (!captions.checked) $('soundCaption').hidden = true;
     look = {
+      bindings, reduced, large: large.checked, captions: captions.checked, fov: +fov.value,
       speed: +speed.value,
       invert: invert.checked,
       bob: bobBox.checked,
@@ -503,6 +568,7 @@ function bindLook() {
     $('stats').hidden = !look.stats;
     // The practical lights burn brighter with the effects on.
     if (rich !== look.rich) setLight(mode);
+    if (previousFov !== look.fov) fit();
     dirty = true;
     show();
     followClock();
@@ -511,7 +577,16 @@ function bindLook() {
     } catch {}
   };
   speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = statsBox.onchange = richBox.onchange = capBox.onchange =
-    voicesBox.onchange = lifeBox.onchange = save;
+    motion.onchange = large.onchange = captions.onchange = fov.oninput = voicesBox.onchange = lifeBox.onchange = save;
+  if (typeof reflectGlass === 'function' && Number(ward.code) === 13106) {
+    $('reflectionStops').hidden = false;
+    const visit = (stop) => {
+      travel(stop);
+      hint(look.rich ? 'Step sideways to follow the reflections' : 'Turn on Rich effects in Controls for live reflections');
+    };
+    $('windowStreet').onclick = () => visit(['Kaminarimon windows', '', -16, -12, 1.98, .36]);
+    $('windowShop').onclick = () => visit(['Nakamise glass doors', '', -9.6954, -209.5258, 2.6468, -.12]);
+  }
 }
 // Optional frame time readout for checking smoothness on a real device. The
 // game draws only when something changes, so it shows the median interval
@@ -725,7 +800,7 @@ function bind() {
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.altKey || e.ctrlKey) return;
     if (['INPUT', 'SELECT'].includes(e.target.tagName) && !['Escape', 'Tab'].includes(e.code)) return;
-    const k = e.code;
+    const k = walkKey(e.code);
     if (k === 'Tab' && !overlay.hidden) {
       const a = [...overlay.querySelectorAll('button,a,input,select')].filter((t) => t.offsetParent && !t.disabled);
       a[(a.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1) + a.length) % a.length].focus();
@@ -766,7 +841,7 @@ function bind() {
       keys.add(k);
     }
   });
-  addEventListener('keyup', (e) => keys.delete(e.code));
+  addEventListener('keyup', (e) => keys.delete(walkKey(e.code)));
   addEventListener('blur', reset);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) session?.resume();
@@ -817,7 +892,7 @@ function bind() {
   pad.onpointermove = (e) => {
     if (pad.hasPointerCapture(e.pointerId)) moveStick(e);
   };
-  pad.onlostpointercapture = () => {
+  pad.onpointercancel = pad.onlostpointercapture = () => {
     stick = [0, 0];
     pad.firstChild.style.transform = '';
   };
@@ -860,7 +935,7 @@ let padButtons = [];
 // Start toggles the map, Back toggles help, B closes menus, Y changes the light.
 function gamepad(t) {
   const g = [...(navigator.getGamepads?.() || [])].find((p) => p && p.mapping === 'standard');
-  if (!g) return { move: [0, 0], run: false };
+  if (!g) { padButtons = []; return { move: [0, 0], run: false }; }
   const dead = (v) => (Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85),
     down = g.buttons.map((b) => b.pressed),
     before = padButtons,
@@ -926,7 +1001,7 @@ function step(t) {
       footContact(foot % 2 ? 1 : -1);
     dirty = true;
   }
-  const goal = distance && look.bob ? 0.021 * Math.sin(stride) : 0;
+  const goal = distance && look.bob && !reduced ? 0.021 * Math.sin(stride) : 0;
   if (Math.abs(bob - goal) > 0.0004) {
     bob += (goal - bob) * Math.min(1, t * 16);
     dirty = true;
@@ -1245,6 +1320,7 @@ async function firstView() {
   await loadStep('light');
   placeCamera();
   shadow();
+  if (typeof reflectGlass === 'function') reflectGlass(performance.now());
   if (typeof reflectWard === 'function') reflectWard();
   renderView(true);
   await loadGpu();

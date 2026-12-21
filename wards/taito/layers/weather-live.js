@@ -40,6 +40,7 @@ function weatherStep(dt) {
     if(t>=1) {
       weather.change=null;
       weather.plan=front.to;
+      if (typeof glazing === 'object') glazing.revision++;
       weather.lastLife=lifeTime.value;
     }
     const w=weatherAt(mode);

@@ -21,7 +21,7 @@ function benchSeat(x, z, length, top) {
 function slidingFront() {
   const door = { ...streetObject(0, .078), open: 0, goal: 0, leaves: [] };
   streetObjects.doors.push(door);
-  glassFront(4.6, 2.36, .078);
+  glassFront(4.6, 2.36, .078, door);
   box(0, 2.295, .08, 4.63, .075, .145, wood);
   box(0, .038, .08, 4.63, .018, .14, 0x958474);
   for (const side of [-1, 1]) {
@@ -82,18 +82,22 @@ function doorStep(o, t) {
   const delta = o.goal - o.open;
   // Limit the speed in the middle, ease into the end stops.
   const speed = Math.min(1.55, Math.sqrt(9 * Math.abs(delta)));
+  glazing.view = null;
+  glazing.revision++;
   o.open += Math.sign(delta) * Math.min(Math.abs(delta), reduced ? 1 : speed * t);
   for (const { side, leaf } of o.leaves)
     leaf.position.set(o.c * side * .91 * o.open, 0, o.s * side * .91 * o.open);
   return true;
 }
-function registerMachine(x, z, width = .936) {
+function registerMachine(x, z, width = .936, glassZ) {
   const o = { ...streetObject(x, z), width };
   const id = hash(o.x, o.z);
   if (!streetObjects.machines.has(id)) streetObjects.machines.set(id, []);
   const bucket = streetObjects.machines.get(id);
   // The street detail pass may rebuild a sector after a walk away and back.
-  if (!bucket.some((m) => Math.hypot(m.x - o.x, m.z - o.z) < .01)) bucket.push(o);
+  if (bucket.some((m) => Math.hypot(m.x - o.x, m.z - o.z) < .01)) return;
+  bucket.push(o);
+  if (glassZ !== undefined) glassFront(width, 1.74, glassZ);
 }
 function nearMachine(o) {
   const [u, v] = relativeTo(o, player.x, player.z);

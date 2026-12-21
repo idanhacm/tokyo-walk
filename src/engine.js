@@ -8,8 +8,8 @@ const sun = new T.DirectionalLight(0xffebca, 2.2),
   // shades the sun's light beyond the reach of the sun's own map.
   sunFar = new T.DirectionalLight(0xffffff, 0),
   ambient = new T.HemisphereLight(0xe4f1ff, 0xffdfc6, 1.7);
-const player = { x: 0, z: 0, yaw: 0, pitch: 0 },
-  reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const player = { x: 0, z: 0, yaw: 0, pitch: 0 };
+let reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let renderer,
   mode = 0,
   dirty = true,
@@ -65,7 +65,10 @@ function material(key, map, extra = {}) {
 }
 function fit() {
   camera.aspect = innerWidth / innerHeight;
-  camera.fov = clamp(52 / Math.sqrt(camera.aspect / 1.6), 51, 88);
+  const offset = typeof look === 'object' ? look.fov || 0 : 0;
+  camera.fov = clamp(52 / Math.sqrt(camera.aspect / 1.6), 51, 88) + offset;
+  const output = $('fieldViewOut');
+  if (output) output.textContent = Math.round(camera.fov) + '°';
   camera.updateProjectionMatrix();
   // At most 2.4 million pixels: on a very sharp screen more resolution is
   // hard to see through the multisampling, yet the GPU pays for it in every

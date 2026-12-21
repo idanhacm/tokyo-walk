@@ -1060,10 +1060,10 @@ function trafficFill(path, fresh) {
     } else s -= 5;
   }
 }
-function trafficInView(x, z, r) {
+function trafficInView(x, z, r, frustum = traffic.frustum) {
   traffic.sphere.center.set(x, 1.2, z);
   traffic.sphere.radius = r;
-  return traffic.frustum.intersectsSphere(traffic.sphere);
+  return frustum.intersectsSphere(traffic.sphere);
 }
 function trafficFrustum() {
   camera.updateMatrixWorld();
@@ -1142,7 +1142,14 @@ function trafficReset(x, z) {
 // Writes the instances: each model's near and far versions, cars in view
 // only, and the contact shadows of those within 90 m. True when a car in
 // view moved or a lamp in view changed.
-function trafficDraw() {
+function trafficDraw(mirror) {
+  // Reuse the instance buffers for the mirror pass. Keep visibility,
+  // indicators and spawn decisions owned by the primary camera.
+  let frustum = traffic.frustum;
+  if (mirror) {
+    frustum = traffic.mirrorFrustum ??= new T.Frustum();
+    frustum.setFromProjectionMatrix(traffic.view.multiplyMatrices(mirror.projectionMatrix, mirror.matrixWorldInverse));
+  }
   const models = traffic.models,
     count = models.map(() => [0, 0]),
     night = mode === 2 ? 1 : mode === 1 ? 0.45 : 0,
@@ -1158,16 +1165,16 @@ function trafficDraw() {
     const dx = c.x - camera.position.x,
       dz = c.z - camera.position.z,
       d2 = dx * dx + dz * dz;
-    c.seen = d2 < TRAFFIC_FAR * TRAFFIC_FAR && trafficInView(c.x, c.z, c.len / 2 + 1.5);
-    if (!c.seen) continue;
+    const visible = d2 < TRAFFIC_FAR * TRAFFIC_FAR && trafficInView(c.x, c.z, c.len / 2 + 1.5, frustum);
+    if (!mirror) c.seen = visible;
+    if (!visible) continue;
     // Indicators blink about 85 times a minute from 35 m before the turn
     // until it is taken.
     const P = c.path,
       signal = c.signal && (P.turn || P.len - c.s - c.len / 2 < 35) ? c.signal : 0,
       on = signal && (t + c.phase) % 0.7 < 0.38 ? 1 : 0;
     if (c.v > 0.02 || c.brake !== c.shown || on !== c.blink) busy = true;
-    c.shown = c.brake;
-    c.blink = on;
+    if (!mirror) { c.shown = c.brake; c.blink = on; }
     const e = models[c.m],
       near = d2 < TRAFFIC_NEAR * TRAFFIC_NEAR,
       mesh = near ? e.near : e.far,
@@ -1239,7 +1246,7 @@ function trafficMove(dt, time) {
   else traffic.last = [x, z];
   trafficStep(dt, time);
   trafficSpawn(dt);
-  return trafficDraw(time);
+  return trafficDraw();
 }
 traffic.touched = new Set();
 lifeMovers.push({ move: trafficMove });

@@ -1262,7 +1262,7 @@ function lifeVending(x, k, side, detail) {
     hw = 0.41;
   at(x, 0, 0, () => {
     if (detail) {
-      registerMachine(0, zf + .072, hw * 2);
+      registerMachine(0, zf + .072, hw * 2, zf + .018);
       wall(0, y0, zf + .012, hw * 2, y1 - y0, white, 'drinks');
       wall(0, y0, zf + .018, hw * 2, y1 - y0, white, 'clearPane');
       lifePanel(-0.44, 0.52, 0.44, 0.74, zf + 0.004, 'vendPanel');

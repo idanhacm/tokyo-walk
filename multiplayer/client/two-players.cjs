@@ -37,9 +37,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     return { name, ctx, page, requests };
   }
   const status = (p) => p.page.locator('#togetherStatus').textContent();
+  // Relay status changes from socket events. Poll it independently of
+  // animation frames, which stall when three software views redraw at once.
   const until = (p, text, ms = 60000) =>
     p.page
-      .waitForFunction((t) => document.getElementById('togetherStatus').textContent.includes(t), text, { timeout: ms })
+      .waitForFunction((t) => document.getElementById('togetherStatus').textContent.includes(t), text, { timeout: ms, polling: 250 })
       .then(() => true, () => false);
   async function join(p, room = 'kaminarimon') {
     await p.page.keyboard.press('KeyJ');

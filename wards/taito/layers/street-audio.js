@@ -134,7 +134,21 @@ function bindStreetAudio() {
     }
   };
 }
+const soundLabels = {
+  track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
+  tab:'Can opens', tin:'Tin set down', cloth:'Paper rustles', rattle:'Can rattles',
+  emptyTile:'Empty can clatters', emptyRoad:'Empty can clatters',
+  fullTile:'Can hits the tiles', fullRoad:'Can hits the road', boxRoad:'Carton drops', boxTile:'Carton drops',
+};
+let captionTimer;
 function streetSound(name,pan=0,level=1,pitch=1) {
+  if (look.captions && soundLabels[name] && level >= .05) {
+    const label = $('soundCaption');
+    label.textContent = soundLabels[name] + (pan < -.35 ? ' · left' : pan > .35 ? ' · right' : '');
+    label.hidden = false;
+    clearTimeout(captionTimer);
+    captionTimer = setTimeout(() => { label.hidden = true; }, 1600);
+  }
   const a=streetAudio;
   if(!a || a.ctx.state!=='running' || level<.012 || a.active>=20) return;
   const {ctx,buffers}=a;
@@ -155,7 +169,7 @@ function streetSound(name,pan=0,level=1,pitch=1) {
   source.start();
 }
 function soundAt(name,o,level=1,pitch=1) {
-  if(!streetAudio || !o) return;
+  if((!streetAudio && !look.captions) || !o) return;
   const p=soundPose(o.x,o.z,3.4);
   if(p.d<20) streetSound(name,p.pan,level*p.gain,pitch);
 }

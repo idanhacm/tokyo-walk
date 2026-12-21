@@ -198,6 +198,34 @@ visibleGlass=realVote;
 look.rich=false;
 reflectGlass(1520);
 
+// Look almost along the shop row from either side. Unproject actual
+// oblique depth, then compare the shader crop with Three's projection.
+for (const side of [1, -1]) {
+  face(door,side*1.1,side*1.65);
+  player.yaw-=.98;
+  camera.rotation.set(0,-player.yaw,0,'YXZ');
+  look.rich=true;
+  reflectGlass(2000);
+  const f=glazing.slots[0], tilt=glazing.tilts.value[0], crop=glazing.crops.value[0];
+  approx(f.depth,1.1);
+  assert.ok(Math.abs(tilt.y)>.75);
+  approx(relativeTo(door,eye.position.x,eye.position.z)[1],-side*1.1);
+  const hit=new T.Vector3(door.x,1.43,door.z), delta=hit.clone().sub(eye.position);
+  const along=-delta.x*f.nz+delta.z*f.nx;
+  const range=tilt.x*f.depth+tilt.y*along;
+  const u=(tilt.x*along-tilt.y*f.depth)*f.depth/range;
+  assert.ok(hit.clone().project(eye).z < -1);
+  for (const factor of [1.1, 4, 22]) {
+    const clip=delta.clone().multiplyScalar(factor).add(eye.position).project(eye);
+    approx((clip.x+1)/2,(u-crop.x)*crop.z);
+    approx((clip.y+1)/2,(delta.y*f.depth/range-crop.y)*crop.w);
+    const invZ=(1-(clip.z+1)*.5*tilt.z/(tilt.x-tilt.y*u/f.depth))/(f.depth+.075);
+    approx(invZ,1/(f.depth*factor));
+  }
+  look.rich=false;
+  reflectGlass(2400);
+}
+
 // A seat keeps the standing point clear, and looks out from the side used.
 at(-10,-10,a,()=>benchSeat(0,0,2.1,.64));
 const bench=streetObjects.benches[0];

@@ -8,7 +8,8 @@ const { points } = require('./route.cjs');
 const { instrument } = require('./instrument.cjs');
 const { installGroundProbe, checkGround } = require('../ground-samplers/probe.cjs');
 const [file, output, ...args] = process.argv.slice(2);
-const profile = args.includes('--profile'), phone = args.includes('--phone');
+const soak = args.includes('--soak'), inputs = args.includes('--inputs');
+const profile = args.includes('--profile') || soak, phone = args.includes('--phone');
 const viewport = phone ? { width: 390, height: 844 } : { width: 1920, height: 1080 };
 const light = ['day', 'dusk', 'rain-night'];
 async function run(browser, url, i) {
@@ -50,7 +51,14 @@ async function run(browser, url, i) {
       throw Error('Camera did not settle');
     }
     const snapshot = async (p) => settle(await page.evaluate(([v, l]) => window.__walk.snapshot(v, l), [p, i]));
-    if (profile) {
+    if (inputs) {
+      const methods = phone ? ['touch','touch'] : ['keyboard','controller'];
+      result.inputs = [];
+      for (const [j, method] of methods.entries()) {
+        if (phone && j) await page.setViewportSize({width:viewport.height, height:viewport.width});
+        result.inputs.push({...await page.evaluate(m => window.checkInputs(m), method), viewport:page.viewportSize()});
+      }
+    } else if (profile) {
       await snapshot(points[0]);
       result.effects = [];
       for (let cycle = 0; cycle < 10; cycle++) {
@@ -62,16 +70,23 @@ async function run(browser, url, i) {
       }
       const off = result.effects.filter((_, j) => j % 2 === 0);
       if (off.at(-1).textures > off[1].textures) throw Error('Live textures increased after warm-up');
-      await page.evaluate(() => window.__walk.begin());
-      await page.waitForFunction(() => !!(window.__walk.done || window.__walk.failure), null, { timeout: 3600000, polling: 1000 });
-      const failure = await page.evaluate(() => window.__walk.failure);
-      if (failure) throw Error(failure);
-      const { gaps, ...rest } = await page.evaluate(() => window.__walk.done);
-      gaps.sort((a, b) => a - b);
-      if (gaps.length < 2) throw Error('No rendered motion intervals');
-      result.profile = { ...rest, samples: gaps.length,
-        medianMs: gaps[Math.floor(gaps.length / 2)], p95Ms: gaps[Math.ceil(gaps.length * .95) - 1], worstMs: gaps.at(-1) };
+      result.targetMs = phone ? 33.3 : 16.7;
+      result.runs = [];
+      for (let j = 0; j < (soak ? 3 : 1); j++) {
+        await page.evaluate(vary => window.__walk.begin(vary), soak);
+        await page.waitForFunction(() => !!(window.__walk.done || window.__walk.failure), null, { timeout: 3600000, polling: 1000 });
+        const failure = await page.evaluate(() => window.__walk.failure);
+        if (failure) throw Error(failure);
+        const { gaps, ...rest } = await page.evaluate(() => window.__walk.done);
+        gaps.sort((a, b) => a - b);
+        if (gaps.length < 2) throw Error('No rendered motion intervals');
+        const p95Ms = gaps[Math.ceil(gaps.length * .95) - 1];
+        result.runs.push({ ...rest, samples: gaps.length, medianMs: gaps[Math.floor(gaps.length / 2)],
+          p95Ms, worstMs: gaps.at(-1), withinTarget: p95Ms <= result.targetMs });
+      }
+      if (!soak) result.profile = result.runs[0];
     } else {
+      if (i === 0) result.reflectedCard = await page.evaluate(() => window.checkGlass());
       result.reference = {};
       for (const p of points.filter((p) => p.name)) {
         result.reference[p.name] = await snapshot(p);
@@ -80,7 +95,7 @@ async function run(browser, url, i) {
     }
     result.materials = checkGround(await page.evaluate(() => window.__streetGL), ['paving', 'asphalt']);
     if (problems.length) throw Error(problems.join('\n'));
-    const name = (profile ? 'profile-' : 'reference-') + light[i] + '.json';
+    const name = inputs ? 'inputs-' + (phone ? 'phone' : 'desktop') + '.json' : soak ? 'soak.json' : (profile ? 'profile-' : 'reference-') + light[i] + '.json';
     writeFileSync(join(output, name), JSON.stringify(result, null, 2) + '\n');
     console.log(name, result.gpu, result.materials);
   } finally {
@@ -96,7 +111,7 @@ async function main() {
     const copy = join(dir, 'walk.html');
     writeFileSync(copy, instrument(readFileSync(resolve(file), 'utf8')));
     browser = await chromium.launch({ args: args.includes('--metal') ? ['--use-angle=metal'] : ['--enable-unsafe-swiftshader'] });
-    for (const mode of profile ? [2] : [0, 1, 2]) await run(browser, pathToFileURL(copy).href, mode);
+    for (const mode of inputs ? [0] : profile ? [2] : [0, 1, 2]) await run(browser, pathToFileURL(copy).href, mode);
   } finally {
     await browser?.close();
     rmSync(dir, { recursive: true, force: true });

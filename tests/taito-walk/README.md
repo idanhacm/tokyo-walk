@@ -47,3 +47,28 @@ For a visual check, use a fresh solo save. Repeat with sound enabled and in rain
 5. Repeat with site storage blocked. The same actions should work for the session. A reload starts a fresh session.
 
 Loose objects are session-only. The saved drink records whether it is full or empty. Sitting restores only if the saved standing point is near the same bench and the seat is available. During a tea transfer the last completed handoff owns the tin.
+
+## Window and input regressions
+
+The day reference run moves a red card behind the walker, first outside a Nakamise door and then inside. It checks both projected positions on each side in the final framebuffer. A blank, reversed or stationary reflection fails. The off-axis projection and its inverse depth are also checked analytically in the street test. At the two shortcuts in Controls, strafe, look up and then turn through the corner. Check the reflected shop signs against their orientation across the street. Open the door and check that the gap stays clear.
+
+Run the following in separate temporary browser profiles.
+
+```sh
+node tests/taito-walk/run.cjs index.html inputs --inputs
+node tests/taito-walk/run.cjs index.html inputs --inputs --phone
+node tests/taito-walk/run.cjs index.html desktop --soak --metal
+node tests/taito-walk/run.cjs index.html mobile-layout --soak --phone
+```
+
+The input tests simulate keyboard and mouse, standard gamepad, and touch at 390 × 844 and 844 × 390. They exercise remapping and key release, text size, motion, captions, camera angle and the walk from pickup through delivery. Steering uses known waypoints. Synthetic pointer events cannot exercise OS pointer capture. Perform a physical pass with simultaneous look and walk, cancellation, rotation, screen reader and controller reconnect.
+
+## Device and playtest plan
+
+Use a MacBook Air M2 with a 1920 × 1080 external display and a Pixel 8 in Chrome as proposed reference hardware. Record actual hardware, browser, display refresh rate, power mode and temperature separately. The phone preset in the runner only emulates viewport and input. For a physical phone run, use the instrumented copy on the device and record the actual drawing buffer and scale. The view uses a 2.4 MP ceiling, full scale at rest, and moving scales of 100%, 85% and 70%.
+
+The soak run performs three consecutive ten-minute routes in one context after warming up. Each starts clear, changes to after-rain at 200 seconds and heavy rain at 400 seconds. Review all three p95 frame times against 16.7 ms desktop and 33.3 ms phone, separate from cold load. Record shader count, textures, geometry and per-pass totals. Investigate persistent increases at matched poses, stalls or input loss. On the phone record thermal behaviour and throttling. Save clips with build, device, weather, camera coordinates, simulation time, expected and observed results. Check against the prior build and licensed references before visual sign-off.
+
+For ten first-time players use clean saves. Ask each to find Nami, deliver the tea and report what happened. Avoid coaching. Record anonymous participant number, control method, completion without help, time, first wrong turn, outcome understood, where the illusion broke and participant comments. Ask “What changed because of your choices?” Aim for at least eight unassisted deliveries. Rank recurring problems by affected players, fix the top three and repeat with new players.
+
+Keep the offline WebGL build as the baseline until hardware results are available. If it misses the targets, isolate the costliest pass, reduce its work and rerun. Compare a WebGPU or native prototype only if the same route still misses its budget. Include visual quality, cold load, thermal stability and offline installation in the decision.

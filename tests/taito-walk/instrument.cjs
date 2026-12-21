@@ -28,6 +28,7 @@ function mount(route, sample) {
     textures: renderer.info.memory.textures, geometry: renderer.info.memory.geometries,
     heapBytes: performance.memory?.usedJSHeapSize ?? null,
     width: renderer.domElement.width, height: renderer.domElement.height,
+    scale: dynamicRes.drawn, programs: renderer.info.programs.length,
   });
   const totals = {};
   // renderer.info.autoReset is disabled. Measure by differences, including
@@ -53,9 +54,16 @@ function mount(route, sample) {
     reflectWard = watch('groundAndWater', reflectWard);
     renderView = watch('viewAndPost', renderView);
   };
+  let transitions = false;
   step = function (dt) {
     if (!run) return advance(dt);
     const t = run.time = Math.min(run.time + dt, 600);
+    if (transitions && t >= 200 * run.weather.length && run.weather.length < 3) {
+      const choice = ['fair', 'after', 'rain'][run.weather.length];
+      changeWeather(choice);
+      setLight(run.weather.length);
+      run.weather.push(choice);
+    }
     const target = sample(route, t);
     const a = target.yaw, dx = target.x - player.x, dz = target.z - player.z;
     player.yaw = a;
@@ -109,20 +117,21 @@ function mount(route, sample) {
       dirty = true;
       return frames;
     },
-    begin() {
+    begin(varyWeather = false) {
+      transitions = varyWeather;
       travel(stops[0]);
       if (!installed) { install(); installed = true; }
       look.life = true;
       last = 0;
       for (const key in totals) delete totals[key];
       window.__walk.done = null;
-      run = { time: 0, start: counters(), maxDeviation: 0, peak: {}, gaps: [], seconds: [] };
+      run = { time: 0, weather: [], start: counters(), maxDeviation: 0, peak: {}, gaps: [], seconds: [] };
     },
   };
 }
 function instrument(html) {
   const marker = 'start().catch(';
   if (html.split(marker).length !== 2) throw Error('Expected one game entry');
-  return html.replace(marker, () => '(' + mount + ')(' + JSON.stringify(track(points)) + ', ' + pose + ');\n' + marker);
+  return html.replace(marker, () => 'window.checkInputs = ' + require('./inputs.cjs') + ';\nwindow.checkGlass = ' + require('./glass.cjs') + ';\n(' + mount + ')(' + JSON.stringify(track(points)) + ', ' + pose + ');\n' + marker);
 }
 module.exports = { instrument, mount };

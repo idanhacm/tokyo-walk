@@ -341,7 +341,7 @@ function house(building, details) {
                 room = storeRoom(p, w / bays, first, picture, seed + i, taken);
                 if (room) {
                   guards.push(room.guard);
-                  storeShell(room, registering ? p : null);
+                  storeShell(room, registering ? p : null, details);
                 }
               });
             if (!room)
@@ -501,6 +501,7 @@ function* cityWork(force) {
     s.group.children.forEach((m) => m.geometry.dispose());
     s.group = null;
     loaded.delete(s);
+    if (typeof glazing === 'object') { glazing.view = null; glazing.revision++; }
     dirty = true;
   }
   for (const s of sectors.values()) {
@@ -509,6 +510,7 @@ function* cityWork(force) {
     s.group = group;
     s.registered = true;
     loaded.add(s);
+    if (typeof glazing === 'object') { glazing.view = null; glazing.revision++; }
     dirty = true;
     yield;
   }
@@ -541,6 +543,7 @@ function* cityWork(force) {
         ),
         false,
       );
+      if (typeof glazing === 'object') glazing.revision++;
       dirty = true;
       yield;
     }
