@@ -71,6 +71,71 @@ def contributors(folder=None):
     return names
 
 
+def map_source(data):
+    """Encode decimetre survey rows as deltas with unsigned base-128 integers.
+    Other map fields and wards using finer units keep their original JSON.
+    """
+    geo = json.loads(data)
+    raw = bytearray()
+
+    def put(n):
+        if not isinstance(n, int) or not 0 <= n <= 0xffffffff:
+            raise ValueError("Number outside the compact map format")
+        while n >= 128:
+            raw.append(128 | (n & 127))
+            n >>= 7
+        raw.append(n)
+
+    def units(v):
+        n = round(v * 10)
+        if n / 10 != v:
+            raise ValueError("Finer than a decimetre")
+        return n
+
+    try:
+        for name, tags in (("roads", 5), ("rail", 1), ("buildings", 2)):
+            rows = geo.pop(name)
+            put(len(rows))
+            start = [0, 0]
+            for row in rows:
+                tag, points = (0, row) if tags == 1 else (row[0], row[1:])
+                if not 0 <= tag < tags or len(points) % 2:
+                    return "", data
+                put(len(points) // 2 * tags + tag)
+                prev = start.copy()
+                for i, v in enumerate(points):
+                    n = units(v)
+                    d = n - prev[i % 2]
+                    put(d * 2 if d >= 0 else -2 * d - 1)
+                    prev[i % 2] = n
+                    if i < 2:
+                        start[i] = n
+        put(int("heights" in geo))
+        if "heights" in geo:
+            heights = geo.pop("heights")
+            if len(heights) != len(rows):
+                return "", data
+            for measurement in heights:
+                if measurement is None:
+                    put(0)
+                else:
+                    height, floors = measurement
+                    if height <= 0:
+                        return "", data
+                    put(units(height))
+                    put(floors)
+    except (KeyError, IndexError, ValueError, TypeError, OverflowError):
+        return "", data
+
+    encoded = b64encode(raw).decode("ascii")
+    base = json.dumps(geo, separators=(",", ":"))
+    decoder = read("src/unpack.js")
+    expr = f"unpackWard({base},'{encoded}')"
+    if len(decoder) + len(expr) >= len(data):
+        return "", data
+    return decoder, expr
+
+
 def build(slug):
     catalog = json.loads(read("wards/catalog.json"))
     if slug not in catalog:
@@ -81,6 +146,7 @@ def build(slug):
     geometry = json.loads(data)
     if not geometry["roads"] or not geometry["border"] or "<" in data:
         raise ValueError("Expected a numeric ward map with a boundary and roads")
+    unpack, map_expr = map_source(data)
     images = {p.stem: uri(p, "image/" + p.suffix[1:].replace("jpg", "jpeg"))
               for base in (ROOT / "textures", ROOT / folder / "textures")
               for p in sorted(base.glob("*")) if p.suffix in (".webp", ".jpg")}
@@ -109,7 +175,7 @@ import * as T from 'data:text/javascript;base64,{lib}';
 import * as Together from 'data:text/javascript;base64,{together}';
 const ward={json.dumps(ward)};
 const credits={json.dumps(contributors())};
-const data={data};
+{unpack}const data={map_expr};
 const images={json.dumps(images)};
 {js}
 </script></body></html>'''
