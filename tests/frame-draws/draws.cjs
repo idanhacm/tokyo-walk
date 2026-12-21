@@ -4,6 +4,7 @@
 // screen and into render targets (shadow map, reflection). After each action
 // the view goes still and the readout ("Still · N draws · Tk triangles") must
 // match the last drawn frame: calls exactly, triangles within display rounding.
+const { installGroundProbe, checkGround } = require('../ground-samplers/probe.cjs');
 const { chromium, devices } = require('playwright');
 const { pathToFileURL } = require('url');
 const path = require('path');
@@ -131,6 +132,9 @@ async function hold(page, key, ms) {
   const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   const { defaultBrowserType, ...iphone } = devices['iPhone 13'];
   const ctx = await browser.newContext(phone ? iphone : { viewport: { width: 960, height: 540 } });
+  // Exercise the 16-unit path even when headless Chromium exposes 32.
+  // The regular smoke and phone runs use the native limit.
+  await ctx.addInitScript(installGroundProbe, 16);
   await ctx.addInitScript(counter);
   await ctx.addInitScript(() =>
     localStorage.setItem('tokyo-walk:look', JSON.stringify({ speed: 1, invert: false, bob: true, clock: false, stats: true })),
@@ -139,6 +143,7 @@ async function hold(page, key, ms) {
   page.setDefaultTimeout(240000);
   const problems = [],
     rows = [];
+  page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
   page.on('pageerror', (e) => problems.push(`Uncaught: ${e.message}`));
   page.on('websocket', (w) => problems.push(`WebSocket: ${w.url()}`));
   await page.route('**/*', (r) =>
@@ -170,6 +175,7 @@ async function hold(page, key, ms) {
       await travel(page, 'Shinobazu Pond');
     }
     await compare(page, 'Pond after 3 round trips', rows, problems);
+    console.log('Linked and drawn street materials', checkGround(await page.evaluate(() => window.__streetGL)));
     // Hiding and showing the readout keeps an idle view idle.
     const before = (await page.evaluate(() => window.__draws.frames.length));
     for (const on of [false, true]) {

@@ -247,6 +247,8 @@ const pad = (s, n) => String(s).padEnd(n);
   const page = await ctx.newPage();
   page.setDefaultTimeout(240000);
   const problems = [];
+  // A failed material can make the route faster while leaving a hole in it.
+  page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
   page.on('pageerror', (e) => problems.push(`Uncaught: ${e.message}`));
   page.on('websocket', (w) => problems.push(`WebSocket attempt: ${w.url()}`));
   await page.route('**/*', (r) => {

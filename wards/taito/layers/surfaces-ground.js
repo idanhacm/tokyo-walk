@@ -304,7 +304,12 @@ function surfaceShader(shader, key) {
   shader.uniforms.wetness = surfaceWet;
   shader.uniforms.wetGloss = surfaceGloss;
   // The rain falling at night (rain.js) rings the puddles and the water.
-  const rain = (key === 'worn_asphalt' || key === 'paving' || key === 'water') && typeof rainGroundShader === 'function' ? rainGroundShader(shader) : '';
+  // With both shadow cascades and both mirror frames, pavement and road
+  // need 17 texture units. Water needs only 15, even with the ripple sheet.
+  const street = key === 'worn_asphalt' || key === 'paving';
+  const rain = (street || key === 'water') && typeof rainGroundShader === 'function'
+    ? rainGroundShader(shader, street && renderer.capabilities.maxTextures < 17)
+    : '';
   shader.fragmentShader = 'uniform sampler2D groundDetail;uniform float wetness, wetGloss;\n' + rain + shader.fragmentShader;
   // Every street, pavement and water shader can read these after the colour
   // pass; rainShelter is 1 under a cover, rainDrip 1 where its drips land.

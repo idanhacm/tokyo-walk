@@ -453,9 +453,29 @@ function rainRippleTexture() {
 }
 // GLSL for the ground and the water (surfaces-ground.js, reflections.js and
 // surfaces-water.js), after rainGroundShader() adds its uniforms.
+// A texture-free drop sample for 16-unit street shaders. A jittered centre
+// and phase per cell keep the rings fixed to the ground as the eye moves.
+// The radius fits inside each cell, so even the furthest rings meet at zero.
+// The second, rotated layer below breaks up the grid.
+const rainDropMath = `
+vec4 rainDropAt(vec2 q) {
+  vec2 tile = q * 6.;
+  uvec3 seed = uvec3(ivec2(floor(tile)), 9157);
+  seed = seed * 1664525u + 1013904223u;
+  seed ^= seed.yzx * seed.zxy;
+  seed ^= seed >> 16u;
+  vec3 jitter = vec3(seed & 65535u) / 65536.;
+  vec2 d = fract(tile) - .5 - (jitter.xy - .5) * .32;
+  float r = length(d);
+  return vec4(max(0., 1. - r / .34), .5 + .5 * d / max(r, .0001), jitter.z);
+}`;
+const rainDropSheet = `
+uniform sampler2D rainRipples;
+vec4 rainDropAt(vec2 q) { return textureLod(rainRipples, q, 0.); }
+`;
 const rainGroundGlsl = `
 #define RAIN_GROUND
-uniform sampler2D rainRipples, rainCover;
+uniform sampler2D rainCover;
 uniform float rainGround, rainClock, rainCovered;
 uniform vec3 rainCoverFrame;
 // The cover map at p: the height at which the rain stops (m) and the wet
@@ -476,7 +496,7 @@ vec3 rainRipple(vec2 p, float foot) {
   if (keep <= 0.) return sum;
   for (int i = 0; i < 2; i++) {
     vec2 q = i == 0 ? p * 1.13 : mat2(.8, .6, -.6, .8) * p * 1.41 + .37;
-    vec4 r = textureLod(rainRipples, q, 0.);
+    vec4 r = rainDropAt(q);
     float cycle = r.a + rainClock * 1.25 + float(i) * .5, age = fract(cycle);
     float wave = sin(clamp((r.r - 1. + age) * 9., 0., 3.) * 3.14159) * r.r * max(0., 1. - age * 1.3);
     wave *= step(fract(sin(floor(cycle) * 12.9898 + r.a * 78.233) * 43758.5453), rainGround);
@@ -486,18 +506,20 @@ vec3 rainRipple(vec2 p, float foot) {
   return sum * keep;
 }`;
 // Adds the rain's uniforms and GLSL to a ground or water shader.
-function rainGroundShader(shader) {
-  rainRippleTexture();
+function rainGroundShader(shader, compact = false) {
+  if (!compact) {
+    rainRippleTexture();
+    shader.uniforms.rainRipples = rainState.ripples;
+  }
   rainCoverTexture();
   Object.assign(shader.uniforms, {
-    rainRipples: rainState.ripples,
     rainCover: rainState.cover,
     rainCoverFrame: rainState.coverFrame,
     rainGround: rainState.ground,
     rainCovered: rainState.covered,
     rainClock: rainState.time,
   });
-  return rainGroundGlsl;
+  return (compact ? rainDropMath : rainDropSheet) + rainGroundGlsl;
 }
 // The GLSL of the falling drops and the drips.
 function rainVertexShader() {
