@@ -154,6 +154,9 @@ function flowerFit(group) {
   const attrs=group.getObjectByName('cycleFrame').geometry.attributes;
   const shade=new T.Color(flowers.colors[dye]);
   if(artist==='toki') shade.lerp(new T.Color(0x19284b),.64);
+  // The follow camera shares a draw call with other riders. The shader
+  // consumes packed sRGB, while the first-person frame stores linear RGB.
+  group.userData.frameColour=shade.getHex();
   for(let i=0;i<attrs.color.count;i++) if(attrs.pBike.getY(i)===0)
     attrs.color.setXYZ(i,shade.r,shade.g,shade.b);
   attrs.color.needsUpdate=true;

@@ -411,7 +411,10 @@ function frontLook(kind, r) {
   return look;
 }
 // A red paper lantern (akachōchin) hanging from a wall bracket, its top at y.
-function frontLantern(x, y, z, radius, height, i) {
+function frontLantern(...args) {
+  return cityPart('Lamp', () => drawFrontLantern(...args));
+}
+function drawFrontLantern(x, y, z, radius, height, i) {
   const n = 8,
     rings = [
       [0, 0.66],
@@ -454,7 +457,10 @@ function frontLantern(x, y, z, radius, height, i) {
   box(x, y, z, 0.012, 0.06, 0.012, dark);
 }
 // A short split curtain (noren) on a rod across the doorway.
-function frontNoren(x0, x1, y, z, design, panels) {
+function frontNoren(...args) {
+  return cityPart('Curtain', () => drawFrontNoren(...args));
+}
+function drawFrontNoren(x0, x1, y, z, design, panels) {
   box((x0 + x1) / 2, y, z, x1 - x0 + 0.12, 0.035, 0.035, 0x4a3328);
   const w = (x1 - x0) / panels,
     drop = 0.62,
@@ -476,7 +482,10 @@ function frontNoren(x0, x1, y, z, design, panels) {
   if (typeof windSpot === 'function') windSpot(...pos((x0 + x1) / 2, y - drop / 2, z), 1.2, 40);
 }
 // A retractable striped awning on the bay, its fixing rail at height y.
-function frontAwning(x0, x1, y, colourway) {
+function frontAwning(...args) {
+  return cityPart('Awning', () => drawFrontAwning(...args));
+}
+function drawFrontAwning(x0, x1, y, colourway) {
   const out = 1.15,
     valance = 0.18,
     drop = clamp(y - 2.25 - valance, 0.18, 0.42),

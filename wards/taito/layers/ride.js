@@ -6,6 +6,35 @@ const sprint = {
           [149,-1.25],[169,.18],[192,1.22],[210,-1.19],[230,.86],[248,0]],
   key: 'tokyo-walk:sumida-sprint:1', active: false, kit: null, run: null, best: null,
 };
+// Same river, two disciplines. The classic gates, times and storage key
+// stay unchanged. A daily course changes its line at Tokyo midnight,
+// never during an attempt. Keep one record per discipline on this device.
+const sprintClassic=sprint.gates;
+sprint.day=null;
+sprint.records=new Map();
+function sprintCourse(day) {
+  let seed=Math.imul(day,2654435761)>>>0;
+  const draw=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  // Use paired bends, quick switchbacks and short rests. Even opposing
+  // outside gates have >=14 m to change lanes at maximum speed.
+  const rhythm=[1,-1,-1,1,0,-1,1,-1,0,1];
+  for(let i=rhythm.length-1;i>0;i--){
+    const j=Math.floor(draw()*(i+1));
+    [rhythm[i],rhythm[j]]=[rhythm[j],rhythm[i]];
+  }
+  let dir=draw()<.5?-1:1;
+  return [[19,0],...rhythm.map((type,i)=>{
+    const mark=40+i*21+Math.floor(draw()*8)-4;
+    if(type===1) dir*=-1;
+    const lane=type===0 ? draw()*.56-.28 : dir*(.91+draw()*.4);
+    return [mark,Math.round(lane*100)/100];
+  }),[248,0]];
+}
+function sprintSwitch() {
+  if(!sprint.active || (sprint.run.started && !sprint.run.finished)) return;
+  sprintStart(sprint.day===null);
+  view.focus();
+}
 function sprintPoint(m, lane) {
   lane+=.76; // Keep clear of the bench ends and litter bins to the west.
   const s=Math.sin(sprint.heading), c=Math.cos(sprint.heading);
@@ -22,11 +51,12 @@ function sprintReserved(x,z,r) {
 }
 function sprintNew() {
   return {m:0, lane:0, lateral:0, speed:0, elapsed:0, penalty:0, boost:0, hits:0, chain:0,
-    splits:[], started:false, finished:false, look:0, note:'', until:0};
+    errors:[], daily:sprint.day!==null, perfect:0, streak:0, longest:0, splits:[], started:false, finished:false, look:0, note:'', until:0};
 }
 function sprintRecord() {
   try {
-    const a=JSON.parse(localStorage.getItem(sprint.key));
+    const saved=JSON.parse(localStorage.getItem(sprint.key+(sprint.day===null?'':':daily')));
+    const a=sprint.day===null?saved:saved?.day===sprint.day?saved.splits:null;
     if(Array.isArray(a) && a.length===sprint.gates.length &&
         a.every((t,i)=>Number.isFinite(t) && t>(i?a[i-1]:0) && t>=sprint.gates[i][0]/12)) return a;
   } catch {}
@@ -34,6 +64,7 @@ function sprintRecord() {
 }
 function sprintMedal(r) {
   const t=r.elapsed+r.penalty;
+  if(r.daily && r.perfect===12 && t<24) return 'Master';
   if(r.hits===sprint.gates.length && t<27) return 'Gold';
   return r.hits>=10 && t<32 ? 'Silver' : r.hits>=7 && t<38 ? 'Bronze' : 'Finished';
 }
@@ -57,19 +88,26 @@ function sprintMove(r, dt, pedal, steer, pass) {
     const travel=r.speed*h;
     if(r.m+travel>=mark) {
       const f=(mark-r.m)/travel;
-      const error=Math.abs(old+(r.lane-old)*f-center);
-      const clean=error<=.38, hit=error<=.84;
+      const offset=old+(r.lane-old)*f-center, error=Math.abs(offset);
+      r.errors.push(offset);
+      const clean=error<=(r.daily ? .24 : .38), hit=error<=.84;
+      // On the slalom, every centimetre in the gate affects the length
+      // of the burst. The finish is a timed gate too, so its line matters.
+      if(clean) r.perfect++;
+      r.streak=clean?r.streak+1:0;
+      r.longest=Math.max(r.longest,r.streak);
       if(hit) {
         r.hits++;
         r.chain++;
-        r.boost=clean?1.72:1.02;
+        r.boost=r.daily ? 1.99-1.52*error : clean?1.72:1.02;
+        if(r.daily && mark===sprint.length) r.penalty+=error*.6;
       } else {
         r.penalty+=1.5;
         r.chain=r.boost=0;
       }
       r.splits.push(r.elapsed+h*f+r.penalty);
       r.finished=mark===sprint.length;
-      r.note=hit?(clean?'Perfect':'Through')+' ×'+r.chain+'  ·  Boost':'Miss  +1.50 s';
+      r.note=hit?(clean?'Perfect ×'+r.streak:'Through')+'  ·  Boost':'Miss  +1.50 s';
       r.until=r.elapsed+1.3;
       if(r.finished) {
         r.m=mark;
@@ -245,9 +283,29 @@ function sprintPace(best,t) {
   const from=i?sprint.gates[i-1][0]:0, then=i?best[i-1]:0;
   return 100*(from+(sprint.gates[i][0]-from)*(t-then)/(best[i]-then))/sprint.length;
 }
+// A round thumbstick loses pedal travel as the rider steers. Allow a
+// diagonal push to give the same full effort as two keys in the slalom.
+// Leave the original course and its historical record comparisons intact.
+function sprintInput(r,dt,forward,side) {
+  if(r.daily && forward>.08) {
+    forward=Math.min(1,forward/.55);
+    side=clamp(side/.68,-1,1);
+  }
+  sprintStep(dt,forward,side);
+}
+function sprintAdvice(r) {
+  const worst=r.errors.reduce((best,e,i)=>Math.abs(e)>Math.abs(r.errors[best])?i:best,0);
+  const e=r.errors[worst],cm=Math.round(Math.abs(e)*100);
+  if(r.perfect===r.errors.length) {
+    if(!r.daily) return 'All centred. Try the daily slalom.';
+    if(!cm) return 'Every gate dead centre.';
+    return 'All centred. Widest pass '+cm+' cm at gate '+(worst+1)+'.';
+  }
+  return 'Gate '+(worst+1)+' · '+cm+' cm too far '+(e<0?'left. Aim right.':'right. Aim left.');
+}
 function sprintHud(force=false) {
   const r=sprint.run, n=r.splits.length, total=sprint.gates.length;
-  const stamp=Math.floor(r.elapsed*20);
+  const stamp=r.started?Math.floor(r.elapsed*20):-1;
   if(!force && r.stamp===stamp && r.last===n) return;
   r.stamp=stamp;
   r.last=n;
@@ -261,18 +319,32 @@ function sprintHud(force=false) {
   // Interpolate the saved split times for a pace marker, never an
   // invented trajectory. Finish comparisons use exact checkpoint times.
   const pace=$('ridePace');
+  const racing=r.started && !r.finished;
+  $('rideSwitch').hidden=racing;
+  $('rideAdvice').hidden=!r.finished;
+  if(r.finished) $('rideAdvice').textContent=sprintAdvice(r);
+  $('rideLine').hidden=!racing;
+  if(racing) {
+    // A separate strip always shows the NEXT gate, including the 1.3 s
+    // after a hit. The edges map exactly to the available steering range.
+    const u=lane=>50+50*lane/sprint.width+'%';
+    $('rideTarget').style.left=u(next[1]);
+    $('rideRider').style.left=u(r.lane);
+    $('rideRider').style.background=Math.abs(next[1]-r.lane)<=(r.daily ? .24 : .38)?'#84f8bd':'#fff';
+    $('rideDistance').textContent=(n+1)+' / '+total+'  ·  '+Math.ceil(next[0]-r.m)+' m';
+  }
   pace.hidden=!best;
   if(best) pace.style.left=sprintPace(best,time)+'%';
   const line=r.finished?sprintMedal(r)+(r.record?'  ·  Personal best':'')+split:
-    !r.started?'248 m  ·  12 gates  ·  '+(record?'Best '+record.toFixed(2)+' s':'Gold under 27 s'):
-    r.until>r.elapsed?r.note+split:'Gate '+(n+1)+' / '+total+'   ·   '+Math.ceil(next[0]-r.m)+' m   '+(Math.abs(next[1]-r.lane)<.38?'◆':next[1]<r.lane?'◀':'▶');
+    !r.started?'248 m  ·  12 gates  ·  '+(record?'Best '+record.toFixed(2)+' s':r.daily?'Master under 24 s':'Gold under 27 s'):
+    r.until>r.elapsed?r.note+split:(r.hits+' cleared  ·  '+r.perfect+' perfect'+split);
   if($('rideNote').textContent!==line) $('rideNote').textContent=line;
   const info=$('rideInfo');
   info.hidden=r.started && !r.finished;
   if(!info.hidden) info.textContent=r.finished?
-    'Gates missed  '+(total-r.hits)+'   ·   Penalty  '+r.penalty.toFixed(1)+' s'+(r.unsaved?'  ·  Best for this session only':''):
-    (record?'The white mark tracks your best pace. ':'')+'Pedal to start. Ride between flags for a boost. '+(matchMedia('(pointer: coarse)').matches?'Slide the stick up and steer sideways.':
-    (look.bindings?.W||'W')+' pedals, '+(look.bindings?.A||'A')+' and '+(look.bindings?.D||'D')+' steer, '+(look.bindings?.S||'S')+' brakes. You can also use the left stick.');
+    r.perfect+' perfect  ·  Best streak '+r.longest+'  ·  +'+r.penalty.toFixed(2)+' s'+(r.unsaved?'  ·  Session only':''):
+    (r.daily?'Centre each gate for a longer boost and a clean finish. Master takes 12 perfect gates under 24 s. ':'Ride between flags for a boost. ')+(matchMedia('(pointer: coarse)').matches?'Slide the stick up and steer sideways.':
+    (look.bindings?.W||'W')+' pedals, '+(look.bindings?.A||'A')+' and '+(look.bindings?.D||'D')+' steer, '+(look.bindings?.S||'S')+' brakes. Space switches courses before and after the ride.');
 }
 function sprintStep(dt,forward,side) {
   const r=sprint.run;
@@ -286,7 +358,10 @@ function sprintStep(dt,forward,side) {
   if(r.finished) {
     if(!sprint.best || r.splits.at(-1)<sprint.best.at(-1)) {
       r.record=true;
-      try { localStorage.setItem(sprint.key,JSON.stringify(r.splits)); }
+      try {
+        if(r.daily) localStorage.setItem(sprint.key+':daily',JSON.stringify({day:sprint.day,splits:r.splits}));
+        else localStorage.setItem(sprint.key,JSON.stringify(r.splits));
+      }
       catch { r.unsaved=true; }
     }
     $('rideRetry').hidden=false;
@@ -303,12 +378,16 @@ function sprintStep(dt,forward,side) {
 function sprintEnd() {
   if(!sprint.active) return;
   if(sprint.run.free) {
-    bikeCheckpoint();
-    bikePark();
+    if(sprint.run.car)leaveCar(sprint.run);
+    else {
+      bikeCheckpoint();
+      bikePark();
+    }
     $('cycleHud').hidden=true;
     sprint.kit.axles[1].rotation.y=0;
   }
   if(sprint.run.record) sprint.best=sprint.run.splits.slice();
+  if(sprint.best) sprint.records.set(sprint.day,sprint.best);
   sprint.active=false;
   sprint.kit.root.visible=false;
   $('rideHud').hidden=true;
@@ -316,7 +395,8 @@ function sprintEnd() {
   reset();
   dirty=true;
 }
-function sprintStart() {
+function sprintStart(daily=sprint.active && sprint.day!==null) {
+  if(typeof impact==='object' && impact.active)impactMode(false);
   if(streetObjects.drink || streetObjects.seat || samples.held || teaTrip.item?.owner==='held' ||
      teaTrip.item?.transfer || market.talking) {
     menu();
@@ -328,8 +408,24 @@ function sprintStart() {
   try { travel(['Sumida Sprint','Sumida',p.x,p.z,sprint.heading,-.265]); }
   finally { sprint.arriving=false; }
   if(Math.hypot(player.x-p.x,player.z-p.z)>.1) return hint('The start line is blocked.');
+  // travel ends the previous attempt before changing records and geometry.
+  const day=daily?Math.floor((Date.now()+9*3600000)/86400000):null;
+  if(day!==sprint.day) {
+    sprint.day=day;
+    sprint.gates=daily?sprintCourse(day):sprintClassic;
+    sprint.best=sprint.records.get(day)??null;
+    if(daily) for(const k of sprint.records.keys()) if(k!==null && k!==day) sprint.records.delete(k);
+  }
   sprint.kit??=sprintKit();
+  if(sprint.loan){sprint.loan.borrowed=false;sprint.loan=null;bicycleStream();}
   if(sprint.parked) sprint.parked.visible=false;
+  sprint.kit.gates?.forEach((gate,i)=>{
+    const p=sprintPoint(...sprint.gates[i]);
+    gate.position.set(p.x,0,p.z);
+  });
+  $('rideName').textContent=daily?'DAILY SLALOM':'SUMIDA SPRINT';
+  $('rideSwitch').textContent=daily?'Classic':'Daily slalom';
+  $('rideSweet').style.width=(daily ? .24 : .38)*100/.84+'%';
   sprint.run=sprintNew();
   const best=sprintRecord();
   if(best && (!sprint.best || best.at(-1)<sprint.best.at(-1))) sprint.best=best;
@@ -342,9 +438,10 @@ function sprintStart() {
 }
 function bindSprint() {
   for(const id of ['rideHelp','rideMap','rideShortcut','rideRetry']) {
-    $(id).onclick=sprintStart;
+    $(id).onclick=()=>sprintStart();
     $(id).hidden=id==='rideRetry';
   }
   $('rideKeys').hidden=false;
+  $('rideSwitch').onclick=sprintSwitch;
   $('rideExit').onclick=()=>{sprintEnd();view.focus()};
 }

@@ -92,7 +92,10 @@ function homeTiled(x0, y0, x1, y1, z, cell, cellW, cellH, tint = white) {
     }
 }
 // A potted plant: the pot as a box and two crossed sprites of foliage.
-function homePot(x, z, s, kind, pot) {
+function homePot(...args) {
+  return cityPart('Planter', () => drawHomePot(...args));
+}
+function drawHomePot(x, z, s, kind, pot) {
   // A turned pot with a rim, soil, a saucer and a plant (streets-life.js).
   if (typeof lifePot === 'function') {
     const [u, v] = world(x, z),

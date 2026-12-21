@@ -787,12 +787,15 @@ function vehiclePaint(model, rnd) {
 }
 // Records a vehicle in the current frame (origin at its middle, length
 // along x, front +x). Repeated loads of a sector record the same key.
-function vehiclePlace(model, seed) {
+function vehiclePlace(model, seed, footprint) {
   const [u, v] = world(0, 0),
     c = frame[2],
     s = frame[3],
     id = Math.round(u * 20) + ',' + Math.round(v * 20);
-  if (vehicleFleet.placed.has(id)) return;
+  if (vehicleFleet.placed.has(id)) {
+    if(footprint)vehicleFleet.placed.get(id).footprint=footprint;
+    return;
+  }
   const rnd = random(seed * 7919 + 17),
     [hex, metal] = vehiclePaint(model, rnd),
     tint = vehicleTint(hex),
@@ -800,7 +803,7 @@ function vehiclePlace(model, seed) {
     work = ['keiVan', 'van', 'keiTruck', 'boxTruck'].includes(name),
     dirt = clamp((work ? 0.45 : 0.12) + rnd() * (work ? 0.55 : 0.6), 0, 1);
   const matrix = new T.Matrix4().set(c, 0, -s, u, 0, 1, 0, -0.012, s, 0, c, v, 0, 0, 0, 1);
-  vehicleFleet.placed.set(id, { u, v, model, matrix: matrix.elements.slice(), tint, finish: [metal, dirt] });
+  vehicleFleet.placed.set(id, { u, v, model, footprint, matrix: matrix.elements.slice(), tint, finish: [metal, dirt] });
   vehicleFleet.moved = true;
 }
 // Fills each model's near and far instances from the placements around the
@@ -811,6 +814,7 @@ function vehicleStream() {
   const { x, z } = player,
     lists = vehicleFleet.models.map(() => [[], []]);
   for (const car of vehicleFleet.placed.values()) {
+    if (car.taken) continue;
     const d = Math.hypot(car.u - x, car.v - z);
     if (d > VEHICLE_FAR + 14) continue;
     if (d < VEHICLE_NEAR + 14) lists[car.model][0].push([d, car]);
@@ -824,6 +828,7 @@ function vehicleStream() {
       for (const [d, car] of lists[i][0]) {
         if (d > VEHICLE_NEAR) continue;
         if (shaded >= shade.instanceMatrix.count) break;
+        car.shadeSlot=shaded;
         vehicleShadowSet(shade, shaded++, car.matrix, 0, m.len, m.wid, vehicleHeights[m.name] || 1.5, 0);
       }
     for (const [mesh, list] of [
@@ -837,6 +842,7 @@ function vehicleStream() {
         fin = mesh.geometry.attributes.vehicleFinish;
       for (let j = 0; j < n; j++) {
         const car = list[j][1];
+        if(mesh===m.nearMesh) car.slot=j;
         M.set(car.matrix, j * 16);
         tint.array.set(car.tint, j * 3);
         fin.array.set(car.finish, j * 2);
@@ -871,8 +877,8 @@ function vehicleCar(x, z, k, kind) {
     return true;
   }
   at(x, z, k % 2 ? 0 : PI, () => {
-    if (registering) obstacle(0, 0, m.len + 0.08, m.wid + 0.08);
-    vehiclePlace(model, Math.abs(Math.round(u * 13 + v * 7)) + k);
+    const footprint=registering && obstacle(0,0,m.len+.08,m.wid+.08);
+    vehiclePlace(model, Math.abs(Math.round(u * 13 + v * 7)) + k, footprint);
     // The taxi's roof lamp glows with the street's other lamps.
     if (m.name === 'taxi' && batch) {
       box(-0.43, 1.756, 0, 0.11, 0.16, 0.4, 0xfff2c8, 'glow');

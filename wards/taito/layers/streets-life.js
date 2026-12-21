@@ -1046,7 +1046,10 @@ const lifePotKinds = [
 ];
 // A pot of top radius R and height H at (x, z) standing at y, with soil, an
 // optional saucer and a plant. kind picks the finish (lifePotKinds).
-function lifePot(x, z, R, H, kind, plant, r, y = 0, saucer = true) {
+function lifePot(...args) {
+  return cityPart('Planter', () => drawLifePot(...args));
+}
+function drawLifePot(x, z, R, H, kind, plant, r, y = 0, saucer = true) {
   const [tint, shape] = lifePotKinds[kind % lifePotKinds.length],
     n = R > 0.14 ? 12 : R > 0.08 ? 10 : 8,
     foot = shape === 'glazed' ? 0.86 : 0.72,
@@ -1162,14 +1165,20 @@ function lifePots(x0, x1, d, r, extras = true) {
   }
 }
 // A styrofoam fish box turned planter: greens in a row in the soil.
-function lifeStyro(x, z, w, d, h, r) {
+function lifeStyro(...args) {
+  return cityPart('Crate', () => drawLifeStyro(...args));
+}
+function drawLifeStyro(x, z, w, d, h, r) {
   lifeBox(x, 0, z, w, h, d, 'styro', null);
   lifeQuad([x - w / 2 + 0.02, h - 0.03, z + d / 2 - 0.02], [x + w / 2 - 0.02, h - 0.03, z + d / 2 - 0.02], [x + w / 2 - 0.02, h - 0.03, z - d / 2 + 0.02], [x - w / 2 + 0.02, h - 0.03, z - d / 2 + 0.02], 'soil');
   const sp = ['kale', 'pansy', 'grass', 'dry', 'fern', 'pansy'][Math.floor(r() * 6)];
   for (let i = 0; i < 3; i++) lifePlant(x + (i - 1) * w * 0.3, h - 0.03, z + (r() - 0.5) * 0.06, 0.14 + r() * 0.08 + (sp === 'dry' ? 0.12 : 0), sp, r);
 }
 // A plastic watering can, its spout and rose turned anyhow.
-function lifeCan(x, z, r) {
+function lifeCan(...args) {
+  return cityPart('Can', () => drawLifeCan(...args));
+}
+function drawLifeCan(x, z, r) {
   const tint = [0x2f8a4a, 0x2a6ab0, 0xe07a2a, 0xd8d6cf][Math.floor(r() * 4)];
   at(x, z, r() * 2 * PI, () => {
     lifeLathe(0, 0, [[0.08, 0, 0], [0.092, 0.02, 0], [0.092, 0.19, 0], [0.066, 0.24, 0], [0.03, 0.25, 0], [0, 0.25, 0]], 8, tint);
@@ -1180,7 +1189,10 @@ function lifeCan(x, z, r) {
   });
 }
 // A bucket with its wire handle.
-function lifeBucket(x, z, r) {
+function lifeBucket(...args) {
+  return cityPart('Bucket', () => drawLifeBucket(...args));
+}
+function drawLifeBucket(x, z, r) {
   const tint = [0x3a6a9a, 0x9aa0a4, 0x2f6a3a, 0xc8c4b8][Math.floor(r() * 4)];
   lifeLathe(x, z, [[0.1, 0, 0], [0.125, 0.25, 0], [0.13, 0.26, 0], [0.118, 0.26, 0], [0.094, 0.02, 0]], 10, tint);
   lifeDisc(x, 0.02, z, 0.095, 10, 0x34383a);
@@ -1206,7 +1218,10 @@ function lifeUmbrellas(x, z, r) {
 }
 
 // A city garbage bag on the ground or on others, tied at the top.
-function lifeBag(x, z, s, r, tint, y = 0) {
+function lifeBag(...args) {
+  return cityPart('Bag', () => drawLifeBag(...args));
+}
+function drawLifeBag(x, z, s, r, tint, y = 0) {
   lifeLathe(x, z, [[0.06 * s, y, 0], [0.19 * s, y + 0.03 * s, 0.12], [0.24 * s, y + 0.16 * s, 0.45], [0.2 * s, y + 0.31 * s, 0.75], [0.08 * s, y + 0.4 * s, 0.92], [0.025 * s, y + 0.45 * s, 1]], 7, tint, 'lifeAtlas', 'bag', 0.72 + r() * 0.2);
   lifeTube([x, y + 0.44 * s, z], [x + 0.06 * s, y + 0.54 * s, z + 0.02 * s], 0.022 * s, 0.006, 3, tint);
   lifeTube([x, y + 0.44 * s, z], [x - 0.05 * s, y + 0.52 * s, z - 0.03 * s], 0.02 * s, 0.006, 3, tint);
@@ -1306,7 +1321,10 @@ function lifeBins(x, r) {
 }
 // An A-board: two framed panels hinged at the top, held by a spreader either
 // side. kind 0 a chalk menu, 1 a printed menu, 2 a light box lit from inside.
-function lifeBoard(kind, r) {
+function lifeBoard(...args) {
+  return cityPart('Sign', () => drawLifeBoard(...args));
+}
+function drawLifeBoard(kind, r) {
   const cell = ['chalk', 'menu', 'poster'][kind],
     frame = kind === 2 ? 0xe4e2dc : [0x6b4a32, 0x2a2a2c, 0x8a6a48][Math.floor(r() * 3)],
     H = 0.98,
@@ -1331,7 +1349,10 @@ function lifeBoard(kind, r) {
   if (kind === 2) lifeFixture(0, 0, 0.16, 0.9);
 }
 // A pillar post box: red, with a hood over each slot and a blank plate.
-function lifePostBox() {
+function lifePostBox(...args) {
+  return cityPart('Mailbox', () => drawLifePostBox(...args));
+}
+function drawLifePostBox() {
   box(0, 0, 0, 0.46, 0.06, 0.46, 0x5a5c5e);
   box(0, 0.06, 0, 0.42, 1.08, 0.4, 0xc8231c);
   lifePanel(-0.2, 0.5, 0.2, 1.06, 0.201, 'post');

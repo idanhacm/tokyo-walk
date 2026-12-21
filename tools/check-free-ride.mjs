@@ -20,12 +20,14 @@ const localStorage={
   setItem(k,v){if(unavailable)throw Error();storage.set(k,v)}
 };
 const $=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true});return nodes.get(id)};
-const registering=false,overlay={hidden:true},keys=new Set(),stick=[0,0],look={speed:1};
+const partScope=null,registering=false,overlay={hidden:true},keys=new Set(),stick=[0,0],look={speed:1};
 const data={border:[-100,-100,100,-100,100,100,-100,100],water:[]};
 const streetObjects={},samples={},teaTrip={},market={},crowd={members:[]},traffic={cars:[]},surfaceWet={value:0};
 const view={focus(){}},clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const pad={mapping:'standard',buttons:Array.from({length:17},()=>({pressed:false})),axes:[0,0,0,0]};
 const navigator={getGamepads:()=>[pad]};
+let changedViews=0;
+function switchView(){changedViews++}
 function press(i){pad.buttons[i].pressed=true;gamepad(.02);pad.buttons[i].pressed=false;gamepad(.02)}
 function hint(){}
 function reset(){ keys.clear(); }
@@ -46,6 +48,12 @@ const home=()=>{
   assert.equal(sprintReserved(190,-26,.5),false);
 };
 bindBike();
+pad.buttons[6].pressed=true;
+assert.ok(gamepad(.02).run);
+assert.equal(changedViews,0);
+pad.buttons[6].pressed=false;
+press(7);
+assert.equal(changedViews,1);
 const old={W:'V',A:'A',S:'S',D:'D',E:'E',Q:'Q',X:'X',T:'T',B:'B'};
 const bindings=validKeys(old);
 assert.equal(bindings.W,'V');
@@ -107,11 +115,22 @@ function braking(wet) {
   home();surfaceWet.value=wet;
   for(let i=0;i<12;i++)bikeStep(.25,1,0);
   const m=sprint.run.m;
-  for(let i=0;i<8;i++)bikeStep(.25,-1,0);
+  for(let i=0;i<120 && sprint.run.speed>0;i++)bikeStep(1/60,-1,0);
   assert.equal(sprint.run.speed,0);
   return sprint.run.m-m;
 }
 assert.ok(braking(1)>braking(0));
+home();
+bikeStep(.25,-1,0);
+assert.equal(sprint.run.speed,0);
+for(let i=0;i<7;i++)bikeStep(.25,-1,0);
+assert.ok(sprint.run.speed<0 && sprint.run.speed>=-1.56 && player.z>8);
+assert.ok(sprint.run.m>1 && sprint.run.total>=sprint.run.m);
+bikeStep(.2,-1,1);
+assert.ok(sprint.run.heading<0);
+for(let i=0;i<3;i++)bikeStep(.25,0,0);
+assert.equal(sprint.run.speed,0);
+sprintEnd();
 surfaceWet.value=0;
 const stop=(reason,limit)=>{
   home();

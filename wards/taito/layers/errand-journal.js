@@ -7,16 +7,17 @@ function teaJournalPrompt() {
   const d=teaTrip.item;
   if(!d) return;
   const p=marketSite(player.x,player.z);
-  const here=p?.side===-1 && p.bay===9 && p.depth>-.55;
+  const here=p?.side===-1 && p.bay===9 && (p.depth>-.55 || p.depth> -1.94 && Math.abs(p.u)<1.6);
   const first=here && !teaTrip.inside;
   teaTrip.inside=here;
   const offer=teaOffer(), talking=market.talking?.who.id==='nami';
-  const show=overlay.hidden && !d.transfer && !d.inspect && (talking || here ||
-    (!offer && !['paused','shared','mended','closed'].includes(teaTrip.job.stage)));
+  const show=overlay.hidden && !d.transfer && !d.inspect && (talking || (here && d.owner==='held'));
   const button=$('teaButton');
   button.hidden=!show;
   if(!show) return;
-  const label=offer ? 'Nami’s request' : d.owner==='held' ? teaCondition() : 'Tea delivery';
+  const risk=d.owner==='held'&&weatherAt(mode).rain>0&&teaTrip.job.wet<1;
+  const status=risk?(!waterExposure(player.x,player.z)?'Sheltered':'In rain')+' · '+Math.ceil((1-teaTrip.job.wet)*100)+'% ink':teaCondition();
+  const label=offer ? 'Nami’s request' : d.owner==='held' ? status : 'Tea delivery';
   if(button.lastChild.textContent!==label) button.lastChild.textContent=label;
   if(first && teaTrip.job.stage==='new' && !market.talking) {
     hint('Nami · Could you take some tea to the fan maker?');
@@ -29,7 +30,7 @@ function teaJournal() {
   if(!d || d.transfer) return;
   const j=teaTrip.job, stage=j.stage;
   const here=marketSite(player.x,player.z);
-  const nearNami=(here?.side===-1 && here.bay===9 && here.depth>-.55) ||
+  const nearNami=(here?.side===-1 && here.bay===9 && (here.depth>-.55 || here.depth> -1.94 && Math.abs(here.u)<1.6)) ||
     market.talking?.who.id==='nami' || Math.hypot(player.x-teaTrip.home.x,player.z-teaTrip.home.z)<1.65;
   menu('tea');
   $('panelTitle').textContent='Tea for two';
@@ -51,9 +52,10 @@ function teaJournal() {
   const cover='Stay under the left eaves. Pass the pottery, cross the open gap to the sweets, then turn right at the fans.';
   const pickup='Step inside the tea stall with navy curtains. Look down beside the tasting cups.';
   const accept=route=>()=>{
+    if(typeof photoStop==='function') photoStop();
     j.route=route;
     if(d.owner==='home') j.stage='accepted';
-    teaFollow();
+    teaFollow(true);
     teaCheckpoint();
     hint(d.owner==='home' ? pickup : teaDirections());
   };
@@ -63,6 +65,7 @@ function teaJournal() {
   };
   const follow=()=>{
     choice(guide && !teaGuiding()?'Replace map guide':'Guide me',teaDirections(),()=>{
+      if(typeof photoStop==='function') photoStop();
       teaFollow(true);
       teaCheckpoint();
       hint(teaDirections());
@@ -70,7 +73,9 @@ function teaJournal() {
   };
   let line, by='Nami · Tea seller';
   if(teaOffer()) {
-    line='“Isao promised to teach me to fold a fan after closing. Could you take this sencha to his fan stall? Please keep the paper dry. I wrote him a note on it.”';
+    line='“Isao promised to teach me the tune on his fan after closing. Could you take this sencha to his fan stall? Please keep the paper dry. I wrote him a note on it.”';
+    if(nearNami && typeof flight==='object' && flight.book?.birds)
+      line='“You brought my cranes back! I hung them by the curtains. Would you take this green tin to Isao at the fan stall? I wrote him a note. Keep the paper dry.”';
     if(nearNami) {
       routes();
       choice('Maybe later','Leave the tin with Nami.',()=>teaDefer('later'));
@@ -97,12 +102,39 @@ function teaJournal() {
       follow();
       if(stage!=='invited') choice('Leave it here','End the errand with the damaged note.',()=>teaDefer('closed'));
     }
+    if(['shared','mended','closed'].includes(stage)) {
+      if(j.fans && typeof fanOpen==='function')
+        choice('Play Isao’s fan',j.chosen===1?'A rising sun over the Sumida.':'A crescent moon over the Sumida.',fanOpen);
+      if(!streetObjects.drink&&!streetObjects.seat&&!samples.held&&!grill.batch) {
+        choice('Carry another tin','Return to Nami with the current weather. Keep your fans.',()=>teaAgain(false));
+        if(!(j.fans&2)) choice('Try a rainy delivery','Switch to heavy rain. If the ink runs, ask Rin for indigo paper.',()=>teaAgain(true));
+      }
+    }
     choice('Back to the street','Keep exploring Nakamise.',()=>{});
   }
   $('teaFrom').textContent=by;
   $('teaStory').textContent=line;
   $('teaStamp').hidden=!['invited','shared'].includes(stage);
   actions.firstElementChild.focus();
+}
+// A replay starts a new parcel after a settled delivery only. It keeps
+// both fan designs and reuses the original mesh and two tray positions.
+function teaAgain(rain) {
+  const t=teaTrip,d=t.item,j=t.job;
+  if(!['shared','mended','closed'].includes(j.stage)||d.owner!=='destination'||d.transfer)return;
+  if(rain && typeof changeWeather==='function' && changeWeather('rain')){
+    $('weatherPick').value='rain';
+    $('weatherApply').disabled=true;
+  }
+  photoStop();
+  Object.assign(j,newTeaJob(),{fans:j.fans,chosen:j.chosen,crossing:null});
+  if(t.fan)t.fan.visible=false;
+  settleTea('home','new');
+  guide=null;
+  const p=cranePoint(-2.13,61);
+  travel(['Nami’s tea shop','Nakamise',p.x,p.z,.076-PI/2,.09]);
+  teaCheckpoint();
+  teaJournal();
 }
 function teaDefer(stage) {
   const j=teaTrip.job;

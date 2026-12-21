@@ -16,7 +16,7 @@ const $=id=>{
 };
 const game=Function('localStorage','$','player',source+'\n'+`
   const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
-  const streetObjects={}, samples={}, teaTrip={}, market={}, look={};
+  const view={focus(){}}, streetObjects={}, samples={}, teaTrip={}, market={}, look={};
   const locked=()=>false, matchMedia=()=>({matches:false});
   let dirty=false, reduced=false, builds=0;
   function reset(){}
@@ -27,10 +27,10 @@ const game=Function('localStorage','$','player',source+'\n'+`
   sprintKit=()=>({root:{},build:++builds});
   sprintPose=()=>{};
   return {sprint,sprintMove,sprintNew,sprintPoint,sprintReserved,sprintMedal,sprintPace,
-    sprintStart,sprintStep,sprintEnd,sprintRecord,teaTrip,streetObjects};
+    sprintStart,sprintStep,sprintEnd,sprintRecord,sprintCourse,sprintSwitch,sprintInput,sprintAdvice,teaTrip,streetObjects};
 `)(localStorage,$,player);
 const {sprint,sprintMove,sprintNew,sprintPoint,sprintReserved,sprintMedal,sprintPace,
-  sprintStart,sprintStep,sprintEnd,sprintRecord,teaTrip,streetObjects}=game;
+  sprintStart,sprintStep,sprintEnd,sprintRecord,sprintCourse,sprintSwitch,sprintInput,sprintAdvice,teaTrip,streetObjects}=game;
 const {length,gates,key}=sprint;
 assert.equal(gates.at(-1)[0],length);
 assert.ok(gates.every(([m,lane],i)=>m>(i?gates[i-1][0]:0) && Math.abs(lane)<sprint.width));
@@ -72,6 +72,7 @@ for(const fps of [10,24,30,60,90,120,144]) {
   assert.ok(Math.abs(gold.elapsed-run.elapsed)<.04);
 }
 const straight=race(4,false);
+assert.match(sprintAdvice(straight),/Gate 4 .*126 cm too far right/);
 assert.ok(straight.penalty>0 && straight.elapsed>gold.elapsed);
 assert.equal(sprintMedal(straight),'Finished');
 assert.equal(sprintMedal({hits:10,elapsed:28,penalty:3}),'Silver');
@@ -117,3 +118,97 @@ sprintEnd();
 sprintStart();
 assert.equal(sprint.best.length,12);
 console.log('Sumida Sprint passed. Clean run '+gold.elapsed.toFixed(2)+' s, straight line '+straight.splits.at(-1).toFixed(2)+' s.');
+
+// Feed the same steering policy to the live integrator and the actual HUD.
+// The slower policy still hits every gate, off-centre by nearly half a metre.
+function steer(r,miss=0){
+  const d=sprint.gates[r.splits.length][1]-r.lane-r.lateral*.095+miss;
+  return Math.abs(d)<.04?0:Math.sign(d);
+}
+function slalom(fps,miss=0){
+  const attempt=sprintNew();
+  for(let i=0;i<fps*50 && !attempt.finished;i++)
+    sprintMove(attempt,1/fps,1,steer(attempt,miss),()=>{});
+  assert.ok(attempt.finished);
+  assert.equal(attempt.hits,12);
+  return attempt;
+}
+const realNow=Date.now;
+try {
+  sprintEnd();
+  blocked=false;
+  let now=20600*86400000+15*3600000-2000;
+  Date.now=()=>now;
+  const old=storage.get(key);
+  sprintStart(true);
+  assert.equal(sprint.day,20600);
+  assert.deepEqual(sprint.gates,sprintCourse(sprint.day));
+  assert.equal(sprint.best,null);
+  assert.ok(!$('rideSwitch').hidden);
+  const wide=slalom(30,.48);
+  sprintStep(1/30,1,0);
+  assert.ok($('rideSwitch').hidden && !$('rideLine').hidden);
+  sprintSwitch();
+  assert.ok(sprint.run.daily && sprint.run.started);
+  for(let j=0;j<1300 && !sprint.run.finished;j++) sprintStep(1/30,1,steer(sprint.run));
+  const clean=sprint.run;
+  assert.equal(clean.perfect,12);
+  assert.equal(sprintMedal(clean),'Master');
+  assert.ok(clean.record && !clean.unsaved);
+  assert.ok(wide.splits.at(-1)>clean.splits.at(-1)+.5);
+  assert.equal(storage.get(key),old);
+  assert.deepEqual(sprintRecord(),clean.splits);
+  sprintStart();
+  assert.deepEqual(sprint.best,clean.splits);
+  sprintSwitch();
+  assert.equal(sprint.gates,gates);
+  assert.deepEqual(sprint.best,gold.splits);
+  sprintSwitch();
+  assert.deepEqual(sprint.best,clean.splits);
+  sprintStep(.05,1,0);
+  now+=3000;
+  sprintStep(.05,1,0);
+  assert.equal(sprint.day,20600);
+  sprintStart();
+  assert.equal(sprint.day,20601);
+  assert.equal(sprint.best,null);
+  assert.notDeepEqual(sprint.gates,sprintCourse(20600));
+  blocked=true;
+  for(let j=0;j<1300 && !sprint.run.finished;j++) sprintStep(1/30,1,steer(sprint.run));
+  assert.ok(sprint.run.unsaved);
+  sprintSwitch();
+  sprintSwitch();
+  assert.equal(sprint.best.length,12);
+  sprintEnd();
+  console.log('Daily precision passed. Clean '+clean.splits.at(-1).toFixed(2)+' s, wide '+wide.splits.at(-1).toFixed(2)+' s.');
+  let worst=0;
+  for(let day=20600;day<20965;day++){
+    sprint.day=day;
+    sprint.gates=sprintCourse(day);
+    assert.ok(sprint.gates.every(([m,l],i)=>Math.abs(l)<sprint.width && m-(sprint.gates[i-1]?.[0]??0)>=14));
+    for(const fps of [15,30,60]){
+      const attempt=slalom(fps);
+      assert.equal(sprintMedal(attempt),'Master','day '+day+' at '+fps+' fps');
+      worst=Math.max(worst,attempt.splits.at(-1));
+    }
+  }
+  // Exercise the actual step and a circular pad. Leave 200 ms after
+  // each pass before responding to the next cue.
+  for(let day=20600;day<20965;day++){
+    sprint.day=day;
+    sprint.gates=sprintCourse(day);
+    for(const tilt of [.57,Math.SQRT1_2,.82]){
+      const r=sprint.run=sprintNew();
+      let changed=0;
+      for(let i=0;i<1400 && !r.finished;i++){
+        const n=r.splits.length, side=i-changed<6?0:steer(r)*tilt;
+        sprintInput(r,1/30,Math.sqrt(1-side*side),side);
+        if(n!==r.splits.length) changed=i;
+      }
+      assert.equal(sprintMedal(r),'Master','round stick day '+day+' tilt '+tilt);
+      assert.match($('rideAdvice').textContent,/centred|centre/);
+    }
+  }
+  console.log('Circular stick passed at three steering angles on all 365 daily layouts.');
+  console.log('365 daily layouts passed at 15, 30 and 60 Hz. Slowest centred time '+worst.toFixed(2)+' s.');
+} finally { Date.now=realNow; }

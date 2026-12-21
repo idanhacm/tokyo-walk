@@ -73,7 +73,7 @@ function planFreight() {
 }
 function freightBlocks(x,z,r) {
   const f=freight;
-  if(!f.visible || Math.abs(x-f.x)>r+1 || Math.abs(z-f.z)>r+1) return false;
+  if(f.taken || !f.visible || Math.abs(x-f.x)>r+1 || Math.abs(z-f.z)>r+1) return false;
   const dx=x-f.x,dz=z-f.z,o=teaTrip.cartHome;
   return Math.abs(dx*o.c+dz*o.s)<.8+r && Math.abs(dz*o.c-dx*o.s)<.42+r;
 }
@@ -95,6 +95,7 @@ function placeFreight(offset) {
   return true;
 }
 function freightStep(dt) {
+  if(freight.taken)return;
   const j=teaTrip.job, f=freight;
   if(!f.body || !j || j.cart>=22) return;
   // A crossing takes four seconds each way, with fourteen to unload.

@@ -131,7 +131,10 @@ function roof(y, w, d, h, style = '') {
       onigawara(s * (w - d * 0.65) * 0.5, y + h + 0.3, 0, -s * PI / 2, style === 'upper' ? 1.7 : 1.35, style === 'upper' ? 1.15 : 0.95);
     else box(s * (w - d * 0.65) * 0.48, y + h, 0, 0.27, 0.63, 0.68, gold);
 }
-function lantern(y, r, h, label, carved = false) {
+function lantern(...args) {
+  return cityPart('Lantern', () => drawLantern(...args));
+}
+function drawLantern(y, r, h, label, carved = false) {
   const profile = [0.62, 0.76, 0.88, 0.95, 0.98, 1, 1, 1, 0.98, 0.95, 0.88, 0.76, 0.62],
     n = 48;
   // The paper sags a little under its own weight: the rings crowd toward
@@ -169,7 +172,10 @@ function lantern(y, r, h, label, carved = false) {
 }
 // Hōzōmon's two metal lanterns, with eight bowed panels and a turned foot.
 // The paired mouldings meet the body at its narrow shoulders.
-function bronzeLantern() {
+function bronzeLantern(...args) {
+  return cityPart('Lamp', () => drawBronzeLantern(...args));
+}
+function drawBronzeLantern() {
   const profile = [0.49, 0.72, 0.85, 0.94, 0.99, 1.02, 1.03, 1.02, 0.99, 0.94, 0.85, 0.72, 0.49];
   for (let panel = 0; panel < 8; panel++) {
     const angle = (panel - 0.5) * PI / 4;
@@ -255,7 +261,10 @@ function gateScreen(h) {
     }
 }
 
-function gate(large) {
+function gate(...args) {
+  return cityPart('Gate', () => drawGate(...args));
+}
+function drawGate(large) {
   const w = large ? 21 : 14,
     h = large ? 9.5 : 6.7,
     bay = large ? 4.1 : 2.8;
@@ -345,7 +354,10 @@ function gate(large) {
     for (const side of [-1, 1]) luminaire(side * 1.69, 0.5, 0.85, 3.72);
   }
 }
-function paperLight(x, y, z, k, r) {
+function paperLight(...args) {
+  return cityPart('Lamp', () => drawPaperLight(...args));
+}
+function drawPaperLight(x, y, z, k, r) {
   const count = 12,
     profile = [0.59, 0.86, 0.97, 1, 1, 0.97, 0.86, 0.59];
   function p(i, j) {
@@ -484,7 +496,10 @@ function stall(k, nakamise = false, acceptsTea = false) {
   });
   pole(-1.88, 3.025, 0.84, 0.022, 0.16, dark);
 }
-function hall(x, z, a, w, d, h, label) {
+function hall(...args) {
+  return cityPart('Hall', () => drawHall(...args));
+}
+function drawHall(x, z, a, w, d, h, label) {
   at(x, z, a, () => {
     box(0, 0, 0, w, 1, d, 0xb6ada1);
     obstacle(0, 0, w, d);
@@ -526,7 +541,10 @@ function hall(x, z, a, w, d, h, label) {
     obstacle(0, d * 0.5 + 1.4, w * 0.68, 2.8);
   });
 }
-function pagoda(x, z) {
+function pagoda(...args) {
+  return cityPart('Pagoda', () => drawPagoda(...args));
+}
+function drawPagoda(x, z) {
   at(x, z, 0.08, () => {
     obstacle(0, 0, 13, 13);
     for (let j = 0; j < 5; j++) {
@@ -547,7 +565,10 @@ function pagoda(x, z) {
     for (let i = 0; i < 10; i++) pole(0, 36 + i * 0.77, 0, 1.25 - i * 0.069, 0.28, gold);
   });
 }
-function arch(x, z, a, w, label) {
+function arch(...args) {
+  return cityPart('Arch', () => drawArch(...args));
+}
+function drawArch(x, z, a, w, label) {
   at(x, z, a, () => {
     const color = label === 'ame' ? red : 0x33454a;
     if (label !== 'ame' && label !== 'yanaka') {
@@ -598,10 +619,12 @@ async function landmarks() {
         wall(s * 8.82, 2.56, 0.5, 0.97, 3.37, white, s < 0 ? 'signmarket' : 'signroad');
         pole(s * 8.82, 0, 0.33, 0.088, 2.55, dark);
         for (let j = 0; j < 4; j++)
-          at(s * 11.52, 9 - j * 5, (s * PI) / 2, () => stall(j + (s > 0 ? 5 : 0)));
+          at(s * 11.52, 9 - j * 5, (s * PI) / 2, () => cityPart('Shop', () => stall(j + (s > 0 ? 5 : 0))));
         for (let j = 0; j < 4; j++) {
+          cityPart('Bollard', () => {
           pole(s * (2.36 + j * 1.42), 0, 3.8, 0.12, 0.72, 0xbdb4a5);
           obstacle(s * (2.36 + j * 1.42), 3.8, 0.21, 0.21);
+          });
         }
       }
     }),
@@ -619,6 +642,7 @@ async function landmarks() {
         if (gap(i)) continue;
         for (const s of [-1, 1]) {
           const k = i + (s > 0 ? 6 : 1);
+          cityPart('Shop', () => {
           at(s * 3.86, z, (s * PI) / 2, () => {
             if (s < 0 && i === 9) teaStall();
             else stall(k, true, s > 0 && i === 19);
@@ -628,11 +652,13 @@ async function landmarks() {
             }
             nakamiseHardware(s,i);
             if(s===1 && i===8) at(-1.55,.4,0,grillStand);
+            if(typeof luckyShelf==="function") luckyShelf(s,i);
             residentPost(s,i);
           });
           for (const end of [-1, 1])
             if (gap(i - end))
               at(s * 5.86, z + end * 2.5, end > 0 ? 0 : PI, () => nakamiseEnd(s * end, k % 6, i === 0));
+          });
         }
       }
     }),
@@ -684,10 +710,12 @@ async function landmarks() {
         z = -1484 - r() * 155;
       if (!clear(x, z, 1) || nearRoad(x, z)) continue;
       const c = j % 2 ? 0x777876 : 0x505655;
+      cityPart('Stone', () => {
       box(x, 0, z, 1.21, 0.35, 0.98, c);
       box(x, 0.35, z, 0.73, 0.28, 0.76, c);
       box(x, 0.63, z, 0.43, 0.63 + r() * 0.52, 0.44, c);
       obstacle(x, z, 1.21, 0.98);
+      });
     }
     for (let i = 0; i < 9; i++) for (let s of [-1, 1]) tree(-2302 + s * 5, -1497 - i * 8, 7);
   });
@@ -741,9 +769,11 @@ async function landmarks() {
           tree(-4, 0, 6);
           lamp(-2, 0, true);
           if (i % 12 === 0) parkBin(-1.88,-3.72);
+          cityPart('Bench', () => {
           benchSeat(-1.88, -1.9, 2.25, .60);
           box(-1.88, 0.44, -1.9, 0.62, 0.16, 2.25, wood);
           box(-1.88, 0, -1.9, 0.32, 0.46, 1.89, dark);
+          });
         }
       });
   });
@@ -809,7 +839,10 @@ function tier(y, d, crown) {
       }
     });
 }
-function marketSpan(z, k) {
+function marketSpan(...args) {
+  return cityPart('Sign', () => drawMarketSpan(...args));
+}
+function drawMarketSpan(z, k) {
   at(0, z, 0, () => {
     for (let j = 0; j < 12; j++) {
       const x = (j - 6) * 0.6;

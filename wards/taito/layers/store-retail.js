@@ -593,7 +593,10 @@ function retailBookcase(len, dep, h, body, board, kind, where, r) {
       retailFace(i * sw + sw / 2 - 0.09, i * sw + sw / 2 + 0.09, h - 0.03, h + 0.07, dep + 0.024, retailUV('labels', Math.floor(r() * 8), 4, 2), white);
 }
 // A low table of books: stacks face up and a few standing.
-function retailBookTable(hw, hd, h, body, top, stock, r) {
+function retailBookTable(...args) {
+  return cityPart('Table', () => drawRetailBookTable(...args));
+}
+function drawRetailBookTable(hw, hd, h, body, top, stock, r) {
   retailBox(-hw, hw, h - 0.05, h, -hd, hd, body, 'wood');
   retailBox(-hw + 0.06, hw - 0.06, 0, h - 0.05, -hd + 0.06, hd - 0.06, body, 'wood');
   const nx = Math.max(1, Math.floor((2 * hw - 0.1) / 0.24)),
@@ -637,7 +640,10 @@ function retailJars(len, dep, h, body, board, accent, r) {
   retailGoods(0.05, len - 0.05, h - 0.57, 0.25, 0.22, 'tins', r(), 'retailAtlas', 0);
 }
 // A tasting bench with a red felt cover along the window.
-function retailBench(len, dep, body, r) {
+function retailBench(...args) {
+  return cityPart('Bench', () => drawRetailBench(...args));
+}
+function drawRetailBench(len, dep, body, r) {
   const y = 0.44;
   retailBox(0.04, len - 0.04, y - 0.06, y, 0.04, dep - 0.02, body, 'wood');
   for (const x of [0.08, len - 0.14]) retailBox(x, x + 0.06, 0, y - 0.06, 0.08, dep - 0.08, body, 'wood');
@@ -656,7 +662,10 @@ function retailGiftShelf(len, dep, body, board, r) {
   retailGoods(0.05, len - 0.05, 0.6, 0.25, dep * 0.5 - 0.04, 'tins', r(), 'retailAtlas', dep * 0.35);
 }
 // A low table of gift boxes and tins in the middle of a tea shop.
-function retailTeaTable(hw, hd, h, body, board, r) {
+function retailTeaTable(...args) {
+  return cityPart('Table', () => drawRetailTeaTable(...args));
+}
+function drawRetailTeaTable(hw, hd, h, body, board, r) {
   retailBox(-hw, hw, h - 0.06, h, -hd, hd, body, 'wood');
   retailBox(-hw + 0.08, hw - 0.08, 0, h - 0.06, -hd + 0.08, hd - 0.08, board, 'wood');
   at(0, 0, PI / 2, () => {
@@ -666,7 +675,10 @@ function retailTeaTable(hw, hd, h, body, board, r) {
   at(0, 0, -PI / 2, () => retailGoods(-hd + 0.05, hd - 0.05, h, 0.25, 0.12, 'tins', r(), 'retailAtlas', 0));
 }
 // A glass-door cold cabinet of cut flowers.
-function retailCabinet(len, dep, h, body, edge, r, room) {
+function retailCabinet(...args) {
+  return cityPart('Cabinet', () => drawRetailCabinet(...args));
+}
+function drawRetailCabinet(len, dep, h, body, edge, r, room) {
   const top = h - 0.25,
     n = Math.max(1, Math.round(len / 0.8)),
     dw = len / n;
@@ -802,7 +814,10 @@ function retailBookWindow(len, dep, h, body, board, r) {
   }
 }
 // A table of bread trays and baskets in the middle of a bakery.
-function retailBreadTable(hw, hd, h, body, board, r) {
+function retailBreadTable(...args) {
+  return cityPart('Table', () => drawRetailBreadTable(...args));
+}
+function drawRetailBreadTable(hw, hd, h, body, board, r) {
   retailBox(-hw, hw, h - 0.05, h, -hd, hd, body, 'wood');
   for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) retailBox(x * (hw - 0.04) - 0.03, x * (hw - 0.04) + 0.03, 0, h - 0.05, z * (hd - 0.04) - 0.03, z * (hd - 0.04) + 0.03, body, 'wood', 'b');
   retailBox(-hw + 0.04, hw - 0.04, 0.12, 0.15, -hd + 0.04, hd - 0.04, body, 'wood', 'b');

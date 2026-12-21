@@ -704,6 +704,9 @@ function* combineMeshes(made) {
     g.computeBoundingSphere();
     const m = new T.Mesh(g, materials[key]);
     m.castShadow = combineCasts(key);
+    g.cityKey = key;
+    if (b.parts) g.cityParts = b.parts;
+    if (typeof impactStream === 'function') impactStream(m);
     if (m.castShadow && typeof reflectWard === 'function') m.layers.enable(1);
     m.receiveShadow = true;
     group.add(m);
@@ -736,6 +739,7 @@ function combineShared() {
         into.add(b);
         continue;
       }
+      transferParts(into, b);
       const n = into.p.length / 3;
       for (const k of ['p', 'u', 'c', 'n']) if (b[k]) for (const v of b[k]) into[k].push(v);
       for (const i of b.i) into.i.push(i + n);
@@ -867,6 +871,7 @@ class BatchBuffers {
   // Adds another batch's vertices after these (combineShared()), with the
   // picture it reads (layer) for every vertex when given. b is spent.
   add(b, layer) {
+    transferParts(this, b);
     const n = this.vertices,
       typed = b instanceof BatchBuffers && !b.a,
       count = typed ? b.v : b.p.length / 3;
@@ -915,9 +920,46 @@ class BatchBuffers {
     batchSpareBytes += bytes;
   }
 }
+// Keep the material batching intact. An object remembers its index ranges
+// in each material, so grabbing one sign does not detach a whole city block.
+// The innermost part is recorded first. A building also owns its contents.
+let partScope = null;
+const partIndexCount = b => b instanceof BatchBuffers && !b.a ? b.x : b.i.length;
+function cityPart(name, draw, owner = null) {
+  if (!batch) return draw();
+  const parent = partScope, starts = new Map();
+  const item = owner || { name, parent: parent?.item };
+  const scope = partScope = { parent, starts, item };
+  try {
+    return draw();
+  } finally {
+    partScope = parent;
+    for (const [b, start] of starts) {
+      const end = partIndexCount(b);
+      if (end <= start) continue;
+      if (!item.id) {
+        const f = b instanceof BatchBuffers && !b.a ? b.f : b, n = f.i[start] * 3;
+        item.id = name + ':' + [f.p[n], f.p[n+1], f.p[n+2]].map(v => Math.round(v * 1000)).join(',');
+      }
+      (b.parts ||= []).push({ start, end, item });
+    }
+  }
+}
+function transferParts(dest, src) {
+  if (!src.parts) return;
+  const offset = partIndexCount(dest);
+  for (const {start, end, item} of src.parts)
+    (dest.parts ||= []).push({start: offset + start, end: offset + end, item});
+}
 function buf(key) {
   if (!batch.has(key)) batch.set(key, new BatchBuffers(key));
-  return batch.get(key);
+  const b = batch.get(key);
+  if (partScope && partScope !== b.lastPart) {
+    for (let scope = partScope; scope; scope = scope.parent)
+      if (!scope.starts.has(b)) scope.starts.set(b, partIndexCount(b));
+    b.lastPart = partScope;
+  }
+  return b;
 }
 function quad(a, b, c, d, tint, key = 'plain', u = 1, v = 1, ox = 0, oy = 0) {
   if (key === 'plain' && typeof finishSurface === 'function') {
@@ -1124,6 +1166,7 @@ const solids = new Map(),
   fixedSolids = new Set(),
   hash = (x, z, size = 16) => Math.floor(x / size) * 10000 + Math.floor(z / size);
 function block(path) {
+  if (partScope) path.part = partScope.item;
   if (!registering) fixedSolids.add(path);
   const xs = path.filter((_, i) => !(i % 2)),
     zs = path.filter((_, i) => i % 2);
@@ -1139,12 +1182,14 @@ function block(path) {
     }
 }
 function obstacle(x, z, w, d) {
-  block([
+  const path=[
     ...world(x - w / 2, z - d / 2),
     ...world(x + w / 2, z - d / 2),
     ...world(x + w / 2, z + d / 2),
     ...world(x - w / 2, z + d / 2),
-  ]);
+  ];
+  block(path);
+  return path;
 }
 // Rooms cut into a solid outline, such as a shop you can walk into: a point
 // inside one of the rooms of a path is not blocked by that path.
@@ -1163,6 +1208,7 @@ function clear(x, z, r = 0.21, contact = null) {
   if (typeof doorBlocks === 'function' && doorBlocks(x, z, r)) return false;
   if (!inside(x, z, data.border)) return false;
   for (const path of solids.get(hash(x, z)) || []) {
+    if (typeof impactPass === 'function' && impactPass(path)) continue;
     if (
       solidAt(x, z, path) ||
       solidAt(x - r, z, path) ||

@@ -98,7 +98,10 @@ function diningCross(x, z, y, w, h, name, tint, turn = 0, key) {
   for (const t of [turn, turn + PI / 2]) at(x, z, t, () => diningPanel(0, y, 0, w, h, name, tint, key));
 }
 // A paper lantern (chōchin) hanging from the ceiling, its top at y.
-function diningLantern(x, y, z, radius, height, name, ceiling) {
+function diningLantern(...args) {
+  return cityPart('Lamp', () => drawDiningLantern(...args));
+}
+function drawDiningLantern(x, y, z, radius, height, name, ceiling) {
   const n = 8,
     rings = [[0, 0.62], [0.18, 0.94], [0.5, 1], [0.82, 0.94], [1, 0.62]];
   for (let j = 0; j < 4; j++) {
@@ -820,7 +823,10 @@ function diningBlockStool(x, z, tint) {
   diningCross(x, z, 0.012, 0.3, 0.57, 'legs', tint, PI / 4);
 }
 // A chair facing -x of its frame (its back at +x).
-function diningChair(x, z, tint, seat) {
+function diningChair(...args) {
+  return cityPart('Chair', () => drawDiningChair(...args));
+}
+function drawDiningChair(x, z, tint, seat) {
   at(x, z, 0, () => {
     diningBox(-0.2, 0.2, 0.42, 0.47, -0.2, 0.2, seat, 'fabric');
     diningBox(0.17, 0.2, 0.56, 0.84, -0.16, 0.16, seat, 'fabric');
@@ -1142,7 +1148,10 @@ function diningPendant(x, z, h, tint) {
   diningDisc(x, y + 0.04, z, 0.07, 6, 0xffffff, 'diningLit');
 }
 // A meal-ticket machine facing +z.
-function diningMachine() {
+function diningMachine(...args) {
+  return cityPart('Machine', () => drawDiningMachine(...args));
+}
+function drawDiningMachine() {
   diningBox(-0.27, 0.27, 0, 1.66, -0.22, 0.2, 0xe4e2dc);
   diningBox(-0.28, 0.28, 1.66, 1.74, -0.22, 0.23, 0x3a3c40);
   diningFace(pos(-0.24, 0.62, 0.205), pos(0.24, 0.62, 0.205), pos(0.24, 1.6, 0.205), pos(-0.24, 1.6, 0.205), 'ticket', 0xffffff, 'diningLit');

@@ -51,7 +51,10 @@ function museumWindow(u, y, v, w, h) {
   box(u, y, v + 0.02, 0.075, h, 0.07, dark);
   box(u, y + h * 0.72, v + 0.02, w, 0.075, 0.07, dark);
 }
-function museumHall() {
+function museumHall(...args) {
+  return cityPart('Museum', () => drawMuseumHall(...args));
+}
+function drawMuseumHall() {
   const body = 0xcdb99d,
     trim = 0xbeb8ac,
     granite = 0x8a8881,

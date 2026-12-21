@@ -2,11 +2,21 @@
 
 **[Play Tokyo Walk in your browser](https://idanhacm.github.io/tokyo-walk/)** · No download or sign-in required.
 
-Walk through Tokyo’s 23 special wards in first person. The first playable ward is **Taitō**. Start under the lantern at Kaminarimon, explore the stalls along Nakamise, then walk through Hōzōmon to Sensō-ji. Open the map for Ueno Park, Yanaka and the Sumida riverfront.
+Explore Tokyo on foot, by bicycle or by car. The first playable ward is **Taitō**. Start under the lantern at Kaminarimon, explore the stalls along Nakamise, then walk through Hōzōmon to Sensō-ji. Open the map for Ueno Park, Yanaka and the Sumida riverfront.
 
 [Download for offline play](https://github.com/idanhacm/tokyo-walk/raw/refs/heads/main/index.html) · [Tasks ready to claim](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+is%3Aopen+in%3Atitle+Task+label%3A%22help+wanted%22) · [23 ward trackers](https://github.com/idanhacm/tokyo-walk/issues?q=is%3Aissue+in%3Atitle+%2223%22+sort%3Acreated-asc) · [Contribute](CONTRIBUTING.md) · [Agent skill](.agents/skills/tokyo-ward/SKILL.md)
 
 ![The first-person view of Kaminarimon, with visitors walking through the gate, in the playable Taitō prototype](docs/taito.jpg)
+
+## Explore freely
+
+The follow camera shows your character. Switch with **Y**, the person icon or **RT** outside Impact. Close interactions, aiming and indoor visits use first person.
+
+Face a parked car or bicycle and press **E**, gamepad **A** or the action button. **W** moves forward, **A/D** steer and **S** brakes then reverses. Use **E** for the horn or bell. Park with **V**, **Esc**, gamepad **B** or the exit button. The map has shortcuts to parked vehicles and open homes.
+
+Walk through an open timber entrance with a lit brass plaque. Residents spend time on the sofa or by the window. Say hello with **E** and they remember a visit in this browser.
+
+**Impact** is optional in solo play. Use **0** or the Impact button, **1** for fists or **2** for the launcher. Aim and press **Space** or **Fire**. **E** picks up or throws objects. Nearby people startle and flee. Exit Impact to restore damaged scenery. The map also offers Paper wishes, River lights and Six postcards.
 
 ## Cycle from anywhere
 

@@ -136,16 +136,16 @@ function teaMessage() {
   switch(teaTrip.job.stage) {
     case 'soaked': return '“The tea is fine, but the ink ran. Could you fetch a fresh sheet from Rin’s textile stall? Look for the indigo stack across from Nami.”';
     case 'paper': return '“That’s the paper. Bring it to my red tray and we’ll wrap the tea again.”';
-    case 'mended': return '“That indigo paper makes a fine wrapper. Thank you for coming back.”';
+    case 'mended': return '“I used the extra indigo paper on a fan for you. Try it in River lights.”';
     case 'closed': return '“The note blurred in the rain. I’ll ask Nami what she wrote when we close.”';
-    case 'shared': return '“Thank you for the tea. The sunset fan is yours. Open it slowly, one rib at a time.”';
-    default: return '“Thank you for keeping Nami’s note dry. Come back to the red tray for tea and a lesson in fan folding.”';
+    case 'shared': return '“Thank you for the tea. The sunset fan is yours. Play it in River lights.”';
+    default: return '“Thank you for keeping Nami’s note dry. Come back to the red tray for tea. I’ll teach you the tune on my fan.”';
   }
 }
 function teaRecall(witnessed) {
   const j=teaTrip.job, tomorrow=teaDay()===j.day+1;
   if(tomorrow) {
-    if(j.stage==='mended') return ['I kept yesterday’s indigo wrapper. It’ll make a beautiful fan.','昨日の藍色の包み紙、扇子にしますね。'];
+    if(j.stage==='mended') return ['How did the crescent moon look on your indigo fan?','藍色の扇子の三日月、どうでしたか。'];
     if(j.stage==='soaked'||j.stage==='paper'||j.stage==='closed')
       return ['Yesterday’s rain blurred the note, but the sencha brewed beautifully.','昨日の雨で手紙はにじみましたが、お茶はおいしかったです。'];
     if(j.stage==='shared') return ['Yesterday’s tea was lovely. How does the sunset fan open today?','昨日のお茶、おいしかったですね。夕焼けの扇子はどうですか。'];
@@ -157,4 +157,42 @@ function teaRecall(witnessed) {
   if(j.stage==='invited') return [teaMessage().slice(1,-1),'手紙を守ってくれて、ありがとう。一緒にお茶を飲みましょう。'];
   if(j.stage==='shared') return [teaMessage(),'この夕焼けの扇子をどうぞ。'];
   return null;
+}
+
+// Keep one target in sight for the errand. Long distances point to a bay.
+// At arm's length the marker moves to the actual object, then yields to Use.
+function teaTrace() {
+  const pin=$('teaTrace'),t=teaTrip,d=t.item;
+  if(!d||!overlay.hidden||!teaGuiding()||postcards.current>=0||sprint.active||
+      market.talking||d.inspect||d.transfer||streetObjects.seat||flight.run||riverFan.show) {
+    pin.hidden=true;
+    return;
+  }
+  const fixture=guide===t.start?t.home:guide===t.pin?t.destination:guide===t.paper?t.stock:null;
+  const dist=Math.hypot(player.x-guide[2],player.z-guide[3]);
+  if(fixture && dist<2.8 && teaTarget()?.name && !streetObjects.drink){
+    pin.hidden=true;
+    return;
+  }
+  const object=fixture && dist<4;
+  const x=object?fixture.x:guide[2], z=object?fixture.z:guide[3];
+  // Outside the tea shop, aim for the split in the curtains before the tin.
+  const door=guide===t.start && Math.abs(relativeTo(t.frame,player.x,player.z)[0])<3.92;
+  const target=door?postcards.door:[x,z];
+  const v=(t.pointer??=new T.Vector3()).set(target[0],door?1.63:object?(fixture.y||1)+.3:2.1,target[1]);
+  const dx=v.x-player.x,dz=v.z-player.z;
+  const angle=Math.atan2(dx,-dz)-player.yaw;
+  v.project(camera);
+  const edge=Math.cos(angle)<.05||!Number.isFinite(v.x)||!Number.isFinite(v.y)||v.z>1;
+  const width=innerWidth, height=innerHeight;
+  const u=edge?(Math.sin(angle)>0?1:0):.5+.5*v.x;
+  const h=edge ? .5 : .5-.5*v.y;
+  const left=clamp(u*width,76,width-76), top=clamp(h*height-26,height*.28,height*.69);
+  const side=edge||Math.abs(left-u*width)>10;
+  const title=door?'Navy curtains':object?(guide===t.start?'Green tin':guide===t.pin?'Red tray':'Indigo paper'):guide[0];
+  const label=title+(dist>=4?' · '+Math.round(dist)+' m':'');
+  if(pin.lastChild.textContent!==label)pin.lastChild.textContent=label;
+  pin.firstElementChild.style.transform='rotate('+(side?(u<.5?90:-90):h<.26?180:0)+'deg)';
+  pin.style.transform='translate('+Math.round(left)+'px,'+Math.round(top)+'px) translate(-50%,-50%)';
+  pin.hidden=false;
 }

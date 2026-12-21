@@ -17,7 +17,28 @@ function streetSample(name, rate) {
       out[i] += env * gain * sample;
     }
   }
-  if (name === 'step' || name === 'splash') {
+  if(name==='blast'){
+    layer(0,.18,.33,48);
+    layer(.002,.13,.56,0,.17);
+    layer(.021,.05,.32,0,.67);
+    layer(.092,.19,.35,0,.043);
+    for(let i=0;i<15;i++)layer(.09+rand()*.39,.016,.11,0,.57);
+  } else if(name==='punch'){
+    layer(.001,.044,.26,92);
+    layer(0,.02,.31,0,.66);
+    layer(.013,.075,.23,0,.16);
+  } else if(name==='launch'){
+    layer(0,.084,.29,74);
+    layer(.007,.06,.52,0,.35);
+    layer(.042,.14,.53,0,.076,.035);
+    layer(.14,.04,.12,0,-.23,.025);
+  } else if(name==='swipe'){
+    layer(.002,.045,.34,0,.084,.039);
+  } else if(name==='crunch'){
+    for(let i=0;i<22;i++)layer(rand()*.31,.036,.083,0,.35);
+    layer(.002,.28,.27,0,.053);
+    layer(.02,.096,.14,62);
+  } else if (name === 'step' || name === 'splash') {
     layer(0,.028,.093,97);
     layer(.006,.052,.32,0,.087);
     layer(.051,.032,.071,0,.46,.009);
@@ -60,6 +81,16 @@ function streetSample(name, rate) {
     layer(0,.165,.054,1399);
     layer(.001,.078,.034,2591);
     layer(.002,.008,.068,0,.74);
+  } else if(name==='pluck') {
+    // Keep pitch stable for the fan's five-note scale.
+    layer(0,.21,.128,293.665);
+    layer(0,.11,.071,587.33);
+    layer(.002,.06,.047,886);
+    layer(0,.009,.039,0,-.19);
+  } else if(name==='bloom') {
+    layer(0,.15,.21,57,0,.013);
+    layer(0,.11,.24,0,.044,.004);
+    for(let i=0;i<20;i++)layer(.16+.29*rand(),.009,.059,0,-.55,.0008);
   } else if(name==='sizzle') {
     layer(0,.14,.115,0,-.35,.015);
     for(let i=0;i<24;i++) layer(.35*rand(),.004,.09,0,.84,.0005);
@@ -86,6 +117,22 @@ function streetSample(name, rate) {
       layer(.103,.114,.025,f*1.006);
     }
     layer(.002,.021,.068,0,.63);
+  } else if(name==='cry') {
+    // A sharp breath, a rising voiced vowel and a broken falling tail.
+    layer(0,.065,.13,0,.57,.009);
+    let phase=0;
+    for(let i=0;i<out.length;i++){
+      const t=i/rate;
+      const f=344+257*Math.sin(t*6.4)+19*Math.sin(t*79)+rand()*12;
+      phase+=2*PI*f/rate;
+      const env=Math.min(1,t*17)*Math.max(0,1-(t-.205)*3.05);
+      for(let j=1;j<=8;j++){
+        const v=(j*f-1050)/380;
+        out[i]+=env*Math.sin(j*phase)*(.07/j+.095*Math.exp(-v*v));
+      }
+    }
+  } else if(name==='horn') {
+    for(const f of [405,509])for(let i=0;i<4;i++)layer(i*.043,.066,.103,f,0,.012);
   } else if(name==='voice') {
     // A short two-vowel acknowledgment for the spatial mix. Optional
     // installed Japanese speech replaces this cue for full lines.
@@ -134,12 +181,20 @@ function streetSample(name, rate) {
 function bindStreetAudio() {
   const box=$('streetSound');
   box.disabled=!window.AudioContext;
+  const audioButton=$('impactAudio');
+  audioButton.disabled=box.disabled;
+  const syncSound=()=>{
+    audioButton.setAttribute('aria-pressed',String(box.checked));
+    audioButton.textContent=box.checked?'Sound on':'Sound off';
+  };
+  audioButton.onclick=()=>{box.checked=!box.checked;box.onchange();view.focus()};
   document.addEventListener('visibilitychange',()=>{
     const ctx=streetAudio?.ctx;
     if(!ctx) return;
     (document.hidden?ctx.suspend():ctx.resume()).catch(()=>{});
   });
   box.onchange=async()=>{
+    syncSound();
     const old=streetAudio;
     streetAudio=null;
     if(old) old.ctx.close().catch(()=>{});
@@ -154,14 +209,16 @@ function bindStreetAudio() {
       if(ctx && streetAudio && streetAudio.ctx!==ctx) return;
       if(ctx?.state!=='closed') ctx?.close().catch(()=>{});
       box.checked=false;
+      syncSound();
       streetAudio=null;
       hint('Audio is unavailable in this browser');
     }
   };
 }
 const soundLabels = {
-  cycleBell:'Bike bell', replyBell:'Cyclist rings back', brake:'Bike brakes',
+  cry:'Frightened shout', horn:'Car horn', cycleBell:'Bike bell', replyBell:'Cyclist rings back', brake:'Bike brakes',
   shutter:'Camera clicks', chime:'Wind chime', sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',
+  punch:'Hit', blast:'Explosion', launch:'Rocket away', crunch:'Debris falls', swipe:'Swing',
   tab:'Can opens', tin:'Tin set down', cloth:'Paper rustles', rattle:'Can rattles',
   emptyTile:'Empty can clatters', emptyRoad:'Empty can clatters',
   fullTile:'Can hits the tiles', fullRoad:'Can hits the road', boxRoad:'Carton drops', boxTile:'Carton drops',
@@ -188,7 +245,7 @@ function streetSound(name,pan=0,level=1,pitch=1,delay=0) {
   gain.gain.value=level;
   stereo.pan.value=pan;
   source.buffer=buffers.get(name);
-  source.playbackRate.value=name==='chime'?pitch:pitch*(.96+Math.random()*.08);
+  source.playbackRate.value=(name==='chime'||name==='pluck')?pitch:pitch*(.96+Math.random()*.08);
   source.connect(gain).connect(stereo).connect(a.bus);
   a.active++;
   source.onended=()=>{ a.active--; stereo.disconnect(); };

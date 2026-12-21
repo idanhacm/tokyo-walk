@@ -501,8 +501,9 @@ function trafficWalker(c, ahead) {
   const dx = player.x - c.x,
     dz = player.z - c.z;
   if (dx * dx + dz * dz > (ahead + 8) ** 2) return Infinity;
+  const car=typeof streetRiding==='function' && streetRiding() && sprint.run.car;
   const q = traffic.r,
-    reach = c.hw + 0.75;
+    reach = c.hw + (car?sprint.run.model.len/2+.42:.75);
   let P = c.path,
     s = c.s + c.len / 2,
     d = 0;
@@ -515,7 +516,11 @@ function trafficWalker(c, ahead) {
         const lat = c.lat * (P === c.path ? 1 : 0),
           px = q[0] + q[3] * lat,
           pz = q[1] - q[2] * lat;
-        if (Math.hypot(player.x - px, player.z - pz) < reach) return d;
+        if(car){
+          const vx=player.x-px,vz=player.z-pz,M=car.matrix, model=sprint.run.model;
+          if(Math.abs(vx*M[0]+vz*M[2])<model.len/2+c.hw+.4 &&
+             Math.abs(vz*M[0]-vx*M[2])<model.wid/2+c.hw+.32)return d;
+        }else if (Math.hypot(player.x - px, player.z - pz) < reach) return d;
       }
     }
     s -= P.len;
@@ -1162,6 +1167,7 @@ function trafficDraw(mirror) {
   let busy = false,
     shaded = 0;
   for (const c of traffic.cars) {
+    if (c.taken) continue;
     const dx = c.x - camera.position.x,
       dz = c.z - camera.position.z,
       d2 = dx * dx + dz * dz;

@@ -182,12 +182,12 @@ function furnitureKerb(seg, len, w, k, row, rnd, angle) {
 }
 function furnitureSector(id, detail) {
   for (const item of kerb.items?.get(id) || [])
-    at(item.u, item.v, item.angle, () => {
+    cityPart(item.type, () => at(item.u, item.v, item.angle, () => {
       if (!detail && registering && item.solid) obstacle(0, 0, ...item.solid);
       if (item.near === detail) furnitureDraw(item);
       // A machine pair's painted front comes with the detail layer.
       else if (detail && item.type === 'vending' && typeof lifeVendingPair === 'function') lifeVendingPair(item, true);
-    });
+    }), item.part ||= {name:item.type, id:'kerb:' + item.type + ':' + item.u + ',' + item.v});
 }
 function furnitureDraw(item) {
   const r = random(item.seed || Math.abs(Math.floor(item.u * 37 + item.v * 101)) + 1),

@@ -126,6 +126,7 @@ function fallTick(m,pos,h,free) {
 }
 function looseStep(dt) {
   for(const d of looseItems) {
+    if(d.taken)continue;
     const m=d.motion;
     if(!m) continue;
     const {position,quaternion}=d.can;

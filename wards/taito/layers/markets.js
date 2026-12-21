@@ -810,7 +810,10 @@ function marketRim(x, y, z, r, lid) {
   } else marketDrum(x, y, z, r * 0.94, 0.004, 0x2c2e30, 8, r * 0.94, 'plain');
 }
 // A crate or bin with goods heaped in it.
-function marketCrate(x, y, z, w, d, h, goods, tint, lean = 0) {
+function marketCrate(...args) {
+  return cityPart('Crate', () => drawMarketCrate(...args));
+}
+function drawMarketCrate(x, y, z, w, d, h, goods, tint, lean = 0) {
   box(x, y, z, w, h, d, tint);
   marketHeap(x, y + h - 0.03, z, w - 0.03, d - 0.03, Math.min(w, d) * 0.22, goods, lean);
 }
@@ -1153,7 +1156,10 @@ function marketFront(kind, x, z, w, d, rnd, seed, ceil = 3) {
   }
 }
 // A paper lantern: a red or white chōchin with black rims.
-function marketLantern(x, y, z, r, h, red) {
+function marketLantern(...args) {
+  return cityPart('Lamp', () => drawMarketLantern(...args));
+}
+function drawMarketLantern(x, y, z, r, h, red) {
   const n = 8,
     prof = [0.62, 0.92, 1, 0.92, 0.62],
     [ox, oy, u, v] = marketUV('chochin'),
@@ -1166,7 +1172,10 @@ function marketLantern(x, y, z, r, h, red) {
 
 // Under-track stalls by the Ameyoko gate, in the old stalls' footprint: the
 // counters, side walls and back shelves keep their obstacles.
-function ameyokoStall(i) {
+function ameyokoStall(...args) {
+  return cityPart('Shop', () => drawAmeyokoStall(...args));
+}
+function drawAmeyokoStall(i) {
   const kinds = ['fish', 'produce', 'sweets', 'dried', 'clothes', 'produce', 'fish', 'sweets', 'dried', 'produce'],
     kind = kinds[i % 10],
     rnd = random(i * 313 + 29),

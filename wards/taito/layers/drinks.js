@@ -77,7 +77,10 @@ function vendingMaterials() {
   material('drinks', face, { emissiveMap: face, emissive: 0xffffff, emissiveIntensity: .65 });
 }
 const canLabels = [];
-function drinksMachine(k) {
+function drinksMachine(...args) {
+  return cityPart('Vending machine', () => drawDrinksMachine(...args));
+}
+function drawDrinksMachine(k) {
   const body = [0xab2c26, 0xf4f2e9, 0x215281][k % 3];
   box(0, .025, 0, 1.04, 1.87, .64, body);
   box(0, .023, 0, 1.08, .066, .72, 0x484747);

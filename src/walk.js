@@ -173,17 +173,18 @@ function hud() {
   // A nearby visitor's directions never replace a map pin or saved route.
   const visitor=typeof benchGuide==='function' && benchGuide();
   const destination=guide || visitor;
+  const markerGuide=(typeof photoGuide==='function' && photoGuide()) || destination;
   const { x, z, yaw } = player,
     c = $('mini').getContext('2d');
   c.fillStyle = '#13242e';
   c.fillRect(0, 0, 360, 360);
   c.drawImage(mapImage, px(x) * 3 - 69, pz(z) * 3 - 69, 138, 138, 0, 0, 360, 360);
-  if (destination) {
+  if (markerGuide) {
     // Mark the guided stop on the north-up minimap, pinned to the rim when
     // it lies beyond the visible area.
     const k = (3 * 360) / 138,
-      gx = (px(destination[2]) - px(x)) * k,
-      gz = (pz(destination[3]) - pz(z)) * k,
+      gx = (px(markerGuide[2]) - px(x)) * k,
+      gz = (pz(markerGuide[3]) - pz(z)) * k,
       far = Math.hypot(gx, gz),
       r = far > 160 ? 160 / far : 1;
     c.beginPath();
@@ -208,9 +209,9 @@ function hud() {
     if (i % 4 === 0 && X > 15 && X < 597)
       ctx.fillText(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][(((i / 4) % 8) + 8) % 8], X, 34);
   }
-  if (destination) {
+  if (markerGuide) {
     // Bearing to the guided stop, clockwise from north (z points south).
-    const b = (Math.atan2(destination[2] - x, -(destination[3] - z)) * 180) / PI,
+    const b = (Math.atan2(markerGuide[2] - x, -(markerGuide[3] - z)) * 180) / PI,
       off = ((((b - d) % 360) + 540) % 360) - 180,
       gx = 306 + clamp(off, -98, 98) * 2.97;
     ctx.fillStyle = '#ff8f5c';
@@ -279,21 +280,41 @@ function hud() {
 }
 // Puts the camera at the player's eye.
 function placeCamera() {
+  if(typeof followView==='object')followView.shown=false;
+  if(typeof flight==='object' && flight.run){
+    craneCamera(flight.run);
+    if(typeof crowd==='object' && crowd.ready && crowd.local)crowdLists();
+    return;
+  }
   const { x, z, yaw, pitch } = player;
   camera.position.set(x, 1.664 + bob, z);
   camera.rotation.set(pitch, -yaw, 0, 'YXZ');
   if (typeof sprint !== 'undefined' && sprint.active) sprintCamera();
-  else if (typeof streetCamera === 'function') streetCamera();
+  else if(typeof impact==='object' && impact.active){
+    sampleView();
+    impactCamera();
+  } else if (typeof streetCamera === 'function') streetCamera();
+  if(typeof followCamera==='function')followCamera();
+  if(typeof crowd==='object' && crowd.ready && crowd.local)crowdLists();
 }
 // Save the current view as a PNG named after the ward, the nearest stop and
 // the local time. The frame is rendered and read in the same task, so the
 // drawing buffer is still intact without preserveDrawingBuffer.
 function photo() {
+  if (typeof shootPostcard==='function' && shootPostcard()) return;
   placeCamera();
   if (typeof reflectGlass === 'function') reflectGlass(performance.now());
   renderView();
-  const url = renderer.domElement.toDataURL('image/png'),
-    place = document.querySelector('h1').textContent,
+  const show=typeof riverFan==='object' && riverFan.show;
+  let url;
+  try {
+    url=(show?riverCard(renderer.domElement,show):renderer.domElement).toDataURL('image/png');
+    if(!url.startsWith('data:image/png'))throw Error();
+  } catch {
+    return hint('The photo could not be saved. Try a smaller window.');
+  }
+  if(show)streetSound('shutter',0,.6);
+  const place = show?'Sumida River':document.querySelector('h1').textContent,
     slug = (t) =>
       t
         .normalize('NFD')
@@ -311,14 +332,14 @@ function photo() {
   document.body.append(a);
   a.click();
   a.remove();
-  hint('Photo saved · ' + place);
+  hint((show?'Postcard saved · ':'Photo saved · ') + place);
   return a.download;
 }
-function hint(text) {
+function hint(text,duration=2200) {
   clearTimeout(hintTimer);
   $('hint').textContent = text;
   $('hint').hidden = false;
-  hintTimer = setTimeout(() => ($('hint').hidden = true), 2200);
+  hintTimer = setTimeout(() => ($('hint').hidden = true), duration);
 }
 // Read-only objects a ward can register with inspectable() from landmarks().
 // Each has a position, the outward normal of its readable face, a range in
@@ -342,6 +363,12 @@ function nearInspectable() {
     const dx = it.x - x,
       dz = it.z - z,
       d = Math.hypot(dx, dz);
+    if (it.album) {
+      if (player.pitch<.015 || player.pitch>.8) continue;
+      const room=marketSite(x,z);
+      if(room?.side!==-1 || room.bay!==9 || room.depth<.1) continue;
+    }
+    if (it.label==='kettle' && player.pitch>=.015) continue;
     if (d > it.range || d < 0.2 || d >= bestDistance) continue;
     if (-(dx * it.nx + dz * it.nz) < 0.3 * d) continue;
     if (dx * fx + dz * fz < 0.82 * d) continue;
@@ -362,8 +389,14 @@ function inspect() {
     return;
   }
   if (overlay.hidden && typeof useStreet === 'function' && useStreet()) return;
+  if(!inspectTarget && typeof craneAtGate==='function' && craneAtGate())return craneStart();
   if (!inspectTarget) return;
   const target = inspectTarget;
+  if (target.album) {
+    photoAlbum();
+    if(photoCount() || catCount()) previewSheet();
+    return;
+  }
   menu('inspect');
   $('panelTitle').textContent = target.title;
   $('inspectText').textContent = target.text;
@@ -379,6 +412,10 @@ function reset() {
 }
 function menu(name) {
   if(typeof birdLens==='function') birdLens(false);
+  if(name && !['map','help'].includes(name) && typeof impact==='object' && impact.active)impactMode(false);
+  if(typeof fanClose==='function') fanClose();
+  $('lesson').hidden=name!=='fan';
+  if(typeof closePrintReview==='function') closePrintReview();
   if (typeof endConversation==='function') endConversation();
   reset();
   overlay.hidden = !name;
@@ -392,6 +429,7 @@ function menu(name) {
   }
   if (locked()) document.exitPointerLock();
   $('panelTitle').textContent = { map: ward.name + ' Ward', together: 'Walk together' }[name] || 'How to walk';
+  $('album').hidden = name !== 'album';
   $('teaJournal').hidden = name !== 'tea';
   $('mapLayout').hidden = name !== 'map';
   $('help').hidden = name !== 'help';
@@ -439,6 +477,7 @@ function safe(x, z, limit = 50) {
 // instead of jumping there. Choosing the same stop again, or R, clears it.
 function setGuide(s) {
   if (typeof sprintEnd === 'function' && !sprint.run?.free) sprintEnd();
+  if (typeof photoStop==='function') photoStop();
   guide = guide === s ? null : s;
   menu();
   hint(guide ? (typeof streetRiding==='function' && streetRiding() ? 'Ride to ' : 'Walk to ') + (stops.includes(s) || s.marketTrail ? s[0] : 'the map pin') + '. Follow the orange mark on the compass' : 'Guide cleared');
@@ -449,12 +488,15 @@ function travel(stop) {
 // travel() in pieces. The loader pauses at each yield while it builds the
 // first city around the starting spot.
 function* journey([name, area, x, z, yaw, pitch], snapshot) {
+  if(typeof flight==='object' && flight.run)craneExit(false,false);
+  if(typeof riverEnd==='function') riverEnd(false);
+  if (typeof photoStop==='function') photoStop();
   if (typeof sprintEnd === 'function') sprintEnd();
   if(snapshot && typeof restoreDoors==='function') restoreDoors(snapshot);
   const p = safe(x, z);
   if (!p) return;
   Object.assign(player, { x: p[0], z: p[1], yaw, pitch });
-  if (typeof cancelStreet === 'function') cancelStreet(true,true);
+  if (typeof cancelStreet === 'function' && !(typeof impact==='object' && impact.active)) cancelStreet(true,true);
   if(snapshot && typeof restoreDoors==='function') restoreDoors(snapshot);
   bob = stride = 0;
   if (typeof resetWaterTrail==='function') resetWaterTrail();
@@ -468,15 +510,19 @@ function* journey([name, area, x, z, yaw, pitch], snapshot) {
 }
 // Look preferences apply to mouse, touch, arrow keys and gamepad alike.
 const remappable = { W: 'Forward', A: 'Left', S: 'Back', D: 'Right', E: 'Use', Q: 'Inspect item', X: 'Drop', T: 'Delivery',
-  ...(typeof sprintStart === 'function' ? { B: 'Race', V: 'Free ride' } : {}) };
+  ...(typeof sprintStart === 'function' ? { B: 'Race', V: 'Free ride' } : {}),
+  ...(typeof switchView === 'function' ? { Y: 'Camera' } : {}),
+  ...(typeof fanOpen === 'function' ? { L: 'River lights' } : {}),
+  ...(typeof photoAlbum === 'function' ? { I: 'Photo album' } : {}) };
 const letterKeys = 'ABDEIKLOQSTUVWXYZ';
 function validKeys(input) {
   const map = {};
   for (const action of Object.keys(remappable)) {
-    // Preserve older mappings that already use B or V for another action.
-    const letter = (action==='B' || action==='V') && !input?.[action]
-      ? [...letterKeys].find(k=>k===action && !Object.values(map).includes(k)) ||
-        [...letterKeys].find(k=>!Object.values(map).includes(k))
+    // Preserve custom controls when introducing an action. Keep keys
+    // reserved by an existing entry, even if it comes later in the list.
+    const free=k=>!Object.values(map).includes(k) && !Object.values(input||{}).includes(k);
+    const letter = (action==='B' || action==='V' || action==='I' || action==='L' || action==='Y') && !input?.[action]
+      ? free(action) ? action : [...letterKeys].find(free)
       : input?.[action];
     if (typeof letter !== 'string' || letter.length !== 1 || !letterKeys.includes(letter) ||
         Object.values(map).includes(letter)) return {};
@@ -653,7 +699,7 @@ function clockMode(hour = new Date().getHours()) {
   return hour >= 7 && hour < 17 ? 0 : (hour >= 17 && hour < 19) || (hour >= 5 && hour < 7) ? 1 : 2;
 }
 function followClock() {
-  if (!look.clock || clockMode() === mode) return;
+  if (!look.clock || clockMode() === mode || (typeof riverFan==='object' && riverFan.show)) return;
   setLight(clockMode());
   dirty = true;
 }
@@ -667,7 +713,7 @@ function turn(dx, dy, speed) {
     return;
   }
   const held = typeof streetObjects === 'undefined' ? null : streetObjects.drink || (typeof teaTrip !== 'undefined' && teaTrip.item);
-  if (held?.inspect) {
+  if (held?.inspect && !(typeof impact==='object' && impact.active)) {
     const d = held;
     const limit=d.owner==='held'?1.94:.54;
     d.angle = clamp(d.angle + dx * speed, -limit, limit);
@@ -695,9 +741,19 @@ function light() {
   hint(['Daylight', 'Golden hour', 'Night'][mode] + (following ? '. Light no longer follows your clock' : ''));
 }
 function bind() {
+  if(typeof bindImpact==='function')bindImpact();
+  if(typeof bindRiver==='function') bindRiver();
+  if (typeof bindPhotos==='function') bindPhotos();
   if (typeof bindSprint === 'function') bindSprint();
   if (typeof bindBike === 'function') bindBike();
+  if(typeof switchView==='function'){
+    $('viewSwitch').onclick=switchView;
+    $('carMap').onclick=()=>kerbVisit('car');
+    $('cycleMap').onclick=()=>kerbVisit('borrow');
+    $('homeMap').onclick=()=>visitHome();
+  }
   if (typeof bindTea === 'function') bindTea();
+  if(typeof bindCranes==='function')bindCranes();
   if (typeof weatherAt === 'function') {
     const pick = $('weatherPick'), apply = $('weatherApply');
     const url = new URL(location.href);
@@ -705,7 +761,7 @@ function bind() {
     pick.value = weather.choice ?? url.searchParams.get('weather') ?? '';
     if (pick.selectedIndex < 0) pick.value = '';
     let previous = pick.value;
-    pick.onchange = () => { apply.disabled = pick.value === previous; };
+    pick.onchange = () => { apply.disabled = pick.value === (weather.choice ?? previous); };
     apply.onclick = () => {
       changeWeather(pick.value);
       previous = pick.value;
@@ -849,6 +905,32 @@ function bind() {
     if (e.metaKey || e.altKey || e.ctrlKey) return;
     if (['INPUT', 'SELECT'].includes(e.target.tagName) && !['Escape', 'Tab'].includes(e.code)) return;
     const k = walkKey(e.code);
+    if(typeof impactKey==='function' && impactKey(e,k))return;
+    if(typeof craneKey==='function' && craneKey(e,k))return;
+    if(typeof riverFan==='object') {
+      const note=/^(Digit|Numpad)[1-5]$/.test(k)?Number(k.at(-1))-1:-1;
+      if(riverFan.show) {
+        if(k==='Tab'||k==='Enter'||k==='Space'&&e.target.tagName==='BUTTON') return;
+        e.preventDefault();
+        if(e.repeat)return;
+        if(note>=0)riverStrike(note);
+        else if(k==='Escape'||k==='KeyL')riverEnd(true);
+        else if(k==='KeyP')photo();
+        else if(k==='KeyR')riverReplay();
+        else if(k==='Space')riverPause();
+        return;
+      }
+      if(!e.repeat && overlay.hidden && k==='KeyL') return fanOpen();
+      if(!overlay.hidden && !$('lesson').hidden) {
+        if(note>=0){e.preventDefault();if(!e.repeat) fanPress(note);return}
+        if(/^Arrow/.test(k)){
+          e.preventDefault();
+          return fanMove(k==='ArrowUp'||k==='ArrowLeft'?-1:1);
+        }
+        if(k==='KeyL'&&!e.repeat)return menu();
+        if(!['Tab','Escape'].includes(k)) return;
+      }
+    }
     if (k === 'Tab' && !overlay.hidden) {
       const a = [...overlay.querySelectorAll('button,a,input,select')].filter((t) => t.offsetParent && !t.disabled);
       a[(a.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1) + a.length) % a.length].focus();
@@ -859,10 +941,20 @@ function bind() {
       e.preventDefault();
       return teaMenuMove(k==='ArrowUp' || k==='ArrowLeft' ? -1 : 1);
     }
+    if (!overlay.hidden && !$('album').hidden && /^Arrow/.test(k)) {
+      e.preventDefault();
+      return photoMenuMove(k==='ArrowUp' || k==='ArrowLeft' ? -1 : 1);
+    }
     if (!e.repeat) {
+      if (k==='KeyI' && typeof photoAlbum==='function') return overlay.hidden ? photoAlbum() : menu();
       if (overlay.hidden && typeof sprint !== 'undefined') {
+        if(k==='KeyY' && typeof switchView==='function')return switchView();
         if (k==='KeyV') return bikeMount();
         if (k==='KeyB') return sprintStart();
+        if (sprint.active && !sprint.run.free && k==='Space' && e.target.tagName!=='BUTTON') {
+          e.preventDefault();
+          return sprintSwitch();
+        }
         if (sprint.active && k==='Escape') return sprintEnd();
       }
       if (k==='KeyT' && typeof teaJournal==='function') return overlay.hidden ? teaJournal() : menu();
@@ -907,6 +999,12 @@ function bind() {
     $('look').textContent = locked() ? 'Esc to release' : 'Drag to look';
   });
   view.onpointerdown = (e) => {
+    if(typeof flight==='object' && flight.run)return;
+    if(typeof riverFan==='object' && riverFan.show)return;
+    if (typeof impact==='object' && impact.active && overlay.hidden){
+      if(e.button===2){impactGrab();return}
+      if(!e.button && locked()){impactFireTool();return}
+    }
     if (e.button) return;
     if (locked()) {
       if (overlay.hidden && typeof useStreet==='function') useStreet();
@@ -927,6 +1025,12 @@ function bind() {
   view.onpointercancel = () => (drag = null);
   view.onpointerup = (e) => {
     if (drag && !drag.moved && overlay.hidden) {
+      if(typeof impact==='object' && impact.active){
+        drag=null;
+        impactFireTool();
+        if(e.pointerType==='mouse')view.requestPointerLock?.()?.catch(()=>{});
+        return;
+      }
       const u=e.clientX/innerWidth, v=e.clientY/innerHeight;
       let used=false;
       if ((typeof sprint==='undefined' || !sprint.active) && typeof samples==='object' && !streetObjects.drink && !streetObjects.seat &&
@@ -1003,21 +1107,46 @@ let padButtons = [];
 // Start toggles the map, Back toggles help, B closes menus, Y changes the light.
 function gamepad(t) {
   const g = [...(navigator.getGamepads?.() || [])].find((p) => p && p.mapping === 'standard');
-  if (!g) { padButtons = []; return { move: [0, 0], run: false }; }
+  if (!g) {
+    if(typeof flight==='object'&&flight.run){flight.run.pad=0;flight.run.padSlow=false}
+    padButtons=[];return {move:[0,0],run:false};
+  }
   const dead = (v) => (Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85),
     down = g.buttons.map((b) => b.pressed),
     before = padButtons,
     pressed = (i) => down[i] && !before[i];
   padButtons = down;
-  if (pressed(9)) menu(overlay.hidden || $('mapLayout').hidden ? 'map' : null);
+  if(typeof flight==='object'&&flight.run){cranePad(g,pressed,dead);return {move:[0,0],run:false}}
+  if(typeof riverFan==='object' && riverFan.show) {
+    const s=riverFan.show;
+    if(pressed(1)) riverEnd(true);
+    else if(pressed(2)) photo();
+    else if(pressed(3)) riverReplay();
+    else if(pressed(9)) riverPause();
+    else if(pressed(14)||pressed(15)){
+      s.selected=clamp((s.selected??2)+(pressed(14)?-1:1),0,4);
+      $('burst'+s.selected).focus();
+    } else if(pressed(0)) riverStrike(s.selected??2);
+    return {move:[0,0],run:false};
+  }
+  if (typeof impactPad==='function' && impactPad(pressed)){}
+  else if (pressed(9)) menu(overlay.hidden || $('mapLayout').hidden ? 'map' : null);
   else if (pressed(8)) menu(overlay.hidden || $('help').hidden ? 'help' : null);
   else if (pressed(1) && !overlay.hidden) menu();
   else if (pressed(1) && typeof sprint !== 'undefined' && sprint.active) sprintEnd();
+  else if (pressed(7) && overlay.hidden && typeof switchView==='function')switchView();
   else if (pressed(15) && overlay.hidden && typeof bikeMount==='function') bikeMount();
+  else if(pressed(14) && overlay.hidden && typeof fanOpen==='function' && !sprint.active)fanOpen();
+  else if(!overlay.hidden && !$('lesson').hidden && [12,13,14,15].some(pressed))
+    fanMove(pressed(12)||pressed(14)?-1:1);
+  else if (pressed(14) && overlay.hidden && !sprint.run?.free && typeof sprintSwitch==='function') sprintSwitch();
   else if (pressed(13) && overlay.hidden && typeof sprintStart==='function') sprintStart();
   else if (pressed(1) && typeof cancelStreet === 'function') cancelStreet();
   else if (pressed(4) && overlay.hidden && typeof examineDrink === 'function') examineDrink();
   else if (pressed(5) && overlay.hidden && typeof dropCarried === 'function') dropCarried();
+
+  else if (!overlay.hidden && !$('album').hidden && [12,13,14,15].some(pressed))
+    photoMenuMove(pressed(12)||pressed(14)?-1:1);
   else if (pressed(12) && overlay.hidden && typeof teaJournal==='function') teaJournal();
   else if (!overlay.hidden && !$('teaJournal').hidden && [12,13,14,15].some(pressed))
     teaMenuMove(pressed(12)||pressed(14)?-1:1);
@@ -1027,7 +1156,7 @@ function gamepad(t) {
     const delta=pressed(12)||pressed(14)?-1:1;
     items[(index+delta+items.length)%items.length]?.focus();
   }
-  else if (pressed(3)) light();
+  else if (pressed(3) && $('lesson').hidden) light();
   // A inspects the sign in front of you, or presses the focused menu button;
   // X saves a photo of the view.
   else if (pressed(0)) overlay.hidden ? inspect() : document.activeElement?.closest('#overlay button,#overlay input[type=checkbox],#overlay summary')?.click();
@@ -1073,8 +1202,10 @@ function walkSlide(x,z,dx,dz,contact) {
   if (clear(player.x,z+dz)) player.z+=dz;
 }
 function step(t) {
-  const pad = gamepad(t),
-    key = (k) => +keys.has(k),
+  const pad = gamepad(t);
+  if(typeof flight==='object'&&flight.run)return craneStep(t);
+  if (!overlay.hidden || (typeof riverFan==='object' && riverFan.show)) return;
+  const key = (k) => +keys.has(k),
     ax = key('ArrowRight') - key('ArrowLeft'),
     ay = key('ArrowDown') - key('ArrowUp');
   if (ax || ay) turn(ax, ay, t * 1.62);
@@ -1082,7 +1213,7 @@ function step(t) {
     side = key('KeyD') - key('KeyA') + stick[0] + pad.move[0],
     len = Math.hypot(forward, side);
   if (typeof sprint !== 'undefined' && sprint.active)
-    return sprint.run.free ? bikeStep(t,forward,side) : sprintStep(t,forward,side);
+    return sprint.run.free ? bikeStep(t,forward,side) : sprintInput(sprint.run,t,forward,side);
   if (len>.12 && typeof birdLens==='function') birdLens(false);
   if (typeof samples === 'object' && samples.held && len > .12) sampleReset();
   if (typeof streetObjects !== 'undefined' && streetObjects.drink?.inspect && len > .12) examineDrink();
@@ -1108,6 +1239,10 @@ function step(t) {
     }
   }
   const distance = Math.hypot(player.x - startX, player.z - startZ);
+  if (typeof followView==='object') {
+    if(!distance && followView.speed)dirty=true;
+    followView.speed=distance/Math.max(.001,t);
+  }
   if (distance) {
     walked += distance;
     const foot = Math.floor(stride / (2 * PI));
@@ -1215,16 +1350,26 @@ function tick(now) {
     { x: x0, z: z0, yaw: yaw0, pitch: pitch0 } = player,
     bob0 = bob;
   if (session?.frame()) dirty = true;
+  if(clock && typeof riverFan==='object') {
+    if(!overlay.hidden)fanStep(t);
+    else if(riverFan.show)riverTick(t);
+    else {riverWalk(t);windStep(t)}
+  }
   if (clock && overlay.hidden && typeof weatherStep==='function' && weatherStep(t)) dirty=true;
-  if (overlay.hidden && clock && typeof streetStep === 'function') streetStep(t);
+  if (overlay.hidden && clock && typeof streetStep === 'function' && !(typeof impact==='object' && impact.active)) streetStep(t);
   if (overlay.hidden && clock) step(t);
   else if (clock) gamepad(t);
+  if(typeof craneStreet==='function' && overlay.hidden)craneStreet(t);
   clock = now;
   // Only frames where the view itself moves may draw at a smaller scale.
-  const moved = turnedSinceTick || player.x !== x0 || player.z !== z0 || player.yaw !== yaw0 || player.pitch !== pitch0 || bob !== bob0;
+  const flying=typeof flight==='object' && flight.run;
+  const moved = turnedSinceTick || (flying && !flying.paused && !flying.ready && !flying.finished) ||
+    player.x !== x0 || player.z !== z0 || player.yaw !== yaw0 || player.pitch !== pitch0 || bob !== bob0;
   turnedSinceTick=false;
   const lifeBefore=lifeTime.value;
   if (lifeStep(now, moved, since, drewLastTick)) dirty = true;
+  if(typeof impactStep==='function')impactStep(t);
+  if(overlay.hidden && typeof neighbourhoodStep==='function')neighbourhoodStep(t);
   if(overlay.hidden && typeof waterTick==='function' && waterTick(t,lifeTime.value!==lifeBefore)) dirty=true;
   if(typeof streetMixTick==='function') streetMixTick();
   // After each 25 m walked the city streams in and out around you, a piece
@@ -1257,8 +1402,10 @@ function tick(now) {
       postScale = 1;
     }
     hud();
+    if (typeof photoStatus==='function') photoStatus();
     if (typeof promptStreet === 'function') promptStreet();
     if (typeof teaJournalPrompt === 'function') teaJournalPrompt();
+    if (typeof teaTrace === 'function') teaTrace();
     promptInspect($('useObject').hidden ? nearInspectable() : null);
     // The clouds may ask for a few more frames to settle (src/clouds.js).
     dirty = glassPending || fading || (typeof skySettling === 'function' && skySettling(drewLastTick));
@@ -1315,8 +1462,12 @@ function shareSpot() {
   navigator.clipboard?.writeText(link).then(done, fallback) ?? fallback();
 }
 function savePlace() {
+  if(typeof impact==='object' && impact.active)return;
+  if(typeof flight==='object'&&flight.run)return;
+  // The performance is a temporary viewpoint. Keep the walk's checkpoint.
+  if(typeof riverFan==='object' && riverFan.show)return;
   const { x, z, yaw, pitch } = player;
-  if(typeof streetRiding==='function' && streetRiding()) bikeCheckpoint();
+  if(typeof streetRiding==='function' && streetRiding() && !sprint.run.car) bikeCheckpoint();
   // Drop a spot link from the address bar once you walk away, so a reload
   // resumes where you are rather than where the link pointed. A new link
   // whose hashchange has not been handled yet stays: dropping it then would
@@ -1454,6 +1605,7 @@ async function firstView() {
   await loadGpu();
 }
 async function start() {
+  if(typeof photoWelcome==='function') photoWelcome();
   await setup();
   await loadStep('blocks');
   prepare();
@@ -1461,6 +1613,7 @@ async function start() {
   farCity();
   await loadStep('landmarks');
   await landmarks();
+  if(typeof buildChimes==='function')buildChimes();
   if (typeof recallMarket==='function') recallMarket();
   hallOfFame();
   await loadStep('map');
@@ -1501,7 +1654,10 @@ async function start() {
   if (saved && typeof freightStep==='function') freightStep(0);
   if (saved) guide = Number.isInteger(saved.guide) && stops[saved.guide] ? stops[saved.guide] : savedPin(saved.pin);
   if (saved?.marketTrail===true && !guide && typeof marketGoal==='function') guide=marketGoal();
-  if (!guide && typeof teaFollow === 'function' && !linked && !saved?.teaMuted) teaFollow(saved?.scene?.version===2);
+  if (!guide && typeof teaFollow === 'function' && !linked && !saved?.teaMuted) {
+    const active=['carry','accepted','soaked','paper','invited'].includes(teaTrip.job?.stage);
+    teaFollow(active && saved?.scene?.version===2);
+  }
   followClock();
   setInterval(followClock, 60000);
   setInterval(savePlace, 5000);
@@ -1509,6 +1665,7 @@ async function start() {
   await firstView();
   // Controls come last, so no key or click acts on a half-built ward.
   bind();
+  if(typeof impactMode==='function' && new URLSearchParams(location.search).has('impact'))impactMode(true);
   tick(performance.now());
   $('loading').hidden = true;
   compileLater();

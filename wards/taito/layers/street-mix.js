@@ -6,8 +6,9 @@ function soundPose(x,z,radius=5) {
     gain:1/(1+(d/radius)**2), d};
 }
 function streetRoom() {
-  const shade=marketShade(player.x,player.z);
-  let shut=0;
+  const room=typeof insideHome==='function' && insideHome(player.x,player.z);
+  const shade=room?1:marketShade(player.x,player.z);
+  let shut=room ? .58 : 0;
   for(const door of streetObjects.doors) {
     if(Math.abs(door.x-player.x)>6 || Math.abs(door.z-player.z)>6) continue;
     const [u,v]=relativeTo(door,player.x,player.z);
@@ -29,6 +30,9 @@ function ambientSample(kind,rate) {
     if(kind==='rail') {
       const beat=Math.exp(-26*(t%.5))+.63*Math.exp(-30*((t+.38)%.5));
       v=bass*(.82+beat)+mid*(.045+.21*beat)+.028*Math.sin(2*PI*77*t)+.014*Math.sin(2*PI*153*t);
+    } else if(kind==='motor') {
+      const phase=2*PI*41*t+.24*Math.sin(PI*3*t);
+      v=.14*Math.sin(phase)+.1*Math.sin(2*phase)+.037*Math.sin(5*phase)+.34*bass;
     } else if(kind==='cycle') {
       const tick=Math.exp(-270*(t%.03125));
       v=(mid-bass)*.21+(n-treble)*tick*.11+tick*.035*Math.sin(2*PI*1350*t);
@@ -122,9 +126,12 @@ function streetMixTick() {
     const p=soundPose(b.x,b.z,3.8);
     if(p.d<18 && (!bike || p.d<bike.d)) {bike=p;pace=b.v;}
   }
-  const own=overlay.hidden && typeof streetRiding==='function' && streetRiding() ? sprint.run.speed : 0;
+  const own=overlay.hidden && typeof streetRiding==='function' && streetRiding() ? (sprint.run.car?0:Math.abs(sprint.run.speed)) : 0;
   if(own>.45) ambientVoice(a,'cycle',Math.min(.31,own*.065)*room.gain,0,clamp(.58+own*.134,.6,1.8));
   else ambientVoice(a,'cycle',bike?.gain*.43*room.gain||0,bike?.pan||0,clamp(pace/3,.6,1.62));
+  const car=overlay.hidden && typeof streetRiding==='function' && streetRiding() && sprint.run.car;
+  const speed=car?Math.abs(sprint.run.speed):0;
+  ambientVoice(a,'motor',car ? .13+.016*speed : 0,0,.81+speed*.13);
   const rail=moving && trains.audible;
   const p=rail && Math.abs(lifeTime.value-rail.time)<.75 ? soundPose(rail.x,rail.z,44):null;
   ambientVoice(a,'rail',p?.gain*.52*room.gain||0,p?.pan||0);

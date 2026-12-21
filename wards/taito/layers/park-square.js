@@ -375,7 +375,10 @@ function parkSquare() {
 // A park bench along z at (x, z): wooden slats on two granite legs, its seat
 // at the height the crowd sits it (people-places.js), split in two by an
 // armrest.
-function parkBench(x, z) {
+function parkBench(...args) {
+  return cityPart('Bench', () => drawParkBench(...args));
+}
+function drawParkBench(x, z) {
   for (const e of [-0.78, 0.78]) {
     box(x, 0, z + e, 0.56, 0.28, 0.2, 0x8a8881);
     box(x, 0.28, z + e, 0.64, 0.05, 0.12, dark);
@@ -385,7 +388,10 @@ function parkBench(x, z) {
   box(x, 0.60, z, 0.44, 0.035, 0.07, dark);
 }
 // A litter bin of green-grey steel with its lid.
-function parkBin(x, z) {
+function parkBin(...args) {
+  return cityPart('Bin', () => drawParkBin(...args));
+}
+function drawParkBin(x, z) {
   streetObjects.bins.push(streetObject(x,z));
   pole(x,.59,z,.243,.064,0x3b8697,10);
   pole(x, 0, z, 0.24, 0.76, 0x34403a, 10);

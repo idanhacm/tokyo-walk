@@ -62,7 +62,10 @@ function goodsCross(x, y, z, w, h, name, i, n, turn, tint, count = 2) {
     at(x, z, turn + (k * PI) / count, () => goodsPanel(0, y, 0, w, h, name, i, n, tint));
 }
 // A drum wrapped once by an atlas cell (sake barrels), with a plain lid.
-function goodsDrum(x, y, z, r, h, name, sides, lid) {
+function goodsDrum(...args) {
+  return cityPart('Drum', () => drawGoodsDrum(...args));
+}
+function drawGoodsDrum(x, y, z, r, h, name, sides, lid) {
   const [u0, v0, u1, v1] = goodsUV(name),
     f = (u1 - u0) / sides,
     ring = (j, H) => pos(x + Math.sin((j * 2 * PI) / sides) * r, H, z + Math.cos((j * 2 * PI) / sides) * r);
@@ -83,7 +86,10 @@ function goodsDrum(x, y, z, r, h, name, sides, lid) {
   }
 }
 // A plastic crate with open lattice sides; flip puts its floor on top.
-function goodsCrate(x, y, z, w, h, d, tint, flip = false) {
+function goodsCrate(...args) {
+  return cityPart('Crate', () => drawGoodsCrate(...args));
+}
+function drawGoodsCrate(x, y, z, w, h, d, tint, flip = false) {
   at(x, z, 0, () => {
     for (const [ax, az, t, len] of [
       [0, d / 2, 0, w],
@@ -236,7 +242,10 @@ function shopGoodsBay(bw, first, picture, bay, vend) {
 }
 
 // Drawing, each item centred on 0 in its own frame, +z towards the street.
-function goodsDraw(it, r) {
+function goodsDraw(...args) {
+  return cityPart(args[0].t || 'Goods', () => drawGoodsDraw(...args));
+}
+function drawGoodsDraw(it, r) {
   if (it.t==='sample') return sampleStand(0,0);
   const { w, d } = it;
   switch (it.t) {
@@ -440,7 +449,10 @@ function goodsCrates(w, r, bottles) {
   }
 }
 // An A-frame board hinged at the top, a picture on both faces.
-function goodsBoard(cell, i) {
+function goodsBoard(...args) {
+  return cityPart('Sign', () => drawGoodsBoard(...args));
+}
+function drawGoodsBoard(cell, i) {
   const w = 0.56,
     h = 0.86,
     foot = 0.2,
@@ -467,7 +479,10 @@ function goodsBistro(r) {
   pole(0.08, 0.755, 0.06, 0.03, 0.06, 0xfbfaf6, 6, 0.036);
   for (const s of [-1, 1]) at(s * 0.52, 0, s > 0 ? PI / 2 : -PI / 2, () => goodsChair(metal, r));
 }
-function goodsChair(t, r) {
+function goodsChair(...args) {
+  return cityPart('Chair', () => drawGoodsChair(...args));
+}
+function drawGoodsChair(t, r) {
   at(0, (r() - 0.5) * 0.06, 0, () => {
     box(0, 0.44, 0, 0.38, 0.03, 0.38, t);
     for (const [x, z] of [

@@ -1,7 +1,10 @@
 // Jun lends the street-side brazier to the player. Its rack and coals
 // share the market batch. Only a working grill needs a moving mesh.
 const grill={spot:null, cake:null, batch:null, recipes:0, finish:null};
-function grillStand() {
+function grillStand(...args) {
+  return cityPart('Grill', () => drawGrillStand(...args));
+}
+function drawGrillStand() {
   grill.spot=streetObject(0,0);
   obstacle(0,0,.64,.42);
   luminaire(0,.06,.24,1.32);

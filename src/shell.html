@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Tokyo Walk · @@WARD@@ Ward</title>
+<title>Tokyo Walk · @@WARD@@ Ward · Free Roam</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <style>
 :root{color-scheme:dark;--gold:#ffbc63;--ink:#101b22;--light:#fcf9f1}
@@ -108,7 +108,18 @@ dt{text-align:right}dd{margin:0}
 .icon svg{width:54%;height:54%}.glass{background:#141921cc}#lightBtn{color:#ffda72}
 #guide>span+span{border-left:1px solid #ffffff65;padding-left:17px}
 #guide{gap:17px;border-radius:24px;padding:10px 19px;background:#12161dd9;bottom:24px}
-#loading{background:#19272d}#panel{width:min(880px,96vw)}#mapLayout{grid-template-columns:1.5fr 1fr}
+#loading{background:radial-gradient(ellipse at 50% 25%,#243f45,#12252e 63%,#0d1c25);gap:12px}
+#loading .eyebrow{color:#ffce81;letter-spacing:.28em}
+#loading strong{font:500 clamp(32px,6vw,55px) Georgia,serif;letter-spacing:-.025em}
+#loadCards{display:flex;justify-content:center;align-items:center;margin:10px auto 13px}
+#loadCards canvas{width:min(25vw,18vh,151px);background:#faedd3;padding:5px 5px 14px;box-shadow:0 5px 25px #08151d7a;transform:rotate(-10deg);border-radius:3px}
+#loadCards canvas:nth-child(2){margin:-6% -3.5% 0;transform:rotate(1deg);z-index:1}
+#loadCards canvas:nth-child(3){transform:rotate(10deg)}
+#loading #loadStory{max-width:min(385px,86vw);line-height:1.46;font-size:16px;text-wrap:balance;margin:0 auto 7px;color:#fff2d8}
+#loading #loadText{font-size:13px;color:#c3d4d7;margin:2px}
+@media(max-height:485px){#loading{gap:6px}#loading #loadStory{font-size:14px}#loadCards canvas{width:18vh;padding:3px 3px 7px}}
+@media(max-height:340px){#loadCards{display:none}}
+#panel{width:min(880px,96vw)}#mapLayout{grid-template-columns:1.5fr 1fr}
 #big{height:auto;width:100%;cursor:crosshair;align-self:center}
 #destinations{overflow:auto;justify-content:start;max-height:min(52vh,490px);padding-right:6px}
 #destinations p{margin:0 0 3px}#destinations button{padding:6px 11px}
@@ -121,7 +132,7 @@ dt{text-align:right}dd{margin:0}
 #mapLayout{display:flex;flex-direction:column;gap:12px}#big{width:min(100%,43vh);height:auto}#destinations{max-height:28vh}
 #street{width:130px}#minimap{width:98px;height:98px;right:25px}footer{margin-top:10px;font-size:11px}}
 @media(max-height:510px){#mapLayout{display:grid;grid-template-columns:1fr 1fr}#destinations{max-height:52vh}#big{width:min(100%,54vh)}}
-#hint{max-width:80vw;text-align:center}
+#hint{max-width:min(80vw,540px);width:max-content;text-align:center}
 @media(max-width:450px){#location h1{max-width:56vw;line-height:1.05}#street{right:10px;left:auto}}
 #conversation{position:absolute;left:50%;transform:translateX(-50%);bottom:clamp(150px,27vh,270px);width:min(455px,88vw);padding:15px 20px;border-radius:15px;text-align:left;line-height:1.45;pointer-events:none}
 #speaker{font-size:12px;letter-spacing:.065em;color:var(--gold);font-weight:700}
@@ -194,23 +205,364 @@ dt{text-align:right}dd{margin:0}
 #ridePace{position:absolute;top:0;width:4px;height:100%;background:white;transform:translateX(-2px);box-shadow:0 0 0 1px #08161f}
 #rideBar{position:relative;height:6px;border-radius:4px;background:#ffffff36;margin:6px 0 10px;overflow:hidden}
 #rideTrack{background:#ffbe62;height:100%}
+#rideLine{display:flex;align-items:center;gap:12px;margin:12px 0 8px;font-size:12px;font-weight:600}
+#rideLane{position:relative;flex:1;background:#ffffff26;height:12px;border-radius:3px;overflow:hidden}
+#rideTarget{position:absolute;width:48%;height:100%;background:#fbb85966;transform:translateX(-50%);display:grid;place-items:center;border-inline:2px solid #fbd697}
+#rideSweet{position:absolute;left:50%;transform:translateX(-50%);background:#ffbf56;height:100%}
+#rideRider{position:absolute;top:0;width:6px;height:12px;border:1px solid #122529;border-radius:5px;transform:translateX(-50%);box-shadow:0 0 3px #113}
+#rideDistance{min-width:86px;text-align:right;white-space:pre}
 #rideNote{font-weight:650;min-height:22px}
+#rideAdvice{color:#ffd091;font-size:13px;margin-bottom:9px}
 #rideInfo{margin:6px 0;color:#e0edf2}
-#rideButtons{display:flex;gap:6px;margin-top:4px}
+#rideButtons{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
 #rideButtons button{font-weight:600;background:#ffffff20;border-radius:10px;min-height:36px;padding:6px 12px;font-size:13px}
 #rideButtons #rideRetry{background:#ffbd55;color:#102839}
 @media(max-width:730px){#rideHud{top:65px;left:12px;width:min(356px,calc(100vw - 24px));padding:9px 12px;font-size:13px}#rideTime{font-size:17px}}
 @media(max-height:520px){#rideHud{top:8px;left:10px;padding:7px 11px;width:min(315px,48vw);font-size:12px}#rideBar{margin:3px 0 5px}#rideTime{font-size:16px}#rideTitle b{font-size:10px}#rideNote{min-height:16px}#rideButtons button{min-height:32px}#hud:has(#rideHud:not([hidden])) :is(#street,#minimap){display:none}}
+/* The album opens on request. Street controls stay clear of the focal point. */
+#photoBook{border-radius:24px;display:flex;align-items:center;gap:7px;padding:7px 10px 7px 9px;margin-top:9px;min-height:40px;color:#ffe4ab;font-size:14px;font-weight:650}
+#photoBook svg{width:16px;height:16px}
+#photoBook kbd,#photoCue kbd{color:var(--gold)}
+#hud:has(#rideHud:not([hidden])) :is(#photoCue,#photoProof,#photoFocus),#hud:has(#photoCue:not([hidden])) #guide{display:none}
+#stats{top:161px}
+#photoCue{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);display:flex;align-items:center;gap:20px;border-radius:16px;padding:11px 14px;text-align:left;background:#10202df0;max-width:min(530px,calc(100% - 330px));width:max-content}
+#photoDirection svg{display:block;width:100%;height:100%}
+#photoDirection{width:22px;height:22px;color:var(--gold);flex-shrink:0}
+#photoStage{color:#ffce81;letter-spacing:.07em;font-size:11px;font-weight:700;margin-right:10px}
+#photoTip{display:block;font-size:14px;color:#e2eaea;line-height:1.35;margin-top:3px}
+#photoCue b{display:flex;gap:7px;align-items:center;white-space:nowrap;font-size:13px;color:#c0cfce}
+#photoCue:not(.ready) kbd{display:none}
+#photoCue.ready b,#photoCue.ready kbd{color:#84efbc}
+#photoCue.gold b,#photoCue.gold kbd{color:#ffd381}
+#photoCue.gold b:before{content:'★'}
+#photoFocus{position:absolute;width:54px;height:54px;top:50%;left:50%;transform:translate(-50%,-50%);border-radius:50%;border:2px solid #fff9;filter:drop-shadow(0 1px 2px #071122a6)}
+#photoFocus i{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(var(--direction)) translateX(36px);border:6px solid transparent;border-left:9px solid white}
+#photoFocus.ready{border-color:#7bffbc}
+#photoFocus.gold{border-color:#ffcc67}
+#photoFocus.ready i{display:none}
+#photoProof{position:absolute;right:30px;bottom:36px;transform:rotate(3deg);background:#fff6dc;color:#19323a;padding:8px 8px 11px;box-shadow:1px 5px 24px #081b2499;border-radius:2px;max-width:185px}
+#photoProof img{width:100%;display:block}
+#proofTitle{display:block;margin:8px 2px 2px;font:600 18px Georgia,serif}
+#proofDetail{display:block;font-size:12px;padding:0 2px}
+#panel:has(#album:not([hidden])){width:min(792px,96vw);background:#11262bf7}
+#panel:has(#album:not([hidden])) footer{display:none}
+#albumReview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(8px,2vw,18px);margin:8px 0}
+#albumReview button{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:clamp(6px,1vw,12px);color:#23363a;background:#f9efd7;text-align:left;border-radius:4px}
+#albumReview img{display:block;width:100%;max-height:48vh;object-fit:contain;background:#11262b}
+#albumReview strong{font:600 clamp(15px,2.2vw,20px) Georgia,serif}
+#albumReview small{font-size:13px;line-height:1.4;color:#813627}
+#albumReview button:hover,#albumReview button:focus-visible{box-shadow:0 0 0 3px #ffbe67}
+#albumPaper{display:block;width:100%;height:auto}
+#albumTop{display:flex;gap:18px;align-items:center;margin:0 0 16px}
+#albumTop b{color:#ffc97d;font-size:14px;white-space:nowrap}
+#panel #albumTop p{margin:0}
+#albumCards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+#albumCards button{background:#f6edd8;border-radius:3px;color:#20383c;display:grid;gap:6px;text-align:left;padding:7px 7px 9px;font:600 16px Georgia,serif;min-width:0}
+#albumCards canvas{width:100%;max-height:min(19vh,176px);object-fit:contain;background:#193037;display:block}
+#albumCards span{padding-left:3px}
+#albumCards button[aria-pressed=true]{background:#ffc973;box-shadow:0 0 0 2px #f3a653}
+#albumCards button:focus-visible{outline:3px solid #9ceddf;outline-offset:2px}
+#albumBrief{display:flex;gap:22px;align-items:center;margin-top:18px;justify-content:space-between}
+#albumBrief strong{font-size:18px}
+#panel #albumBrief p{margin:5px 0;font-size:14px;line-height:1.35;color:#eff4ef}
+#panel #albumBrief #albumSeal{color:#ffd59c;font-size:13px}
+#albumGo{display:grid;gap:7px;flex-shrink:0;min-width:190px}
+#albumGo button,#albumTools button{min-height:40px;background:#ffffff10;border-radius:12px;padding:9px 14px;font-size:14px;font-weight:600}
+#albumGo #albumWalk{background:#ffca7a;color:#11262b}
+#albumGo button:hover,#albumTools button:hover{box-shadow:inset 0 0 0 1px #ffcd82}
+#albumTools{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+#albumTools button{margin-top:10px;color:#ffce8d}
+@media(max-width:935px){#photoCue{left:auto;right:18px;transform:none;max-width:calc(100% - 190px)}#photoProof{bottom:125px;right:16px;width:140px}}
+@media(max-width:730px),(pointer:coarse){#photoBook{font-size:13px;gap:3px;padding:7px 11px;margin-top:6px;min-height:36px}#photoBook kbd,#photoCue kbd{display:none}#stats{top:119px}#photoCue{left:50%;right:auto;transform:translateX(-50%);bottom:22px;max-width:calc(100% - 344px);padding:9px 11px;gap:8px}#photoCue b{white-space:normal}#photoCue:not(.ready) b{display:none}#photoProof{right:14px;bottom:auto;top:134px;width:115px}#proofTitle{font-size:13px}}
+@media(max-width:730px){#photoCue{bottom:153px;max-width:94vw}#hud:has(#photoCue:not([hidden])) :is(#streetActions,#inspectBtn){bottom:240px}#albumBrief,#albumTop{display:grid;gap:7px}#albumTop{margin-bottom:10px}#albumBrief{margin-top:12px}#albumGo{grid-template-columns:1fr 1fr}#albumCards{gap:8px}#albumCards button{font-size:13px;padding:4px 4px 7px}#albumCards span{padding:0}#albumTools button{padding:8px;font-size:13px}#albumTools{justify-content:flex-start}#panel:has(#album:not([hidden])) h2{font-size:23px}}
+@media(max-height:520px){#photoCue{bottom:10px;max-width:calc(100% - 290px);font-size:13px}#photoTip{font-size:12px}#photoProof{width:90px;top:60px}#hud:has(#photoCue:not([hidden])) :is(#streetActions,#inspectBtn){bottom:94px}#hud:has(#photoCue:not([hidden])) :is(#minimap,#street){display:none}#albumCards{grid-template-columns:repeat(6,1fr);gap:6px}#albumCards button{padding:4px;font-size:12px}#albumBrief,#albumTop{display:flex}#albumGo{grid-template-columns:1fr}}
+@media(max-width:490px) and (max-height:520px){#photoCue{max-width:calc(100% - 158px);left:auto;right:8px;transform:none}#albumCards{grid-template-columns:repeat(3,1fr)}#albumBrief{display:grid}}
+
+/* Isao's fan. Keep the walk visible until the invitation is accepted. */
+#activities{display:flex;align-items:center;gap:7px;width:max-content}
+@media(max-width:1260px){#hud:has(#activities) #hint{top:145px}}
+@media(max-width:730px),(pointer:coarse){#hud:has(#activities) #hint{top:124px}}
+@media(max-width:480px){
+ #location{max-width:calc(100vw - 208px);min-width:110px}
+ #location h1{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ #location .eyebrow{white-space:nowrap}
+ #activities{margin-top:4px}
+}
+@media(max-height:445px){#hud:has(#activities) #hint{top:103px;font-size:12px;padding:6px 10px}}
+#fanOpen{margin-top:9px;padding:7px 12px;display:flex;align-items:center;gap:7px;min-height:40px;border-radius:24px;background:#ffce85;color:#162a30;font-size:14px;font-weight:700}
+#fanOpen kbd{color:#162a30;border-color:#9b6e35;box-shadow:0 1px #9b6e35}
+#fanOpen svg{width:18px;height:18px}
+#hud:has(#photoCue:not([hidden])) #fanOpen,#hud:has(#teaButton:not([hidden])) #fanOpen{display:none}
+#panel:has(#lesson:not([hidden])){width:min(678px,96vw);background:radial-gradient(ellipse at 50% 30%,#224453,#101f2d 72%);border:1px solid #b2b6a96e;color:#fff5df}
+#panel:has(#lesson:not([hidden])) :is(footer,#resume){display:none}
+#panel:has(#lesson:not([hidden])) header{margin-bottom:0}
+#panel:has(#lesson:not([hidden])) h2{font:normal 32px Georgia,serif}
+#lesson{text-align:center;--warm:#ffd18c}
+#fanMeta,#fanLower,#fanTools,#riverButtons,#riverKeys,#fanKeys{display:flex;align-items:center;justify-content:center;gap:8px}
+#fanMeta,#fanLower{justify-content:space-between;flex-wrap:wrap;font-size:13px;color:#c2dad9}
+#fanMeta{margin:8px 0 5px;border-top:1px solid #b7d3d32b;padding-top:12px}
+#fanScore{color:var(--warm);font-weight:600}
+#fanArt{width:min(100%,83vh);max-height:38vh;aspect-ratio:840/392;display:block;margin:3px auto 0;cursor:pointer;touch-action:manipulation}
+#fanKeys,#riverKeys{max-width:420px;margin:0 auto}
+#fanKeys button,#riverKeys button{color:var(--note);background:#122431;border:1px solid var(--note);border-radius:13px;flex:1;min-height:46px;font-size:19px;font-weight:700;font-variant-numeric:tabular-nums;touch-action:manipulation}
+#fanKeys .sounding,#fanKeys button:hover,#riverKeys button:hover{background:var(--note);color:#15242e}
+#fanKeys .sounding{box-shadow:0 0 18px color-mix(in srgb,var(--note),transparent 60%)}
+#fanLine{font:normal clamp(20px,3vw,26px) Georgia,serif;color:#fff3d6;outline:none}
+#fanTrail{display:flex;justify-content:center;gap:5px;align-items:center;height:30px;margin:7px 0}
+#fanTools{min-height:42px}
+#fanTrail span{display:inline-grid;place-items:center;border-radius:50%;width:min(6vw,24px);aspect-ratio:1;background:#ffffff1f;color:#132533;font-weight:700;font-size:13px}
+#fanTrail .now{background:#fff2c9}
+#panel #fanDetail{margin:5px auto 9px;min-height:2.8em;max-width:422px;line-height:1.4;text-wrap:balance;color:#dce9e8;font-size:15px}
+#fanTools,#riverButtons{flex-wrap:wrap}
+#fanTools button,#riverButtons button,#fanSound{min-height:42px;background:#2c424f;padding:8px 15px;border-radius:12px;font-size:14px;font-weight:650}
+#fanTools #fanGo,#fanTools #fanStart:last-of-type,#fanTools:has(#fanGo[hidden]) #fanStart,#riverButtons #riverExit{background:#ffcf83;color:#142637}
+#fanTools button:hover,#riverButtons button:hover,#fanSound:hover{box-shadow:inset 0 0 0 1px #ffc973}
+#fanTools button:disabled,#fanSound:disabled,#riverKeys button:disabled{opacity:.54;cursor:default}
+#fanTunes{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;margin:12px 0 0}
+#fanTunes button{min-height:38px;background:#243d46;color:#ffdd9c;border:1px solid #8e805c;border-radius:11px;font-weight:650;font-size:13px;padding:7px 11px}
+#fanTunes button:disabled{opacity:.53;cursor:default}
+#fanTunes button:hover{background:#3b5255}
+#fanLower{margin-top:8px;font-size:12px}
+#fanSound,#fanGift{background:transparent;color:#ffe1a9;min-height:36px;padding:4px 9px;font-size:13px}
+#hud:has(#riverLive:not([hidden]))>:not(#riverLive,#announce,#hint){display:none!important}
+#riverLive{position:absolute;inset:0;pointer-events:none}
+#riverButtons{position:absolute;top:15px;right:16px;padding:6px;border-radius:18px}
+#riverControls{position:absolute;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(398px,94vw);text-align:center;padding:10px 13px 12px;border-radius:20px}
+#riverStatus{font-weight:650;font-size:14px;margin-bottom:9px;color:#ffdc9b}
+@media(max-width:730px),(pointer:coarse){
+ #fanOpen{margin-top:6px;min-height:36px;padding:7px 10px;gap:5px;font-size:13px}
+ #fanOpen kbd{display:none}
+ #activities{width:max-content;gap:5px}
+ #fanMeta{font-size:12px;gap:3px}
+ #fanKeys,#riverKeys{gap:6px}
+ #riverButtons{max-width:96%;right:2%;top:10px;gap:4px}
+ #riverButtons button,#fanTools button{font-size:13px;padding:7px 10px}
+ #fanTools{gap:6px}
+}
+@media(max-width:510px){
+ #fanArt{width:calc(100% + 20px);margin-left:-10px}
+ #fanLower{justify-content:center;gap:3px;margin-top:4px}
+ #fanLower span{font-size:11px}
+ #fanGift,#fanSound{padding:3px 6px;font-size:12px}
+ #fanDetail{min-height:4.2em!important}
+ #fanMeta{justify-content:center;column-gap:12px}
+ #fanTrail{gap:3px}
+ #fanTunes button{font-size:12px;padding:5px 7px}
+ #panel #fanDetail{font-size:14px}
+}
+@media(max-height:560px) and (min-width:580px) {
+ #panel:has(#lesson:not([hidden])){width:min(890px,97vw);padding:10px 15px}
+ #panel:has(#lesson:not([hidden])) h2{font-size:21px}
+ #panel:has(#lesson:not([hidden])) header .eyebrow{display:none}
+ #lesson{display:grid;grid-template-columns:49% 49%;column-gap:2%;align-items:center}
+ #fanTunes{grid-column:1/-1;margin-top:5px}
+ #fanMeta,#fanLower{grid-column:1/-1;padding-top:2px;margin:0}
+ #fanArt{width:min(100%,78vh)}
+ #fanKeys button,#riverKeys button{min-height:38px}
+ #fanTrail{margin:2px 0}
+ #fanTools{min-height:34px}
+ #panel #fanDetail{font-size:13px;margin-bottom:5px}
+ #fanTools button,#riverButtons button{min-height:34px;padding:6px 10px;font-size:13px}
+ #riverButtons{top:6px;right:8px;padding:4px}
+ #riverControls{bottom:5px;padding:6px 10px;width:290px}
+ #riverStatus{margin-bottom:4px;font-size:12px}
+}
+#craneDock{position:absolute;left:32px;top:117px;border-radius:12px;background:#ffefd0;color:#2e2421;display:flex;gap:12px;align-items:center;padding:10px 14px;box-shadow:0 5px 18px #18151845;text-align:left;font-weight:700}
+#craneDock small{display:block;margin-top:3px;font-size:10px;letter-spacing:.13em;color:#973522;text-transform:uppercase}
+#craneDock kbd{color:#624638;border-color:#98794b80;box-shadow:0 1px #98794b80}
+#craneDock svg{width:37px;height:36px;stroke:none}
+#hud:has(#craneDock:not([hidden])) :is(#activities,#inspectBtn,#stats){display:none}
+#hud:has(#craneLive:not([hidden]))>:not(#craneLive,#announce){display:none!important}
+#craneLive,#craneField{position:absolute;inset:0;pointer-events:auto}
+#craneField{touch-action:none;background:linear-gradient(#080f1e80,transparent 24%,transparent 75%,#080e1e59);cursor:ew-resize}
+#craneHeader,#craneNav,#craneSlow,#craneSheet,#craneMessage{position:absolute;display:flex;align-items:center;background:#101d29f2;border:1px solid #fff2d43b;border-radius:16px;box-shadow:0 4px 17px #10141e30;font-variant-numeric:tabular-nums}
+#craneHeader{left:24px;top:21px;gap:16px;padding:9px 17px 12px;overflow:hidden;pointer-events:none}
+#craneScore span{font-size:10px;font-weight:750;color:#ffd897;text-transform:uppercase;letter-spacing:.13em;display:block}
+#cranePoints{font-size:25px;line-height:1.15}
+#craneCounts,#craneCounts>span{display:flex;align-items:center}
+#craneCounts{gap:11px}
+#craneCounts canvas{width:40px;height:40px}
+#craneCounts b{min-width:24px;font-size:15px}
+#craneCounts .folded b{color:#aff7c0;font-size:20px}
+#craneTrack,#craneSlow span{display:block;height:4px;overflow:hidden;background:#ffffff24}
+#craneTrack{position:absolute;bottom:0;left:0;right:0}
+#craneDistance,#craneFocus{display:block;height:100%;background:#ffd18a}
+#craneNav{right:24px;top:21px;gap:6px;padding:4px;border-radius:24px}
+#craneLive button{min-height:42px;border-radius:22px;padding:8px 16px;background-color:#ffffff17;font-weight:600;font-size:14px;touch-action:manipulation}
+#craneLive button:hover{background-color:#ffffff30}
+#craneLive #craneSlow{touch-action:none;background:#112838ee;bottom:26px;right:26px;padding:12px 20px;display:block;border-radius:17px}
+#craneSlow span{margin-top:7px;width:100%;border-radius:5px}
+#craneFocus{background:#95ece2}
+#craneSlow.held{color:#95ece2}
+#craneSlow.empty{color:#aeb5bc}
+#craneMessage,#craneSheet{left:50%;transform:translateX(-50%);bottom:26px;text-align:center}
+#craneMessage{padding:11px 17px;pointer-events:none;font-weight:650;color:#ffe0a0;white-space:nowrap}
+#craneLive.panelOpen #craneMessage{display:none}
+#craneSheet{touch-action:pan-y;overscroll-behavior:contain;display:block;padding:19px 25px 21px;width:min(440px,94vw);max-height:calc(100% - 122px);overflow:auto;text-wrap:pretty}
+#craneSheet h2{font:600 26px/1.08 Georgia,serif;color:#fff4d9;letter-spacing:-.025em}
+#craneSheet p{margin:9px auto;font-size:15px;line-height:1.35}
+#craneTip{font-size:13px;line-height:1.36;color:#bed5d7}
+#craneChoices{display:flex;justify-content:center;gap:7px;margin-top:14px;flex-wrap:wrap}
+#craneLive #craneGo{background:#ffd597;color:#1a2632;min-width:110px}
+#craneLive #craneNext{background:#19585c;color:#d7ffff}
+#craneLive #craneNext:hover{background:#27777b}
+#craneLive #craneGo:hover,#craneDock:hover{background:#ffe4ab}
+@media(max-width:820px),(pointer:coarse){
+ #craneDock{left:15px;top:79px;font-size:14px;padding:7px 11px;gap:8px}
+ #craneDock svg{width:29px;height:28px}
+ #craneHeader{left:10px;top:10px;padding:6px 10px 8px;gap:8px}
+ #craneCounts{gap:4px}
+ #craneCounts canvas{width:30px;height:30px}
+ #craneCounts b{font-size:13px;min-width:19px}
+ #craneNav{top:10px;right:10px;padding:3px;gap:3px}
+ #craneLive button{padding:6px 12px}
+ #craneLive #craneSlow{right:13px;bottom:16px;min-width:92px}
+ #craneMessage{bottom:19px;font-size:14px;padding:9px}
+}
+@media(pointer:coarse){#craneDock kbd,#craneSlow kbd{display:none}}
+@media(max-width:550px){
+ #craneRoute{display:none!important}
+ #cranePoints{font-size:17px}
+ #craneHeader{right:10px;justify-content:space-between}
+ #craneCounts{gap:15px}
+ #craneNav{top:65px}
+ #craneMessage{left:10px;transform:none;white-space:normal;max-width:calc(100vw - 150px)}
+ #craneSheet{bottom:15px;padding:15px 11px;max-height:calc(100% - 136px)}
+ #craneLive button{font-size:13px;padding:7px 10px}
+ #craneLive #craneGo{min-width:85px}
+}
+@media(max-height:530px) and (min-width:551px){
+ #craneSheet{left:12px;transform:none;width:min(330px,47vw);bottom:10px;max-height:calc(100% - 93px);padding:12px}
+ #craneSheet h2{font-size:21px}
+ #craneSheet p{font-size:13px;margin:6px 0}
+ #craneChoices{margin-top:8px}
+ #craneLive button{padding:6px 10px;font-size:13px}
+ #craneLive #craneGo{min-width:88px}
+}
+#cranePlan{margin-top:12px;border-top:1px solid #fffbdf33;padding-top:10px;font-size:13px}
+#cranePlanTitle{font-weight:600;color:#fff2d6}
+#cranePicks{margin:8px 0;display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:3px}
+#craneLive #cranePicks button{display:grid;gap:2px;padding:4px 0;border-radius:6px;place-items:center}
+#cranePicks b{color:var(--ink);font:normal 21px/1 Georgia,serif}
+#cranePicks span{font-size:11px}
+#cranePicks .missed{outline:1px dashed #ffc092b8;outline-offset:-1px}
+#craneTotals.solved{color:#9af9c5}
+#craneSheet:has(#cranePlan:not([hidden])){bottom:50%;transform:translate(-50%,50%);max-height:calc(100% - 210px)}
+@media(max-height:660px){
+ #craneSheet:has(#cranePlan:not([hidden])){bottom:9px;transform:translateX(-50%);max-height:calc(100% - 128px);padding:12px}
+ #craneSheet:has(#cranePlan:not([hidden])) #craneChoices{position:sticky;bottom:-12px;background:#12202d;padding:6px 0 10px}
+}
+@media(max-height:530px) and (min-width:551px){
+ #craneSheet:has(#cranePlan:not([hidden])){width:min(555px,96vw);left:50%;max-height:calc(100% - 83px)}
+ #craneSheet:has(#cranePlan:not([hidden])) #craneIntro{margin:5px auto}
+ #cranePlan{margin-top:6px;padding-top:6px}
+}
+#teaTrace{position:absolute;left:0;top:0;border-radius:7px;background:#15202ded;color:#ffebc4;padding:6px 9px;display:flex;align-items:center;gap:7px;white-space:nowrap;font-size:12px;font-weight:650;box-shadow:0 1px 7px #1e150e55;pointer-events:none}
+#teaTrace i{width:0;height:0;border:5px solid transparent;border-top:8px solid #ffc66e;border-bottom:0}
+#fanLower #fanSwap{background:#20455d;color:#ffe5a5;padding:9px 11px;border-radius:10px;font-weight:650;font-size:14px}
+#fanLower #fanSwap:hover{background:#32556a}
+#hud:has(#teaTrace:not([hidden])) #photoBook{display:none}
+/* Impact controls. The centre stays clear while aiming or carrying a prop. */
+#impactSwitch{position:absolute;right:25px;top:96px;display:flex;align-items:center;gap:9px;border-radius:24px;font-weight:650;font-size:14px;padding:10px 14px;min-height:43px;background:#ffd092;color:#16222a;box-shadow:0 3px 12px #0c172440}
+#impactSwitch kbd{color:inherit;background:#10151612;border:1px solid #10151633;box-shadow:none}
+#hud:not(.impact) #impactSwitch{top:146px}
+#hud:has(#rideHud:not([hidden])) #impactSwitch,#hud:has(#photoCue:not([hidden])) #impactSwitch,
+#hud.impact :is(#reticle,#streetActions,#inspectBtn,#teaButton,#activities,#craneDock,#guide,#photoCue,#togetherBtn){display:none!important}
+#hud.impact #impactSwitch{background:#101c28db;border:1px solid #fff6;color:white}
+#hud.impact #impactSwitch kbd{background:#fff1;border-color:#fff5}
+#impactDeck{--hot:#ffc275;--panel:#101c25ef;--line:#ffffff30}
+#impactReticle{position:absolute;top:50%;left:50%;width:30px;height:30px;transform:translate(-50%,-50%);color:white;filter:drop-shadow(0 1px 2px #131b29)}
+#impactReticle svg{width:100%;height:100%;stroke-width:1.5}
+#impactReticle.launcher{width:48px;height:48px;color:var(--hot)}
+#impactReticle:not(.launcher) circle{display:none}
+#impactReticle.struck{color:#ff7548}
+#impactFeed{position:absolute;top:calc(50% + 46px);left:50%;transform:translateX(-50%);color:#fff5d9;font-size:14px;letter-spacing:.035em;font-weight:700;white-space:nowrap;padding:7px 12px;border-radius:7px;background:#121d29d9}
+#impactDock{position:absolute;bottom:30px;left:50%;transform:translateX(-50%);display:flex;align-items:stretch;background:var(--panel);border:1px solid #ffffff52;padding:5px;gap:4px;border-radius:19px;box-shadow:0 5px 23px #0e172a44;backdrop-filter:blur(13px)}
+#impactDock button,#impactReset,#impactDrop{display:flex;position:relative;justify-content:center;align-items:center;gap:8px;white-space:nowrap;min-height:50px;border-radius:13px;background:transparent;font-size:14px;font-weight:650;padding:0 13px;touch-action:manipulation}
+#impactDock button:hover,#impactReset:hover{background:#ffffff1a}
+#impactDock svg,#impactSwitch svg{width:23px;height:23px;stroke-width:1.6}
+#impactDock [aria-pressed=true]{background:var(--hot);color:#14222b}
+#impactDock [aria-pressed=true] kbd{color:#20242a;box-shadow:none;border-color:#1e273261}
+#impactDock #impactTrigger{background:#bd462a;color:#fff8ee;overflow:hidden;min-width:130px}
+#impactDock #impactTrigger:hover{background:#d14f30}
+#impactReload{background:#ffce8c;height:3px;position:absolute;bottom:0;left:0;width:100%;transform-origin:left}
+#impactDeck #impactDrop{position:absolute;bottom:103px;left:50%;transform:translateX(-50%);background:var(--panel);min-height:38px}
+#impactDeck #impactReset{position:absolute;right:26px;bottom:32px;min-height:43px;background:var(--panel);border:1px solid #ffffff4f;border-radius:24px}
+#impactDeck #impactReset svg{width:17px;height:17px;color:var(--hot)}
+#impactHelp{position:absolute;bottom:99px;left:50%;transform:translateX(-50%);font-size:13px;font-weight:600;color:white;text-shadow:0 1px 4px #080e18,0 1px 8px #000;white-space:nowrap}
+#impactDeck:has(#impactDrop:not([hidden])) #impactHelp{display:none}
+@media(max-width:1120px){
+ #impactDock button{padding:0 9px;font-size:13px;gap:6px}#impactDock button svg{display:none}
+ #impactDeck #impactReset span{display:none}#impactDeck #impactReset{width:43px}
+ #impactDeck #impactTrigger{min-width:112px}
+}
+@media(max-width:935px),(pointer:coarse){
+ #impactHelp{display:none}#impactDock kbd,#impactSwitch kbd,#impactDrop kbd{display:none}
+ #impactDeck #impactDock button{padding:0 12px;min-height:46px;font-size:13px}
+ #impactDeck #impactTrigger{min-width:85px}
+ #impactSwitch,#hud:not(.impact) #impactSwitch{top:78px;right:20px;min-height:38px;font-size:12px;padding:7px 12px}
+ #hud:not(.impact) #impactSwitch{top:129px}
+ #impactDeck #impactReset{bottom:auto;right:19px;top:126px}
+ #impactDeck #impactDrop{bottom:94px}
+ #hud.impact #minimap{right:auto;left:18px;bottom:23px;width:105px;height:105px}#hud.impact #street{display:none}
+}
+@media(max-width:730px),(pointer:coarse){
+ #impactSwitch,#hud.impact #impactSwitch{top:61px;right:12px;min-height:39px;padding:7px 11px;gap:6px}
+ #impactSwitch svg{height:18px;width:18px}
+ #hud:not(.impact) #impactSwitch{top:106px}
+ #impactDeck #impactReset{top:61px;right:147px;min-height:39px;width:39px}
+ #impactDock{right:17px;bottom:22px;left:auto;transform:none;display:grid;grid-template-columns:1fr 1fr;gap:4px}
+ #impactDeck #impactDock button{min-width:80px;padding:0 8px;min-height:48px}
+ #impactDeck #impactDrop{bottom:141px;right:22px;left:auto;transform:none}
+ #hud.impact :is(#minimap,#street){display:none}
+ #impactFeed{font-size:12px;top:calc(50% + 31px)}
+ #hud.impact #hint{font-size:12px;top:109px}
+ #hud.impact #pad{left:18px;bottom:23px}
+}
+@media(max-height:470px){
+ #impactDeck #impactDock button{min-height:40px}#impactDeck #impactDrop{bottom:122px}
+ #impactDeck #impactFeed{top:65%}
+}
+#hud #activities,#hud #craneDock,#hud.impact #bikeTouch,#hud:has(#cycleHud:not([hidden])) #impactSwitch{display:none}
+#freeStops{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}
+#freeStops .back{padding:10px 16px;margin:0;font-size:14px;min-height:42px;font-weight:600;background:#2a424d;color:#fff2dd;border-radius:12px;border:1px solid #ffd49a59}
+#freeStops .back:is(:hover,:focus-visible){background:var(--gold);color:var(--ink)}
+#hud:not(.impact) #impactSwitch{top:96px}
+@media(max-width:730px),(pointer:coarse){
+ #hud:not(.impact) #impactSwitch{top:63px}
+ #hud #bikeTouch,#hud:has(#streetActions:not([hidden])) #bikeTouch{top:63px;bottom:auto;left:15px;min-height:39px}
+ #hud:has(#streetActions[data-vehicle]) #bikeTouch{display:none}
+}
+@media(max-height:460px){#hud:not(.impact) #impactSwitch,#hud #bikeTouch{top:60px}}
+
+@media(max-width:600px){#freeStops .back{padding:9px 7px;font-size:12px}#freeStops{gap:4px}#location{max-width:32vw}#location h1{font-size:18px}}
+@media(max-width:935px){#compass{display:none}}
+#impactDeck #impactAudio{position:absolute;right:26px;top:149px;padding:9px 14px;border-radius:22px;color:white;background:var(--panel);font-weight:600}
+#impactAudio[aria-pressed=true]{color:var(--hot)}
+#hud.impact #viewSwitch,#hud:has(#streetActions:not([hidden])) #guide{display:none}
+@media(max-width:935px),(pointer:coarse){#impactDeck #impactAudio{right:78px;top:126px}}
+@media(max-width:730px){#impactDeck #impactAudio{top:67px;left:14px;right:auto}}
+@media(min-width:730px) and (max-width:1070px){#compass{max-width:180px}}
+@media(max-width:460px){#actions{gap:3px}#actions .icon{width:33px;height:35px}#location{max-width:30vw}#location h1{font-size:15px}#location .eyebrow{font-size:8px}}
 </style>
 </head>
 <body>
-<canvas id="view" tabindex="0" aria-label="First-person street view. Walk with WASD. Click or drag to look around."></canvas>
+<canvas id="view" tabindex="0" aria-label="Street view. Walk with WASD. Change camera with Y. Click or drag to look around."></canvas>
 <div class="shade"></div>
 <main id="hud">
  <div id="stats" hidden aria-hidden="true"></div>
- <header id="location"><div class="eyebrow">TOKYO <i></i> @@JP@@</div><h1>Tokyo Walk</h1></header>
+ <header id="location"><div class="eyebrow">TOKYO <i></i> @@JP@@</div><h1>Tokyo Walk</h1>
+  <div id="activities">
+  <button id="fanOpen" aria-haspopup="dialog" hidden><kbd>L</kbd><span id="fanLabel">River lights</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 1 8Q12-3 23 8Z M12 21 6 5 M12 21V3M12 21l6-16M6 14q6-5 12 0"/></svg></button>
+  <button class="glass" id="photoBook" aria-haspopup="dialog" hidden><kbd>I</kbd><span id="photoLabel">Photo walk</span><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+  </div>
+ </header>
+ <button id="photoCue" class="glass" hidden><i id="photoDirection" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 21 12 16 3 21Z" fill="currentColor"/></svg></i><span><small id="photoStage"></small><strong id="photoSubject"></strong><span id="photoTip"></span></span><b><kbd>P</kbd><span id="photoAction"></span></b></button>
+ <div id="photoFocus" hidden><i></i></div>
+ <div id="photoProof" hidden role="status"><img id="proofImage" alt=""><b id="proofTitle"></b><span id="proofDetail"></span></div>
  <canvas id="compass" width="612" height="100" aria-label="Compass"></canvas>
  <nav id="actions">
+  <button id="viewSwitch" class="glass icon" title="Change view (Y)" aria-label="Switch first and third person"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 21v-7H5V9a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5h-3v7M12 16v5"/><circle cx="12" cy="3.5" r="2.5"/></svg></button>
   <button id="mapBtn" class="glass icon" title="Ward map (M)" aria-label="Ward map"><svg viewBox="0 0 24 24"><path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15m6-12v15"/></svg></button>
   <button id="lightBtn" class="glass icon" title="Change light (N)" aria-label="Change light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg></button>
   <button id="togetherBtn" class="glass icon" title="Walk together (J)" aria-label="Walk together"><svg viewBox="0 0 24 24"><circle cx="8.5" cy="7" r="3"/><circle cx="16.5" cy="8.5" r="2.5"/><path d="M3 20c0-3.6 2.4-6 5.5-6s5.5 2.4 5.5 6M14 14.6c.8-.4 1.6-.6 2.5-.6 2.6 0 4.5 2 4.5 5"/></svg></button>
@@ -220,15 +572,47 @@ dt{text-align:right}dd{margin:0}
  <button id="bikeTouch" class="glass" hidden>Bike</button>
  <section id="cycleHud" class="glass" aria-label="City bike" hidden>
   <div><b id="cycleSpeed"></b><span id="cycleTrip"></span></div>
-  <button id="cycleBell"><kbd>E</kbd> Bell</button>
+  <button id="cycleBell"><kbd>E</kbd> <span id="bellLabel">Bell</span></button>
   <button id="cycleExit">Dismount</button>
  </section>
- <section id="rideHud" class="glass" aria-label="Sumida Sprint" hidden>
-  <div id="rideTitle"><b>SUMIDA SPRINT</b><strong id="rideTime"></strong><span id="rideSpeed"></span></div>
-  <div id="rideBar"><div id="rideTrack"></div><i id="ridePace" hidden></i></div>
-  <div id="rideNote"></div><div id="rideInfo"></div>
-  <div id="rideButtons"><button id="rideRetry" hidden>Race again</button><button id="rideExit">Dismount</button></div>
+ <button id="craneDock" hidden><svg viewBox="0 0 46 42" aria-hidden="true"><path fill="#be3a2a" d="M1 8 19 15 33 1 30 17 45 12 26 30 17 27Z"/><path fill="#ff9965" d="M1 8 24 22 26 30 17 27Z"/><path fill="#832326" d="m19 15 6 7 8-21Z"/><path fill="#dc4730" d="m17 27 2-12 6 7 5 17Z"/></svg><span>Paper flight<small>Paper wishes</small></span><kbd>E</kbd></button>
+ <section id="craneLive" hidden aria-label="Paper wishes">
+  <div id="craneField"></div>
+  <div id="craneHeader">
+   <div id="craneScore"><span id="craneRoute">Paper wishes</span><strong id="cranePoints">0</strong></div>
+   <div id="craneCounts" aria-label="Cranes">
+    <span id="sealBird0"><canvas width="64" height="64" id="birdArt0" aria-label="Sun"></canvas><b id="countBird0"></b></span>
+    <span id="sealBird1"><canvas width="64" height="64" id="birdArt1" aria-label="Moon"></canvas><b id="countBird1"></b></span>
+    <span id="sealBird2"><canvas width="64" height="64" id="birdArt2" aria-label="Blossom"></canvas><b id="countBird2"></b></span>
+   </div>
+   <div id="craneTrack"><i id="craneDistance"></i></div>
+  </div>
+  <div id="craneNav"><button id="cranePause">Pause</button><button id="craneLeave">Return</button></div>
+  <div id="craneMessage" role="status"></div>
+  <button id="craneSlow" aria-pressed="false">Slow <kbd>Space</kbd><span><i id="craneFocus"></i></span></button>
+  <div id="craneSheet">
+   <h2 id="craneTitle"></h2>
+   <p id="craneIntro"></p><div id="craneTip"></div>
+   <div id="cranePlan" hidden>
+    <strong id="cranePlanTitle"></strong>
+    <div id="cranePicks"><button id="cranePick0"><b></b><span></span></button><button id="cranePick1"><b></b><span></span></button><button id="cranePick2"><b></b><span></span></button><button id="cranePick3"><b></b><span></span></button><button id="cranePick4"><b></b><span></span></button><button id="cranePick5"><b></b><span></span></button><button id="cranePick6"><b></b><span></span></button><button id="cranePick7"><b></b><span></span></button><button id="cranePick8"><b></b><span></span></button></div>
+    <div id="craneTotals" aria-live="polite"></div>
+   </div>
+   <div id="craneChoices"><button id="craneGo">Launch</button><button id="craneNext" hidden>New route</button><button id="craneRetry" hidden>Fly again</button><button id="craneGust" hidden>Try gusts</button></div>
+  </div>
  </section>
+ <section id="riverLive" aria-label="Sumida fireworks" hidden>
+  <div id="riverButtons" class="glass"><button id="riverReplay">Replay</button><button id="riverPause">Freeze</button><button id="riverPhoto">Save card</button><button id="riverExit">Return</button></div>
+  <div id="riverControls" class="glass"><div id="riverStatus" role="status"></div><div id="riverKeys"><button id="burst0">1</button><button id="burst1">2</button><button id="burst2">3</button><button id="burst3">4</button><button id="burst4">5</button></div></div>
+ </section>
+ <section id="rideHud" class="glass" aria-label="Sumida Sprint" hidden>
+  <div id="rideTitle"><b id="rideName">SUMIDA SPRINT</b><strong id="rideTime"></strong><span id="rideSpeed"></span></div>
+  <div id="rideBar"><div id="rideTrack"></div><i id="ridePace" hidden></i></div>
+  <div id="rideLine" hidden><div id="rideLane"><div id="rideTarget"><i id="rideSweet"></i></div><i id="rideRider"></i></div><span id="rideDistance"></span></div>
+  <div id="rideNote"></div><div id="rideInfo"></div><div id="rideAdvice" hidden></div>
+  <div id="rideButtons"><button id="rideRetry" hidden>Race again</button><button id="rideSwitch" title="Switch courses before or after a run (D-pad left)">Daily slalom</button><button id="rideExit">Dismount</button></div>
+ </section>
+ <div id="teaTrace" hidden><i></i><span></span></div>
  <button id="teaButton" class="glass" aria-haspopup="dialog" hidden><kbd>T</kbd><span>Tea delivery</span></button>
  <div id="soundCaption" role="status" hidden></div>
  <div id="conversation" class="glass" role="status" aria-live="polite" hidden><span id="speaker"></span><span id="speech"></span></div>
@@ -238,6 +622,21 @@ dt{text-align:right}dd{margin:0}
   <button class="glass" id="dropItem" hidden><kbd>X</kbd><span>Drop can</span></button>
   <button class="glass" id="cancelCarry" aria-label="Return tea to the counter" hidden><kbd>Esc</kbd><span>Return tea</span></button>
  </div>
+ <button class="glass" id="impactSwitch" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8h16l-4-4M22 16H6l4 4"/></svg><span id="impactMode">Impact mode</span><kbd>0</kbd></button>
+ <section id="impactDeck" hidden aria-label="Impact controls">
+  <div id="impactReticle"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="12"/><path d="M18 2v8m0 16v8M2 18h8m16 0h8"/><path d="M18 18h.01" stroke-width="4"/></svg></div>
+  <div id="impactFeed" hidden role="status"></div>
+  <div id="impactHelp">WASD to move · Drag to aim · Click to attack</div>
+  <button id="impactDrop" hidden>Drop <kbd>X</kbd></button>
+  <div id="impactDock">
+   <button id="impactFists" aria-pressed="true" title="Choose fists (1)"><svg viewBox="0 0 24 24"><path d="M5 13V7a2 2 0 0 1 4 0V5a2 2 0 0 1 4 0v1a2 2 0 0 1 4 0v2a2 2 0 0 1 4 0v6l-3 5v2H8v-2l-5-6a2 2 0 0 1 2-3l5 3m-1-6v3m4-4v4m4-2v3M9 18h8"/></svg>Fists <kbd>1</kbd></button>
+   <button id="impactTube" aria-pressed="false" title="Choose bazooka (2)"><svg viewBox="0 0 24 24"><path d="m3 13 13-8 3 5-13 8zM2 12l5 8m11-16 4-1-1 5M10 16l2 4 3-2-2-4M7 9 6 7l4-2 1 2"/></svg>Bazooka <kbd>2</kbd></button>
+   <button id="impactGrab" title="Grab or throw (E or right click)"><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M8 5l8 5"/></svg><span id="impactPick">Grab</span> <kbd>E</kbd></button>
+   <button id="impactTrigger"><span id="impactShoot">Punch</span> <kbd>Space</kbd><i id="impactReload"></i></button>
+  </div>
+  <button id="impactAudio" class="glass" aria-pressed="false">Sound off</button>
+  <button id="impactReset" title="Restore the city" aria-label="Restore the city"><svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1 7M3 3v7h7"/></svg><span>Restore city</span></button>
+ </section>
  <div id="reticle"></div>
  <button id="minimap" aria-label="Open ward map" title="Map (M)"><canvas id="mini" width="360" height="360"></canvas></button>
  <div id="street">Tokyo</div>
@@ -256,14 +655,44 @@ dt{text-align:right}dd{margin:0}
  <section id="panel" role="dialog" aria-modal="true" aria-labelledby="panelTitle">
   <header><div><div class="eyebrow">Tokyo · @@JP@@</div><h2 id="panelTitle"></h2></div>
   <button class="glass icon" id="closeBtn" aria-label="Return to walk"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></header>
+  <div id="lesson" hidden>
+   <div id="fanMeta"><span id="fanEdition"></span><span id="fanScore"></span></div>
+   <div id="instrument">
+    <canvas id="fanArt" width="1680" height="784" aria-hidden="true"></canvas>
+    <div id="fanKeys" role="group" aria-label="Five notes from left to right"><button id="fanKey0">1</button><button id="fanKey1">2</button><button id="fanKey2">3</button><button id="fanKey3">4</button><button id="fanKey4">5</button></div>
+   </div>
+   <div>
+    <div id="fanTrail" aria-hidden="true"></div>
+    <div id="fanLine" role="status" aria-live="polite" tabindex="-1"></div>
+    <p id="fanDetail"></p>
+    <div id="fanTools"><button id="fanStart"></button><button id="fanGo" hidden>Visit river at night</button><button id="fanCompose" hidden>Write a song</button></div>
+   </div>
+   <div id="fanTunes" role="group" aria-label="Street tunes" hidden><button id="fanTune0"></button><button id="fanTune1"></button><button id="fanTune2"></button></div>
+   <div id="fanLower"><button id="fanGift">Earn a fan · Tea for two</button><span id="fanFinale" hidden></span><button id="fanSwap" hidden></button><button id="fanSound" aria-pressed="false">Sound off</button></div>
+  </div>
+  <div id="album" hidden>
+   <div id="albumReview" hidden>
+    <button id="albumKeep"><img id="albumOld" alt="Previous photo"><strong>Keep original</strong><small id="albumOldInfo"></small></button>
+    <button id="albumReplace"><img id="albumNew" alt="New photo"><strong>Use new photo</strong><small id="albumNewInfo"></small></button>
+   </div>
+   <div id="albumTop"><b id="albumProgress"></b><p id="albumStorage"></p></div>
+   <canvas id="albumPaper" width="2000" height="1350" aria-label="Your Asakusa print sheet" hidden></canvas>
+   <div id="albumBody"><div id="albumCards" role="group" aria-label="Choose a subject"></div>
+   <div id="albumBrief">
+    <div><strong id="albumTitle"></strong><p id="albumClue"></p><p id="albumSeal"></p></div>
+    <div id="albumGo"><button id="albumWalk">Guide me on foot</button><button id="albumTravel"></button></div>
+   </div>
+   </div><div id="albumTools"><button id="albumBack" hidden>Back to album</button><button id="albumPreview">Preview sheet</button><button id="albumCats">Find lucky cats</button><button id="albumPause">End photo walk</button><button id="albumVisit">Visit the exhibition</button><button id="albumSave">Save print sheet</button></div>
+  </div>
   <div id="teaJournal" hidden>
    <div id="teaNote"><div id="teaStamp" hidden>招待<br>Invitation</div><div id="teaFrom"></div><p id="teaStory"></p></div>
    <div id="teaChoices" role="group" aria-describedby="teaStory"></div>
   </div>
   <div id="mapLayout">
+   <nav id="freeStops" aria-label="Free roam"><button class="back" id="carMap">Parked car</button><button class="back" id="cycleMap">Street bicycle</button><button class="back" id="homeMap">Open home</button></nav>
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
    <div id="destinations"><p>Select a stop or tap any street on the map.</p><label id="guideRow"><input type="checkbox" id="guideMe"> Guide me there</label><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
-   <p id="share"><button class="back" id="printMap" hidden>Photo walk</button> <button class="back" id="printCard" hidden>Save postcard</button> <button class="back" id="marketMap" hidden>Market walk</button> <button class="back" id="bikeMap" hidden>Cycle from here</button> <button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
+   <p id="share"><button class="back" id="craneMap" hidden>Paper wishes</button> <button class="back" id="fanMap" hidden>River lights</button> <button class="back" id="albumMap" hidden>Six postcards</button> <button class="back" id="printMap" hidden>Photo walk</button> <button class="back" id="printCard" hidden>Save postcard</button> <button class="back" id="marketMap" hidden>Market walk</button> <button class="back" id="bikeMap" hidden>Cycle from here</button> <button class="back" id="rideMap" hidden>Sumida Sprint</button> <button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
   <div id="together" hidden>
@@ -313,12 +742,19 @@ dt{text-align:right}dd{margin:0}
     <button id="restoreKeys">Reset keys</button>
    </details>
    <dl>
+    <dt><kbd>0</kbd> Impact</dt><dd>Switch between Impact and a regular walk. Walk mode restores the city. Combat is local to this session.</dd>
+    <dt><kbd>1</kbd> <kbd>2</kbd></dt><dd>Choose fists or bazooka. Aim with the centre dot and click or hold Space. Land three quick hits for a knockdown. Rockets reload automatically.</dd>
+    <dt><kbd>E</kbd> Grab</dt><dd>In Impact, aim within 8 m and press E or right-click. Press again or attack to throw. X drops the object. Red drums explode on impact.</dd>
+    <dt>Gamepad</dt><dd>Press the right stick to switch modes. In Impact use RT to attack, A to grab or throw and either bumper to change weapons. B drops or exits.</dd>
     <dt><kbd>Q</kbd> or LB</dt><dd>Look closer at a drink. Drag sideways or use the look controls to turn it. Use the action button to lower it.</dd>
     <dt><kbd>X</kbd> or RB</dt><dd>Drop a can or the small carton beside the Kaminarimon machines. Look down and use the action to pick it up.</dd>
     <dt>Shop samples</dt><dd>Tap a cup, caddy or vase on a wooden stand, or aim at it and press E or gamepad A. Drag, use the arrow keys or move the right stick to turn it. Use again to put it back.</dd>
     <dt>Talk</dt><dd>Look at a shopkeeper in Nakamise and choose Talk or press A on a gamepad. Say goodbye or walk away to leave.</dd>
+    <dt>Open homes</dt><dd>Walk through a timber doorway with a lit brass plaque, or choose Open home on the map. Look at the resident and press E to say hello.</dd>
+    <dt>Drive or ride</dt><dd>Face a parked car or bicycle and press E or A. Hold back to brake then reverse slowly. Tap Horn or Bell to signal. V, Esc or gamepad B parks.</dd>
+    <dt>Camera · <kbd>Y</kbd> or RT</dt><dd>Follow your character or look through their eyes. Close interactions and aiming use first person.</dd>
     <dt id="rideKeys" hidden><kbd>V</kbd> City bike</dt><dd>Start here with <kbd>V</kbd>, D-pad right or Bike. Steer with <kbd>A</kbd>/<kbd>D</kbd>, pedal with <kbd>W</kbd> and brake with <kbd>S</kbd>, or use the left stick. <kbd>E</kbd> or gamepad A rings the bell. Esc or gamepad B dismounts.</dd>
-    <dt><kbd>B</kbd> Race</dt><dd>Start or retry with <kbd>B</kbd> or D-pad down. Pedal forward and steer sideways through the flags. Brake by pulling back. A miss costs 1.5 seconds. Clear all 12 gates under 27 seconds for gold. Esc or gamepad B dismounts.</dd>
+    <dt><kbd>B</kbd> Race</dt><dd>Start or retry with <kbd>B</kbd> or D-pad down. Choose Daily slalom or press Space or D-pad left at the start or finish. The bright band is the perfect line. Misses cost 1.5 seconds. In slalom the finish adds 0.6 seconds per metre off centre. Pedal forward and steer sideways through the flags. Brake by pulling back. Clear all 12 gates under 27 seconds for gold. Esc or gamepad B dismounts.</dd>
     <dt><kbd>T</kbd> Tea delivery</dt><dd>Visit Nami under the navy curtains in Nakamise. Use D-pad up or Tea delivery on the map. Choose a route with arrows and Enter or D-pad and A. Look down by the cups to take the tin. Pause to free your hands or resume from the same menu. Return tea, Esc or B sends the tin back.</dd>
     <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Sip on a bench, then recycle the can in a blue-banded bin. Esc or B puts a drink away or gets you up.</dd>
     <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back or right</dd>
@@ -330,7 +766,10 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>N</kbd> &nbsp; <kbd>?</kbd></dt><dd>Change light or show controls</dd>
     <dt>Map</dt><dd>Type to find a stop, tick "Guide me there on foot" to walk to a stop or a tapped street, or copy a link to your spot</dd>
     <dt><kbd>G</kbd></dt><dd>Walk to the nearest stop you have not visited</dd>
-    <dt><kbd>P</kbd></dt><dd>Save a photo of the view. Press H first to hide the display</dd>
+    <dt><kbd>E</kbd> Paper wishes</dt><dd>At the gate, fly the crane to Nami or start from the map. Steer with ← → or drag. Three matching seals fold a crane. Hold Space to slow, M to pause, R to retry, Esc to return. Enter launches or lands. At the finish, use 1–9 to plan a retry, G to switch winds or F for a new route after a full flock.</dd>
+    <dt><kbd>L</kbd> River lights</dt><dd>Play Isao’s fan with 1–5 or tap a note. D-pad left opens the lesson, then move with the D-pad and select with A. Repeat three melodies for the fireworks. Freeze the display with Space, replay with R, save a postcard with P and return with Esc. Ring the chimes at the gate, pagoda and Ueno Park to collect tunes. Look across the water near the Sumida stop at night to see your song again on foot.</dd>
+    <dt><kbd>I</kbd> Album</dt><dd>Choose Six postcards on the map. Choose a scene, then frame it and use the camera, P or gamepad X. Pick up a piece of pottery with Use. Save the sheet from the album.</dd>
+    <dt><kbd>P</kbd></dt><dd>Outside the photo walk, save a full-size PNG of the view.</dd>
     <dt><kbd>E</kbd></dt><dd>Inspect a sign when a prompt appears</dd>
     <dt><kbd>J</kbd></dt><dd>Walk together with another window on this computer</dd>
     <dt><kbd>Esc</kbd></dt><dd>Release the mouse or close a menu</dd>
@@ -342,4 +781,7 @@ dt{text-align:right}dd{margin:0}
   <footer>Adapted from the <a href="https://github.com/gsi-cyberjapan/gsimaps-vector-experiment" target="_blank" rel="noopener">GSI Vector Tile Experiment</a> and <a href="https://github.com/niiyz/JapanCityGeoJson" target="_blank" rel="noopener">MLIT administrative boundaries via JapanCityGeoJson</a>. @@SURVEY@@ Façades and landmarks are interpreted. Sky and surfaces by Poly Haven.</footer>
  </section>
 </div>
-<div id="loading"><div class="eyebrow">Tokyo · @@JP@@</div><strong>@@WARD@@ Ward</strong><div id="loadBar" role="progressbar" aria-labelledby="loadText" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div><p id="loadText" role="status">Opening Tokyo…</p></div>
+<div id="loading"><div class="eyebrow">Tokyo · @@JP@@</div><strong>@@WARD@@ Ward</strong>
+<div id="loadCards" aria-hidden="true" hidden></div>
+<p id="loadStory" hidden></p>
+<div id="loadBar" role="progressbar" aria-labelledby="loadText" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div><p id="loadText" role="status">Opening Tokyo…</p></div>

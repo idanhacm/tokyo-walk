@@ -296,7 +296,10 @@ function tenantBlade(x, y0, y1, d, frame, uv, thick = 0.2, r = random(7), kind =
 // The vertical sign of a shop (house() in src/city.js), x along the wall: a
 // lightbox over the shop front from 3.45 m, its picture one of the vertical
 // sign layers.
-function shopBlade(x, k, seed) {
+function shopBlade(...args) {
+  return cityPart('Sign', () => drawShopBlade(...args));
+}
+function drawShopBlade(x, k, seed) {
   const r = random((seed * 131 + Math.round(x * 97) + 17) >>> 0);
   signBlade(x, 3.42, 6.18, 0.1, 0.84, 0.17, Math.floor(r() * 4), [['signv' + k, [1, 1, 0, 0], r() < 0.2 ? signKind.painted : signKind.box, r(), 3.42, 6.18]], r);
 }

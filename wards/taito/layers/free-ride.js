@@ -12,10 +12,12 @@ function bikeOdometer() {
 }
 function bikeCheckpoint() {
   const r=sprint.run;
+  if(r.car)return;
   try { localStorage.setItem('tokyo-walk:taito:cycled',r.total.toFixed(2)); }
   catch {}
 }
 function bikeMount(parked=false) {
+  if(typeof impact==='object' && impact.active)impactMode(false);
   if(streetRiding()) return sprintEnd();
   if(sprint.active) return;
   menu();
@@ -26,6 +28,7 @@ function bikeMount(parked=false) {
   if(!bikeSpace(player.x,player.z,heading))
     return hint('Turn towards open ground or walk a few steps first');
   sprint.kit??=sprintKit();
+  if(!parked && sprint.loan){sprint.loan.borrowed=false;sprint.loan=null;bicycleStream();}
   if(sprint.parked) sprint.parked.visible=false;
   player.yaw=heading;
   const r=sprint.run={free:true,heading,look:0,m:0,total:bikeOdometer(),
@@ -37,7 +40,7 @@ function bikeMount(parked=false) {
   $('hud').hidden=$('cycleHud').hidden=false;
   bikePose(r);
   bikeHud(r);
-  hint('Pedal forward · Steer sideways · Pull back to brake');
+  hint('Pedal forward · Steer sideways · Hold back to brake, then reverse');
   dirty=true;
 }
 function bikePose(r) {
@@ -45,7 +48,7 @@ function bikePose(r) {
   const x=Math.sin(r.heading),z=-Math.cos(r.heading);
   bike.position.set(player.x+x*.36,.026,player.z+z*.36);
   bike.rotation.set(0,Math.PI-r.heading,reduced?0:r.lateral*.052,'YXZ');
-  axles[1].rotation.x=axles[2].rotation.x=r.m/.33;
+  axles[1].rotation.x=axles[2].rotation.x=(r.roll||0)/.33;
   axles[1].rotation.order='YXZ';
   axles[1].rotation.y=r.bar;
   axles[3].rotation.x=r.crank;
@@ -56,7 +59,7 @@ function bikeHud(r) {
   r.stamp=metres;
   r.displaySpeed=speed;
   r.note=r.blocked;
-  $('cycleSpeed').textContent=speed+' km/h';
+  $('cycleSpeed').textContent=(speed<0?'R ':'')+Math.abs(speed)+' km/h';
   $('cycleTrip').textContent=r.blocked || (metres<1000 ? metres+' m' : (metres/1000).toFixed(2)+' km');
 }
 // Test the rear wheel, frame, bars and front wheel. Use the same scene
@@ -102,7 +105,7 @@ function bikeNeighbours(r) {
 function bikeTraffic(r,x,z,heading) {
   // A swept front-wheel probe against oriented vehicle bodies. A person
   // stepping up beside a stopped bike must still let the rider turn away.
-  const fx=Math.sin(heading),fz=-Math.cos(heading);
+  const sign=r.speed<0?-1:1,fx=sign*Math.sin(heading),fz=-sign*Math.cos(heading);
   for(const p of r.near) {
     const dx=p.x-x,dz=p.z-z;
     if(p.len && p.wid) {
@@ -118,6 +121,10 @@ function bikeTraffic(r,x,z,heading) {
 }
 function bikeBell() {
   const r=sprint.run;
+  if(r.car){
+    if(r.bell<=0){streetSound('horn',0,.8); r.bell=.8;}
+    return;
+  }
   if(r.bell>.85) return;
   r.bell=1.45;
   soundAt('cycleBell',player,.75);
@@ -154,6 +161,7 @@ function bikeGiveWay(a,ux,uz) {
 function bikeStep(dt,pedal,steer) {
   const r=sprint.run;
   if(dt<=0) return;
+  if(r.car)return driveStep(r,dt,pedal,steer);
   const before=r.m,heading=r.heading,bar=r.bar,oldLook=r.look||0;
   r.bell=Math.max(0,r.bell-dt);
   if(r.reply && (r.reply.wait-=dt)<=0) {
@@ -175,6 +183,7 @@ function bikeStep(dt,pedal,steer) {
   steer=clamp(steer,-1,1);
   if(Math.abs(steer)<.035) steer=0;
   if(Math.abs(pedal)<.035) pedal=0;
+  if(pedal>=0)r.back=0;
   if(!pedal && !steer && !r.speed && !bar && (!oldLook || reduced)) {
     if(r.blocked) { r.blocked=''; bikeHud(r); }
     return;
@@ -185,10 +194,16 @@ function bikeStep(dt,pedal,steer) {
   const n=Math.max(1,Math.ceil(dt*60)),h=dt/n;
   for(let i=0;i<n;i++) {
     const thrust=pedal>0 ? 3.65*pedal : pedal*(7.8-1.65*wet)-.39;
-    r.speed=clamp(r.speed+(thrust-.047*r.speed*r.speed)*h,0,8.8);
+    if(pedal<0 && r.speed<=0) {
+      // Allow time to stop at a junction before walking the bike back.
+      r.back=(r.back||0)+h;
+      if(r.back>.38)r.speed=Math.max(-1.55,r.speed+h*2.1*pedal);
+    } else if(r.speed<0) {
+      r.speed=Math.min(0,r.speed+h*(2.9+4*pedal));
+    } else r.speed=clamp(r.speed+(thrust-.047*r.speed*r.speed)*h,0,8.8);
     r.bar+=(-.44*steer-r.bar)*(1-Math.exp(-h*11));
     if(Math.abs(r.bar)<.0004 && !steer) r.bar=0;
-    const yaw=-r.bar*4.65/(1+(.115+.035*wet)*r.speed);
+    const yaw=-r.bar*(r.speed<0?-1.75:4.65)/(1+(.115+.035*wet)*Math.abs(r.speed));
     const next=r.heading+yaw*h;
     if(yaw && (r.speed || bikeSpace(player.x,player.z,next))) r.heading=next;
     if(!r.speed) continue;
@@ -203,8 +218,9 @@ function bikeStep(dt,pedal,steer) {
     }
     player.x=x;
     player.z=z;
-    r.m+=d;
-    r.total+=d;
+    r.roll=(r.roll||0)+d;
+    r.m+=Math.abs(d);
+    r.total+=Math.abs(d);
     if(pedal>0) r.crank+=d/1.32;
   }
   r.lateral=clamp(-r.bar*r.speed,-3,3);
@@ -231,6 +247,7 @@ function bikeStand() {
   const group=new T.Group();
   for(const pivot of sprint.kit.axles) {
     const part=pivot.clone();
+    part.visible=true;
     part.rotation.set(0,0,0);
     part.children[0].castShadow=true;
     group.add(part);

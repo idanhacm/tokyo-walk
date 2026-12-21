@@ -220,7 +220,12 @@ varying vec2 vUv;
 #ifdef PREFILTER
 #define TAP vec3
 uniform vec2 viewScale,viewLimit;
-vec3 tap(float x,float y){return texture2D(source,min((vUv+vec2(x,y)*texel)*viewScale,viewLimit)).rgb;}
+// One invalid HDR sample at a grazing angle would propagate across all
+// six bloom levels. Limit it here before it reaches the exposure meter.
+vec3 tap(float x,float y){
+  vec3 c=texture2D(source,min((vUv+vec2(x,y)*texel)*viewScale,viewLimit)).rgb;
+  return any(isnan(c)) ? vec3(0.) : clamp(c,0.,4096.);
+}
 #else
 #define TAP vec4
 vec4 tap(float x,float y){return texture2D(source,vUv+vec2(x,y)*texel);}
@@ -424,6 +429,7 @@ void main(){
   vec3 rt=viewTap(vUv+vec2(viewTexel.x,0.)),lf=viewTap(vUv-vec2(viewTexel.x,0.));
   float zd=texture2D(depth,min(vUv*viewScale,viewLimit)).r;
 #endif
+  if(any(isnan(c)) || any(isinf(c)))c=vec3(0.);
   vec3 lo=min(c,min(min(up,dn),min(rt,lf))),hi=max(c,max(max(up,dn),max(rt,lf)));
   // A lens resolves fine, faint detail but cannot draw a hard edge between
   // light and dark as crisply as a renderer: sharpen where the neighbours

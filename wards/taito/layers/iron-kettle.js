@@ -3,10 +3,13 @@
 // a rounded body, an inset lid with a knob, an arched bail handle on two lugs
 // and a short open spout. Original, unbranded geometry in the stall's batch.
 // (x, z) is the kettle centre in the stall frame and y the counter surface.
-function ironKettle(x, y, z) {
-  const iron = 0x2f2b28,
-    rim = 0x4b453e, // lid rim and spout lip catch a little more light
-    bail = 0x3d3833;
+function ironKettle(...args) {
+  return cityPart('Kettle', () => drawIronKettle(...args));
+}
+function drawIronKettle(x, y, z) {
+  const iron = 0x494749,
+    rim = 0x96836a, // lid rim and spout lip catch a little more light
+    bail = 0x68605b;
   // Tube along a polyline with a round cross-section of `sides` faces.
   function tube(points, radius, tint, sides = 6) {
     for (let i = 0; i < points.length - 1; i++) {
@@ -87,4 +90,73 @@ function ironKettle(x, y, z) {
     rim,
   );
   pole(x + 0.183, y + 0.1, z, 0.008, 0.004, 0x0d0c0b, 6); // dark opening
+}
+
+// Tasting counter. A braided trivet supports the iron body and a folded
+// indigo cloth catches drips from the yunomi. Keep the parcel tray clear.
+function tastingSet(...args) {
+  return cityPart('Tea set', () => drawTastingSet(...args));
+}
+function drawTastingSet(x,z) {
+  const ink=0x304863, whiteGlaze=0xe3e6ce;
+  floor(x,.961,z,1.42,2.26,0xe4ccb0,'joinery',1.78);
+  box(x,.963,z,.81,.006,.98,ink);
+  for(const s of [-1,1]) for(const d of [.433,.454])
+    box(x,.969,z+d*s,.81,.001,.006,0xc7c3a2);
+  for(let i=-7;i<=7;i++) for(const s of [-1,1])
+    at(x+i*.051,z+.403*s,.785,()=>box(0,.969,0,.018,.001,.018,0xd6cfaa));
+  pole(x,.97,z,.183,.013,0x956840,32);
+  for(let j=0;j<7;j++) pole(x,.983+j*.00065,z,.18-j*.012,.00065,j%2?0xc2996b:0xe6c188,32);
+  // Offset the spout from the normal viewing axis so its profile is visible.
+  at(x,z,-1.11,()=>ironKettle(0,.988,0));
+  for(const side of [-1,1]){
+    const u=x+(side===1?.18:.055),v=z+.322*side;
+    pole(u,.97,v,.085,.006,0x7c4927,20,.093);
+    pole(u,.976,v,.032,.016,whiteGlaze,16,.037);
+    pole(u,.992,v,.037,.053,whiteGlaze,16,.049);
+    pole(u,1.045,v,.049,.006,ink,16,.05);
+    pole(u,1.051,v,.05,.009,whiteGlaze,16);
+    pole(u,1.06,v,.043,.0006,0x9a9b36,16);
+    pole(u-.015,1.0608,v-.019,.004,.0003,0xf1f2cd,8);
+  }
+  const [sx,sz]=world(x+.081,z-.163);
+  kettleSteam(sx,sz);
+}
+// One translucent, depth-tested wisp. Life time freezes with the street.
+// The base is anchored at the physical lip, outside the handle.
+function kettleSteam(x,z) {
+  const mat=new T.ShaderMaterial({
+    uniforms:{t:lifeTime},
+    vertexShader:`
+      varying vec2 coord;
+      void main(){
+        coord=uv;
+        vec4 p=modelViewMatrix*vec4(0.,0.,0.,1.);
+        p.x+=position.x;
+        p.xyz+=mat3(viewMatrix)*vec3(0.,position.y,0.);
+        gl_Position=projectionMatrix*p;
+      }`,
+    fragmentShader:`
+      uniform float t;
+      varying vec2 coord;
+      void main(){
+        float y=coord.y, x=coord.x-.5;
+        float a=0.;
+        for(int n=0;n<3;n++){
+          float i=float(n), phase=11.*y-1.8*t+i*1.7;
+          float u=x-y*(.066*sin(phase)+.115*sin(3.*y+t*.47+i*.4));
+          float w=.014+y*(.07+i*.02);
+          a+=exp(-u*u/(w*w))*(.059+.028*sin(phase));
+        }
+        gl_FragColor=vec4(.98,.94,.86,a*smoothstep(0.,.085,y)*(1.-smoothstep(.1,.92,y)));
+        #include <colorspace_fragment>
+      }`,
+    transparent:true,depthWrite:false,side:T.DoubleSide,
+  });
+  mat.forceSinglePass=true;
+  const mist=new T.Mesh(new T.PlaneGeometry(.47,.49).translate(0,.245,0),mat);
+  mist.position.set(x,1.093,z);
+  mist.name='Kettle steam';
+  mist.geometry.boundingSphere=new T.Sphere(new T.Vector3(0,.245,0),.36);
+  scene.add(mist);
 }

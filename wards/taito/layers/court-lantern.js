@@ -1,7 +1,10 @@
 // Original interpretation of a stone tōrō. Visual guide for the proportions,
 // lotus collars and swept corners: Michael Gunther, Asakusa b048 (2000,
 // Wikimedia Commons, CC BY-SA 4.0). Keep the game's existing rows and spacing.
-function courtLantern() {
+function courtLantern(...args) {
+  return cityPart('Lamp', () => drawCourtLantern(...args));
+}
+function drawCourtLantern() {
   const granite = 0xbeb8ac, edge = 0xc2bbb1, shade = 0x8a8881, recess = 0x777876;
   const point = (a, y, r) => pos(Math.sin(a) * r, y, Math.cos(a) * r);
   const [x, z] = world(0, 0);

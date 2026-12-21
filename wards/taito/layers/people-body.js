@@ -1420,6 +1420,11 @@ float pHs = pBody.x / 1.7;
 uint pFlags = uint(pStyle.x);
 uint pF3 = uint(pWear.w + .5);
 float pPhase = pGait.x, pSpeed = pGait.y, pKind = pGait.z, pParam = pGait.w;
+// Negative poses are reserved for a stagger or fall. Rotate the actual
+// joints and their normals, keeping the feet as the pivot.
+float pFall = max(0., -1. - pKind);
+bool pStruck = pKind <= -1.;
+if (pStruck) { pKind=0.; pParam=0.; }
 bool pCycle = abs(pKind - 2.) < .5, pPhone = abs(pKind - 1.) < .5, pSit = abs(pKind - 3.) < .5;
 // At prayer (pParam the seconds since they began): 4 at the incense burner,
 // 5 before the offertory box.
@@ -2104,6 +2109,19 @@ if (pZone == 10 && !pSit) {
     float gap = (((pF3 >> 2u) & 3u) == 2u ? .022 + .03 * u : 0.) + smoothstep(.2, .9, u) * .03 * pWalk * abs(st);
     pLocal += Rp * vec3(sd * gap * smoothstep(.55, 1., abs(pAux.x)) * (1. + .5 * st * sd), 0., 0.);
   }
+}
+if (pStruck) {
+  float t = pGait.w;
+  float lift = smoothstep(1.08,1.55,pLocal.y);
+  // Shoulder recoil precedes the hips. Bend both knees on landing.
+  pLocal.z -= lift*.115*t;
+  pLocal.y -= t*.095*smoothstep(.12,.86,pLocal.y);
+  pLocal.z += .12*sin(pFall)*max(0.,1.-abs(pLocal.y-.47)*2.35);
+  float ca=cos(pFall), sa=sin(pFall);
+  mat2 tumble=mat2(ca,-sa,sa,ca);
+  pLocal.yz=tumble*pLocal.yz;
+  pNl.yz=tumble*pNl.yz;
+  pLocal.y+=sa*.215;
 }
 float pCh = cos(pMove.w), pSh = sin(pMove.w);
 // The sun in the head's own frame, for the shadows its forms cast on the

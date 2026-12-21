@@ -242,6 +242,7 @@ function prepare() {
       count > 0 && height / count >= 2.1 && height / count < 5.5
         ? count
         : Math.max(1, Math.round(height / 3.2));
+    p.part = {name:'Building', id:'building:' + index, structure:true};
     block(p);
     addSector(x, z, 'buildings', { p, x, z, k, height, floors, seed: Math.floor(rand() * 1e8) });
   }
@@ -297,6 +298,7 @@ function house(building, details) {
   const look = typeof facadeLook === 'function' ? facadeLook(building) : null,
     // Guards of the walk-in rooms on walls already built (storeRoom).
     taken = [], cases = [];
+  let housed=false;
   if (look) buildingTop(building, look);
   else {
     horizontal([p], h, 0x827e78);
@@ -312,7 +314,10 @@ function house(building, details) {
           w > 3.3 &&
           (rand() < 0.48 || shoppingArea(x, z)) &&
           (typeof streetFacing !== 'function' || streetFacing());
-        if (look) facadeFace(w, h, first, floors, shop, look);
+        const home=!shop && look && !housed && typeof openResidence==='function' &&
+          openResidence(p,w,first,floors,seed,taken);
+        if(home) housed=true;
+        if (look) facadeFace(w, h, first, floors, shop || !!home, look);
         else if (floors > 1)
           closing(() =>
             wall(
@@ -365,7 +370,7 @@ function house(building, details) {
           }
           taken.push(...guards);
         } else if (!look) closing(() => wall(0, -0.08, 0, w, first + 0.08, white, 'facade' + f, Math.max(1, Math.round(w / 5)), 0.5));
-        if (typeof buildingDetail === 'function' && w > 3) {
+        if (!home && typeof buildingDetail === 'function' && w > 3) {
           // A setback gives the detail layer its terrace as the top (buildings-massing.js).
           details.push([c, d, a, b, look?.cut ? look.cut.hs : h, first, look?.cut ? look.cut.floors : floors, look ? look.f : f, seed, shop]);
           if (registering && typeof edgeBlocks === 'function')
@@ -412,7 +417,10 @@ function tree(x, z, h = 7) {
       );
     });
 }
-function lamp(x, z, traditional = false) {
+function lamp(...args) {
+  return cityPart('Streetlight', () => drawLamp(...args));
+}
+function drawLamp(x, z, traditional = false) {
   if (typeof wardLamp === 'function' && wardLamp(x, z, traditional)) return;
   if (registering) obstacle(x, z, 0.28, 0.28);
   if (typeof luminaire === 'function') luminaire(x, z, traditional ? 1 : 0.76);
@@ -538,8 +546,9 @@ function* cityWork(force) {
       s.detailGroup = yield* cityPieces(
         combineSteps(
           (function* () {
-            for (const [a, b, c, d, ...args] of s.details) {
-              segment(a, b, c, d, (w) => buildingDetail(w, ...args));
+            for (const row of s.details) {
+              const [a, b, c, d, ...args] = row;
+              cityPart('Building', () => segment(a, b, c, d, (w) => buildingDetail(w, ...args)), row.part);
               yield;
             }
             if (typeof streetSectorDetail === 'function') {
@@ -585,7 +594,9 @@ function citySector(s) {
       }
       s.details = [];
       for (const building of s.buildings) {
-        house(building, s.details);
+        const begin = s.details.length;
+        cityPart('Building', () => house(building, s.details), building.p.part);
+        for (let i = begin; i < s.details.length; i++) s.details[i].part = building.p.part;
         yield;
       }
       for (const r of s.roads) {
@@ -658,7 +669,10 @@ function cityStop() {
 }
 
 // Small street fixtures. All are batched with the surrounding block.
-function vending(x, z, k) {
+function vending(...args) {
+  return cityPart('Vending machine', () => drawVending(...args));
+}
+function drawVending(x, z, k) {
   at(x, z, 0, () => {
     if (registering) obstacle(0, 0, 1.04, 0.67);
     if (typeof drinksMachine === 'function') return drinksMachine(k);
@@ -712,7 +726,10 @@ function car(x, z, k, kind) {
     }
   });
 }
-function signals(x, z, side) {
+function signals(...args) {
+  return cityPart('Traffic signal', () => drawSignals(...args));
+}
+function drawSignals(x, z, side) {
   // A ward can light the lamps by its own traffic (traffic-roads.js).
   const lit = typeof trafficSignal === 'function' ? trafficSignal(x, z, side) : side;
   at(x, z, (side * PI) / 2, () => {

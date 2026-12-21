@@ -20,6 +20,7 @@ function benchSeat(x, z, length, top, divider=false) {
 }
 function slidingFront() {
   const door = { ...streetObject(0, .078), open: 0, goal: 0, leaves: [] };
+  door.part = partScope?.item;
   streetObjects.doors.push(door);
   glassFront(4.6, 2.36, .078, door);
   box(0, 2.295, .08, 4.63, .075, .145, wood);
@@ -30,7 +31,7 @@ function slidingFront() {
     wall(side * 1.61, .95, .045, 1.32, 1.35, white, 'clearPane');
     // Each sash translates in its own track. Geometry uses the current
     // world frame, so the only per-frame transform is a translation.
-    const leaf = combine(() => {
+    const leaf = combine(() => cityPart('Door', () => {
       wall(side * .46, .175, .115, .868, 2.076, white, 'clearPane');
       for (const x of [.025, .895]) box(side * x, .052, .115, .048, 2.243, .048, wood);
       box(side * .46, .054, .115, .88, .125, .048, wood);
@@ -42,14 +43,22 @@ function slidingFront() {
         pole(side * .082, .856, z, .014, .389, gold, 8);
         for (const y of [.89, 1.2]) box(side * .082, y, (z + .115) / 2, .029, .026, .076, gold);
       }
-    });
+    }));
+    leaf.cityDoor=door;
     for (const mesh of leaf.children) mesh.castShadow = false;
     door.leaves.push({ side, leaf });
   }
 }
 function doorBlocks(x, z, radius) {
   for (const o of streetObjects.doors) {
+    if (typeof impactMissing === 'function' && impactMissing(o.part)) continue;
     if (Math.abs(x - o.x) > 2.3 || Math.abs(z - o.z) > 2.3) continue;
+    if (o.leaves?.some(l=>l.leaf.taken)){
+      const [along,across]=relativeTo(o,x,z);
+      if(Math.abs(across-.037)<radius+.032 && o.leaves.some(({leaf,side})=>
+        !leaf.taken && Math.abs(along-side*(.46+o.open*.91))<.46+radius))return true;
+      continue;
+    }
     const [u, v] = relativeTo(o, x, z);
     if (Math.abs(v - .037) < radius + .032 &&
         Math.abs(u) + radius >= o.open * .91 && Math.abs(u) < .92 + radius + o.open * .91) return true;
@@ -135,6 +144,16 @@ function streetTarget() {
       const bike=parkedBikeTarget();
       if(bike) return bike;
     }
+    if(typeof neighbourTarget==='function'){
+      const neighbour=neighbourTarget();
+      if(neighbour)return neighbour;
+    }
+    if(typeof kerbTarget==='function'){
+      const t=kerbTarget();
+      if(t)return t;
+    }
+    const chime=typeof riverChimeTarget==='function' && riverChimeTarget();
+    if(chime)return chime;
     const pickup=looseTarget();
     if (pickup) return pickup;
   }
@@ -152,6 +171,8 @@ function streetTarget() {
   }
   if (!drink && parcel) {
     const target = teaTarget();
+    if (target?.name==='destination' && ['shared','mended'].includes(teaTrip.job.stage) && typeof fanOpen==='function')
+      return {kind:'fan', action:'Play Isao’s fan'};
     if (target) return target;
   }
   if (!drink && !carry) {
@@ -221,6 +242,7 @@ function promptStreet() {
   $('dropItem').hidden = target?.kind==='talk' || !droppingAllowed() || !!item?.box;
   $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
+  $('streetActions').toggleAttribute?.('data-vehicle',['borrow','bike','car'].includes(target?.kind));
   $('streetActions').toggleAttribute?.('data-print',target?.kind==='flowers' || target?.kind==='gift' || target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
@@ -234,9 +256,14 @@ function useStreet() {
   if (kind === 'visitor') { visitBench(target.person); return true; }
   if (kind === 'exhibit') { hangBird(target.i); return true; }
   if (kind === 'bird') { useBird(target); return true; }
+  if (kind === 'neighbour') { greetNeighbour(o); return true; }
+  if (kind === 'car') { driveFrom(o); return true; }
+  if (kind === 'borrow') { borrowCycle(o); return true; }
   if (kind === 'bike') { bikeMount(true); return true; }
   if (kind === 'print') { usePrint(target); return true; }
   if (kind === 'chime') { useChime(target.note); return true; }
+  if (kind === 'riverChime') { ringChimes(o); return true; }
+  if (kind === 'fan') { fanOpen(); return true; }
   if (kind === 'finish') { chooseFinish(target.person); return true; }
   if (kind === 'grill') { useGrill(); return true; }
   if (kind === 'sample') { sampleTake(o); return true; }

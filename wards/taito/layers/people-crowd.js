@@ -667,19 +667,19 @@ function crowdReady() {
     console.warn('people: no walk graph', e);
     return false;
   }
-  const renderCap = PEOPLE_CAP + market.people.length;
+  const renderCap = PEOPLE_CAP + market.people.length + 18;
   // Pose once per simulation step. Each eye can see a different set of
   // people, at different distances, even when the player is standing still.
   const poses = (cap, stride) => ({ cap, stride, count: 0, buffer: { array: new Float32Array(cap * stride) } });
   crowd.poses = poses(renderCap, 40);
-  crowd.cycles = poses(PEOPLE_BIKES, 8);
+  crowd.cycles = poses(PEOPLE_BIKES + 1, 8);
   crowd.bounds = new T.Sphere(new T.Vector3(), 1.6);
   crowd.bands = [[0, PEOPLE_CLOSE], [PEOPLE_CLOSE, PEOPLE_NEAR], [PEOPLE_NEAR, PEOPLE_MID], [PEOPLE_MID, PEOPLE_RANGE]];
   crowd.lods = crowd.bands.map(([a, b], level) => crowdMesh(peopleBody(level), peopleMaterial(level), a, b, renderCap, 40, [
     ['pMove', 0], ['pGait', 4], ['pBody', 8], ['pStyle', 12], ['pLook', 16], ['pColA', 20], ['pColB', 24], ['pExtra', 28], ['pWear', 32], ['pAct', 36],
   ]));
   crowd.bikeLods = [[0, 42], [42, PEOPLE_RANGE]].map(([a, b], lod) =>
-    crowdMesh(typeof bicycleRidden === 'function' ? bicycleRidden(lod) : peopleBikeBody(lod), peopleBikeMaterial(), a, b, PEOPLE_BIKES, 8, [['bMove', 0], ['bGait', 4]]),
+    crowdMesh(typeof bicycleRidden === 'function' ? bicycleRidden(lod) : peopleBikeBody(lod), peopleBikeMaterial(), a, b, PEOPLE_BIKES + 1, 8, [['bMove', 0], ['bGait', 4]]),
   );
   const quad = new T.BufferGeometry();
   quad.setAttribute('position', new T.Float32BufferAttribute([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1], 3));
@@ -1165,6 +1165,7 @@ function crowdUpdate(dt) {
   }
   for (const a of crowd.agents) {
     if (!a.on) continue;
+    if (a.members.some(m=>m.impactPose) || (typeof homes!=='undefined' && homes.alarms.has(a))) continue;
     const d = crowdLen(a.x - wx, a.z - wz);
     if (d > PEOPLE_RANGE + 8) {
       crowdDrop(a);
@@ -1244,6 +1245,10 @@ function crowdHead(a, m, dt) {
   m.hy += (want - m.hy) * Math.min(1, dt * 3);
 }
 function crowdDrop(a) {
+  for (const m of a.members) if (m.impactPose) {
+    impact.people.delete(m);
+    delete m.impactPose;
+  }
   a.on = false;
   if (a.seat) a.seat.busy = null;
   a.seat = a.cx = a.zeb = a.zebNext = a.rite = null;
@@ -1637,7 +1642,8 @@ function crowdLists() {
   // The crowd's time since the last lists (a new crowd: none, all at once).
   const dt = crowd.listT === undefined || crowd.t < crowd.listT ? -1 : crowd.t - crowd.listT;
   crowd.listT = crowd.t;
-  for (const m of crowd.drawMembers) {
+  const walkers=typeof streetCast==='function'?streetCast():crowd.drawMembers;
+  for (const m of walkers) {
     if (!m.on) continue;
     const a = m.agent,
       d = crowdLen(m.x - c.x, m.z - c.z);
@@ -1660,9 +1666,15 @@ function crowdLists() {
     // Under a roof an umbrella comes down furled (pExtra.w, a seat's height
     // on a seat, which holds no umbrella).
     if (kind !== 3 && m.data[4] & (1 << PEOPLE_ZONES.umbrella)) row[31] = crowdFurl(m, dt);
+    const reaction=m.impactPose;
+    if(reaction){
+      row[0]=reaction.x; row[1]=reaction.y; row[2]=reaction.z; row[3]=reaction.h;
+      row[5]=0; row[6]=-1-reaction.angle; row[7]=reaction.stagger;
+      row[36]=reaction.stagger*.36; row[37]=row[38]=row[39]=0;
+    }
     write(crowd.poses, row);
     // A sitter's shade lies under the seat, behind the feet.
-    const back = a.state === 3 ? 0.28 : 0;
+    const back = kind === 3 ? 0.28 : 0;
     shade[0] = m.x - Math.sin(m.h) * back;
     // The square's sand is at zero, 16 mm above the street base.
     // Lift the decals there without changing the seat height or gait.
@@ -1680,8 +1692,14 @@ function crowdLists() {
     shade[5] = back ? .65 : a.bike ? 1.0 : 0.3 + 0.18 * Math.min(1, m.speed);
     shade[6] = dark;
     shade[7] = back ? m.data[23]+.53*H : a.bike ? 1.75 : H;
+    if(reaction){
+      const flat=Math.sin(reaction.angle)*.75;
+      shade[0]=reaction.x-Math.sin(reaction.h)*flat;
+      shade[2]=reaction.z+Math.cos(reaction.h)*flat;
+      shade[3]=reaction.h; shade[5]+=.88*flat; shade[6]*=1/(1+reaction.y*2);
+    }
     write(sh, shade);
-    if (a.bike) {
+    if (a.bike && !reaction) {
       bike[0] = m.x;
       bike[1] = y;
       bike[2] = m.z;
@@ -1818,6 +1836,7 @@ function crowdInView() {
 function peopleStream(force) {
   if (!crowdReady()) return;
   residentUpdate(0);
+  if(typeof homeStream==='function')homeStream();
   const moved = crowdLen(player.x - crowd.at[0], player.z - crowd.at[1]);
   if (force || crowd.mode !== mode || !(moved < 60)) crowdPopulate(true);
   else crowdPopulate(false);
@@ -1835,7 +1854,9 @@ lifeMovers.push({
     }
     residentUpdate(dt);
     crowdUpdate(dt);
-    crowdLists();
+    // With the follow camera the final pose list is rebuilt once, after
+    // player movement and reactions and before the reflection passes.
+    if(typeof followView==='undefined')crowdLists();
     return crowdInView();
   },
 });

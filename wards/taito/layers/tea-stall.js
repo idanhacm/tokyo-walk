@@ -7,6 +7,7 @@
 // Assets: procedural geometry and canvas signs only, no new image files.
 // The kettle on the tasting counter is inspectable (tests/tea-kettle/).
 function teaStall() {
+  if (typeof photoWall==='function') photoWall();
   const k = 5; // the tea category in stall() signage
   const timber = 0x5b2f1c,
     lacquer = 0x2b1a14,
@@ -66,7 +67,7 @@ function teaStall() {
   box(-1.5, 0.96, -1.2, 0.62, 0.025, 0.38, lacquer);
   for (let n = 0; n < 4; n++) pole(-1.72 + (n % 2) * 0.22, 0.985, -1.3 + Math.floor(n / 2) * 0.18, 0.04, 0.06, cream, 10, 0.034);
   teaTray('home', -1.14, -.79, .96, -PI/2);
-  ironKettle(-1.6, 0.96, -2.15); // see iron-kettle.js
+  tastingSet(-1.6, -2.15); // see iron-kettle.js
   wall(-1.62, 0.18, -0.48, 1.28, 0.58, white, 'signteaTag');
 
   // Right: two shelf units with different objects.

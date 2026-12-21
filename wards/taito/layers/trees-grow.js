@@ -249,7 +249,10 @@ const crownMasses = false;
 // tree in a tight spot, may name its kind, narrow its crown (narrow), keep
 // its leaves above a height (clear), move the crown's centre by a local
 // offset (shift) and leave out the tufts at its foot (bare).
-function growTree(x, z, h, detail = 1, planted = true, shape = null) {
+function growTree(...args) {
+  return cityPart('Tree', () => drawGrowTree(...args));
+}
+function drawGrowTree(x, z, h, detail = 1, planted = true, shape = null) {
   foliageMaterial();
   const { norm, cross, mix } = treeMath,
     [X, Z] = world(x, z),

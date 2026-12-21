@@ -81,6 +81,16 @@ function residentLine(m) {
       return ['Help me design a set? Turn a cup, caddy and vase on the stands. Stamp a sun or moon on each.','湯のみと茶筒と花瓶に、太陽か月の印をお願いします。'];
     }
   }
+  if(r.id==='isao' && typeof riverFan==='object' && riverFan.book?.played.length>=3 && (teaOffer() || ['mended','shared'].includes(teaTrip.job?.stage))) {
+    const b=riverFan.book;
+    if(b.found===7 && windTunes.every(t=>b.played.join('').includes(t.notes.join(''))))
+      return ['All three little tunes in one song! I heard the gate, the pagoda and the fountain.','雷門と五重塔と噴水。三つの音が一つの曲になりましたね。'];
+    if(b.lastPaper===1 && teaTrip.job?.stage==='shared')
+      return ['I painted a sun on your fan. You drew a much bigger one over the river.','扇子に描いた太陽が、川の上で大きく咲きましたね。'];
+    if(b.lastPaper===2 && teaTrip.job?.stage==='mended')
+      return ['Who knew a scrap of indigo paper could put a moon in the sky?','藍色の紙が夜空の三日月になりましたね。'];
+    if(teaOffer())return ['Have you tried the chimes by the fountain in Ueno Park? I put those four notes together on a rainy walk.','上野公園の噴水のそばに風鈴がありますよ。'];
+  }
   if(r.id==='isao' && teaTrip.item?.owner==='destination') {
     const response=teaRecall(heardMarket(m,'delivery'));
     if(response) return response;
@@ -108,6 +118,12 @@ function residentLine(m) {
   }
   if(r.id==='isao' && (known || prints.active))
     return ['I need three views for a fan. Find Photo walk on the map. Try a different light for each picture.','扇子に使う写真を三枚、違う時間帯に撮ってきてください。'];
+  if(r.id==='nami' && typeof photoCount==='function' && photoCount()===6)
+    return ['All six are up, just above the kettle. I keep looking at the one you took here.','六枚そろいましたね。やっぱりこの店の写真が好きです。'];
+  if(r.id==='nami' && teaOffer() && typeof flight==='object' && flight.book?.birds) {
+    return flight.book.full ? ['Three cranes on the same breeze. Isao promised me he’d put them in the fireworks.','三羽も一緒に飛んできたんですよ。花火が楽しみですね。'] :
+      ['There’s your paper crane, right beside the curtain. Could you take this tin to Isao?','折り鶴をのれんの横につるしました。お茶を届けてくださいませんか。'];
+  }
   if(!known) return [r.hello,r.voice];
   if(heardMarket(m,'delivery')) return ['I saw you bring the tea over. Isao has been working since sunrise.','お茶を届けてくれたんですね。'];
   if(m.shift==='lunch') return ['I have a few minutes for lunch. Then it’s back to the counter.','今はちょっとお昼休みです。'];
@@ -119,6 +135,8 @@ function residentLine(m) {
 function residentTarget() {
   if(market.talking) {
     const id=market.talking.who.id;
+    if(id==='isao' && typeof fanOpen==='function' && (['shared','mended'].includes(teaTrip.job?.stage)||teaOffer()))
+      return {kind:'fan',action:'Play Isao’s fan'};
     if(grill.recipes===7 && grill.finish!==id && (id==='jun' || id==='ren'))
       return {kind:'finish',action:id==='jun'?'Choose nori':'Choose maple',person:market.talking};
     if(market.talking.who.id==='nami' && teaOffer()) return {kind:'tea',action:'Hear Nami’s request'};

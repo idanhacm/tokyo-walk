@@ -570,6 +570,7 @@ function bicycleStream() {
   const { x, z } = player,
     lists = bicycles.models.map(() => [[], []]);
   for (const b of bicycles.placed.values()) {
+    if (b.taken || b.borrowed) continue;
     const d = Math.hypot(b.u - x, b.v - z);
     if (d > BICYCLE_FAR + 14) continue;
     if (d < BICYCLE_NEAR + 10) lists[b.variant][0].push([d, b]);

@@ -162,11 +162,21 @@ def build(slug):
     engine = ["src/engine.js", "src/post.js", "src/city.js", "src/community.js", "src/sky.js", "src/clouds.js"]
     local = [folder / "scene.js", folder / "landmarks.js"]
     local.extend(sorted((ROOT / folder / "layers").glob("*.js")))
+    # Keep source line numbers and shader directives intact. Omit standalone
+    # JS/GLSL prose in the offline bundle. Keep license notices and template
+    # boundaries, including embedded expressions in shader literals.
+    def trim_comment(line):
+        body = line.lstrip()
+        if (body.startswith("// ") and not any(token in line for token in ("`", "${", "}", "\\")) and
+                not any(tag in body.lower() for tag in ("copyright", "license", "spdx", "@preserve"))):
+            return ""
+        return line
+
     # Keep line numbers for diagnostics. In plain scripts leading spaces
     # are insignificant. Retain the existing indentation of bundled
     # template strings (including shader patches) and continued strings.
     def compact(path):
-        source = read(path)
+        source = "\n".join(trim_comment(line) for line in read(path).split("\n"))
         if "`" not in source and "\\\n" not in source:
             return re.sub(r"^ +", "", source, flags=re.MULTILINE)
 

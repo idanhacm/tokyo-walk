@@ -6,6 +6,7 @@ const samples = {
 };
 function sampleAt(x, z, seed, visit = false, y = 1.046, lip = .21) {
   const o = { ...streetObject(x, z), y, lip, style: Math.abs(seed) % 3 };
+  o.part = partScope?.item;
   const k = hash(o.x, o.z);
   if (!samples.cells.has(k)) samples.cells.set(k, []);
   samples.cells.get(k).push(o);
@@ -14,7 +15,10 @@ function sampleAt(x, z, seed, visit = false, y = 1.046, lip = .21) {
     samples.counters[o.style] ??= o;
   }
 }
-function sampleStand(x, z) {
+function sampleStand(...args) {
+  return cityPart('Pedestal', () => drawSampleStand(...args));
+}
+function drawSampleStand(x, z) {
   box(x, .014, z, .32, .95, .258, 0x583627);
   box(x, .06, z, .344, .048, .27, 0x291f1c);
   box(x, .964, z, .38, .047, .305, 0xc49a65);
@@ -126,6 +130,7 @@ function sampleView() {
   near.length=0;
   for(let i=-1;i<=1;i++) for(let j=-1;j<=1;j++) {
     for(const o of samples.cells.get(hash(x+i*16,z+j*16)) || []) {
+      if(typeof impactMissing === 'function' && (impactMissing(o.part)||o.taken)) continue;
       if((o.x-x)**2+(o.z-z)**2>144) continue;
       const { shape, glaze }=sampleStyle(o.style);
       const n=near.length;
