@@ -274,6 +274,7 @@ function placeCamera() {
   const { x, z, yaw, pitch } = player;
   camera.position.set(x, 1.664 + bob, z);
   camera.rotation.set(pitch, -yaw, 0, 'YXZ');
+  if (typeof streetCamera === 'function') streetCamera();
 }
 // Save the current view as a PNG named after the ward, the nearest stop and
 // the local time. The frame is rendered and read in the same task, so the
@@ -346,6 +347,7 @@ function promptInspect(target) {
   if (target) $('inspectBtn').lastChild.textContent = 'Inspect ' + target.label;
 }
 function inspect() {
+  if (overlay.hidden && typeof useStreet === 'function' && useStreet()) return;
   if (!inspectTarget) return;
   const target = inspectTarget;
   menu('inspect');
@@ -364,6 +366,8 @@ function reset() {
 function menu(name) {
   reset();
   overlay.hidden = !name;
+  $('useObject').hidden = true;
+  dirty = true;
   if (!name) {
     view.focus();
     dirty = true;
@@ -423,6 +427,7 @@ function* journey([name, area, x, z, yaw, pitch]) {
   const p = safe(x, z);
   if (!p) return;
   Object.assign(player, { x: p[0], z: p[1], yaw, pitch });
+  if (typeof cancelStreet === 'function') cancelStreet(true);
   bob = stride = 0;
   menu();
   cityStop();
@@ -549,6 +554,11 @@ function light() {
   hint(['Daylight', 'Golden hour', 'Night'][mode] + (following ? '. Light no longer follows your clock' : ''));
 }
 function bind() {
+  if (typeof bindStreetAudio === 'function') bindStreetAudio();
+  if (typeof useStreet === 'function') $('useObject').onclick = () => {
+    useStreet();
+    view.focus();
+  };
   $('creditsBtn').onclick = seeCredits;
   $('shareBtn').onclick = shareSpot;
   // Guide to the closest stop not yet visited, as the crow flies.
@@ -667,6 +677,7 @@ function bind() {
       return;
     }
     if (!e.repeat) {
+      if (overlay.hidden && k === 'Escape' && typeof cancelStreet === 'function') cancelStreet();
       if (k === 'Escape' && !overlay.hidden) return menu();
       if (k === 'KeyM' || k === 'Slash')
         return menu(overlay.hidden ? (k === 'KeyM' ? 'map' : 'help') : null);
@@ -795,6 +806,7 @@ function gamepad(t) {
   if (pressed(9)) menu(overlay.hidden || $('mapLayout').hidden ? 'map' : null);
   else if (pressed(8)) menu(overlay.hidden || $('help').hidden ? 'help' : null);
   else if (pressed(1) && !overlay.hidden) menu();
+  else if (pressed(1) && typeof cancelStreet === 'function') cancelStreet();
   else if (pressed(3)) light();
   // A inspects the sign in front of you, or presses the focused menu button;
   // X saves a photo of the view.
@@ -815,6 +827,12 @@ function step(t) {
   const forward = key('KeyW') - key('KeyS') + stick[1] + pad.move[1],
     side = key('KeyD') - key('KeyA') + stick[0] + pad.move[0],
     len = Math.hypot(forward, side);
+  if (typeof streetObjects !== 'undefined' && streetObjects.seat) {
+    if (len > .12) streetObjects.seat.goal = 0;
+    bob = 0;
+    return;
+  }
+  const startX = player.x, startZ = player.z;
   if (len) {
     const c = Math.sin(player.yaw),
       s = Math.cos(player.yaw),
@@ -822,19 +840,23 @@ function step(t) {
       n = Math.ceil(dist / 0.13) || 1;
     const dx = ((forward * c + side * s) * dist) / (Math.max(1, len) * n),
       dz = ((side * c - forward * s) * dist) / (Math.max(1, len) * n);
-    const x0 = player.x,
-      z0 = player.z;
     for (let i = 0; i < n; i++) {
       const { x, z } = player;
       if (clear(x + dx, z)) player.x += dx;
       if (clear(player.x, z + dz)) player.z += dz;
       if (!inside(x + dx, z + dz, data.border)) hint(ward.name + ' ward boundary');
     }
-    walked += Math.hypot(player.x - x0, player.z - z0);
-    stride += dist * 4.19;
+  }
+  const distance = Math.hypot(player.x - startX, player.z - startZ);
+  if (distance) {
+    walked += distance;
+    const foot = Math.floor(stride / (2 * PI));
+    stride += distance * 4.19;
+    if (typeof streetSound === 'function' && stride >= (foot + 1) * 2 * PI)
+      streetSound('step', foot % 2 ? .14 : -.14);
     dirty = true;
   }
-  const goal = len && look.bob ? 0.021 * Math.sin(stride) : 0;
+  const goal = distance && look.bob ? 0.021 * Math.sin(stride) : 0;
   if (Math.abs(bob - goal) > 0.0004) {
     bob += (goal - bob) * Math.min(1, t * 16);
     dirty = true;
@@ -924,6 +946,7 @@ function tick(now) {
     { x: x0, z: z0, yaw: yaw0, pitch: pitch0 } = player,
     bob0 = bob;
   if (session?.frame()) dirty = true;
+  if (overlay.hidden && clock && typeof streetStep === 'function') streetStep(t);
   if (overlay.hidden && clock) step(t);
   else if (clock) gamepad(t);
   clock = now;
@@ -949,6 +972,7 @@ function tick(now) {
     placeCamera();
     shadow();
     // A reflection cross-fade keeps drawing frames until it completes.
+    const glassPending = typeof reflectGlass === 'function' && reflectGlass(now);
     const fading = typeof reflectWard === 'function' && reflectWard(drewLastTick);
     postScale = moved ? dynamicResScale(now, since) : 1;
     try {
@@ -957,9 +981,10 @@ function tick(now) {
       postScale = 1;
     }
     hud();
-    promptInspect(nearInspectable());
+    if (typeof promptStreet === 'function') promptStreet();
+    promptInspect($('useObject').hidden ? nearInspectable() : null);
     // The clouds may ask for a few more frames to settle (src/clouds.js).
-    dirty = fading || (typeof skySettling === 'function' && skySettling(drewLastTick));
+    dirty = glassPending || fading || (typeof skySettling === 'function' && skySettling(drewLastTick));
     // And the eye, to finish adapting (src/post.js).
     if (typeof postSettling === 'function' && postSettling(drewLastTick)) dirty = true;
     drewLastTick = true;

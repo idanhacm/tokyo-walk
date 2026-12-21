@@ -383,6 +383,7 @@ function stall(k, nakamise = false) {
     wares = 'wares' + (k % 6);
   const category = stallCategories[k % 6];
   const rnd = random(k * 93 + 14);
+  if (k % 4 === 2 || k === 0 || k === 5) slidingFront();
   luminaire(-1.88, 0.84, 0.64, 2.67);
   luminaire(0.51, -1.44, 0.59, 2.85);
   box(0, 0, -3.87, 5, 3.8, 0.18, timber);
@@ -552,6 +553,7 @@ async function landmarks() {
   inspectGateSigns();
   templeMaterials();
   templeLanterns();
+  plazaMachines();
   combine(waterfront);
   await loadPause();
   combine(plazaGardens);
@@ -663,6 +665,7 @@ async function landmarks() {
         at(-1973 + i * 4 + s * 19, -655 - i * 6.95 + s * 11, 0.51, () => {
           if (i % 2 === 0) {
             lamp(0, 0, true);
+            benchSeat(0, 2.6, 2.1, .64);
             parkBench(0, 2.6);
             if (i % 4 === 2) parkBin(0.1, 4.35);
           } else tree(0, 0, 8);
@@ -700,6 +703,7 @@ async function landmarks() {
         if (i % 3 === 0) {
           tree(-4, 0, 6);
           lamp(-2, 0, true);
+          benchSeat(-1.88, -1.9, 2.25, .60);
           box(-1.88, 0.44, -1.9, 0.62, 0.16, 2.25, wood);
           box(-1.88, 0, -1.9, 0.32, 0.46, 1.89, dark);
         }

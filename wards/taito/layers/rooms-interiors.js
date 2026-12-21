@@ -274,6 +274,7 @@ float roomLightAt(vec3 Q,vec3 n,float lid,float tubes){
 const roomHead = `varying vec3 roomRel;varying vec3 roomNormal;
 uniform float roomOn;uniform vec4 roomGlow,roomReflect,roomHome,roomMode;uniform sampler2D roomSky;
 float roomHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.545);}
+${glassGlsl}
 ${roomStreetGlsl}
 // What a pane of glass reflects at p: the street and the buildings across
 // it below their roofline, the sky above (the prefiltered sky when there is
@@ -286,13 +287,15 @@ vec3 roomMirror(vec3 v,vec3 n,float seed,vec3 p){
     vec3 sky=texture2D(roomSky,vec2(atan(r.z,r.x)*.15915+.5,asin(clamp(r.y,-1.,1.))*.31831+.5)).rgb*roomReflect.rgb;
   #endif
   vec4 street=roomStreet(r,p,n,vec3(roomReflect.w*2.),vec3(0.));
-  return mix(sky,street.rgb,street.a);
+  vec4 actual=streetImage(p,n,r,.3);
+  return mix(mix(sky,street.rgb,street.a),actual.rgb,actual.a);
 }
 `;
 function roomShader(shader, key) {
   const shop = roomKey(key);
   if (!shop && !key.startsWith('facade')) return;
   Object.assign(shader.uniforms, roomShared);
+  glassUniforms(shader);
   shader.vertexShader =
     'varying vec3 roomRel;varying vec3 roomNormal;\n' +
     shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>' + roomVertex);
@@ -691,13 +694,18 @@ function roomWindow(key) {
     if (roomOn > .5) {
       float lit = mix(step(.64, roomA), storey, office);
       vec3 tone = mix(home, vec3(.74, .9, 1.), office);
-      float wGlass = pane.x * pane.y * smoothstep(1.12, 1.45, diffuseColor.b / (diffuseColor.r + .003));
+      float wGlass = ${key === 'facadeMix' ? 'pane.x' : 'photoGlassMask'};
+      float wBare = mix(smoothstep(1.12, 1.45, diffuseColor.b / (diffuseColor.r + .003)), 1., office);
       vec3 inside = vec3(0.);
-      ${roomCore('bay', 'wGlass')}
+      ${roomCore('bay', 'wGlass*wBare')}
       vec3 wN = normalize(roomNormal), wV = normalize(roomRel);
       float wFace = -dot(wV, wN);
-      float F = .045 + .955 * pow(1. - clamp(wFace, 0., 1.), 5.);
-      vec3 wGlassCol = inside * (1. - F) * .88 + roomMirror(wV, wN, roomA, site) * (F + .05);
-      outgoingLight = mix(outgoingLight, wGlassCol, wGlass * step(0., wFace) * .55);
+      float F0 = mix(.085, .28, office);
+      float F = F0 + (1. - F0) * pow(1. - clamp(wFace, 0., 1.), 5.);
+      vec3 cloth = outgoingLight * .84;
+      vec3 through = mix(cloth, inside * .88, wBare);
+      vec3 coating = mix(vec3(.94, 1., .98), vec3(.76, .92, 1.), office);
+      vec3 wGlassCol = mix(through, roomMirror(wV, wN, roomA, site) * coating, F);
+      outgoingLight = mix(outgoingLight, wGlassCol, wGlass * step(0., wFace));
     }`;
 }

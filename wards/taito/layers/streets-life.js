@@ -1262,7 +1262,9 @@ function lifeVending(x, k, side, detail) {
     hw = 0.41;
   at(x, 0, 0, () => {
     if (detail) {
-      lifePanel(-hw, y0, hw, y1, zf + 0.012, 'vend' + (k % 2));
+      registerMachine(0, zf + .072, hw * 2);
+      wall(0, y0, zf + .012, hw * 2, y1 - y0, white, 'drinks');
+      wall(0, y0, zf + .018, hw * 2, y1 - y0, white, 'clearPane');
       lifePanel(-0.44, 0.52, 0.44, 0.74, zf + 0.004, 'vendPanel');
       lifeQuad([-0.3, 0.2, zf + 0.072], [0.3, 0.2, zf + 0.072], [0.3, 0.38, zf + 0.06], [-0.3, 0.38, zf + 0.06], 'vendPanel', 0x55585c, [0.05, 0.05, 0.4, 0.5]);
       lifePanel(-0.44, 1.8, 0.44, 1.88, zf + 0.004, 'vendPanel', white, [0.62, 0.72, 0.98, 0.96]);
@@ -1280,6 +1282,7 @@ function lifeVending(x, k, side, detail) {
     // The display as it reads from afar, just behind the painted one.
     box(0, y0, zf - 0.01, hw * 2, y1 - y0, 0.012, 0xd2e2eb, 'glow');
     box(0, 0.16, zf, 0.7, 0.26, 0.07, 0x2c2b33);
+    box(0, .165, zf + .092, .7, .025, .14, 0x979c9e);
     box(0, 0.06, zf - 0.02, 0.98, 0.08, 0.045, 0x26262a);
   });
 }

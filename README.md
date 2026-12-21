@@ -15,6 +15,8 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 | Action | Control |
 | --- | --- |
 | Walk or run | W A S D, hold Shift to run |
+| Open or close a sliding door, use a machine, sit or stand | Face it at arm’s length and press E, gamepad A or the on-screen action |
+| Put away a can or get up | Esc or gamepad B |
 | Look | Drag, use arrow keys or click for mouse look. Set look speed, invert vertical look and turn head bob off in Help (off by default with reduced motion). Untick "Rich effects" there to draw without bloom and color grading |
 | Open the map | M or the minimap. Choose a stop or tap a street. Type in "Find a stop" to filter, Enter travels to the first match, and the arrow keys move between stops. "Copy link to this spot" shares where you stand. Tick "Guide me there on foot" to walk to a stop: an orange mark on the compass and minimap points the way and the distance counts down. With it ticked, tapping a street drops a pin to walk to. Untick it to stop guiding, or press "Guide me to the nearest new stop" (G) |
 | Inspect a sign when prompted | E or tap the prompt |
@@ -26,6 +28,10 @@ Use a browser with WebGL 2 and hardware acceleration. Software rendering can mak
 | People and traffic | Untick "Moving people and traffic" in Help to stop people, vehicles, trains, birds, boats and the wind. They move while you walk and look around, and rest two minutes after you stop. While you stand still they keep moving only on a device that draws a frame within 50 ms, at up to 30 frames a second |
 | Fullscreen or hide controls | F or H |
 | Help or release the pointer | ? or Esc |
+
+Look for wooden sliding doors along Nakamise, benches in Ueno Park and by the Sumida, and drink machines beside the Hall of Fame at Kaminarimon. Aim at a column of cans to choose a drink, then use the action again to pick it up and drink. The machines are simulated and charge no money. Enable footsteps, door and can sounds in Help (?).
+
+Nearby glass reflects the street from a mirrored camera. Two wall planes can share the reflection texture, with at most one new view drawn per frame. Other windows use an approximation. Turn off rich effects to skip these extra views.
 
 On touchscreens, move with the left stick and swipe the scene to turn. With a gamepad, the left stick walks, the right stick looks, LT runs, Start opens the map, Back shows help, A inspects a sign or presses the focused menu button, X saves a photo, Y changes the light and B closes menus. The game remembers your spot and lighting in this browser, so a reload picks up where you left off. Press R to start again at the spawn, and P or the camera button to save a photo of the view (H hides the display first). Help shows how far you have walked in the ward on foot and how many stops you have visited, and the map ticks each stop you have stood at.
 

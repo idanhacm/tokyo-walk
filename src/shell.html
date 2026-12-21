@@ -122,6 +122,9 @@ dt{text-align:right}dd{margin:0}
 @media(max-height:510px){#mapLayout{display:grid;grid-template-columns:1fr 1fr}#destinations{max-height:52vh}#big{width:min(100%,54vh)}}
 #hint{max-width:80vw;text-align:center}
 @media(max-width:450px){#location h1{max-width:56vw;line-height:1.05}#street{right:10px;left:auto}}
+#useObject{position:absolute;left:50%;transform:translateX(-50%);top:62%;display:flex;align-items:center;justify-content:center;gap:9px;border-radius:28px;min-height:46px;max-width:85vw;padding:10px 18px;white-space:nowrap;font-weight:600;touch-action:manipulation}
+#useObject kbd{color:var(--gold);border-color:#ffbc6380}
+@media(pointer:coarse){#useObject kbd{display:none}#useObject{top:57%}}
 </style>
 </head>
 <body>
@@ -138,6 +141,7 @@ dt{text-align:right}dd{margin:0}
   <button id="photoBtn" class="glass icon" title="Save a photo (P)" aria-label="Save a photo"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></button>
   <button id="helpBtn" class="glass icon" title="Controls (?)" aria-label="Controls"><svg viewBox="0 0 24 24"><path d="M7.8 8a4.2 4.2 0 1 1 6.6 3.7c-1.7 1.1-2.4 1.5-2.4 3.1m0 4.5h.01" stroke-width="2.4"/></svg></button>
  </nav>
+ <button class="glass" id="useObject" hidden><kbd>E</kbd><span>Use</span></button>
  <div id="reticle"></div>
  <button id="minimap" aria-label="Open ward map" title="Map (M)"><canvas id="mini" width="360" height="360"></canvas></button>
  <div id="street">Tokyo</div>
@@ -169,7 +173,9 @@ dt{text-align:right}dd{margin:0}
   </div>
   <div id="help" hidden>
    <p>Choose a route on the map or turn around at the starting point to find the Hall of Fame. On touchscreens use the left stick to move and swipe to turn.</p>
+   <label><input id="streetSound" type="checkbox"> Footsteps, doors and drink sounds</label>
    <dl>
+    <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Esc or B puts a drink away or gets you up.</dd>
     <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back or right</dd>
     <dt>Mouse</dt><dd>Click the street to look freely, or drag to turn</dd>
     <dt><kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd></dt><dd>Look around with the keyboard</dd>

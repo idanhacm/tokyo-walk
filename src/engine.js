@@ -1158,6 +1158,7 @@ function solidAt(x, z, path) {
   return !rooms || !rooms.some((room) => inside(x, z, room));
 }
 function clear(x, z, r = 0.21) {
+  if (typeof doorBlocks === 'function' && doorBlocks(x, z, r)) return false;
   if (!inside(x, z, data.border)) return false;
   for (const path of solids.get(hash(x, z)) || []) {
     if (

@@ -346,6 +346,8 @@ async function configureWard() {
     lightSlots.push({ object: bulb, key: null, target: 0 });
     scene.add(bulb);
   }
+  vendingMaterials();
+  materials.clearPane = materials.storeGlass = clearGlass();
   prepareReflection();
 }
 function illuminateWard(n) {
@@ -363,6 +365,7 @@ function illuminateWard(n) {
   ambient.intensity = ambientFill;
   sun.intensity = sunPower;
   localLighting.amount.value = local;
+  materials.drinks.emissiveIntensity = [.35, .63, 1.24][n];
   materials.courtPaper.emissiveIntensity = [0.03, 0.85, 2.65][n];
   materials.giltPanel.emissiveIntensity = [0.08, 0.24, 0.82][n];
   materials.glow.emissiveIntensity = [0.66, 1.55, 3.7][n];

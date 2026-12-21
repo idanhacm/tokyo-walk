@@ -644,7 +644,8 @@ function cityStop() {
 // Small street fixtures. All are batched with the surrounding block.
 function vending(x, z, k) {
   at(x, z, 0, () => {
-    if (registering) obstacle(0, 0, 1.04, 0.64);
+    if (registering) obstacle(0, 0, 1.04, 0.67);
+    if (typeof drinksMachine === 'function') return drinksMachine(k);
     const body = [0xab2c26, 0xf4f2e9, 0x215281][k % 3];
     box(0, 0, 0, 1.04, 1.89, 0.64, body);
     box(0, 0.87, 0.326, 0.95, 0.92, 0.026, 0xd2e2eb, 'glow');

@@ -749,6 +749,7 @@ float facadeSideWindow(float along,float below,float y,float b,float fw){
 // some keep the lace.
 function facadePhotoGlsl() {
   return `#ifdef USE_MAP
+    float photoGlassMask=0.;
     if(facadeNew<.5)diffuseColor*=texture2D(map,vMapUv);
     else{
     vec2 photoBlock=floor(vMapUv),photoF=fract(vMapUv),photoDx=dFdx(vMapUv),photoDy=dFdy(vMapUv);
@@ -778,6 +779,7 @@ function facadePhotoGlsl() {
         photoPb+=dir*D;
       }
     }
+    ${photoMaskGlsl}
     if(photoJamb>.5)diffuseColor.rgb*=vec3(.6,.56,.49)*photoShade;
     else diffuseColor*=textureGrad(map,photoBlock+photoF,photoDx,photoDy);
     if(facadeKind<.5&&photoJamb<.5){
@@ -900,6 +902,8 @@ function facadeStreetGlsl() {
         radiance/=max(envMapIntensity,.1);
       #endif
       radiance=mix(radiance,street.rgb,street.a);
+      vec4 captured=streetImage(site,wN,gR,.24+1.5*facadeDirt);
+      radiance=mix(radiance,captured.rgb,captured.a);
     }
     #endif`;
 }
@@ -962,16 +966,15 @@ function facadeSurfaceShader(shader, key) {
     // picture's number, facadeKind.
     shader.uniforms.facadeMoss = { value: key === 'facade3' || key === 'facade5' ? 1 : 0 };
     shader.uniforms.facadeKind = { value: [0, 1, 2, 3, 0, 3][Number(key.slice(6))] || 0 };
-    frag = 'uniform float facadeMoss;uniform float facadeKind;\n' + facadeNewGlsl + frag
+    photoGlass(shader, shader.uniforms.facadeKind.value);
+    frag = 'uniform vec4 paneBounds[8];uniform float facadeMoss;uniform float facadeKind;\n' + facadeNewGlsl + frag
       .replace('#include <map_fragment>', facadePhotoGlsl())
       .replace('#include <color_fragment>', '#include <color_fragment>' + facadeAgeGlsl('facadeMoss'))
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
     {
-      vec2 pb=fract(vMapUv*2.);
-      vec2 pg=step(mix(vec2(.14,.26),vec2(.06,.24),facadeOffice),pb)*step(pb,mix(vec2(.86,.72),vec2(.94,.74),facadeOffice));
-      roughnessFactor=mix(roughnessFactor,mix(.12,.08,facadeOffice),pg.x*pg.y);
+      roughnessFactor=mix(roughnessFactor,mix(.12,.08,facadeOffice),photoGlassMask);
     }`,
       );
   }

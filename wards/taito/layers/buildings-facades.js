@@ -793,7 +793,7 @@ function windowLight(key) {
     vec2 bay=fract(tileUV*2.);
     ${mix
       ? 'vec2 pane=vec2(facadeGlass,1.);'
-      : 'vec4 rect=vec4(.12,.23,.87,.75);\n    vec2 pane=smoothstep(rect.xy,rect.xy+.02,bay)*(1.-smoothstep(rect.zw-.02,rect.zw,bay));'}
+      : 'vec2 pane=vec2(photoGlassMask,1.);'}
     vec2 id=floor(vMapUv*2.);
     float roomA=fract(sin(dot(id,vec2(53.27,17.63)))*4587.41);
     float roomB=fract(sin(dot(id,vec2(12.99,78.23)))*43758.55);
