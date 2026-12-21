@@ -244,9 +244,11 @@ function reflectGlass(now) {
     const live = fresh && time - s.life > (slow ? .28 : .09);
     const moved = !fresh || s.revision !== g.revision || Math.abs(g.rain.value.x - s.wet) > .04 ||
       shift > (slow ? .105 : .035) || turn > (slow ? .11 : .065);
-    // Reproject between captures. Large camera changes and object
-    // interactions bypass the interval. Always schedule a settling frame.
-    if (fresh && s.revision === g.revision && shift < .32 && turn < .24 && now - s.now < period) {
+    // Doors can change every tick. In Performance mode coalesce scene
+    // changes within one capture interval, reprojecting the same wall.
+    // Request a settling frame so the last movement always appears.
+    if (fresh && (quality === 'speed' || s.revision === g.revision) &&
+        shift < .32 && turn < .24 && now - s.now < period) {
       if (moved) fading = true;
       continue;
     }

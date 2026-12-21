@@ -44,6 +44,19 @@ function witnessMarket(event,source) {
 }
 function residentLine(m) {
   const r=m.who, known=heardMarket(m,'met');
+  if(grill.recipes===7 && r.id==='ren') return grill.finish==='ren' ?
+    ['Look at those golden edges under the maple sugar. Keep the stencil!','もみじの型は差し上げます。'] :
+    ['Three roasts! Want my maple stencil for the next batch? Jun can wrap them in nori instead.','三種類も！もみじの型を使ってみますか。'];
+  if(r.id==='jun') {
+    if(grill.recipes===7) return grill.finish==='jun' ?
+      ['Listen to that nori crackle. Ren has a maple stencil if you fancy something sweet.','海苔がパリパリですね。'] :
+      ['All three! Shall we wrap the next batch in nori? Ren has a maple stencil at the sweets stall.','三種類、見事です。次は海苔を巻きますか。'];
+    if(grill.recipes===6) return ['Ren is waiting for two golden sides. Flip as soon as you hear the high sizzle.','両面きつね色に焼いてみてください。'];
+    if(grill.recipes&2) return ['That deep roast takes patience. Can you get gold on just one side?','いい焼き色ですね。片面だけ薄く焼けますか。'];
+    if(known || grill.recipes) return ['Try the grill outside. Ren likes both sides golden. I wait for dark on both.','店先で焼いてみませんか。僕は両面こんがりが好きです。'];
+  }
+  if(r.id==='ren' && (grill.recipes&1))
+    return ['Two golden sides! That gentle crunch is just right for my maple sweets.','両面きつね色ですね。もみじのお菓子にぴったりです。'];
   if(r.id==='toki' || r.id==='rin') {
     const count=markedCount();
     if(count===3) {
@@ -55,7 +68,7 @@ function residentLine(m) {
         ['Let’s call your set First Light. I’ll put it in the east window.','朝日の器ですね。東の窓に飾りましょう。'] :
         ['Moon Tide. That’s what I’ll call your set. Look how the waves catch the light.','月の潮ですね。波がきらきらしています。'];
     }
-    if(r.id==='toki') {
+    if(r.id==='toki' && (known || count)) {
       if(count) return ['Still missing the '+samples.names[samples.marks.indexOf(0)]+'. Turn it until you see a seal, then stamp it.','残りの器にも印をつけてくださいね。'];
       return ['Help me design a set? Turn a cup, caddy and vase on the stands. Stamp a sun or moon on each.','湯のみと茶筒と花瓶に、太陽か月の印をお願いします。'];
     }
@@ -83,6 +96,9 @@ function residentLine(m) {
 }
 function residentTarget() {
   if(market.talking) {
+    const id=market.talking.who.id;
+    if(grill.recipes===7 && grill.finish!==id && (id==='jun' || id==='ren'))
+      return {kind:'finish',action:id==='jun'?'Choose nori':'Choose maple',person:market.talking};
     if(market.talking.who.id==='nami' && teaOffer()) return {kind:'tea',action:'Hear Nami’s request'};
     return {kind:'talk',action:'Say goodbye',person:market.talking};
   }

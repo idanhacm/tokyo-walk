@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as T from '../vendor/three.module.min.js';
 
 const layer = (name) => 'wards/taito/layers/' + name + '.js';
-const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'shop-samples', 'objects', 'loose', 'routine', 'errand', 'errand-route', 'errand-journal', 'errand-cart', 'market-fronts', 'street-mix', 'street-audio', 'conversation'].map(layer)];
+const files = ['src/engine.js', ...['glass', 'grill', 'hand', 'drinks', 'shop-samples', 'objects', 'loose', 'routine', 'errand', 'errand-route', 'errand-journal', 'errand-cart', 'market-fronts', 'street-mix', 'street-audio', 'conversation'].map(layer)];
 const sources = files.map((p) => readFileSync(p, 'utf8')).join('\n');
 const test = `
 const white=0xffffff, wood=0x563d25, gold=0xea9830, registering=false;
@@ -40,7 +40,7 @@ function face(o,d,offset=0){
 function frames(n) {
   for (let i=0;i<n;i++) { streetStep(1/60); streetCamera(); }
 }
-for (const name of ['step','wood','road','splash','squeak','cloth','bell','tin','voice','rattle','track','stop','tray','tab','seal']) {
+for (const name of ['step','wood','road','splash','squeak','cloth','bell','tin','voice','rattle','track','stop','tray','tab','sizzle','seal']) {
   const sample=streetSample(name,48000);
   assert.ok(sample.every(v=>Math.abs(v)<.6));
   assert.ok(sample.some(v=>Math.abs(v)>.01));
@@ -155,8 +155,17 @@ reflectGlass(36);
 assert.equal(glazing.target.width,768);
 assert.equal(glazing.view.quality,'speed');
 assert.ok(sameGlass(glazing.view.faces[0],glazing.slots[0]));
+const beforeDoor=glazing.updates;
+for(let i=1;i<=8;i++){
+  glazing.revision++;
+  assert.equal(reflectGlass(36+i*17),true);
+}
+assert.equal(glazing.updates,beforeDoor);
+assert.equal(reflectGlass(186),false);
+assert.equal(glazing.updates,beforeDoor+1);
+assert.equal(glazing.slots[0].revision,glazing.revision);
 look.quality='balanced';
-reflectGlass(38);
+reflectGlass(187);
 assert.equal(glazing.target.width,1280);
 const savedRender=renderer.render;
 renderer.render=()=>{throw Error('aborted')};
@@ -568,6 +577,12 @@ for(let k=0;k<3;k++) {
 const portfolio=saveStreet();
 assert.deepEqual(portfolio.marks,[1,2,1]);
 const potter={who:{id:'toki'},visited:[]},dyer={who:{id:'rin'},visited:[]};
+restoreMarks([0,0,0]);
+potter.who.hello='Welcome';
+assert.equal(residentLine(potter)[0],'Welcome');
+rememberMarket(potter,'met');
+assert.match(residentLine(potter)[0],/Help me design/);
+restoreStreet(portfolio);
 assert.match(residentLine(potter)[0],/First Light/);
 assert.match(residentLine(dyer)[0],/saffron/);
 restoreMarks([2,2,1]);
@@ -576,8 +591,74 @@ assert.match(residentLine(dyer)[0],/indigo/);
 restoreStreet(portfolio);
 for(const bad of [null,[1,2],[1,2,3],[0,0,'1']]) restoreStreet({version:1,marks:bad});
 assert.deepEqual(samples.marks,[1,2,1]);
+// Cook in a rotated frame using the street action, including coarse
+// 250 ms updates, a missed window, travel, and a storage round trip.
+at(67,56,.72,()=>{grill.spot=streetObject(0,0); obstacle(0,0,.64,.42);});
+face(grill.spot,.94);
+assert.notEqual(streetTarget()?.kind,'grill');
+player.pitch=-.56;
+assert.equal(streetTarget()?.kind,'grill');
+assert.ok(useStreet());
+assert.ok(useStreet());
+assert.equal(grill.batch.first,0);
+const cake=grill.cake;
+const heat=(ticks)=>{for(let n=0;n<ticks;n++) streetStep(.25);};
+heat(23);
+assert.match(streetTarget().action,/Burnt/);
+assert.ok(useStreet());
+assert.deepEqual(saveStreet().recipes,0);
+player.yaw+=PI;
+heat(1);
+assert.equal(cake.visible,false);
+player.yaw-=PI;
+const baker={who:{id:'jun'},visited:[]}, sweet={who:{id:'ren'},visited:[]};
+for(const [front,back,mask] of [[1,1,1],[1,1,1],[2,2,3],[1,2,7],[2,1,7]]) {
+  assert.ok(useStreet());
+  assert.equal(grill.cake,cake);
+  heat(front*8);
+  assert.match(streetTarget().action,/Flip/);
+  assert.ok(useStreet());
+  assert.equal(grill.batch.first,front);
+  heat(back*8+2);
+  assert.match(streetTarget().action,/Serve/);
+  assert.ok(useStreet());
+  assert.equal(grill.recipes,mask);
+  assert.equal(cake.visible,false);
+  assert.match(residentLine(sweet)[0],mask===7?/maple/:/golden/);
+  if(mask===3) assert.match(residentLine(baker)[0],/deep roast/);
+}
+assert.match(residentLine(baker)[0],/All three/);
+assert.ok(useStreet());
+cancelStreet(true);
+assert.equal(grill.batch,null);
+assert.equal(grill.finish,null);
+for(const seller of [sweet,baker]) {
+  market.talking=seller;
+  assert.equal(streetTarget().action,seller===sweet?'Choose maple':'Choose nori');
+  assert.ok(useStreet());
+  assert.equal(grill.finish,seller.who.id);
+  assert.equal(grill.cake,null);
+  assert.equal(market.talking,null);
+  assert.ok(useStreet());
+  assert.ok(grill.cake.visible);
+  cancelStreet();
+  market.talking=seller;
+  assert.equal(streetTarget().action,'Say goodbye');
+  endConversation();
+}
+const completed=saveStreet();
+grill.finish=null;
+restoreStreet({version:1,recipes:1,finish:'ren'});
+restoreStreet({version:1,recipes:7,finish:'junk'});
+assert.equal(grill.finish,null);
+grill.recipes=0;
+for(const bad of [8,-1,1.2,'3',null]) restoreStreet({version:1,recipes:bad});
+assert.equal(grill.recipes,0);
+restoreStreet(completed);
+assert.equal(grillCount(),3);
+assert.equal(grill.finish,'jun');
 `;
 for (const reduced of [false,true]) {
   new Function('T','assert','matchMedia',sources+'\n'+test)(T,assert,()=>({matches:reduced}));
 }
-console.log('Glass, pottery seals, resident reactions, shop samples, doors, benches, loose objects, drink saves, recycling and tea delivery passed with normal and reduced motion.');
+console.log('Glass, senbei grill, pottery seals, resident reactions, shop samples, doors, benches, loose objects, drink saves, recycling and tea delivery passed with normal and reduced motion.');

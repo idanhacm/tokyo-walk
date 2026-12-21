@@ -621,6 +621,7 @@ async function landmarks() {
             else stall(k, true, s > 0 && i === 19);
             if(s===1 && i===10) teaPaperStand();
             nakamiseHardware(s,i);
+            if(s===1 && i===8) at(-1.55,.4,0,grillStand);
             residentPost(s,i);
           });
           for (const end of [-1, 1])

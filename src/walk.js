@@ -598,6 +598,7 @@ function bindLook() {
       travel(stop);
       hint(look.rich ? 'Step sideways to follow the reflections' : 'Turn on Rich effects in Controls for live reflections');
     };
+    $('visitGrill').onclick = visitGrill;
     $('browseShop').onclick = browseShop;
     $('windowStreet').onclick = () => visit(['Kaminarimon windows', '', -16, -12, 1.98, .36]);
     $('windowShop').onclick = () => visit(['Nakamise glass doors', '', -9.6954, -209.5258, 2.6468, -.12]);

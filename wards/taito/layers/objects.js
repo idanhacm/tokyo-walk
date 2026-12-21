@@ -140,6 +140,7 @@ function streetTarget() {
     if (target) return target;
   }
   if (!drink && !carry) {
+    if (grillInReach()) return {kind:'grill', action:grillAction()};
     const sample=sampleTarget();
     if (sample) return sample;
   }
@@ -205,6 +206,8 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'finish') { chooseFinish(target.person); return true; }
+  if (kind === 'grill') { useGrill(); return true; }
   if (kind === 'sample') { sampleTake(o); return true; }
   if (kind === 'talk') { talkTo(target.person); return true; }
   if (kind === 'recycle') { recycleCan(o); dirty=true; return true; }
@@ -226,6 +229,7 @@ function useStreet() {
   return true;
 }
 function cancelStreet(travel = false, carry = false) {
+  grillReset();
   sampleReset();
   endPull();
   const a = streetObjects;
@@ -263,6 +267,7 @@ function cancelStreet(travel = false, carry = false) {
   dirty = true;
 }
 function streetStep(t) {
+  grillStep(t);
   sampleStep(t);
   pullStep(t);
   looseStep(t);
