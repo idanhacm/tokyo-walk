@@ -366,6 +366,7 @@ function reset() {
   clock = 0;
 }
 function menu(name) {
+  if (typeof endConversation==='function') endConversation();
   reset();
   overlay.hidden = !name;
   $('streetActions').hidden = $('useObject').hidden = true;
@@ -456,6 +457,7 @@ try {
       rich: saved.rich !== false,
       cap: saved.cap !== false,
       life: saved.life !== false,
+      voices: saved.voices === true,
     };
 } catch {}
 function bindLook() {
@@ -467,6 +469,7 @@ function bindLook() {
     richBox = $('richEffects'),
     capBox = $('frameCap'),
     lifeBox = $('movingLife'),
+    voicesBox = $('marketVoices'),
     show = () => ($('lookSpeedOut').textContent = look.speed.toFixed(1) + '×');
   speed.value = look.speed;
   invert.checked = look.invert;
@@ -476,6 +479,8 @@ function bindLook() {
   richBox.checked = look.rich;
   capBox.checked = look.cap;
   lifeBox.checked = look.life;
+  voicesBox.checked = !!look.voices;
+  voicesBox.disabled = !window.speechSynthesis;
   $('stats').hidden = !look.stats;
   show();
   const save = () => {
@@ -489,6 +494,7 @@ function bindLook() {
       rich: richBox.checked,
       cap: capBox.checked,
       life: lifeBox.checked,
+      voices: voicesBox.checked,
     };
     $('stats').hidden = !look.stats;
     // The practical lights burn brighter with the effects on.
@@ -501,7 +507,7 @@ function bindLook() {
     } catch {}
   };
   speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = statsBox.onchange = richBox.onchange = capBox.onchange =
-    lifeBox.onchange = save;
+    voicesBox.onchange = lifeBox.onchange = save;
 }
 // Optional frame time readout for checking smoothness on a real device. The
 // game draws only when something changes, so it shows the median interval
@@ -1225,6 +1231,7 @@ async function start() {
   farCity();
   await loadStep('landmarks');
   await landmarks();
+  if (typeof recallMarket==='function') recallMarket();
   hallOfFame();
   await loadStep('map');
   makeMap();
@@ -1237,6 +1244,9 @@ async function start() {
   } else if (saved) {
     if ([0, 1, 2].includes(saved.mode) && saved.mode !== mode) setLight(saved.mode);
     place = [null, null, saved.x, saved.z, saved.yaw, saved.pitch];
+    const phase=saved.street?.marketPhase;
+    if(typeof market!=='undefined' && saved.street?.version===1 &&
+       Number.isFinite(phase) && phase>=0 && phase<240) market.elapsed=phase;
   }
   // Start compiling what the scene holds so far and the first view can
   // draw. The GPU works on it while the street plan and the first sectors
@@ -1269,7 +1279,15 @@ async function start() {
   addEventListener('hashchange', () => {
     const p = linkedPlace();
     spotHash = p ? location.hash : '';
-    if (p) travel([null, null, p.x, p.z, p.yaw, 0]);
+    if (!p) return;
+    // A spot link rounds coordinates to a decimetre. Turning in the
+    // same place should not rebuild the city or replace its pedestrians.
+    if (Math.hypot(player.x-p.x,player.z-p.z)<.075 && overlay.hidden &&
+        (typeof streetObjects==='undefined' || !streetObjects.seat)) {
+      player.yaw=p.yaw;
+      player.pitch=0;
+      dirty=true;
+    } else travel([null,null,p.x,p.z,p.yaw,0]);
   });
   if (linked) hint('Arrived at a shared spot. Press R to return to ' + stops[0][0]);
   else if (saved)

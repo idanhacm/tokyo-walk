@@ -1,0 +1,120 @@
+// Private notes belong to one fictional character. Save event codes only,
+// never spoken text, names supplied by a player, a recording or a route.
+const marketSave='tokyo-walk:taito:shopkeepers';
+const marketEvents=['met','pickup','returned','delivery'];
+function recallMarket() {
+  try {
+    const saved=JSON.parse(localStorage.getItem(marketSave));
+    if(saved?.version!==1) return;
+    for(const m of market.people) {
+      const entries=saved.notes?.[m.who.id];
+      if(!Array.isArray(entries)) continue;
+      const now=Date.now();
+      m.visited=entries.slice(-16).filter(e=>Array.isArray(e) && e.length===2 &&
+        marketEvents.includes(e[0]) && Number.isFinite(e[1]) && e[1]>now && e[1]<=now+86400000);
+    }
+  } catch {}
+}
+function saveMarket() {
+  const notes=Object.fromEntries(market.people.map(m=>[m.who.id,m.visited]));
+  try { localStorage.setItem(marketSave,JSON.stringify({version:1,notes})); } catch {}
+}
+function rememberMarket(m,event) {
+  const now=Date.now();
+  m.visited=m.visited.filter(([type,expiry])=>expiry>now && type!==event).slice(-15);
+  m.visited.push([event,now+(event==='delivery'||event==='met'?86400000:600000)]);
+}
+function heardMarket(m,event) {
+  return m.visited.some(([type,expiry])=>type===event && expiry>Date.now());
+}
+function witnessMarket(event,source) {
+  let changed=false;
+  for(const m of market.people) {
+    if(!m.on || Math.hypot(m.x-source.x,m.z-source.z)>4.2) continue;
+    // Stop just short of a solid counter or bin. A wall or a shut
+    // sliding door between the resident and the source blocks sight.
+    const dx=source.x-m.x,dz=source.z-m.z,dist=Math.hypot(dx,dz);
+    let seen=true;
+    for(let d=.1;d<dist-.35;d+=.08) {
+      if(!clear(m.x+dx*d/dist,m.z+dz*d/dist,.02)) { seen=false; break; }
+    }
+    if(!seen) continue;
+    rememberMarket(m,event);
+    changed=true;
+  }
+  if(changed) saveMarket();
+}
+function residentLine(m) {
+  const r=m.who, known=heardMarket(m,'met');
+  if(r.id==='isao' && teaTrip.item?.owner==='destination') {
+    if(heardMarket(m,'delivery')) return ['Thank you for carrying that tea. I’ll put the kettle on as soon as we close.','お茶を届けてくれて、ありがとう。'];
+    return ['There’s a tin of sencha on the tray. A nice surprise for closing time.','お茶が届いていますね。'];
+  }
+  if(r.id==='nami' && teaTrip.item?.owner==='held' && heardMarket(m,'pickup'))
+    return ['The fan stall is up the lane on the right. Leave the tin on the little red tray.','右手の扇子屋さんまでお願いします。'];
+  if(r.id==='nami' && teaTrip.item?.owner==='home' && heardMarket(m,'returned'))
+    return ['I’ll keep the tea here until you’re ready.','ここに置いておきますね。'];
+  if(!known) return [r.hello,r.voice];
+  if(heardMarket(m,'delivery')) return ['I saw you bring the tea over. Isao has been working since sunrise.','お茶を届けてくれたんですね。'];
+  if(m.shift==='lunch') return ['I have a few minutes for lunch. Then it’s back to the counter.','今はちょっとお昼休みです。'];
+  if(m.shift==='opening') return ['You’re early today. Give me a minute to get the shutters up.','お早いですね。もうすぐ開けます。'];
+  if(m.shift==='closing') return ['I’m just closing up. See you here tomorrow?','また明日、お待ちしています。'];
+  if(r.id==='nami' && teaTrip.item?.owner==='home') return ['Could you take that green tin to the fan seller? It’s right by the tasting cups.','このお茶を扇子屋さんに届けてもらえますか。'];
+  return [r.again,'また来てくれたんですね。'];
+}
+function residentTarget() {
+  if(market.talking) return {kind:'talk',action:'Say goodbye',person:market.talking};
+  if(player.pitch<-.46 || player.pitch>.23) return null;
+  let best=2.65, person=null;
+  const fx=Math.sin(player.yaw),fz=-Math.cos(player.yaw);
+  for(const m of market.people) {
+    if(!m.on) continue;
+    const dx=m.x-player.x,dz=m.z-player.z,d=Math.hypot(dx,dz);
+    if(d<.15 || d>=best || dx*fx+dz*fz<.948*d) continue;
+    if(!streetReach(dx/d,dz/d,d-.04)) continue;
+    best=d;
+    person=m;
+  }
+  return person ? {kind:'talk',action:'Talk',person} : null;
+}
+function endConversation() {
+  if(!market.talking) return;
+  clearTimeout(market.timer);
+  if(market.spoken) {
+    try { window.speechSynthesis.cancel(); } catch {}
+    market.spoken=false;
+  }
+  market.talking=null;
+  $('conversation').hidden=true;
+  dirty=true;
+}
+function speakMarket(m,line) {
+  if(!look.voices || typeof SpeechSynthesisUtterance==='undefined') return;
+  try {
+    // Voices backed by a network service are never selected.
+    const engine=window.speechSynthesis;
+    const voices=engine.getVoices().filter(v=>v.localService && /^ja([-_]|$)/i.test(v.lang));
+    if(!voices.length) return;
+    const voice=new SpeechSynthesisUtterance(line);
+    voice.voice=voices[shopkeepers.indexOf(m.who)%voices.length];
+    voice.lang=voice.voice.lang;
+    voice.pitch=m.who.pitch;
+    voice.rate=.78+m.who.speed*.16;
+    engine.speak(voice);
+    market.spoken=true;
+  } catch {}
+}
+function talkTo(m) {
+  if(market.talking) return endConversation();
+  const [line,japanese]=residentLine(m);
+  market.talking=m;
+  market.until=market.elapsed+8;
+  market.timer=setTimeout(endConversation,8000);
+  $('speaker').textContent=m.who.name+' · '+m.who.work;
+  $('speech').textContent=line;
+  $('conversation').hidden=false;
+  rememberMarket(m,'met');
+  saveMarket();
+  speakMarket(m,japanese);
+  dirty=true;
+}

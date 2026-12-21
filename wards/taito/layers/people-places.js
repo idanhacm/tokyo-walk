@@ -399,7 +399,7 @@ function crowdQueueUp(rnd) {
       o = side * (e.hi - 0.3),
       pts = [];
     for (let i = 0; i < n; i++) pts.push(crowdPoint(e, dir, s - 0.68 * i, o));
-    if (pts.some(([x, z]) => Math.hypot(x - player.x, z - player.z) < 5 || Math.hypot(x - player.x, z - player.z) > 90 || !crowdOpen(x, z, 0.3))) continue;
+    if (pts.some(([x, z]) => marketEntrance(x,z) || Math.hypot(x - player.x, z - player.z) < 5 || Math.hypot(x - player.x, z - player.z) > 90 || !crowdOpen(x, z, 0.3))) continue;
     if (crowd.members.filter((m) => !m.on).length < n) return false;
     const [x, z] = pts[0],
       h = Math.atan2(e.ux * dir, -e.uz * dir),

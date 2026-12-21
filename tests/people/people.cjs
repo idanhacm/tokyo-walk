@@ -42,6 +42,7 @@ assert(html.endsWith(end), 'Expected a tools/build.py snapshot');
 html =
   html.slice(0, -end.length) +
   `
+window.checkResidents = ${require('./residents.cjs').toString()};
 window.people = {
   go(i) { travel(stops[i]); placeCamera(); dirty = true; return [player.x, player.z, stops[i][0]]; },
   // Everyone shown, as [x, z, heading, phase, height].
@@ -294,6 +295,7 @@ fs.writeFileSync(copy, html);
   assert.equal(after[1], before[1], 'The life clock ran with life off');
   console.log(`Life off: ${before[0].length} people stood still while the walker looked about`);
 
+  console.log(await page.evaluate(() => window.checkResidents()));
   assert(!errors.length, 'Page errors:\n' + [...new Set(errors)].join('\n'));
   console.log('People OK');
   await browser.close();

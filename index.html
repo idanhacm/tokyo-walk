@@ -122,6 +122,11 @@ dt{text-align:right}dd{margin:0}
 @media(max-height:510px){#mapLayout{display:grid;grid-template-columns:1fr 1fr}#destinations{max-height:52vh}#big{width:min(100%,54vh)}}
 #hint{max-width:80vw;text-align:center}
 @media(max-width:450px){#location h1{max-width:56vw;line-height:1.05}#street{right:10px;left:auto}}
+#conversation{position:absolute;left:50%;transform:translateX(-50%);bottom:clamp(150px,27vh,270px);width:min(455px,88vw);padding:15px 20px;border-radius:15px;text-align:left;line-height:1.45;pointer-events:none}
+#speaker{font-size:12px;letter-spacing:.065em;color:var(--gold);font-weight:700}
+#speech{display:block;font-size:16px;margin-top:4px;text-wrap:pretty}
+@media(pointer:coarse){#conversation{bottom:calc(clamp(148px,26vh,220px) + 60px)}}
+@media(max-height:520px){#conversation{bottom:auto;top:58px;width:min(390px,65vw);padding:8px 13px}#speech{font-size:14px}}
 #streetActions{position:absolute;left:50%;transform:translateX(-50%);bottom:clamp(86px,16vh,175px);display:flex;gap:8px;flex-wrap:wrap;width:max-content;max-width:96vw;justify-content:center}
 #streetActions button{display:flex;align-items:center;justify-content:center;gap:8px;border-radius:28px;min-height:46px;padding:10px 16px;white-space:nowrap;font-weight:600;touch-action:manipulation}
 #streetActions kbd{color:var(--gold);border-color:#ffbc6380}
@@ -147,6 +152,7 @@ dt{text-align:right}dd{margin:0}
   <button id="photoBtn" class="glass icon" title="Save a photo (P)" aria-label="Save a photo"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></button>
   <button id="helpBtn" class="glass icon" title="Controls (?)" aria-label="Controls"><svg viewBox="0 0 24 24"><path d="M7.8 8a4.2 4.2 0 1 1 6.6 3.7c-1.7 1.1-2.4 1.5-2.4 3.1m0 4.5h.01" stroke-width="2.4"/></svg></button>
  </nav>
+ <div id="conversation" class="glass" role="status" aria-live="polite" hidden><span id="speaker"></span><span id="speech"></span></div>
  <div id="streetActions" hidden>
   <button class="glass" id="useObject" hidden><kbd>E</kbd><span>Use</span></button>
   <button class="glass" id="examineDrink" hidden><kbd>Q</kbd><span>Look closer</span></button>
@@ -192,10 +198,12 @@ dt{text-align:right}dd{margin:0}
     </select>
     <button id="weatherApply" disabled>Reload with this weather</button>
    </div>
+   <label><input id="marketVoices" type="checkbox"> Local Japanese greetings when a voice is installed</label>
    <label><input id="streetSound" type="checkbox"> Footsteps, doors and drink sounds</label>
    <dl>
     <dt><kbd>Q</kbd> or LB</dt><dd>Look closer at a drink. Drag sideways or use the look controls to turn it. Press E to lower it.</dd>
     <dt><kbd>X</kbd> or RB</dt><dd>Drop a can or the small carton beside the Kaminarimon machines. Look down and use the action to pick it up.</dd>
+    <dt>Talk</dt><dd>Look at a shopkeeper in Nakamise and use E, A on a gamepad or Talk. Say goodbye or walk away to leave.</dd>
     <dt>Tea delivery</dt><dd>At Nakamise, look down at the tin beside the tasting cups. Take it north to the red tray at the fan stall. Tap Return tea or press Esc or B to return it to the tea shop.</dd>
     <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Sip on a bench, then recycle the can in a blue-banded bin. Esc or B puts a drink away or gets you up.</dd>
     <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back or right</dd>
@@ -7190,7 +7198,11 @@ async function landmarks() {
         if (gap(i)) continue;
         for (const s of [-1, 1]) {
           const k = i + (s > 0 ? 6 : 1);
-          at(s * 3.86, z, (s * PI) / 2, () => (s < 0 && i === 9 ? teaStall() : stall(k, true, s > 0 && i === 19)));
+          at(s * 3.86, z, (s * PI) / 2, () => {
+            if (s < 0 && i === 9) teaStall();
+            else stall(k, true, s > 0 && i === 19);
+            residentPost(s,i);
+          });
           for (const end of [-1, 1])
             if (gap(i - end))
               at(s * 5.86, z + end * 2.5, end > 0 ? 0 : PI, () => nakamiseEnd(s * end, k % 6, i === 0));
@@ -12502,6 +12514,127 @@ function billboard(b, look, base) {
   });
 }
 
+// Private notes belong to one fictional character. Save event codes only,
+// never spoken text, names supplied by a player, a recording or a route.
+const marketSave='tokyo-walk:taito:shopkeepers';
+const marketEvents=['met','pickup','returned','delivery'];
+function recallMarket() {
+  try {
+    const saved=JSON.parse(localStorage.getItem(marketSave));
+    if(saved?.version!==1) return;
+    for(const m of market.people) {
+      const entries=saved.notes?.[m.who.id];
+      if(!Array.isArray(entries)) continue;
+      const now=Date.now();
+      m.visited=entries.slice(-16).filter(e=>Array.isArray(e) && e.length===2 &&
+        marketEvents.includes(e[0]) && Number.isFinite(e[1]) && e[1]>now && e[1]<=now+86400000);
+    }
+  } catch {}
+}
+function saveMarket() {
+  const notes=Object.fromEntries(market.people.map(m=>[m.who.id,m.visited]));
+  try { localStorage.setItem(marketSave,JSON.stringify({version:1,notes})); } catch {}
+}
+function rememberMarket(m,event) {
+  const now=Date.now();
+  m.visited=m.visited.filter(([type,expiry])=>expiry>now && type!==event).slice(-15);
+  m.visited.push([event,now+(event==='delivery'||event==='met'?86400000:600000)]);
+}
+function heardMarket(m,event) {
+  return m.visited.some(([type,expiry])=>type===event && expiry>Date.now());
+}
+function witnessMarket(event,source) {
+  let changed=false;
+  for(const m of market.people) {
+    if(!m.on || Math.hypot(m.x-source.x,m.z-source.z)>4.2) continue;
+    // Stop just short of a solid counter or bin. A wall or a shut
+    // sliding door between the resident and the source blocks sight.
+    const dx=source.x-m.x,dz=source.z-m.z,dist=Math.hypot(dx,dz);
+    let seen=true;
+    for(let d=.1;d<dist-.35;d+=.08) {
+      if(!clear(m.x+dx*d/dist,m.z+dz*d/dist,.02)) { seen=false; break; }
+    }
+    if(!seen) continue;
+    rememberMarket(m,event);
+    changed=true;
+  }
+  if(changed) saveMarket();
+}
+function residentLine(m) {
+  const r=m.who, known=heardMarket(m,'met');
+  if(r.id==='isao' && teaTrip.item?.owner==='destination') {
+    if(heardMarket(m,'delivery')) return ['Thank you for carrying that tea. I’ll put the kettle on as soon as we close.','お茶を届けてくれて、ありがとう。'];
+    return ['There’s a tin of sencha on the tray. A nice surprise for closing time.','お茶が届いていますね。'];
+  }
+  if(r.id==='nami' && teaTrip.item?.owner==='held' && heardMarket(m,'pickup'))
+    return ['The fan stall is up the lane on the right. Leave the tin on the little red tray.','右手の扇子屋さんまでお願いします。'];
+  if(r.id==='nami' && teaTrip.item?.owner==='home' && heardMarket(m,'returned'))
+    return ['I’ll keep the tea here until you’re ready.','ここに置いておきますね。'];
+  if(!known) return [r.hello,r.voice];
+  if(heardMarket(m,'delivery')) return ['I saw you bring the tea over. Isao has been working since sunrise.','お茶を届けてくれたんですね。'];
+  if(m.shift==='lunch') return ['I have a few minutes for lunch. Then it’s back to the counter.','今はちょっとお昼休みです。'];
+  if(m.shift==='opening') return ['You’re early today. Give me a minute to get the shutters up.','お早いですね。もうすぐ開けます。'];
+  if(m.shift==='closing') return ['I’m just closing up. See you here tomorrow?','また明日、お待ちしています。'];
+  if(r.id==='nami' && teaTrip.item?.owner==='home') return ['Could you take that green tin to the fan seller? It’s right by the tasting cups.','このお茶を扇子屋さんに届けてもらえますか。'];
+  return [r.again,'また来てくれたんですね。'];
+}
+function residentTarget() {
+  if(market.talking) return {kind:'talk',action:'Say goodbye',person:market.talking};
+  if(player.pitch<-.46 || player.pitch>.23) return null;
+  let best=2.65, person=null;
+  const fx=Math.sin(player.yaw),fz=-Math.cos(player.yaw);
+  for(const m of market.people) {
+    if(!m.on) continue;
+    const dx=m.x-player.x,dz=m.z-player.z,d=Math.hypot(dx,dz);
+    if(d<.15 || d>=best || dx*fx+dz*fz<.948*d) continue;
+    if(!streetReach(dx/d,dz/d,d-.04)) continue;
+    best=d;
+    person=m;
+  }
+  return person ? {kind:'talk',action:'Talk',person} : null;
+}
+function endConversation() {
+  if(!market.talking) return;
+  clearTimeout(market.timer);
+  if(market.spoken) {
+    try { window.speechSynthesis.cancel(); } catch {}
+    market.spoken=false;
+  }
+  market.talking=null;
+  $('conversation').hidden=true;
+  dirty=true;
+}
+function speakMarket(m,line) {
+  if(!look.voices || typeof SpeechSynthesisUtterance==='undefined') return;
+  try {
+    // Voices backed by a network service are never selected.
+    const engine=window.speechSynthesis;
+    const voices=engine.getVoices().filter(v=>v.localService && /^ja([-_]|$)/i.test(v.lang));
+    if(!voices.length) return;
+    const voice=new SpeechSynthesisUtterance(line);
+    voice.voice=voices[shopkeepers.indexOf(m.who)%voices.length];
+    voice.lang=voice.voice.lang;
+    voice.pitch=m.who.pitch;
+    voice.rate=.78+m.who.speed*.16;
+    engine.speak(voice);
+    market.spoken=true;
+  } catch {}
+}
+function talkTo(m) {
+  if(market.talking) return endConversation();
+  const [line,japanese]=residentLine(m);
+  market.talking=m;
+  market.until=market.elapsed+8;
+  market.timer=setTimeout(endConversation,8000);
+  $('speaker').textContent=m.who.name+' · '+m.who.work;
+  $('speech').textContent=line;
+  $('conversation').hidden=false;
+  rememberMarket(m,'met');
+  saveMarket();
+  speakMarket(m,japanese);
+  dirty=true;
+}
+
 // Original interpretation of a stone tōrō. Visual guide for the proportions,
 // lotus collars and swept corners: Michael Gunther, Asakusa b048 (2000,
 // Wikimedia Commons, CC BY-SA 4.0). Keep the game's existing rows and spacing.
@@ -12878,6 +13011,7 @@ function closeFocus() {
   return d?.grip && !reduced ? T.MathUtils.smoothstep(d.close,0,1) : 0;
 }
 function examineDrink() {
+  if(typeof market!=='undefined' && market.talking) return false;
   if (typeof examineTea === 'function' && examineTea()) return true;
   const d = streetObjects.drink;
   if (!overlay.hidden || d?.state !== 'held') return false;
@@ -13002,6 +13136,13 @@ function useTea(target) {
 }
 function settleTea(owner) {
   const d = teaTrip.item;
+  if(d.owner!==owner && typeof witnessMarket==='function') {
+    const event=owner==='held'?'pickup':owner==='destination'?'delivery':'returned';
+    const tray=owner==='destination'?teaTrip.destination:teaTrip.home;
+    // The tin is passed above a solid waist-high counter. Use the
+    // visible person making the handoff, not a ray through the counter.
+    if(Math.hypot(tray.x-player.x,tray.z-player.z)<1.86) witnessMarket(event,player);
+  }
   d.owner = owner;
   d.transfer = null;
   d.inspect = false;
@@ -17668,7 +17809,7 @@ function dropFloor(x,z) {
 }
 function droppingAllowed() {
   const d=streetObjects.drink;
-  return overlay.hidden && !streetObjects.seat && !d?.inspect && (d?.state==='held'||d?.state==='empty');
+  return overlay.hidden && !(typeof market!=='undefined' && market.talking) && !streetObjects.seat && !d?.inspect && (d?.state==='held'||d?.state==='empty');
 }
 function dropCarried() {
   if (!droppingAllowed()) return false;
@@ -22018,6 +22159,11 @@ function doorBlocks(x, z, radius) {
   return false;
 }
 function doorStep(o, t) {
+  if (o.byResident && o.open===1) {
+    const nearby=market.people.some(m=>m.on && Math.hypot(m.x-o.x,m.z-o.z)<1.2);
+    o.release=nearby?0:(o.release||0)+t;
+    if (o.release>1.4) { o.goal=0; o.byResident=false; o.release=0; }
+  }
   if (o.open === o.goal) return false;
   if (doorPull?.door === o && doorPull.t < .16) return true;
   const [u, v] = relativeTo(o, player.x, player.z);
@@ -22026,7 +22172,7 @@ function doorStep(o, t) {
     if (Math.abs(v - .037) < (carrying ? .62 : .34) && Math.abs(u) < 1.14) o.goal = 1;
     // Test the light curtain only while the leaves are closing. Include
     // walking companions and bikes passing the entrance from either side.
-    if (!o.goal && typeof crowd !== 'undefined') for (const m of crowd.members) {
+    if (!o.goal && typeof crowd !== 'undefined') for (const m of crowd.drawMembers || crowd.members) {
       if (!m.on || Math.abs(m.x-o.x)>2 || Math.abs(m.z-o.z)>2) continue;
       const [along,across] = relativeTo(o,m.x,m.z);
       if (Math.abs(along)<1.17 && Math.abs(across-.037)<(m.agent?.bike ? .83 : .36)) {
@@ -22063,6 +22209,7 @@ function streetReach(fx,fz,distance) {
 function streetTarget() {
   const { seat, drink, doors, benches, machines } = streetObjects;
   if (!overlay.hidden) return null;
+  if (typeof market!=='undefined' && market.talking) return residentTarget();
   const parcel = typeof teaTrip === 'undefined' ? null : teaTrip.item;
   if (seat && !seat.goal || parcel?.transfer) return null;
   const sip = drink?.state === 'held', empty = drink?.state === 'empty';
@@ -22080,6 +22227,10 @@ function streetTarget() {
     const pickup=looseTarget();
     if (pickup) return pickup;
   }
+  // Looking straight at the kettle reads it. Looking down at the
+  // parcel reaches for it. Neither action should start a conversation.
+  const reading=typeof nearInspectable==='function' && nearInspectable();
+  if(!drink && reading && player.pitch>-.16) return null;
   if (!drink && parcel) {
     const target = teaTarget();
     if (target) return target;
@@ -22120,6 +22271,10 @@ function streetTarget() {
   }
   for (const o of doors) consider(o, 'door');
   for (const o of benches) consider(o, 'bench');
+  if (!reading && !choice && typeof residentTarget==='function') {
+    const talk=residentTarget();
+    if (talk) return talk;
+  }
   if (sip || empty) return choice || { kind:'drink', action:sip ? 'Open & drink' : 'Put can away' };
   if (carry) return choice || { kind:'tea', action:'Find fan stall' };
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++)
@@ -22131,9 +22286,9 @@ function promptStreet() {
   button.hidden = !target;
   const examine = $('examineDrink');
   const item = streetObjects.drink || (typeof teaTrip === 'undefined' ? null : teaTrip.item);
-  examine.hidden = !target || !(item?.state === 'held' || item?.owner === 'held') || item.inspect;
-  $('dropItem').hidden = !droppingAllowed() || !!item?.box;
-  $('cancelCarry').hidden = !target || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
+  examine.hidden = !target || target.kind==='talk' || !(item?.state === 'held' || item?.owner === 'held') || item.inspect;
+  $('dropItem').hidden = target?.kind==='talk' || !droppingAllowed() || !!item?.box;
+  $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
@@ -22142,11 +22297,13 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'talk') { talkTo(target.person); return true; }
   if (kind === 'recycle') { recycleCan(o); dirty=true; return true; }
   if (kind === 'pickup') { recoverItem(target.d); dirty=true; return true; }
   if (kind === 'drop') return dropCarried();
   if (kind === 'tea') { useTea(target); dirty = true; return true; }
   if (kind === 'door') {
+    o.byResident=false;
     takePull(o,target.u,v);
     o.goal = 1 - o.goal;
     if (!reduced) streetSound('track');
@@ -22162,6 +22319,10 @@ function useStreet() {
 function cancelStreet(travel = false, carry = false) {
   endPull();
   const a = streetObjects;
+  if (typeof market!=='undefined' && market.talking) {
+    endConversation();
+    if(!travel) return;
+  }
   if (a.seat) {
     if (travel) a.seat = null;
     else a.seat.goal = 0;
@@ -25635,7 +25796,9 @@ vPRough = rough;
 // (Its fraction carries the person's look, for the rhythm of their blinks.)
 vPFlags = float((pFlags >> 20u) * 4u + (pFlags & 3u)) + .45 * fract(pL);
 // Clothes on the body take the joints' bend where hair takes its strands.
-vPHair = pZone == 1 || pZone == 2 || pZone == 4 ? pBendA : pZone == 10 ? vec2(pAux.x, pAux.y + (pPart ? 2. : 0.)) : pAux.xy;
+// Skin has no strand UVs. Carry the glance there without another
+// varying or texture. Each eye uses the sign of its own face coordinate.
+vPHair = pZone == 0 ? vec2(pLookYaw,pHeadDown) : pZone == 1 || pZone == 2 || pZone == 4 ? pBendA : pZone == 10 ? vec2(pAux.x, pAux.y + (pPart ? 2. : 0.)) : pAux.xy;
 vPX = vec4(pExtra.x, pFem, pAux.z, pWear.w);
 `;
 // Helpers of the figure's vertex shader.
@@ -25976,7 +26139,8 @@ if (pZ == 0) {
     eu = mix(eu, -el - .0003, blink);
     el *= 1. - .3 * blink;
     float eye = smoothstep(-aa, aa, eu - ey) * smoothstep(-aa, aa, ey + el) * smoothstep(ew + aa, ew - aa, abs(ex)) * smoothstep(.07, .082, r.z);
-    vec2 ic = vec2(ex + .0005, ey + .0004);
+    vec2 gaze = vec2(.0023 * sign(r.x) * vPHair.x, -.002 * vPHair.y);
+    vec2 ic = vec2(ex + .0005, ey + .0004) - gaze;
     float ir = length(ic), irR = .0057;
     // The white is never white: greyish, pinker toward the corners, in the
     // shadow of the upper lid and its lashes along the top.
@@ -27197,6 +27361,18 @@ outgoingLight = outgoingLight * pLight * mix(.3, 1., pAO) + diffuseColor.rgb * v
 #else
 outgoingLight *= pLight;
 #endif
+// Diffuse bounce from the warm display lights under the two Nakamise
+// awnings. Project back into the rotated market frame from landmarks.js.
+// Fade across the threshold and out at the back wall, including passers-by.
+if (vPSite.z < -65. && vPSite.z > -317.) {
+  float lateral = dot(vPSite.xz - vec2(-24.3,-52.),vec2(.997113,.075927));
+  float across = abs(lateral);
+  float spill = smoothstep(3.1,4.9,across) * (1. - smoothstep(6.4,7.85,across));
+  float lift = mix(.22,1.,smoothstep(.15,1.6,vPSite.y - pFloor));
+  vec3 lampDir = normalize(vec3(-sign(lateral),.8,.42));
+  float wrap = max(0.,dot(inverseTransformDirection(normal,viewMatrix),lampDir) * .75 + .25);
+  outgoingLight += diffuseColor.rgb * vec3(.25,.208,.165) * spill * lift * (.22 + wrap) * pAo;
+}
 `;
 
 // The sky in what reflects it (the scene has no environment map): the
@@ -28149,8 +28325,9 @@ function crowdReady() {
     console.warn('people: no walk graph', e);
     return false;
   }
+  const renderCap = PEOPLE_CAP + market.people.length;
   crowd.bands = [[0, PEOPLE_CLOSE], [PEOPLE_CLOSE, PEOPLE_NEAR], [PEOPLE_NEAR, PEOPLE_MID], [PEOPLE_MID, PEOPLE_RANGE]];
-  crowd.lods = crowd.bands.map(([a, b], level) => crowdMesh(peopleBody(level), peopleMaterial(level), a, b, PEOPLE_CAP, 40, [
+  crowd.lods = crowd.bands.map(([a, b], level) => crowdMesh(peopleBody(level), peopleMaterial(level), a, b, renderCap, 40, [
     ['pMove', 0], ['pGait', 4], ['pBody', 8], ['pStyle', 12], ['pLook', 16], ['pColA', 20], ['pColB', 24], ['pExtra', 28], ['pWear', 32], ['pAct', 36],
   ]));
   crowd.bikeLods = [[0, 42], [42, PEOPLE_RANGE]].map(([a, b], lod) =>
@@ -28160,7 +28337,7 @@ function crowdReady() {
   quad.setAttribute('position', new T.Float32BufferAttribute([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1], 3));
   quad.setAttribute('normal', new T.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
   quad.setIndex([0, 2, 1, 0, 3, 2]);
-  crowd.shadow = crowdMesh(quad, peopleShadowMaterial(), 0, PEOPLE_RANGE, PEOPLE_CAP + PEOPLE_BIKES, 8, [['sMove', 0], ['sSize', 4]]);
+  crowd.shadow = crowdMesh(quad, peopleShadowMaterial(), 0, PEOPLE_RANGE, renderCap + PEOPLE_BIKES, 8, [['sMove', 0], ['sSize', 4]]);
   crowd.shadow.renderOrder = 2;
   crowd.meshes = [...crowd.lods, ...crowd.bikeLods, crowd.shadow];
   // Sun shadows from the same list (people-body.js).
@@ -28187,6 +28364,8 @@ function crowdReady() {
   };
   for (let i = 0; i < PEOPLE_AGENTS; i++) crowd.agents.push({ on: false, members: [] });
   for (let i = 0; i < PEOPLE_CAP; i++) crowd.members.push({ on: false, data: new Float32Array(28), agent: null, hold: null, talk: false, hy: 0 });
+  // Persistent identities never occupy a slot the crowd can recycle.
+  crowd.drawMembers = [...market.people,...crowd.members];
   crowd.frustum = new T.Frustum();
   crowd.matrix = new T.Matrix4();
   crowd.ready = true;
@@ -28432,6 +28611,15 @@ function crowdPlace(a, dt) {
       m.room = 0;
       if (!crowdSolid(m.x, m.z)) continue;
     }
+    // Group members can be well to one side of the group centre. Keep
+    // shoulders clear of a shopkeeper even when walking abreast.
+    const seller=clearOfStaff(x,z,.55);
+    if(seller) {
+      const towardX=x-seller.x,towardZ=z-seller.z,d=Math.hypot(towardX,towardZ);
+      const u=seller.x+.55*(d>1e-5?towardX/d:lx),v=seller.z+.55*(d>1e-5?towardZ/d:lz);
+      if(crowdClear(u,v,.22)) { x=u; z=v; }
+      else if(m.x!==undefined && dt>0) { m.room=0; continue; }
+    }
     m.x = x;
     m.z = z;
     m.h = mh;
@@ -28571,6 +28759,7 @@ function crowdWet(x, z) {
 // Buildings, stalls, walls and street furniture at the walker's test points
 // round a spot (and at a second radius r2, if given).
 function crowdSolid(x, z, r = 0.21, r2 = 0) {
+  if (typeof doorBlocks==='function' && z>-335 && z<-30 && Math.abs(x-axis(z))<16 && doorBlocks(x,z,r)) return true;
   const list = solids.get(hash(x, z));
   if (!list || !list.length) return false;
   // The cell's bounding boxes side by side, made once per cell.
@@ -28608,6 +28797,12 @@ function crowdUpdate(dt) {
     if (!c) cells.set(key, (c = []));
     c.push(a);
   }
+  for (const m of market.people) if (m.on) {
+    const key = Math.floor(m.x / 3) * 100003 + Math.floor(m.z / 3);
+    let cell=cells.get(key);
+    if(!cell) cells.set(key,cell=[]);
+    cell.push(m.agent);
+  }
   const tick = (crowd.tick = (crowd.tick || 0) + 1);
   crowd.t = (crowd.t || 0) + dt;
   // Now and then someone goes to pray at Sensō-ji (people-places.js).
@@ -28643,11 +28838,18 @@ function crowdUpdate(dt) {
         m.phase = (m.phase + (a.v / (4 * PI * peopleBikeGeometry.wheel)) * dt) % 1;
         m.speed = a.v;
       } else {
-        const H = m.data[0];
-        m.speed = a.state === 1 ? Math.max(0, m.speed - dt * 2) : a.v;
-        const S = crowdStride(H, m.speed, m.kimono) * crowdStrideK(m.data[11]),
-          walkW = clamp((m.speed - 0.05) / 0.37, 0.3, 1);
-        m.phase = (m.phase + (m.speed / (S * walkW)) * dt) % 1;
+        // The ankle in pFoot travels back exactly one scaled stride per
+        // cycle in stance. Advance by the ground the body covered, even
+        // when the group turns, a queue stops, or a wall cuts a step short.
+        const near=d<15 && dt>0 && m.footX!==undefined;
+        const travel=near ? Math.min(Math.hypot(m.x-m.footX,m.z-m.footZ),dt*4) : a.v*dt;
+        m.footX=m.x; m.footZ=m.z;
+        const requested=near ? travel/dt : a.v;
+        m.speed = a.state === 1 ? Math.max(0,m.speed-dt*2)
+          : near ? m.speed+clamp(requested-m.speed,-3.2*dt,2.5*dt) : a.v;
+        const S = crowdStride(m.data[0], m.speed, m.kimono) * crowdStrideK(m.data[11]),
+          walkW = Math.max(.30,T.MathUtils.smoothstep(m.speed,.05,.42));
+        m.phase = (m.phase + travel / (S * walkW)) % 1;
         if (dt > 0) crowdHead(a, m, dt);
       }
     }
@@ -28733,6 +28935,18 @@ function crowdStill(a, dt) {
 }
 // Sideways steps tried round an obstacle ahead.
 const crowdSteps = [0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8];
+// Project a crossing pedestrian onto the bicycle's path. Reserve the
+// length of the front wheel and some space for a step. Ignore people
+// already moving away and resume as soon as both clear the path.
+function cycleClearance(speed,along,lat,forward,sideways,spread=0) {
+  if (along<=0 || along>6 || forward>speed+.35) return Infinity;
+  const reach=.69+spread;
+  const eta=clamp((along-.55)/Math.max(.5,speed-forward),0,1.8);
+  if(Math.abs(lat)>reach && Math.abs(lat+sideways*eta)>reach &&
+      lat*(lat+sideways*eta)>0) return Infinity;
+  if(Math.abs(lat)>reach && eta===0) return Infinity;
+  return Math.max(0,along-1.42-spread+Math.min(0,forward)*Math.min(.5,eta));
+}
 function crowdWalk(a, dt, E, cells) {
   let e = E[a.edge];
   const S = crowd.nodes[a.dir > 0 ? e.a : e.b],
@@ -28783,7 +28997,7 @@ function crowdWalk(a, dt, E, cells) {
   const hx = Math.sin(a.h),
     hz = -Math.cos(a.h),
     width = 0.5 + 2 * a.spread;
-  let shift = 0;
+  let shift = 0, bikeGap=Infinity;
   const kx = Math.floor((a.x + hx * 1.5) / 3),
     kz = Math.floor((a.z + hz * 1.5) / 3);
   for (let i = -1; i <= 1; i++)
@@ -28797,8 +29011,18 @@ function crowdWalk(a, dt, E, cells) {
           along = rx * hx + rz * hz,
           lat = rz * hx - rx * hz,
           room = (width + 0.5 + 2 * b.spread) / 2 + 0.15;
+        if(a.bike && !b.bike && along>0 && along<=6) {
+          const vx=Math.sin(b.h)*b.v,vz=-Math.cos(b.h)*b.v;
+          bikeGap=Math.min(bikeGap,cycleClearance(a.v,along,lat,vx*hx+vz*hz,vz*hx-vx*hz,b.spread));
+        }
         if (along <= 0 || along > (a.bike ? 5 : 2.6) || Math.abs(lat) > room) continue;
         const same = Math.sin(b.h) * hx - Math.cos(b.h) * hz;
+        if(b.staff) {
+          const side=lat>0?1:-1;
+          shift+=side*1.4;
+          a.squeeze=.85;
+          if(along<1.5) vt=Math.min(vt,Math.max(0,(along-.65)*1.65));
+        }
         if (b.state === 0 && same > 0.5) {
           if (b.v < vt) vt = Math.max(b.v, along < 1.1 ? b.v * 0.8 : b.v);
           if (a.v0 > b.v + 0.15) shift += (lat > 0 ? 1 : -1) * 0.5;
@@ -28813,6 +29037,7 @@ function crowdWalk(a, dt, E, cells) {
       along = rx * hx + rz * hz,
       lat = rz * hx - rx * hz,
       room = width / 2 + 0.55;
+    if(a.bike) bikeGap=Math.min(bikeGap,cycleClearance(a.v,along,lat,0,0,.11));
     if (along > -0.3 && along < 6 && Math.abs(lat) < room) {
       const away = lat > 0 ? 1 : -1;
       shift = away * 1.2 + 0.25 * shift;
@@ -28823,7 +29048,7 @@ function crowdWalk(a, dt, E, cells) {
       // (A wide group, a family hand in hand, or a walker pushed ahead
       // needs more room.)
       const clear = Math.max(0.75, 0.45 + a.spread);
-      if (along < 1.6 + (a.cart ? 0.8 : 0) && Math.abs(lat) < clear && dt > 0) {
+      if (!a.bike && along < 1.6 + (a.cart ? 0.8 : 0) && Math.abs(lat) < clear && dt > 0) {
         const side = Math.min(dt, clear - Math.abs(lat)),
           nx = a.x + hz * away * side,
           nz = a.z - hx * away * side;
@@ -28903,8 +29128,10 @@ function crowdWalk(a, dt, E, cells) {
       a.timer = 10 + rnd() * 40;
     }
   }
+  if (bikeGap<Infinity) vt=Math.min(vt,Math.sqrt(5.6*bikeGap),bikeGap*2.8);
   a.vt = vt;
-  a.v += clamp(a.vt - a.v, -2.2 * dt, (a.bike ? 1.2 : 0.9) * dt);
+  a.v += clamp(a.vt - a.v, -(a.bike?3.6:2.2)*dt, (a.bike ? 1.2 : 0.9) * dt);
+  if(a.bike && dt>0) a.v=Math.min(a.v,bikeGap/dt);
   // Steer toward the carrot, a turn at a time.
   const want = Math.atan2(cx - a.x, -(cz - a.z)),
     rate = a.bike ? 1.3 : 2.6,
@@ -29014,7 +29241,7 @@ function crowdLists() {
   // The crowd's time since the last lists (a new crowd: none, all at once).
   const dt = crowd.listT === undefined || crowd.t < crowd.listT ? -1 : crowd.t - crowd.listT;
   crowd.listT = crowd.t;
-  for (const m of crowd.members) {
+  for (const m of crowd.drawMembers) {
     if (!m.on) continue;
     const a = m.agent,
       d = crowdLen(m.x - c.x, m.z - c.z);
@@ -29150,7 +29377,9 @@ function crowdUnder(m, d) {
 function crowdFurl(m, dt) {
   const known = crowdCoverAt(m.x, m.z) >= 0;
   let t = m.umbT || 0;
-  if (!known) t = 0;
+  // The counter is always covered, even before the rain grid streams in.
+  if (m.who && m.dist < m.path[2].d + .4) t = 1;
+  else if (!known) t = 0;
   else if (!t) t = crowdUnder(m, 0) && crowdUnder(m, -0.4) && crowdUnder(m, 0.9) && crowdUnder(m, 2.5) ? 1 : 0;
   else if (!crowdUnder(m, 0) || !crowdUnder(m, 1.6)) t = 0;
   m.umbT = t;
@@ -29180,7 +29409,7 @@ function crowdInView() {
   crowd.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   crowd.frustum.setFromProjectionMatrix(crowd.matrix);
   const sphere = crowdInView.sphere || (crowdInView.sphere = new T.Sphere(new T.Vector3(), 1.4));
-  for (const m of crowd.members) {
+  for (const m of crowd.drawMembers) {
     if (!m.on) continue;
     if (crowdLen(m.x - player.x, m.z - player.z) > PEOPLE_RANGE) continue;
     sphere.center.set(m.x, 0.9, m.z);
@@ -29192,6 +29421,7 @@ function crowdInView() {
 // crowd for the place, on a walk a top-up and the lists.
 function peopleStream(force) {
   if (!crowdReady()) return;
+  residentUpdate(0);
   const moved = crowdLen(player.x - crowd.at[0], player.z - crowd.at[1]);
   if (force || crowd.mode !== mode || !(moved < 60)) crowdPopulate(true);
   else crowdPopulate(false);
@@ -29207,6 +29437,7 @@ lifeMovers.push({
       peopleStream(true);
       return true;
     }
+    residentUpdate(dt);
     crowdUpdate(dt);
     crowdLists();
     return crowdInView();
@@ -29614,7 +29845,7 @@ function crowdQueueUp(rnd) {
       o = side * (e.hi - 0.3),
       pts = [];
     for (let i = 0; i < n; i++) pts.push(crowdPoint(e, dir, s - 0.68 * i, o));
-    if (pts.some(([x, z]) => Math.hypot(x - player.x, z - player.z) < 5 || Math.hypot(x - player.x, z - player.z) > 90 || !crowdOpen(x, z, 0.3))) continue;
+    if (pts.some(([x, z]) => marketEntrance(x,z) || Math.hypot(x - player.x, z - player.z) < 5 || Math.hypot(x - player.x, z - player.z) > 90 || !crowdOpen(x, z, 0.3))) continue;
     if (crowd.members.filter((m) => !m.on).length < n) return false;
     const [x, z] = pts[0],
       h = Math.atan2(e.ux * dir, -e.uz * dir),
@@ -31418,6 +31649,224 @@ const streetMirrorGlsl = `
     // A splash throws up a crown of droplets that catch the light about.
     outgoingLight+=(imageR*valid*.6+bounce*1.6+vec3(.02,.022,.025))*rainHit.z*wetAmount*night;
     }`;
+
+// The six people who work on this stretch of Nakamise. A shop's side
+// and bay are the same ones used to build its actual counter and door.
+// Identity, proportions and tailoring stay stable across weather and LOD.
+const shopkeepers = [
+  { id:'nami', name:'Nami', work:'Tea seller', side:-1, bay:9, seed:917, height:1.57, size:.94, hair:'bun', age:1,
+    coat:0x205e52, trim:0xe6c88a, head:0x2b1f1a, hat:0xcda453, speed:1.12, trip:7.6, offset:0,
+    hello:'Have you tried the sencha? Let the water cool a little first.',
+    again:'Back for another cup? The second steep is sweeter.',
+    voice:'いらっしゃいませ。お茶はいかがですか。', pitch:1.06 },
+  { id:'isao', name:'Isao', work:'Fan maker', side:1, bay:19, seed:8631, height:1.68, size:1.08, hair:'short', age:2,
+    coat:0x353d68, trim:0x9d5642, head:0x98918a, hat:0x554236, speed:.93, trip:-8.1, offset:44,
+    hello:'Hold a fan by the pivot. Listen to the bamboo as it opens.',
+    again:'I saved the blue one for you. See the kingfisher between the folds?',
+    voice:'どうぞ。竹の音を聞いてみてください。', pitch:.76 },
+  { id:'rin', name:'Rin', work:'Textile dyer', side:1, bay:10, seed:433, height:1.72, size:.91, hair:'bob', age:0,
+    coat:0xa64038, trim:0xead6b0, head:0x392522, hat:0x9b3032, speed:1.35, trip:6.7, offset:92,
+    hello:'My fingertips are still blue. We dyed this cotton yesterday.',
+    again:'Remember that cotton? A little sunshine brought the blue right out.',
+    voice:'こんにちは。昨日染めたばかりです。', pitch:1.15 },
+  { id:'jun', name:'Jun', work:'Senbei baker', side:1, bay:8, seed:1776, height:1.79, size:1.13, hair:'cap', age:1,
+    coat:0x664635, trim:0xced4df, head:0x2a211d, hat:0xddd9c6, speed:1.26, trip:6.2, offset:128,
+    hello:'The soy glaze goes on twice. That last coat is what you smell.',
+    again:'Right on time. I just lifted the next batch off the grill.',
+    voice:'焼きたてですよ。どうぞ。', pitch:.9 },
+  { id:'toki', name:'Toki', work:'Potter', side:-1, bay:11, seed:2083, height:1.51, size:1.04, hair:'bob', age:2,
+    coat:0x6c4461, trim:0xce8d45, head:0xa8a098, hat:0x573650, speed:.84, trip:6.4, offset:160,
+    hello:'See that pale line in the glaze? It formed as the bowl cooled.',
+    again:'I remember you. Hold the bowl in both hands to feel its balance.',
+    voice:'この器、手になじみますよ。', pitch:.97 },
+  { id:'ren', name:'Ren', work:'Confectioner', side:-1, bay:14, seed:7, height:1.83, size:.9, hair:'beanie', age:0,
+    coat:0x334959, trim:0x84a1a6, head:0x1f1917, hat:0xad5929, speed:1.44, trip:-9.2, offset:204,
+    hello:'I shape the sweets like leaves. Today they’re all tiny maples.',
+    again:'You came back! I managed a ginkgo leaf this time.',
+    voice:'今日はもみじのお菓子です。', pitch:1.01 },
+];
+const market = { people:[], elapsed:0, talking:null, until:0 };
+function residentPost(side,bay) {
+  const who=shopkeepers.find(r=>r.side===side && r.bay===bay);
+  if(!who || market.people.some(m=>m.who===who)) return;
+  const home=streetObject(0,0);
+  const at=(x,z)=>({x:home.x+home.c*x-home.s*z,z:home.z+home.s*x+home.c*z});
+  // The tea counter is on the left. Leave the path to the kettle open.
+  const points=[at(who.id==='nami' ? .91 : .54,-1.59),at(0,-.66),at(0,.8),at(0,1.68),at(who.trip,1.68)];
+  let length=0;
+  const path=points.map((p,i)=>{
+    if(i) length+=Math.hypot(p.x-points[i-1].x,p.z-points[i-1].z);
+    return {...p,d:length};
+  });
+  const h=Math.atan2(-home.s,-home.c);
+  const m={who,path,length,home,face:h,h,hy:0,x:path[0].x,z:path[0].z,on:false,
+    speed:0,phase:0,pose:0,param:0,data:new Float32Array(28),dist:0,visited:[],wait:0};
+  m.agent={staff:true,state:6,spread:0,v:0,seed:who.seed,bike:false,members:[m]};
+  residentClothes(m);
+  market.people.push(m);
+}
+function residentClothes(m) {
+  const r=m.who, d=m.data, Z=PEOPLE_ZONES, F=PEOPLE_F2;
+  // Start with the same facial variation and cloth shader as the crowd.
+  crowdLook(random(r.seed),r.age===2?'elder':'adult',CROWD_TEMPLE,0,d,0);
+  d[0]=r.height; d[1]=r.size; d[2]=+(r.hair==='bun'||r.hair==='bob');
+  d[4]=Z[r.hair] && Z[r.hair]<20 ? 1<<Z[r.hair] : 0;
+  if(r.id==='nami') d[4]|=1<<Z.bob;
+  d[8]=r.id==='rin' ? 1.04 : .91;
+  d[10]=r.age===2 ? .08 : .014;
+  d[13]=r.head; d[14]=r.coat; d[15]=r.id==='jun'?0x393a39:0x232732;
+  d[18]=r.trim;
+  d[20]=1 | (r.age<<F.age) | (1<<F.lid) | (r.id==='jun'?1<<F.stubble:0);
+  if(r.id==='isao') d[20]|=1<<F.bald;
+  if(r.id==='toki') d[20]|=1<<F.curl;
+  if(r.id==='nami') d[20]|=1<<F.partRight;
+  // Weather can change the number of draws in crowdLook. Sample face
+  // proportions independently so a new forecast never changes identity.
+  const face=random(r.seed+93631);
+  d[21]=face()*1.8-.9; d[22]=face()*1.8-.9;
+  d[23]=0; d[24]=0xe9e3d8; d[25]=r.trim; d[26]=r.hat;
+  d[27]=1 | (1<<(Z.scarf-8)) | (1<<PEOPLE_F3.pockets);
+  if(r.hair==='beanie') d[27]|=1<<(Z.beanie-8);
+  if(r.id==='rin') d[27]|=1<<(Z.scarfEnds-8);
+}
+function residentHour() {
+  return look.clock ? new Date().getHours() : [10,17,20][mode];
+}
+function shopShift(hour) {
+  return hour<7 || hour>=19 ? 'closing' : hour<10 ? 'opening' : hour>=12 && hour<14 ? 'lunch' : 'trade';
+}
+// Distance along a continuous out-and-back journey. Each cycle includes
+// counter work, a visit to another bay and a stop to check the shutters.
+// Streaming back in samples the same clock, without running missed frames.
+function residentSchedule(m,seconds,hour) {
+  const shift=shopShift(hour), t=(seconds+m.who.offset)%240;
+  const away=shift==='closing'?m.path[2].d:shift==='opening'?m.path[3].d:m.length;
+  const start=shift==='lunch'?21:shift==='trade'?105:52;
+  const stay=shift==='lunch'?142:shift==='closing'?116:42;
+  const travel=away/m.who.speed, back=start+travel+stay;
+  const d=clamp(Math.min(t-start,back+travel-t)*m.who.speed,0,away);
+  return {shift,d,returning:t>=back,away};
+}
+function residentPoint(m,d) {
+  let i=1;
+  while(i<m.path.length-1 && d>m.path[i].d) i++;
+  const a=m.path[i-1], b=m.path[i], u=clamp((d-a.d)/(b.d-a.d),0,1);
+  return {x:a.x+(b.x-a.x)*u,z:a.z+(b.z-a.z)*u,heading:Math.atan2(b.x-a.x,a.z-b.z)};
+}
+function residentDressForWeather(m,wet) {
+  const mask=1<<PEOPLE_ZONES.umbrella;
+  if(wet) m.data[4]|=mask;
+  else m.data[4]&=~mask;
+  const carrying=m.dist>m.path[1].d && m.shift==='trade' && !wet;
+  m.data[20]=(m.data[20]&~(3<<PEOPLE_F2.item)) | (+carrying<<PEOPLE_F2.item);
+}
+function residentPlace(m,dt,hour,wet) {
+  const {who:r,agent:a}=m, plan=residentSchedule(m,market.elapsed,hour);
+  const talking=market.talking===m;
+  m.shift=plan.shift;
+  const was=m.on, delta=plan.d-m.dist;
+  const far=Math.hypot(player.x-m.home.x,player.z-m.home.z)>PEOPLE_RANGE+m.length;
+  if(far) { m.on=false; return; }
+  // Only resample at a distance. A visible worker finishes their turn
+  // and walks back even when the lighting preset changes in mid-stride.
+  if(!was) {
+    m.dist=plan.d;
+    const p=residentPoint(m,m.dist);
+    m.x=p.x; m.z=p.z; m.speed=0;
+    m.h=m.dist<.02?m.face:p.heading+(plan.returning?PI:0);
+    m.on=true;
+    // After travel the street's doors have reset. Restore a doorway that
+    // was in use off screen before the first frame of the return visit.
+    if(doorBlocks(m.x,m.z,.21)) for(const door of streetObjects.doors) {
+      if(Math.hypot(door.x-m.x,door.z-m.z)>.7) continue;
+      door.goal=1; door.byResident=true; door.release=0;
+      doorStep(door,1);
+    }
+  } else if(dt>0) {
+    const dir=Math.sign(delta);
+    const desired=talking?0:Math.min(r.speed,Math.sqrt(3.9*Math.abs(delta)));
+    let v=m.speed+clamp(desired-m.speed,-2.2*dt,1.55*dt);
+    const advance=Math.min(Math.abs(delta),dt*v);
+    const p=residentPoint(m,m.dist+dir*advance);
+    const dx=p.x-m.x, dz=p.z-m.z, moved=Math.hypot(dx,dz);
+    const resting=m.dist<.03 ? m.face : m.face+PI;
+    let heading=moved>.0001 ? Math.atan2(dx,-dz) : resting;
+    if(talking) heading=Math.atan2(player.x-m.x,m.z-player.z);
+    m.h+=clamp(crowdAngle(heading-m.h),-dt*3.6,dt*3.6);
+    // Wait for a clear threshold, turning before stepping into the lane.
+    let blocked=talking || (moved>.0001 && Math.abs(crowdAngle(heading-m.h))>1.16);
+    const px=player.x-m.x,pz=player.z-m.z;
+    if(px*dx+pz*dz>0 && Math.hypot(px-dx,pz-dz)<.73) blocked=true;
+    if(moved>.0001 && !blocked) {
+      blocked=residentYield(m,p,dx,dz) || !clear(p.x,p.z,.21);
+    }
+    if(blocked) { v=0; m.wait+=dt; }
+    else {
+      m.wait=0;
+      m.dist+=dir*advance;
+      m.x=p.x; m.z=p.z;
+    }
+    m.speed=v;
+    if(moved>.0001 && !blocked) {
+      const stride=crowdStride(m.data[0],v,false)*crowdStrideK(m.data[11]);
+      const weight=Math.max(.3,T.MathUtils.smoothstep(v,.05,.42));
+      m.phase=(m.phase+moved/(stride*weight))%1;
+    }
+  }
+  m.param=talking?4:0;
+  const toward=crowdAngle(Math.atan2(player.x-m.x,m.z-player.z)-m.h);
+  const close=Math.hypot(m.x-player.x,m.z-player.z)<3.6;
+  const turn=close && Math.abs(toward)<1.5 ? -clamp(toward,-.74,.74) : 0;
+  m.hy+=(turn-m.hy)*Math.min(1,dt*5);
+  a.x=m.x; a.z=m.z; a.h=m.h; a.v=m.speed;
+  residentDressForWeather(m,wet);
+}
+function residentUpdate(dt) {
+  market.elapsed+=dt;
+  if(market.talking && (market.elapsed>market.until ||
+      Math.hypot(player.x-market.talking.x,player.z-market.talking.z)>3.6)) endConversation();
+  const hour=residentHour(), wet=(weatherUmbrellas(mode)?.[0]||0)>.3;
+  for(const m of market.people) residentPlace(m,dt,hour,wet);
+}
+function residentYield(m,p,dx,dz) {
+  // A shopkeeper opens the sliding door from either side and waits for
+  // a person in the opening. Never walk straight through the glass.
+  for(const door of streetObjects.doors) {
+    if(Math.abs(door.x-p.x)>1.6 || Math.abs(door.z-p.z)>1.6) continue;
+    const [u,v]=relativeTo(door,p.x,p.z);
+    if(Math.abs(u)<.8 && Math.abs(v)<.97 && door.goal===0) {
+      door.goal=1;
+      door.byResident=true;
+      dirty=true;
+    }
+  }
+  for(const q of crowd.drawMembers || crowd.members) {
+    if(!q.on || q===m || Math.abs(q.x-p.x)>1 || Math.abs(q.z-p.z)>1) continue;
+    if((q.x-m.x)*dx+(q.z-m.z)*dz<=0) continue;
+    if(Math.hypot(p.x-q.x,p.z-q.z)<(q.agent?.bike ? .82 : .49)) {
+      // A browser at a display finishes looking when the seller needs
+      // to pass. Never move the browser or push an entire queue aside.
+      if (m.wait>.65 && q.agent?.state===1) q.agent.timer=Math.min(.25,q.agent.timer);
+      return true;
+    }
+  }
+  return false;
+}
+
+// Leave a gap for a seller coming through a curtain. A queue running
+// parallel to a frontage must not seal the opening between two counters.
+function marketEntrance(x,z,margin=.76) {
+  for(const m of market.people) {
+    if(Math.abs(m.home.x-x)>3.5 || Math.abs(m.home.z-z)>3.5) continue;
+    const [u,v]=relativeTo(m.home,x,z);
+    if(Math.abs(u)<margin && v>-.8 && v<2.25) return true;
+  }
+  return false;
+}
+function clearOfStaff(x,z,r) {
+  for(const m of market.people) if(m.on && Math.abs(m.x-x)<r && (m.x-x)**2+(m.z-z)**2<r*r) return m;
+  return null;
+}
 
 // Mapped roads toward Sumida River crossings run on over open water to the
 // ward border, but walkers stop at the bank and the map has no bridge deck.
@@ -33330,6 +33779,7 @@ function recyclingPose(d) {
 function saveStreet() {
   const {drink:d,seat}=streetObjects;
   const out={version:1};
+  if(typeof market!=='undefined') out.marketPhase=market.elapsed%240;
   if(d && !d.box && ['raise','held','sip','empty','recycle'].includes(d.state)) {
     const empty = d.state==='empty' || d.state==='recycle' ||
       d.state==='raise' && d.resume==='empty' || d.state==='sip' && d.t>=.86;
@@ -48336,6 +48786,9 @@ function trafficStep(dt, time) {
     }
     if (lead) trafficLimit(gap, lead.v);
     else lim.acc = trafficIdm(c, 1e4, 0, lim.v0);
+    // The IDM gives a desired deceleration. Keep a separate geometric
+    // limit for a newly visible signal closer than one integration step.
+    let stopDistance = Infinity;
     // Stop lines, markings and the junction box.
     if (!P.turn) {
       const node = P.endNode,
@@ -48354,6 +48807,7 @@ function trafficStep(dt, time) {
         // line before red.
         else if (state === 1 && !c.committed && c.v > 3 && toLine < (c.v * c.v) / 7 + 1 && toLine / c.v < trafficLight(sig, sig.group.get(P.endArm), time)[1]) c.committed = true;
         if (!c.committed && state !== 0) {
+          stopDistance = Math.max(0,toLine-.02);
           trafficLimit(Math.max(toLine, 0.05), 0);
           hold = true;
         }
@@ -48406,8 +48860,12 @@ function trafficStep(dt, time) {
     if (zc < Infinity) trafficLimit(Math.max(zc + 1.2, 0.05), 0);
     c.zebra = lim.acc < was;
     c.a = clamp(lim.acc, -8, 3);
-    const v = Math.max(0, c.v + c.a * dt);
+    let v = Math.max(0, c.v + c.a * dt);
     let ds = (c.v + v) * 0.5 * dt;
+    if (ds >= stopDistance) {
+      ds = stopDistance;
+      v = 0;
+    }
     // Never closer than half a metre to the car ahead.
     if (lead && gap - ds < 0.5) ds = Math.max(0, gap - 0.5);
     c.v = ds > 0 || v < c.v ? v : 0;
@@ -48582,6 +49040,10 @@ function trafficFill(path, fresh) {
         mid = s - car.len / 2;
       car.s = mid;
       car.v = red && path.len - s < 70 ? 0 : car.v0 * (0.8 + 0.2 * rnd());
+      // Do not seed a vehicle with more speed than it can shed before
+      // a changing signal. The normal lane-following model takes over.
+      if (sig && s<path.stop && trafficLight(sig,sig.group.get(path.endArm),t)[0]!==0)
+        car.v=Math.min(car.v,Math.sqrt(6*Math.max(0,path.stop-s-1)));
       car.lat = trafficSwerve(car, path, mid);
       trafficPlace(car);
       const q = traffic.q;
@@ -58736,6 +59198,7 @@ function reset() {
   clock = 0;
 }
 function menu(name) {
+  if (typeof endConversation==='function') endConversation();
   reset();
   overlay.hidden = !name;
   $('streetActions').hidden = $('useObject').hidden = true;
@@ -58826,6 +59289,7 @@ try {
       rich: saved.rich !== false,
       cap: saved.cap !== false,
       life: saved.life !== false,
+      voices: saved.voices === true,
     };
 } catch {}
 function bindLook() {
@@ -58837,6 +59301,7 @@ function bindLook() {
     richBox = $('richEffects'),
     capBox = $('frameCap'),
     lifeBox = $('movingLife'),
+    voicesBox = $('marketVoices'),
     show = () => ($('lookSpeedOut').textContent = look.speed.toFixed(1) + '×');
   speed.value = look.speed;
   invert.checked = look.invert;
@@ -58846,6 +59311,8 @@ function bindLook() {
   richBox.checked = look.rich;
   capBox.checked = look.cap;
   lifeBox.checked = look.life;
+  voicesBox.checked = !!look.voices;
+  voicesBox.disabled = !window.speechSynthesis;
   $('stats').hidden = !look.stats;
   show();
   const save = () => {
@@ -58859,6 +59326,7 @@ function bindLook() {
       rich: richBox.checked,
       cap: capBox.checked,
       life: lifeBox.checked,
+      voices: voicesBox.checked,
     };
     $('stats').hidden = !look.stats;
     // The practical lights burn brighter with the effects on.
@@ -58871,7 +59339,7 @@ function bindLook() {
     } catch {}
   };
   speed.oninput = invert.onchange = bobBox.onchange = clockBox.onchange = statsBox.onchange = richBox.onchange = capBox.onchange =
-    lifeBox.onchange = save;
+    voicesBox.onchange = lifeBox.onchange = save;
 }
 // Optional frame time readout for checking smoothness on a real device. The
 // game draws only when something changes, so it shows the median interval
@@ -59595,6 +60063,7 @@ async function start() {
   farCity();
   await loadStep('landmarks');
   await landmarks();
+  if (typeof recallMarket==='function') recallMarket();
   hallOfFame();
   await loadStep('map');
   makeMap();
@@ -59607,6 +60076,9 @@ async function start() {
   } else if (saved) {
     if ([0, 1, 2].includes(saved.mode) && saved.mode !== mode) setLight(saved.mode);
     place = [null, null, saved.x, saved.z, saved.yaw, saved.pitch];
+    const phase=saved.street?.marketPhase;
+    if(typeof market!=='undefined' && saved.street?.version===1 &&
+       Number.isFinite(phase) && phase>=0 && phase<240) market.elapsed=phase;
   }
   // Start compiling what the scene holds so far and the first view can
   // draw. The GPU works on it while the street plan and the first sectors
@@ -59639,7 +60111,15 @@ async function start() {
   addEventListener('hashchange', () => {
     const p = linkedPlace();
     spotHash = p ? location.hash : '';
-    if (p) travel([null, null, p.x, p.z, p.yaw, 0]);
+    if (!p) return;
+    // A spot link rounds coordinates to a decimetre. Turning in the
+    // same place should not rebuild the city or replace its pedestrians.
+    if (Math.hypot(player.x-p.x,player.z-p.z)<.075 && overlay.hidden &&
+        (typeof streetObjects==='undefined' || !streetObjects.seat)) {
+      player.yaw=p.yaw;
+      player.pitch=0;
+      dirty=true;
+    } else travel([null,null,p.x,p.z,p.yaw,0]);
   });
   if (linked) hint('Arrived at a shared spot. Press R to return to ' + stops[0][0]);
   else if (saved)

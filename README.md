@@ -35,6 +35,10 @@ Look for wooden sliding doors along Nakamise, benches in Ueno Park and by the Su
 
 Drop a can with X, gamepad RB or Drop can. There is also a small cardboard carton on the ground beside the Kaminarimon machines. Look down to pick things back up. Loose objects stay in the current session. A reload restores the carton beside the machines.
 
+**Meet the shopkeepers** · In Nakamise, face a shopkeeper at eye level and press E, gamepad A or Talk. Use the action again to say goodbye, or walk away. Nami sells tea and Isao makes fans. Look for Jun at the senbei shop, Rin by the cloth, Toki among the ceramics and Ren at the sweets stall. They sometimes step outside. Switch between day, golden hour and night with N, or enable Light follows my clock for opening, lunch and closing routines.
+
+Conversations use written lines and work offline. In Help, turn on local Japanese greetings to hear them if your device has a compatible voice. Each seller remembers introductions and nearby events separately for up to a day. With local storage blocked, these memories last only for the session.
+
 **Tea delivery** · Look down at the green sencha tin by the tasting cups in the Nakamise tea shop. Use E, gamepad A or the on-screen action to pick it up. Inspect it like a drink, set it back on the tray or carry it north to the red tray at the fan stall on the east side. Use the action again there to read the note. Return tea, Esc or B sends the tin back before delivery. The game remembers the last completed handoff when local storage is available.
 
 Open Help (?) to turn on footsteps and object sounds or pick a weather preset. Applying weather reloads the street so the sky, wet surfaces, people and vehicles agree. Choose Rain and walk past a glass door to see droplets slide down the pane.
@@ -79,7 +83,7 @@ Each day has its own weather, chosen by the Tokyo date for each light: in Decemb
 
 ![Night walk in the rain among other visitors, many under umbrellas, between the Nakamise market stalls](docs/nakamise.jpg)
 
-Full photorealism remains a goal. The terrain is flat, buildings repeat a small set of painted and photographed façades, the skyline beyond the streets is simple massing, and homes and offices stay closed: only shops open onto rooms you can walk into. Landmarks and shops are artistic interpretations. AI residents, general object interaction and seamless travel across wards are planned. The current game is unsuitable for navigation.
+Full photorealism remains a goal. The terrain is flat, buildings repeat a small set of painted and photographed façades, the skyline beyond the streets is simple massing, and homes and offices stay closed: only shops open onto rooms you can walk into. Landmarks and shops are artistic interpretations. More varied resident behavior, object interactions and seamless travel across wards are planned. The current game is unsuitable for navigation.
 
 ## Pick a ward
 

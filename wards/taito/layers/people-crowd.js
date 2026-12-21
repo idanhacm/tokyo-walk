@@ -669,8 +669,9 @@ function crowdReady() {
     console.warn('people: no walk graph', e);
     return false;
   }
+  const renderCap = PEOPLE_CAP + market.people.length;
   crowd.bands = [[0, PEOPLE_CLOSE], [PEOPLE_CLOSE, PEOPLE_NEAR], [PEOPLE_NEAR, PEOPLE_MID], [PEOPLE_MID, PEOPLE_RANGE]];
-  crowd.lods = crowd.bands.map(([a, b], level) => crowdMesh(peopleBody(level), peopleMaterial(level), a, b, PEOPLE_CAP, 40, [
+  crowd.lods = crowd.bands.map(([a, b], level) => crowdMesh(peopleBody(level), peopleMaterial(level), a, b, renderCap, 40, [
     ['pMove', 0], ['pGait', 4], ['pBody', 8], ['pStyle', 12], ['pLook', 16], ['pColA', 20], ['pColB', 24], ['pExtra', 28], ['pWear', 32], ['pAct', 36],
   ]));
   crowd.bikeLods = [[0, 42], [42, PEOPLE_RANGE]].map(([a, b], lod) =>
@@ -680,7 +681,7 @@ function crowdReady() {
   quad.setAttribute('position', new T.Float32BufferAttribute([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1], 3));
   quad.setAttribute('normal', new T.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
   quad.setIndex([0, 2, 1, 0, 3, 2]);
-  crowd.shadow = crowdMesh(quad, peopleShadowMaterial(), 0, PEOPLE_RANGE, PEOPLE_CAP + PEOPLE_BIKES, 8, [['sMove', 0], ['sSize', 4]]);
+  crowd.shadow = crowdMesh(quad, peopleShadowMaterial(), 0, PEOPLE_RANGE, renderCap + PEOPLE_BIKES, 8, [['sMove', 0], ['sSize', 4]]);
   crowd.shadow.renderOrder = 2;
   crowd.meshes = [...crowd.lods, ...crowd.bikeLods, crowd.shadow];
   // Sun shadows from the same list (people-body.js).
@@ -707,6 +708,8 @@ function crowdReady() {
   };
   for (let i = 0; i < PEOPLE_AGENTS; i++) crowd.agents.push({ on: false, members: [] });
   for (let i = 0; i < PEOPLE_CAP; i++) crowd.members.push({ on: false, data: new Float32Array(28), agent: null, hold: null, talk: false, hy: 0 });
+  // Persistent identities never occupy a slot the crowd can recycle.
+  crowd.drawMembers = [...market.people,...crowd.members];
   crowd.frustum = new T.Frustum();
   crowd.matrix = new T.Matrix4();
   crowd.ready = true;
@@ -952,6 +955,15 @@ function crowdPlace(a, dt) {
       m.room = 0;
       if (!crowdSolid(m.x, m.z)) continue;
     }
+    // Group members can be well to one side of the group centre. Keep
+    // shoulders clear of a shopkeeper even when walking abreast.
+    const seller=clearOfStaff(x,z,.55);
+    if(seller) {
+      const towardX=x-seller.x,towardZ=z-seller.z,d=Math.hypot(towardX,towardZ);
+      const u=seller.x+.55*(d>1e-5?towardX/d:lx),v=seller.z+.55*(d>1e-5?towardZ/d:lz);
+      if(crowdClear(u,v,.22)) { x=u; z=v; }
+      else if(m.x!==undefined && dt>0) { m.room=0; continue; }
+    }
     m.x = x;
     m.z = z;
     m.h = mh;
@@ -1091,6 +1103,7 @@ function crowdWet(x, z) {
 // Buildings, stalls, walls and street furniture at the walker's test points
 // round a spot (and at a second radius r2, if given).
 function crowdSolid(x, z, r = 0.21, r2 = 0) {
+  if (typeof doorBlocks==='function' && z>-335 && z<-30 && Math.abs(x-axis(z))<16 && doorBlocks(x,z,r)) return true;
   const list = solids.get(hash(x, z));
   if (!list || !list.length) return false;
   // The cell's bounding boxes side by side, made once per cell.
@@ -1128,6 +1141,12 @@ function crowdUpdate(dt) {
     if (!c) cells.set(key, (c = []));
     c.push(a);
   }
+  for (const m of market.people) if (m.on) {
+    const key = Math.floor(m.x / 3) * 100003 + Math.floor(m.z / 3);
+    let cell=cells.get(key);
+    if(!cell) cells.set(key,cell=[]);
+    cell.push(m.agent);
+  }
   const tick = (crowd.tick = (crowd.tick || 0) + 1);
   crowd.t = (crowd.t || 0) + dt;
   // Now and then someone goes to pray at Sensō-ji (people-places.js).
@@ -1163,11 +1182,18 @@ function crowdUpdate(dt) {
         m.phase = (m.phase + (a.v / (4 * PI * peopleBikeGeometry.wheel)) * dt) % 1;
         m.speed = a.v;
       } else {
-        const H = m.data[0];
-        m.speed = a.state === 1 ? Math.max(0, m.speed - dt * 2) : a.v;
-        const S = crowdStride(H, m.speed, m.kimono) * crowdStrideK(m.data[11]),
-          walkW = clamp((m.speed - 0.05) / 0.37, 0.3, 1);
-        m.phase = (m.phase + (m.speed / (S * walkW)) * dt) % 1;
+        // The ankle in pFoot travels back exactly one scaled stride per
+        // cycle in stance. Advance by the ground the body covered, even
+        // when the group turns, a queue stops, or a wall cuts a step short.
+        const near=d<15 && dt>0 && m.footX!==undefined;
+        const travel=near ? Math.min(Math.hypot(m.x-m.footX,m.z-m.footZ),dt*4) : a.v*dt;
+        m.footX=m.x; m.footZ=m.z;
+        const requested=near ? travel/dt : a.v;
+        m.speed = a.state === 1 ? Math.max(0,m.speed-dt*2)
+          : near ? m.speed+clamp(requested-m.speed,-3.2*dt,2.5*dt) : a.v;
+        const S = crowdStride(m.data[0], m.speed, m.kimono) * crowdStrideK(m.data[11]),
+          walkW = Math.max(.30,T.MathUtils.smoothstep(m.speed,.05,.42));
+        m.phase = (m.phase + travel / (S * walkW)) % 1;
         if (dt > 0) crowdHead(a, m, dt);
       }
     }
@@ -1253,6 +1279,18 @@ function crowdStill(a, dt) {
 }
 // Sideways steps tried round an obstacle ahead.
 const crowdSteps = [0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8];
+// Project a crossing pedestrian onto the bicycle's path. Reserve the
+// length of the front wheel and some space for a step. Ignore people
+// already moving away and resume as soon as both clear the path.
+function cycleClearance(speed,along,lat,forward,sideways,spread=0) {
+  if (along<=0 || along>6 || forward>speed+.35) return Infinity;
+  const reach=.69+spread;
+  const eta=clamp((along-.55)/Math.max(.5,speed-forward),0,1.8);
+  if(Math.abs(lat)>reach && Math.abs(lat+sideways*eta)>reach &&
+      lat*(lat+sideways*eta)>0) return Infinity;
+  if(Math.abs(lat)>reach && eta===0) return Infinity;
+  return Math.max(0,along-1.42-spread+Math.min(0,forward)*Math.min(.5,eta));
+}
 function crowdWalk(a, dt, E, cells) {
   let e = E[a.edge];
   const S = crowd.nodes[a.dir > 0 ? e.a : e.b],
@@ -1303,7 +1341,7 @@ function crowdWalk(a, dt, E, cells) {
   const hx = Math.sin(a.h),
     hz = -Math.cos(a.h),
     width = 0.5 + 2 * a.spread;
-  let shift = 0;
+  let shift = 0, bikeGap=Infinity;
   const kx = Math.floor((a.x + hx * 1.5) / 3),
     kz = Math.floor((a.z + hz * 1.5) / 3);
   for (let i = -1; i <= 1; i++)
@@ -1317,8 +1355,18 @@ function crowdWalk(a, dt, E, cells) {
           along = rx * hx + rz * hz,
           lat = rz * hx - rx * hz,
           room = (width + 0.5 + 2 * b.spread) / 2 + 0.15;
+        if(a.bike && !b.bike && along>0 && along<=6) {
+          const vx=Math.sin(b.h)*b.v,vz=-Math.cos(b.h)*b.v;
+          bikeGap=Math.min(bikeGap,cycleClearance(a.v,along,lat,vx*hx+vz*hz,vz*hx-vx*hz,b.spread));
+        }
         if (along <= 0 || along > (a.bike ? 5 : 2.6) || Math.abs(lat) > room) continue;
         const same = Math.sin(b.h) * hx - Math.cos(b.h) * hz;
+        if(b.staff) {
+          const side=lat>0?1:-1;
+          shift+=side*1.4;
+          a.squeeze=.85;
+          if(along<1.5) vt=Math.min(vt,Math.max(0,(along-.65)*1.65));
+        }
         if (b.state === 0 && same > 0.5) {
           if (b.v < vt) vt = Math.max(b.v, along < 1.1 ? b.v * 0.8 : b.v);
           if (a.v0 > b.v + 0.15) shift += (lat > 0 ? 1 : -1) * 0.5;
@@ -1333,6 +1381,7 @@ function crowdWalk(a, dt, E, cells) {
       along = rx * hx + rz * hz,
       lat = rz * hx - rx * hz,
       room = width / 2 + 0.55;
+    if(a.bike) bikeGap=Math.min(bikeGap,cycleClearance(a.v,along,lat,0,0,.11));
     if (along > -0.3 && along < 6 && Math.abs(lat) < room) {
       const away = lat > 0 ? 1 : -1;
       shift = away * 1.2 + 0.25 * shift;
@@ -1343,7 +1392,7 @@ function crowdWalk(a, dt, E, cells) {
       // (A wide group, a family hand in hand, or a walker pushed ahead
       // needs more room.)
       const clear = Math.max(0.75, 0.45 + a.spread);
-      if (along < 1.6 + (a.cart ? 0.8 : 0) && Math.abs(lat) < clear && dt > 0) {
+      if (!a.bike && along < 1.6 + (a.cart ? 0.8 : 0) && Math.abs(lat) < clear && dt > 0) {
         const side = Math.min(dt, clear - Math.abs(lat)),
           nx = a.x + hz * away * side,
           nz = a.z - hx * away * side;
@@ -1423,8 +1472,10 @@ function crowdWalk(a, dt, E, cells) {
       a.timer = 10 + rnd() * 40;
     }
   }
+  if (bikeGap<Infinity) vt=Math.min(vt,Math.sqrt(5.6*bikeGap),bikeGap*2.8);
   a.vt = vt;
-  a.v += clamp(a.vt - a.v, -2.2 * dt, (a.bike ? 1.2 : 0.9) * dt);
+  a.v += clamp(a.vt - a.v, -(a.bike?3.6:2.2)*dt, (a.bike ? 1.2 : 0.9) * dt);
+  if(a.bike && dt>0) a.v=Math.min(a.v,bikeGap/dt);
   // Steer toward the carrot, a turn at a time.
   const want = Math.atan2(cx - a.x, -(cz - a.z)),
     rate = a.bike ? 1.3 : 2.6,
@@ -1534,7 +1585,7 @@ function crowdLists() {
   // The crowd's time since the last lists (a new crowd: none, all at once).
   const dt = crowd.listT === undefined || crowd.t < crowd.listT ? -1 : crowd.t - crowd.listT;
   crowd.listT = crowd.t;
-  for (const m of crowd.members) {
+  for (const m of crowd.drawMembers) {
     if (!m.on) continue;
     const a = m.agent,
       d = crowdLen(m.x - c.x, m.z - c.z);
@@ -1670,7 +1721,9 @@ function crowdUnder(m, d) {
 function crowdFurl(m, dt) {
   const known = crowdCoverAt(m.x, m.z) >= 0;
   let t = m.umbT || 0;
-  if (!known) t = 0;
+  // The counter is always covered, even before the rain grid streams in.
+  if (m.who && m.dist < m.path[2].d + .4) t = 1;
+  else if (!known) t = 0;
   else if (!t) t = crowdUnder(m, 0) && crowdUnder(m, -0.4) && crowdUnder(m, 0.9) && crowdUnder(m, 2.5) ? 1 : 0;
   else if (!crowdUnder(m, 0) || !crowdUnder(m, 1.6)) t = 0;
   m.umbT = t;
@@ -1700,7 +1753,7 @@ function crowdInView() {
   crowd.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   crowd.frustum.setFromProjectionMatrix(crowd.matrix);
   const sphere = crowdInView.sphere || (crowdInView.sphere = new T.Sphere(new T.Vector3(), 1.4));
-  for (const m of crowd.members) {
+  for (const m of crowd.drawMembers) {
     if (!m.on) continue;
     if (crowdLen(m.x - player.x, m.z - player.z) > PEOPLE_RANGE) continue;
     sphere.center.set(m.x, 0.9, m.z);
@@ -1712,6 +1765,7 @@ function crowdInView() {
 // crowd for the place, on a walk a top-up and the lists.
 function peopleStream(force) {
   if (!crowdReady()) return;
+  residentUpdate(0);
   const moved = crowdLen(player.x - crowd.at[0], player.z - crowd.at[1]);
   if (force || crowd.mode !== mode || !(moved < 60)) crowdPopulate(true);
   else crowdPopulate(false);
@@ -1727,6 +1781,7 @@ lifeMovers.push({
       peopleStream(true);
       return true;
     }
+    residentUpdate(dt);
     crowdUpdate(dt);
     crowdLists();
     return crowdInView();

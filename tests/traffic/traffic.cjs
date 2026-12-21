@@ -42,7 +42,7 @@ const SPOTS = [
   ['Iriya', -1095, -1102],
   ['Kappabashi', -756, -9],
 ];
-const NAMES = ['traffic', 'trafficNet', 'trafficSignalPlan', 'trafficLight', 'trains', 'vehicleFleet', 'widths', 'lifeTime', 'lifeMovers', 'player', 'placeCamera', 'data', 'camera', 'crowd', 'trafficMove', 'trafficPath', 'trafficTurn', 'trafficPlanArm', 'trafficCar', 'trafficLaneOffsets'];
+const NAMES = ['traffic', 'trafficNet', 'trafficSignalPlan', 'trafficLight', 'trains', 'vehicleFleet', 'widths', 'lifeTime', 'lifeMovers', 'player', 'placeCamera', 'data', 'camera', 'crowd', 'trafficMove', 'trafficPath', 'trafficTurn', 'trafficPlanArm', 'trafficCar', 'trafficLaneOffsets', 'trafficStep', 'trafficPlace'];
 function instrument(html) {
   const tail = '</script></body></html>';
   const i = html.lastIndexOf(tail);
@@ -376,6 +376,40 @@ function rails() {
   return out;
 }
 
+// A lane that loads just as the signal changes can have a car less than
+// one integration step from the line. Use a real Kuramae lane and clock.
+// This test runs last in a disposable browser context.
+function stopLine() {
+  const tr=window.__tr, T=tr.traffic;
+  let path, signal, group, best=Infinity;
+  for(const p of T.active) {
+    if(p.turn || p.stop<9 || !p.endNode?.V) continue;
+    const sig=tr.trafficSignalPlan(p.endNode);
+    if(!sig?.group.has(p.endArm)) continue;
+    const d=Math.hypot(p.endNode.V[0]+355.1,p.endNode.V[1]-666.9);
+    if(d>=best) continue;
+    path=p; signal=sig; group=sig.group.get(p.endArm); best=d;
+  }
+  if(!path || best>60) throw Error('Missing signalled Kuramae approach');
+  const t=(group?signal.G0+5+signal.G1:signal.G0)+3-signal.offset+signal.C;
+  for (const dt of [1/60,1/15,.25]) {
+    const c=tr.trafficCar(path,0,1938,8);
+    const gap=.075;
+    c.s=path.stop-c.len/2-gap;
+    c.committed=true;
+    T.cars=[c];
+    tr.trafficPlace(c);
+    if(tr.trafficLight(signal,group,t+dt)[0]!==2) throw Error('Expected red');
+    for(let j=1;j<=5;j++) {
+      tr.trafficStep(dt,t+j*dt);
+      const overshoot=c.s+c.len/2-path.stop;
+      if(overshoot>1e-6) throw Error('Bumper crossed by '+overshoot.toFixed(3)+' m at dt '+dt);
+    }
+    if(c.v>.01 || !c.brake) throw Error('The car did not come to rest');
+  }
+  return 'Kuramae stop line held at 60, 15 and 4 Hz';
+}
+
 async function launch(browser, network, problems, life) {
   const context = await browser.newContext({ viewport: { width: 640, height: 400 } });
   await context.route(/^(https?|wss?):/, (route) => (network.push(route.request().url()), route.abort()));
@@ -432,6 +466,7 @@ async function walkAround(page) {
       await go(page, x, z, 0);
       const r = await page.evaluate(drive, [600, name]);
       held += r.held;
+      if(name==='Kuramae') console.log(await page.evaluate(stopLine));
       const kinds = Object.entries(r.kinds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${Math.round(n / r.samples)}`).join(', ');
       console.log(`${name}: ${Math.round(r.vehicles / r.samples)} vehicles on average (${kinds}); ${r.held} vehicle-steps held at red; ${r.problems.length ? r.problems.length + ' problems' : 'OK'}`);
       for (const p of r.problems) console.log('  ' + p), problems.push(`${name}: ${p}`);

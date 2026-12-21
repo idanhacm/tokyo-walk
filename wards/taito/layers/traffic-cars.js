@@ -785,6 +785,9 @@ function trafficStep(dt, time) {
     }
     if (lead) trafficLimit(gap, lead.v);
     else lim.acc = trafficIdm(c, 1e4, 0, lim.v0);
+    // The IDM gives a desired deceleration. Keep a separate geometric
+    // limit for a newly visible signal closer than one integration step.
+    let stopDistance = Infinity;
     // Stop lines, markings and the junction box.
     if (!P.turn) {
       const node = P.endNode,
@@ -803,6 +806,7 @@ function trafficStep(dt, time) {
         // line before red.
         else if (state === 1 && !c.committed && c.v > 3 && toLine < (c.v * c.v) / 7 + 1 && toLine / c.v < trafficLight(sig, sig.group.get(P.endArm), time)[1]) c.committed = true;
         if (!c.committed && state !== 0) {
+          stopDistance = Math.max(0,toLine-.02);
           trafficLimit(Math.max(toLine, 0.05), 0);
           hold = true;
         }
@@ -855,8 +859,12 @@ function trafficStep(dt, time) {
     if (zc < Infinity) trafficLimit(Math.max(zc + 1.2, 0.05), 0);
     c.zebra = lim.acc < was;
     c.a = clamp(lim.acc, -8, 3);
-    const v = Math.max(0, c.v + c.a * dt);
+    let v = Math.max(0, c.v + c.a * dt);
     let ds = (c.v + v) * 0.5 * dt;
+    if (ds >= stopDistance) {
+      ds = stopDistance;
+      v = 0;
+    }
     // Never closer than half a metre to the car ahead.
     if (lead && gap - ds < 0.5) ds = Math.max(0, gap - 0.5);
     c.v = ds > 0 || v < c.v ? v : 0;
@@ -1031,6 +1039,10 @@ function trafficFill(path, fresh) {
         mid = s - car.len / 2;
       car.s = mid;
       car.v = red && path.len - s < 70 ? 0 : car.v0 * (0.8 + 0.2 * rnd());
+      // Do not seed a vehicle with more speed than it can shed before
+      // a changing signal. The normal lane-following model takes over.
+      if (sig && s<path.stop && trafficLight(sig,sig.group.get(path.endArm),t)[0]!==0)
+        car.v=Math.min(car.v,Math.sqrt(6*Math.max(0,path.stop-s-1)));
       car.lat = trafficSwerve(car, path, mid);
       trafficPlace(car);
       const q = traffic.q;

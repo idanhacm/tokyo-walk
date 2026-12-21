@@ -64,7 +64,7 @@ function dropFloor(x,z) {
 }
 function droppingAllowed() {
   const d=streetObjects.drink;
-  return overlay.hidden && !streetObjects.seat && !d?.inspect && (d?.state==='held'||d?.state==='empty');
+  return overlay.hidden && !(typeof market!=='undefined' && market.talking) && !streetObjects.seat && !d?.inspect && (d?.state==='held'||d?.state==='empty');
 }
 function dropCarried() {
   if (!droppingAllowed()) return false;

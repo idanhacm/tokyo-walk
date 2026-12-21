@@ -113,6 +113,13 @@ function useTea(target) {
 }
 function settleTea(owner) {
   const d = teaTrip.item;
+  if(d.owner!==owner && typeof witnessMarket==='function') {
+    const event=owner==='held'?'pickup':owner==='destination'?'delivery':'returned';
+    const tray=owner==='destination'?teaTrip.destination:teaTrip.home;
+    // The tin is passed above a solid waist-high counter. Use the
+    // visible person making the handoff, not a ray through the counter.
+    if(Math.hypot(tray.x-player.x,tray.z-player.z)<1.86) witnessMarket(event,player);
+  }
   d.owner = owner;
   d.transfer = null;
   d.inspect = false;

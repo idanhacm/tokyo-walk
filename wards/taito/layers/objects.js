@@ -57,6 +57,11 @@ function doorBlocks(x, z, radius) {
   return false;
 }
 function doorStep(o, t) {
+  if (o.byResident && o.open===1) {
+    const nearby=market.people.some(m=>m.on && Math.hypot(m.x-o.x,m.z-o.z)<1.2);
+    o.release=nearby?0:(o.release||0)+t;
+    if (o.release>1.4) { o.goal=0; o.byResident=false; o.release=0; }
+  }
   if (o.open === o.goal) return false;
   if (doorPull?.door === o && doorPull.t < .16) return true;
   const [u, v] = relativeTo(o, player.x, player.z);
@@ -65,7 +70,7 @@ function doorStep(o, t) {
     if (Math.abs(v - .037) < (carrying ? .62 : .34) && Math.abs(u) < 1.14) o.goal = 1;
     // Test the light curtain only while the leaves are closing. Include
     // walking companions and bikes passing the entrance from either side.
-    if (!o.goal && typeof crowd !== 'undefined') for (const m of crowd.members) {
+    if (!o.goal && typeof crowd !== 'undefined') for (const m of crowd.drawMembers || crowd.members) {
       if (!m.on || Math.abs(m.x-o.x)>2 || Math.abs(m.z-o.z)>2) continue;
       const [along,across] = relativeTo(o,m.x,m.z);
       if (Math.abs(along)<1.17 && Math.abs(across-.037)<(m.agent?.bike ? .83 : .36)) {
@@ -102,6 +107,7 @@ function streetReach(fx,fz,distance) {
 function streetTarget() {
   const { seat, drink, doors, benches, machines } = streetObjects;
   if (!overlay.hidden) return null;
+  if (typeof market!=='undefined' && market.talking) return residentTarget();
   const parcel = typeof teaTrip === 'undefined' ? null : teaTrip.item;
   if (seat && !seat.goal || parcel?.transfer) return null;
   const sip = drink?.state === 'held', empty = drink?.state === 'empty';
@@ -119,6 +125,10 @@ function streetTarget() {
     const pickup=looseTarget();
     if (pickup) return pickup;
   }
+  // Looking straight at the kettle reads it. Looking down at the
+  // parcel reaches for it. Neither action should start a conversation.
+  const reading=typeof nearInspectable==='function' && nearInspectable();
+  if(!drink && reading && player.pitch>-.16) return null;
   if (!drink && parcel) {
     const target = teaTarget();
     if (target) return target;
@@ -159,6 +169,10 @@ function streetTarget() {
   }
   for (const o of doors) consider(o, 'door');
   for (const o of benches) consider(o, 'bench');
+  if (!reading && !choice && typeof residentTarget==='function') {
+    const talk=residentTarget();
+    if (talk) return talk;
+  }
   if (sip || empty) return choice || { kind:'drink', action:sip ? 'Open & drink' : 'Put can away' };
   if (carry) return choice || { kind:'tea', action:'Find fan stall' };
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++)
@@ -170,9 +184,9 @@ function promptStreet() {
   button.hidden = !target;
   const examine = $('examineDrink');
   const item = streetObjects.drink || (typeof teaTrip === 'undefined' ? null : teaTrip.item);
-  examine.hidden = !target || !(item?.state === 'held' || item?.owner === 'held') || item.inspect;
-  $('dropItem').hidden = !droppingAllowed() || !!item?.box;
-  $('cancelCarry').hidden = !target || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
+  examine.hidden = !target || target.kind==='talk' || !(item?.state === 'held' || item?.owner === 'held') || item.inspect;
+  $('dropItem').hidden = target?.kind==='talk' || !droppingAllowed() || !!item?.box;
+  $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
@@ -181,11 +195,13 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'talk') { talkTo(target.person); return true; }
   if (kind === 'recycle') { recycleCan(o); dirty=true; return true; }
   if (kind === 'pickup') { recoverItem(target.d); dirty=true; return true; }
   if (kind === 'drop') return dropCarried();
   if (kind === 'tea') { useTea(target); dirty = true; return true; }
   if (kind === 'door') {
+    o.byResident=false;
     takePull(o,target.u,v);
     o.goal = 1 - o.goal;
     if (!reduced) streetSound('track');
@@ -201,6 +217,10 @@ function useStreet() {
 function cancelStreet(travel = false, carry = false) {
   endPull();
   const a = streetObjects;
+  if (typeof market!=='undefined' && market.talking) {
+    endConversation();
+    if(!travel) return;
+  }
   if (a.seat) {
     if (travel) a.seat = null;
     else a.seat.goal = 0;

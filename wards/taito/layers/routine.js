@@ -57,6 +57,7 @@ function recyclingPose(d) {
 function saveStreet() {
   const {drink:d,seat}=streetObjects;
   const out={version:1};
+  if(typeof market!=='undefined') out.marketPhase=market.elapsed%240;
   if(d && !d.box && ['raise','held','sip','empty','recycle'].includes(d.state)) {
     const empty = d.state==='empty' || d.state==='recycle' ||
       d.state==='raise' && d.resume==='empty' || d.state==='sip' && d.t>=.86;

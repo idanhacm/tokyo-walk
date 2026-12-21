@@ -599,7 +599,11 @@ async function landmarks() {
         if (gap(i)) continue;
         for (const s of [-1, 1]) {
           const k = i + (s > 0 ? 6 : 1);
-          at(s * 3.86, z, (s * PI) / 2, () => (s < 0 && i === 9 ? teaStall() : stall(k, true, s > 0 && i === 19)));
+          at(s * 3.86, z, (s * PI) / 2, () => {
+            if (s < 0 && i === 9) teaStall();
+            else stall(k, true, s > 0 && i === 19);
+            residentPost(s,i);
+          });
           for (const end of [-1, 1])
             if (gap(i - end))
               at(s * 5.86, z + end * 2.5, end > 0 ? 0 : PI, () => nakamiseEnd(s * end, k % 6, i === 0));

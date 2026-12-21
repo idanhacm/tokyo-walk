@@ -272,6 +272,7 @@ function closeFocus() {
   return d?.grip && !reduced ? T.MathUtils.smoothstep(d.close,0,1) : 0;
 }
 function examineDrink() {
+  if(typeof market!=='undefined' && market.talking) return false;
   if (typeof examineTea === 'function' && examineTea()) return true;
   const d = streetObjects.drink;
   if (!overlay.hidden || d?.state !== 'held') return false;

@@ -2202,7 +2202,9 @@ vPRough = rough;
 // (Its fraction carries the person's look, for the rhythm of their blinks.)
 vPFlags = float((pFlags >> 20u) * 4u + (pFlags & 3u)) + .45 * fract(pL);
 // Clothes on the body take the joints' bend where hair takes its strands.
-vPHair = pZone == 1 || pZone == 2 || pZone == 4 ? pBendA : pZone == 10 ? vec2(pAux.x, pAux.y + (pPart ? 2. : 0.)) : pAux.xy;
+// Skin has no strand UVs. Carry the glance there without another
+// varying or texture. Each eye uses the sign of its own face coordinate.
+vPHair = pZone == 0 ? vec2(pLookYaw,pHeadDown) : pZone == 1 || pZone == 2 || pZone == 4 ? pBendA : pZone == 10 ? vec2(pAux.x, pAux.y + (pPart ? 2. : 0.)) : pAux.xy;
 vPX = vec4(pExtra.x, pFem, pAux.z, pWear.w);
 `;
 // Helpers of the figure's vertex shader.
@@ -2543,7 +2545,8 @@ if (pZ == 0) {
     eu = mix(eu, -el - .0003, blink);
     el *= 1. - .3 * blink;
     float eye = smoothstep(-aa, aa, eu - ey) * smoothstep(-aa, aa, ey + el) * smoothstep(ew + aa, ew - aa, abs(ex)) * smoothstep(.07, .082, r.z);
-    vec2 ic = vec2(ex + .0005, ey + .0004);
+    vec2 gaze = vec2(.0023 * sign(r.x) * vPHair.x, -.002 * vPHair.y);
+    vec2 ic = vec2(ex + .0005, ey + .0004) - gaze;
     float ir = length(ic), irR = .0057;
     // The white is never white: greyish, pinker toward the corners, in the
     // shadow of the upper lid and its lashes along the top.
@@ -3764,6 +3767,18 @@ outgoingLight = outgoingLight * pLight * mix(.3, 1., pAO) + diffuseColor.rgb * v
 #else
 outgoingLight *= pLight;
 #endif
+// Diffuse bounce from the warm display lights under the two Nakamise
+// awnings. Project back into the rotated market frame from landmarks.js.
+// Fade across the threshold and out at the back wall, including passers-by.
+if (vPSite.z < -65. && vPSite.z > -317.) {
+  float lateral = dot(vPSite.xz - vec2(-24.3,-52.),vec2(.997113,.075927));
+  float across = abs(lateral);
+  float spill = smoothstep(3.1,4.9,across) * (1. - smoothstep(6.4,7.85,across));
+  float lift = mix(.22,1.,smoothstep(.15,1.6,vPSite.y - pFloor));
+  vec3 lampDir = normalize(vec3(-sign(lateral),.8,.42));
+  float wrap = max(0.,dot(inverseTransformDirection(normal,viewMatrix),lampDir) * .75 + .25);
+  outgoingLight += diffuseColor.rgb * vec3(.25,.208,.165) * spill * lift * (.22 + wrap) * pAo;
+}
 `;
 
 // The sky in what reflects it (the scene has no environment map): the
