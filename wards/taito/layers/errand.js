@@ -4,12 +4,37 @@
 // last owner, so there is always exactly one tin.
 const teaTrip = { home: null, destination: null, item: null, pin: null };
 const teaSave = 'tokyo-walk:taito:tea';
-function readTeaOwner() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(teaSave));
-    if (saved?.version === 1 && ['held','destination'].includes(saved.owner)) return saved.owner;
-  } catch {}
+// Keep the last settled owner during the reach. A reload cannot duplicate
+// either the parcel or the invitation. The old standalone key is read only.
+function newTeaJob(stage='new') {
+  return {stage,route:'lane',wet:0,cart:22,day:null,read:false};
+}
+function teaOwner(stage) {
+  if(stage==='carry') return 'held';
+  if(['invited','soaked','paper','mended','closed','shared'].includes(stage)) return 'destination';
   return 'home';
+}
+function readTeaJob(record) {
+  if(record?.version===2) {
+    const j=record.tea;
+    if(!j || !['new','later','declined','accepted','paused','carry','invited','soaked','paper','mended','closed','shared'].includes(j.stage)
+       || j.owner!==teaOwner(j.stage) || !['lane','eaves'].includes(j.route)
+       || !Number.isFinite(j.wet) || j.wet<0 || j.wet>1 || !Number.isFinite(j.cart) || j.cart<0 || j.cart>22
+       || (j.owner==='destination' && (!Number.isSafeInteger(j.day) || j.day<0 ||
+           (j.wet===1)!==['soaked','paper','closed'].includes(j.stage)))) return newTeaJob();
+    const crossing=Number.isFinite(j.crossing) && j.crossing>=77.5 && j.crossing<=84.5?j.crossing:null;
+    return {stage:j.stage,route:j.route,wet:j.wet,cart:j.cart,crossing,day:j.owner==='destination'?j.day:null,read:j.read===true};
+  }
+  try {
+    const old=JSON.parse(localStorage.getItem(teaSave));
+    if(old?.version===1 && old.owner==='held') return newTeaJob('carry');
+    if(old?.version===1 && old.owner==='destination') return {...newTeaJob('invited'),day:teaDay()};
+  } catch {}
+  return newTeaJob();
+}
+function teaCheckpoint() {
+  if(typeof savePlace==='function') savePlace();
+  dirty=true;
 }
 function teaTray(place, x, z, y, angle) {
   if (teaTrip[place]) throw Error('Duplicate tea tray ' + place);
@@ -17,7 +42,8 @@ function teaTray(place, x, z, y, angle) {
   box(x,y,z,.26,.012,.23,0x522216);
   for (const side of [-1,1]) box(x+side*.122,y+.012,z,.012,.009,.23,0xb27e36);
   if (!teaTrip.home || !teaTrip.destination || teaTrip.item) return;
-  const owner = readTeaOwner();
+  teaTrip.job=readTeaJob(savedPlace()?.scene);
+  const owner=teaOwner(teaTrip.job.stage);
   const tin = new T.Group();
   const brass = new T.MeshStandardMaterial({ color: 0xb28c49, metalness: .76, roughness: .28 });
   const paper = paint(512, 256, (ctx,w,h) => {
@@ -63,26 +89,35 @@ function teaTray(place, x, z, y, angle) {
   part(.034,.015,.05,brass);
   part(.0336,.003,-.056,brass);
   scene.add(tin);
-  const d = teaTrip.item = { can:tin, owner, t:0, close:0, angle:0, inspect:false, grip:null, transfer:null };
+  const d = teaTrip.item = { can:tin, wrap, owner, t:0, close:0, angle:0, inspect:false, grip:null, transfer:null };
   if (owner === 'held') d.grip = drinkGrip();
   else placeAt(teaTrip[owner],tin,0,teaTrip[owner].y+.058,0);
   tin.visible = owner !== 'held';
-  const tray = teaTrip.destination;
-  teaTrip.pin = ['Fan stall', 'Nakamise', tray.x-tray.s*1.25, tray.z+tray.c*1.25];
+  teaTrip.pin=teaPin('Fan stall','Red tray',teaTrip.destination);
+  teaTrip.start=teaPin('Tea shop','Tasting cups',teaTrip.home);
+  teaPaperLook();
 }
 function teaTarget() {
   const d = teaTrip.item;
   if (!d || d.transfer) return null;
   if (d.inspect) return { kind:'tea', action:'Lower tea tin' };
-  for (const name of ['home','destination']) {
-    if (d.owner !== name && d.owner !== 'held') continue;
+  const j=teaTrip.job;
+  const places=j.stage==='soaked'?['destination','stock']:['home','destination'];
+  for (const name of places) {
+    if (name!=='stock' && d.owner !== name && d.owner !== 'held') continue;
+    if (!teaTrip[name]) continue;
     const o = teaTrip[name], dx = o.x-player.x, dz = o.z-player.z, dist = Math.hypot(dx,dz);
     if (dist > 1.65 || dist < .08 || relativeTo(o,player.x,player.z)[1] < .03) continue;
     const dot = (dx*Math.sin(player.yaw)-dz*Math.cos(player.yaw))/dist;
     if (dot < .91 || player.pitch > .09 || player.pitch < -1.3) continue;
     // The last 25 cm are over the counter itself.
     if (!streetReach(dx/dist,dz/dist,dist-.25)) continue;
-    const action = d.owner === 'home' ? 'Take tea to fan stall'
+    const action = name==='stock' ? 'Take fresh paper'
+      : j.stage==='paper' ? 'Rewrap tea'
+      : j.stage==='invited' && j.read ? 'Join Isao for tea'
+      : j.stage==='soaked' ? 'Read smudged note'
+      : j.stage==='closed' ? 'Read note'
+      : d.owner === 'home' ? 'Take tea to fan stall'
       : d.owner === 'destination' ? 'Read thank-you note'
       : name === 'home' ? 'Set tea back' : 'Deliver tea';
     return { kind:'tea', name, action };
@@ -92,15 +127,33 @@ function teaTarget() {
 function useTea(target) {
   const d = teaTrip.item;
   if (d.inspect) return examineTea();
+  if (!target.name) return teaJournal();
   if (d.owner === 'destination') {
-    hint('“Thank you for bringing the sencha. We’ll brew it at closing time.”');
-    return;
-  }
-  if (!target.name) {
-    const [,,x,z] = teaTrip.pin;
-    const distance = Math.round(Math.hypot(player.x-x,player.z-z));
-    if (!guide) guide = teaTrip.pin;
-    hint(distance > 4 ? 'Fan stall · East side of Nakamise · ' + distance + ' m' : 'Face the small red tray at the fan stall.');
+    const j=teaTrip.job;
+    if(target.name==='stock' && j.stage==='soaked') {
+      j.stage='paper';
+      soundAt('cloth',teaTrip.stock);
+      teaFollow();
+      hint('Paper tucked in your pocket. Return to the red tray.');
+    } else if(j.stage==='paper') {
+      j.stage='mended';
+      j.wet=0;
+      teaClearGuide();
+      teaPaperLook();
+      soundAt('cloth',teaTrip.destination);
+      hint(teaMessage());
+    } else if(j.stage==='invited' && j.read) {
+      j.stage='shared';
+      if(teaTrip.fan) teaTrip.fan.visible=true;
+      teaClearGuide();
+      soundAt('bell',teaTrip.destination,.55);
+      hint(teaMessage());
+    } else {
+      j.read=true;
+      if(j.stage==='soaked') teaFollow();
+      hint(teaMessage());
+    }
+    teaCheckpoint();
     return;
   }
   if (!d.grip) d.grip = drinkGrip();
@@ -111,9 +164,24 @@ function useTea(target) {
   // Start a pickup by resting the fingers on the stationary parcel.
   positionTea();
 }
-function settleTea(owner) {
-  const d = teaTrip.item;
-  if(d.owner!==owner && typeof witnessMarket==='function') {
+function settleTea(owner,returnStage='accepted') {
+  const d=teaTrip.item, j=teaTrip.job, changed=d.owner!==owner;
+  if(changed) {
+    if(owner==='held') {
+      j.stage='carry';
+      if(j.cart===22 && !j.crossing) { j.cart=0; planFreight(); }
+      teaTrip.lastCue=null;
+      teaTrip.bell=0;
+    } else if(owner==='destination') {
+      j.stage=j.wet>=1?'soaked':'invited';
+      j.day=teaDay();
+      j.read=false;
+    } else {
+      j.stage=returnStage;
+      if(returnStage==='declined') { j.wet=0; if(j.cart>=22) j.crossing=null; }
+    }
+  }
+  if(changed && typeof witnessMarket==='function') {
     const event=owner==='held'?'pickup':owner==='destination'?'delivery':'returned';
     const tray=owner==='destination'?teaTrip.destination:teaTrip.home;
     // The tin is passed above a solid waist-high counter. Use the
@@ -128,14 +196,17 @@ function settleTea(owner) {
     if (d.grip) releaseDrink(d.grip);
     d.grip = null;
     placeAt(teaTrip[owner],d.can,0,teaTrip[owner].y+.058,0);
-    if (guide === teaTrip.pin) guide = null;
+    if(changed) teaClearGuide();
   }
-  try { localStorage.setItem(teaSave,JSON.stringify({version:1,owner})); } catch {}
-  dirty = true;
+  d.can.visible=true;
+  if(changed && (owner==='held'||j.stage==='soaked')) teaFollow();
+  teaPaperLook();
+  teaCheckpoint();
 }
 function teaStep(dt) {
   const d = teaTrip.item;
   if (!d?.grip) return;
+  if(!d.transfer) teaGuideStep(dt);
   const delta = clamp(Number(d.inspect) - d.close,-dt*4,dt*4);
   if (delta) { d.close = reduced ? Number(d.inspect) : d.close+delta; dirty = true; }
   if (!d.transfer) return;
@@ -147,9 +218,11 @@ function teaStep(dt) {
   soundAt(d.transfer==='held'?'cloth':'tin',tray);
   settleTea(d.transfer);
   if (d.owner === 'held') {
-    if (!guide) guide = teaTrip.pin;
-    hint('Take the tea north to the red tray at the fan stall on the right.');
-  } else if (d.owner === 'destination') hint('Tea delivered · The fan seller left you a note.');
+    teaTrip.lastCue=teaGoal();
+    hint(teaDirections());
+  } else if (d.owner === 'destination') {
+    hint(teaTrip.job.stage==='soaked'?'The ink ran. Read Isao’s note to help.':'Tea delivered · Read Isao’s invitation on the tray.');
+  }
 }
 function examineTea() {
   const d = teaTrip.item;

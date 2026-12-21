@@ -1103,6 +1103,7 @@ function crowdWet(x, z) {
 // Buildings, stalls, walls and street furniture at the walker's test points
 // round a spot (and at a second radius r2, if given).
 function crowdSolid(x, z, r = 0.21, r2 = 0) {
+  if (typeof freightBlocks==='function' && freightBlocks(x,z,Math.max(r,r2))) return true;
   if (typeof doorBlocks==='function' && z>-335 && z<-30 && Math.abs(x-axis(z))<16 && doorBlocks(x,z,r)) return true;
   const list = solids.get(hash(x, z));
   if (!list || !list.length) return false;
@@ -1330,6 +1331,7 @@ function crowdWalk(a, dt, E, cells) {
   }
   // The carrot: a point ahead on the walk line, on the next edge if needed;
   // quicker to the side with the walker close ahead.
+  if(typeof freightAvoid==='function') freightAvoid(a,ux,uz);
   const quick = a.squeeze > 0 ? 1.5 : 0.7;
   a.o += clamp(a.ot - a.o, -quick * dt, quick * dt);
   if (a.squeeze > 0) a.squeeze -= dt;

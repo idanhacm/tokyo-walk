@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as T from '../vendor/three.module.min.js';
 
 const layer = (name) => 'wards/taito/layers/' + name + '.js';
-const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'objects', 'loose', 'routine', 'errand', 'market-fronts', 'street-mix', 'street-audio'].map(layer)];
+const files = ['src/engine.js', ...['glass', 'hand', 'drinks', 'objects', 'loose', 'routine', 'errand', 'errand-route', 'errand-journal', 'errand-cart', 'market-fronts', 'street-mix', 'street-audio'].map(layer)];
 const sources = files.map((p) => readFileSync(p, 'utf8')).join('\n');
 const test = `
 const white=0xffffff, wood=0x563d25, gold=0xea9830, registering=false;
@@ -19,6 +19,11 @@ const localStorage={
   setItem(key,value) { if(blocked) throw Error('blocked'); storage.set(key,value); }
 };
 function hint(text){ notes.push(text); }
+function savedPlace(){try {return JSON.parse(localStorage.getItem('walk'));} catch {return null;}}
+function savePlace(){
+  try { localStorage.setItem('walk',JSON.stringify({scene:{version:2,tea:{...teaTrip.job,owner:teaTrip.item.owner}}})); } catch {}
+}
+function readTeaOwner(){return teaOwner(readTeaJob(savedPlace()?.scene).stage)}
 paint=()=>new T.Texture();
 materials.plain = new T.MeshBasicMaterial();
 materials.clearPane = clearGlass();
@@ -472,12 +477,12 @@ effects.length=0;
 assert.ok(useStreet()); frames(42);
 face(destination,1.15);
 assert.ok(useStreet()); frames(42); verifyTin('destination');
-assert.deepEqual(effects,['cloth','tin']);
+assert.deepEqual(effects,['cloth','bell','tin']);
 assert.equal(guide,null);
 assert.equal(streetTarget().action,'Read thank-you note');
 assert.ok(useStreet()); frames(42); verifyTin('destination');
 assert.match(notes.at(-1),/Thank you/);
-assert.deepEqual(effects,['cloth','tin']);
+assert.deepEqual(effects,['cloth','bell','tin']);
 face(home,1.15);
 assert.equal(streetTarget(),null);
 `;

@@ -106,12 +106,10 @@ module.exports = function checkResidents() {
   check(heardMarket(nami,'pickup') && !heardMarket(nami,'delivery'), 'Tea seller memory leak');
   check(!heardMarket(isao,'pickup') && heardMarket(isao,'delivery'), 'Fan maker missed delivery');
   check(residentLine(isao)[0].startsWith('Thank you'), 'Missing thanks');
-  localStorage.setItem(marketSave, JSON.stringify({version:1, notes:{isao:[['delivery',Date.now()-5],['invalid',Date.now()+9000]]}}));
-  recallMarket();
+  recallMarket({version:2,market:{version:1,notes:{isao:[['delivery',Date.now()-5],['invalid',Date.now()+9000]]}}});
   check(!isao.visited.length && !residentLine(isao)[0].startsWith('Thank you'), 'Expired memory used');
   for(let i=0;i<40;i++) rememberMarket(isao,'met');
   check(isao.visited.length === 1, 'Repeated greetings grew memory');
-  localStorage.setItem(marketSave, 'broken');
-  recallMarket();
+  recallMarket({version:2,market:'broken'});
   return 'Six completed routes, four shifts, sliding door, cycling clearance, dialogue and witnessed tea delivery passed';
 };

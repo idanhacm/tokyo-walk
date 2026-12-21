@@ -424,6 +424,9 @@ function stall(k, nakamise = false, acceptsTea = false) {
     box(-1.46,.05,.16,.41,.88,.32,timber);
     obstacle(-1.46,.16,.41,.32);
     teaTray('destination',-1.46,.16,.93,0);
+    box(-1.83,.89,.16,.36,.04,.30,timber);
+    teaTrip.fan=combine(()=>displayFan(-1.835,.93,.195,.184,0,1));
+    teaTrip.fan.visible=teaTrip.job.stage==='shared';
     wall(-1.46,.63,.325,.32,.21,white,'signteaTag');
   }
   if (fans) fanDisplay(k);
@@ -588,11 +591,13 @@ async function landmarks() {
       }
     }),
   ));
+  buildFreight();
   const gap = (i) => i < 0 || i >= 50 || [12, 13, 25, 26, 34, 35, 39, 40].includes(i);
   // The whole street is one batch per material: the street is seen whole from
   // either end, and five 50 m batches cost some 180 more draws a frame there.
   templeFinish(combine(() =>
     at(-24.3, -52, 0.076, () => {
+      teaStreet();
       for (let i = 0; i < 50; i++) {
         const z = -16 - 5 * i;
         if (i % 6 === 1) marketSpan(z, i);
@@ -602,6 +607,7 @@ async function landmarks() {
           at(s * 3.86, z, (s * PI) / 2, () => {
             if (s < 0 && i === 9) teaStall();
             else stall(k, true, s > 0 && i === 19);
+            if(s===1 && i===10) teaPaperStand();
             nakamiseHardware(s,i);
             residentPost(s,i);
           });

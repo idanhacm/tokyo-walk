@@ -6,6 +6,7 @@ function changeWeather(name) {
   const query = new URLSearchParams(typeof location==='object'?location.search:'');
   if(name) query.set('weather',name);
   else query.delete('weather');
+  weather.choice=name;
   const to=weatherPlan(cloudDay.day,cloudDay.warm,'?'+query);
   const from=weather.plan.lights.map(w=>({...w}));
   weather.plan={...to,lights:from.map(w=>({...w}))};

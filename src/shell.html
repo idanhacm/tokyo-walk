@@ -136,6 +136,21 @@ dt{text-align:right}dd{margin:0}
 #weatherChoice select,#weatherChoice button{font:inherit;border:1px solid #fff3;border-radius:10px;color:var(--light);background:#263339;padding:8px 12px}
 #weatherChoice button:disabled{opacity:.55;cursor:default}
 #weatherChoice button:not(:disabled):hover{border-color:var(--gold)}
+#teaButton{position:absolute;right:24px;top:85px;padding:9px 14px;display:flex;align-items:center;gap:8px;border-radius:24px;min-height:44px;font-size:14px;font-weight:600}
+#teaButton kbd{color:var(--gold)}
+#teaJournal{padding:4px 0}
+#panel:has(#teaJournal:not([hidden])){width:min(580px,94vw)}
+#teaNote{background:#f4e6c8;color:#3c3024;padding:19px 22px;border-radius:4px;box-shadow:inset 0 0 45px #ce994523;border-left:5px solid #a93924}
+#teaFrom{font-weight:650;font-size:13px;letter-spacing:.04em}
+#panel #teaStory{font:18px/1.42 Georgia,serif;color:#302618;margin:9px 0 0}
+#teaStamp{float:right;transform:rotate(-6deg);color:#9d321f;border:3px double;padding:4px 7px;text-align:center;font-size:12px;font-weight:bold;letter-spacing:.05em;margin:0 0 6px 10px}
+#teaChoices{display:grid;gap:9px;margin-top:16px}
+#teaChoices button{border:1px solid #ffffff32;background:#ffffff09;border-radius:10px;padding:12px 15px;text-align:left}
+#teaChoices button:focus,#teaChoices button:hover{background:#344648;border-color:var(--gold)}
+#teaChoices strong{display:block;color:var(--gold);font-size:16px;margin-bottom:4px}
+#teaChoices span{font-size:14px;line-height:1.4;color:#e1eae5}
+@media(pointer:coarse),(max-width:730px){#teaButton{right:10px;top:68px;padding:8px 11px;font-size:13px}#teaButton kbd{display:none}}
+@media(max-height:520px){#teaChoices{grid-template-columns:1fr 1fr}#teaButton{top:62px}}
 </style>
 </head>
 <body>
@@ -152,6 +167,7 @@ dt{text-align:right}dd{margin:0}
   <button id="photoBtn" class="glass icon" title="Save a photo (P)" aria-label="Save a photo"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></button>
   <button id="helpBtn" class="glass icon" title="Controls (?)" aria-label="Controls"><svg viewBox="0 0 24 24"><path d="M7.8 8a4.2 4.2 0 1 1 6.6 3.7c-1.7 1.1-2.4 1.5-2.4 3.1m0 4.5h.01" stroke-width="2.4"/></svg></button>
  </nav>
+ <button id="teaButton" class="glass" aria-haspopup="dialog" hidden><kbd>T</kbd><span>Tea delivery</span></button>
  <div id="conversation" class="glass" role="status" aria-live="polite" hidden><span id="speaker"></span><span id="speech"></span></div>
  <div id="streetActions" hidden>
   <button class="glass" id="useObject" hidden><kbd>E</kbd><span>Use</span></button>
@@ -175,10 +191,14 @@ dt{text-align:right}dd{margin:0}
  <section id="panel" role="dialog" aria-modal="true" aria-labelledby="panelTitle">
   <header><div><div class="eyebrow">Tokyo · @@JP@@</div><h2 id="panelTitle"></h2></div>
   <button class="glass icon" id="closeBtn" aria-label="Return to walk"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></header>
+  <div id="teaJournal" hidden>
+   <div id="teaNote"><div id="teaStamp" hidden>招待<br>Invitation</div><div id="teaFrom"></div><p id="teaStory"></p></div>
+   <div id="teaChoices" role="group" aria-describedby="teaStory"></div>
+  </div>
   <div id="mapLayout">
    <canvas id="big" width="1200" height="1200" aria-label="Street map with your current position and numbered landmarks"></canvas>
    <div id="destinations"><p>Select a stop or tap any street on the map.</p><label id="guideRow"><input type="checkbox" id="guideMe"> Guide me there on foot</label><input id="stopSearch" type="search" placeholder="Find a stop" aria-label="Find a stop" spellcheck="false" autocomplete="off"></div>
-   <p id="share"><button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
+   <p id="share"><button class="back" id="teaMap" hidden>Tea delivery</button> <button class="back" id="nextStopBtn">Guide me to the nearest new stop</button> <button class="back" id="shareBtn">Copy link to this spot</button> <span id="shareNote">Anyone who opens the link starts where you stand.</span></p>
   </div>
   <div id="inspect" hidden><p id="inspectText"></p><button class="back" id="inspectClose">Back to the street</button></div>
   <div id="together" hidden>
@@ -204,7 +224,7 @@ dt{text-align:right}dd{margin:0}
     <dt><kbd>Q</kbd> or LB</dt><dd>Look closer at a drink. Drag sideways or use the look controls to turn it. Press E to lower it.</dd>
     <dt><kbd>X</kbd> or RB</dt><dd>Drop a can or the small carton beside the Kaminarimon machines. Look down and use the action to pick it up.</dd>
     <dt>Talk</dt><dd>Look at a shopkeeper in Nakamise and use E, A on a gamepad or Talk. Say goodbye or walk away to leave.</dd>
-    <dt>Tea delivery</dt><dd>At Nakamise, look down at the tin beside the tasting cups. Take it north to the red tray at the fan stall. Tap Return tea or press Esc or B to return it to the tea shop.</dd>
+    <dt><kbd>T</kbd> Tea delivery</dt><dd>Visit Nami under the navy curtains in Nakamise. Press T, D-pad up or Tea delivery on the map. Choose a route with arrows and Enter or D-pad and A. Look down by the cups to take the tin. Pause to free your hands or resume from the same menu. Return tea, Esc or B sends the tin back.</dd>
     <dt><kbd>E</kbd> or tap</dt><dd>Use a sliding door, drink machine or bench. Gamepad A also works. Sip on a bench, then recycle the can in a blue-banded bin. Esc or B puts a drink away or gets you up.</dd>
     <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back or right</dd>
     <dt>Mouse</dt><dd>Click the street to look freely, or drag to turn</dd>

@@ -44,6 +44,7 @@ html =
   `
 window.checkStreetMix = ${require('./audio.cjs').toString()};
 window.checkLiveWeather = ${require('./weather.cjs').toString()};
+window.checkDelivery = ${require('./delivery.cjs').toString()};
 window.checkResidents = ${require('./residents.cjs').toString()};
 window.people = {
   go(i) { travel(stops[i]); placeCamera(); dirty = true; return [player.x, player.z, stops[i][0]]; },
@@ -300,6 +301,7 @@ fs.writeFileSync(copy, html);
   console.log(await page.evaluate(() => window.checkStreetMix()));
   console.log(await page.evaluate(() => window.checkResidents()));
   console.log('Live weather, shelter, footsteps and drying passed');
+  console.log('Tea routes',await page.evaluate(() => window.checkDelivery()));
   assert(!errors.length, 'Page errors:\n' + [...new Set(errors)].join('\n'));
   console.log('People OK');
   await browser.close();

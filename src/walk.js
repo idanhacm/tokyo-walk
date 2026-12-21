@@ -263,8 +263,8 @@ function hud() {
   $('street').textContent = nearest < 175 ? stop[1] : 'Tokyo · ' + ward.japanese;
   if (guide) {
     const left = Math.hypot(guide[2] - x, guide[3] - z);
-    const delivery = typeof teaTrip !== 'undefined' && guide === teaTrip.pin;
-    if (delivery && left < 3) $('street').textContent = 'Fan stall · Red tray';
+    const delivery = typeof teaGuiding === 'function' && teaGuiding();
+    if (delivery && left < 3) $('street').textContent = guide[0] + ' · ' + guide[1];
     else if (!delivery && left < 15) {
       hint('You reached ' + (stops.includes(guide) ? guide[0] : 'the map pin'));
       guide = null;
@@ -379,6 +379,7 @@ function menu(name) {
   }
   if (locked()) document.exitPointerLock();
   $('panelTitle').textContent = { map: ward.name + ' Ward', together: 'Walk together' }[name] || 'How to walk';
+  $('teaJournal').hidden = name !== 'tea';
   $('mapLayout').hidden = name !== 'map';
   $('help').hidden = name !== 'help';
   if (name === 'help') {
@@ -426,11 +427,13 @@ function travel(stop) {
 }
 // travel() in pieces. The loader pauses at each yield while it builds the
 // first city around the starting spot.
-function* journey([name, area, x, z, yaw, pitch]) {
+function* journey([name, area, x, z, yaw, pitch], snapshot) {
+  if(snapshot && typeof restoreDoors==='function') restoreDoors(snapshot);
   const p = safe(x, z);
   if (!p) return;
   Object.assign(player, { x: p[0], z: p[1], yaw, pitch });
   if (typeof cancelStreet === 'function') cancelStreet(true,true);
+  if(snapshot && typeof restoreDoors==='function') restoreDoors(snapshot);
   bob = stride = 0;
   if (typeof resetWaterTrail==='function') resetWaterTrail();
   menu();
@@ -550,7 +553,8 @@ function turn(dx, dy, speed) {
   const held = typeof streetObjects === 'undefined' ? null : streetObjects.drink || (typeof teaTrip !== 'undefined' && teaTrip.item);
   if (held?.inspect) {
     const d = held;
-    d.angle = clamp(d.angle + dx * speed, -.54, .54);
+    const limit=d.owner==='held'?1.94:.54;
+    d.angle = clamp(d.angle + dx * speed, -limit, limit);
     dirty = true;
     return;
   }
@@ -570,11 +574,12 @@ function light() {
   hint(['Daylight', 'Golden hour', 'Night'][mode] + (following ? '. Light no longer follows your clock' : ''));
 }
 function bind() {
+  if (typeof bindTea === 'function') bindTea();
   if (typeof weatherAt === 'function') {
     const pick = $('weatherPick'), apply = $('weatherApply');
     const url = new URL(location.href);
     $('weatherChoice').hidden = false;
-    pick.value = url.searchParams.get('weather') || '';
+    pick.value = weather.choice ?? url.searchParams.get('weather') ?? '';
     if (pick.selectedIndex < 0) pick.value = '';
     let previous = pick.value;
     pick.onchange = () => { apply.disabled = pick.value === previous; };
@@ -608,7 +613,7 @@ function bind() {
   };
   if (typeof useStreet === 'function') $('useObject').onclick = () => {
     useStreet();
-    view.focus();
+    if (overlay.hidden) view.focus();
   };
   $('creditsBtn').onclick = seeCredits;
   $('shareBtn').onclick = shareSpot;
@@ -727,7 +732,12 @@ function bind() {
       e.preventDefault();
       return;
     }
+    if (!overlay.hidden && !$('teaJournal').hidden && /^Arrow/.test(k)) {
+      e.preventDefault();
+      return teaMenuMove(k==='ArrowUp' || k==='ArrowLeft' ? -1 : 1);
+    }
     if (!e.repeat) {
+      if (k==='KeyT' && typeof teaJournal==='function') return overlay.hidden ? teaJournal() : menu();
       if (overlay.hidden && k === 'Escape' && typeof cancelStreet === 'function') cancelStreet();
       if (k === 'Escape' && !overlay.hidden) return menu();
       if (k === 'KeyM' || k === 'Slash')
@@ -862,6 +872,9 @@ function gamepad(t) {
   else if (pressed(1) && typeof cancelStreet === 'function') cancelStreet();
   else if (pressed(4) && overlay.hidden && typeof examineDrink === 'function') examineDrink();
   else if (pressed(5) && overlay.hidden && typeof dropCarried === 'function') dropCarried();
+  else if (pressed(12) && overlay.hidden && typeof teaJournal==='function') teaJournal();
+  else if (!overlay.hidden && !$('teaJournal').hidden && [12,13,14,15].some(pressed))
+    teaMenuMove(pressed(12)||pressed(14)?-1:1);
   else if (pressed(3)) light();
   // A inspects the sign in front of you, or presses the focused menu button;
   // X saves a photo of the view.
@@ -1043,6 +1056,7 @@ function tick(now) {
     }
     hud();
     if (typeof promptStreet === 'function') promptStreet();
+    if (typeof teaJournalPrompt === 'function') teaJournalPrompt();
     promptInspect($('useObject').hidden ? nearInspectable() : null);
     // The clouds may ask for a few more frames to settle (src/clouds.js).
     dirty = glassPending || fading || (typeof skySettling === 'function' && skySettling(drewLastTick));
@@ -1111,9 +1125,11 @@ function savePlace() {
   }
   try {
     // A street pin is kept as its own field; stop guides stay an index.
-    const pin = guide && !stops.includes(guide) && !(typeof teaTrip !== 'undefined' && guide === teaTrip.pin) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
+    const pin = guide && !stops.includes(guide) && !(typeof teaGuiding === 'function' && teaGuiding()) ? { pin: [+guide[2].toFixed(2), +guide[3].toFixed(2)] } : {};
     const street = typeof saveStreet==='function' ? saveStreet() : undefined;
-    localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode, guide: stops.indexOf(guide), ...pin, street }));
+    const scene = typeof saveScene==='function' ? saveScene() : undefined;
+    const teaMuted = !!scene && !guide;
+    localStorage.setItem(savedKey, JSON.stringify({ x, z, yaw, pitch, mode, guide: stops.indexOf(guide), ...pin, street, scene, teaMuted }));
     localStorage.setItem(walkedKey, walked.toFixed(1));
   } catch {}
 }
@@ -1253,6 +1269,7 @@ async function start() {
     spotHash = location.hash;
   } else if (saved) {
     if ([0, 1, 2].includes(saved.mode) && saved.mode !== mode) setLight(saved.mode);
+    if (typeof restoreClimate==='function') restoreClimate(saved.scene);
     place = [null, null, saved.x, saved.z, saved.yaw, saved.pitch];
     const phase=saved.street?.marketPhase;
     if(typeof market!=='undefined' && saved.street?.version===1 &&
@@ -1271,11 +1288,13 @@ async function start() {
     await planWard();
   }
   await loadStep('buildings');
-  for (const _ of journey(place)) await loadPause();
+  for (const _ of journey(place,saved?.scene)) await loadPause();
   // Keep guiding to the stop or street pin you were walking to before the reload.
   if (saved && typeof restoreStreet==='function') restoreStreet(saved.street);
+  if (saved && typeof restoreGround==='function') restoreGround(saved.scene);
+  if (saved && typeof freightStep==='function') freightStep(0);
   if (saved) guide = Number.isInteger(saved.guide) && stops[saved.guide] ? stops[saved.guide] : savedPin(saved.pin);
-  if (!guide && typeof teaTrip !== 'undefined' && teaTrip.item?.owner === 'held') guide = teaTrip.pin;
+  if (!guide && typeof teaFollow === 'function' && !linked && !saved?.teaMuted) teaFollow(saved?.scene?.version===2);
   followClock();
   setInterval(followClock, 60000);
   setInterval(savePlace, 5000);
@@ -1303,7 +1322,7 @@ async function start() {
   else if (saved)
     hint(
       guide
-        ? 'Welcome back. Still walking to ' + (stops.includes(guide) ? guide[0] : 'the map pin')
+        ? 'Welcome back. Still walking to ' + (stops.includes(guide) || (typeof teaGuiding==='function' && teaGuiding()) ? guide[0] : 'the map pin')
         : 'Welcome back. Press R to return to ' + stops[0][0],
     );
 }

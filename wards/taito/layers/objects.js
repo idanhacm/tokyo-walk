@@ -174,7 +174,7 @@ function streetTarget() {
     if (talk) return talk;
   }
   if (sip || empty) return choice || { kind:'drink', action:sip ? 'Open & drink' : 'Put can away' };
-  if (carry) return choice || { kind:'tea', action:'Find fan stall' };
+  if (carry) return choice || { kind:'tea', action:'Tea route' };
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++)
     for (const o of machines.get(hash(x + i * 16, z + j * 16)) || []) consider(o, 'machine');
   return choice;
@@ -229,7 +229,7 @@ function cancelStreet(travel = false, carry = false) {
     const item = teaTrip.item;
     if (item.transfer) settleTea(item.owner);
     else if (item.inspect || travel) { item.inspect = false; item.close = 0; }
-    else if (!a.seat) { settleTea('home'); hint('Tea returned to the tasting counter.'); }
+    else if (!a.seat) { settleTea('home','paused'); hint('Tea returned to Nami. Resume from the map.'); }
   }
   if (a.seat && !travel) { dirty = true; return; }
   if (carry && a.drink && !a.drink.box && saveStreet().can) {
@@ -273,6 +273,7 @@ function streetStep(t) {
   }
   if (a.drink) drinkStep(t);
   if (typeof teaStep === 'function') teaStep(t);
+  if (typeof freightStep === 'function') freightStep(t);
 }
 function streetCamera() {
   positionPull();

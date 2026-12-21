@@ -2,9 +2,9 @@
 // never spoken text, names supplied by a player, a recording or a route.
 const marketSave='tokyo-walk:taito:shopkeepers';
 const marketEvents=['met','pickup','returned','delivery'];
-function recallMarket() {
+function recallMarket(record=savedPlace()?.scene) {
   try {
-    const saved=JSON.parse(localStorage.getItem(marketSave));
+    const saved=record?.version===2 ? record.market : JSON.parse(localStorage.getItem(marketSave));
     if(saved?.version!==1) return;
     for(const m of market.people) {
       const entries=saved.notes?.[m.who.id];
@@ -15,9 +15,9 @@ function recallMarket() {
     }
   } catch {}
 }
-function saveMarket() {
+function marketNotes() {
   const notes=Object.fromEntries(market.people.map(m=>[m.who.id,m.visited]));
-  try { localStorage.setItem(marketSave,JSON.stringify({version:1,notes})); } catch {}
+  return {version:1,notes};
 }
 function rememberMarket(m,event) {
   const now=Date.now();
@@ -28,7 +28,7 @@ function heardMarket(m,event) {
   return m.visited.some(([type,expiry])=>type===event && expiry>Date.now());
 }
 function witnessMarket(event,source) {
-  let changed=false;
+  // The caller checkpoints the witnessed action and ownership together.
   for(const m of market.people) {
     if(!m.on || Math.hypot(m.x-source.x,m.z-source.z)>4.2) continue;
     // Stop just short of a solid counter or bin. A wall or a shut
@@ -40,12 +40,15 @@ function witnessMarket(event,source) {
     }
     if(!seen) continue;
     rememberMarket(m,event);
-    changed=true;
   }
-  if(changed) saveMarket();
 }
 function residentLine(m) {
   const r=m.who, known=heardMarket(m,'met');
+  if(r.id==='isao' && teaTrip.item?.owner==='destination') {
+    const response=teaRecall(heardMarket(m,'delivery'));
+    if(response) return response;
+  }
+  if(r.id==='nami' && teaTrip.job?.stage==='accepted') return ['The tin is by the cups. Take it north to Isao’s red tray at the fan stall.','湯のみの横の缶を、扇子屋さんへお願いします。'];
   if(r.id==='isao' && teaTrip.item?.owner==='destination') {
     if(heardMarket(m,'delivery')) return ['Thank you for carrying that tea. I’ll put the kettle on as soon as we close.','お茶を届けてくれて、ありがとう。'];
     return ['There’s a tin of sencha on the tray. A nice surprise for closing time.','お茶が届いていますね。'];
@@ -63,7 +66,10 @@ function residentLine(m) {
   return [r.again,'また来てくれたんですね。'];
 }
 function residentTarget() {
-  if(market.talking) return {kind:'talk',action:'Say goodbye',person:market.talking};
+  if(market.talking) {
+    if(market.talking.who.id==='nami' && teaOffer()) return {kind:'tea',action:'Hear Nami’s request'};
+    return {kind:'talk',action:'Say goodbye',person:market.talking};
+  }
   if(player.pitch<-.46 || player.pitch>.23) return null;
   let best=2.65, person=null;
   const fx=Math.sin(player.yaw),fz=-Math.cos(player.yaw);
@@ -114,7 +120,7 @@ function talkTo(m) {
   $('speech').textContent=line;
   $('conversation').hidden=false;
   rememberMarket(m,'met');
-  saveMarket();
+  savePlace();
   speakMarket(m,japanese);
   if(!market.spoken) soundAt('voice',m,.79,m.who.pitch);
   dirty=true;

@@ -33,13 +33,21 @@ Look for wooden sliding doors along Nakamise, benches in Ueno Park and by the Su
 
 **From the machine to the river** · Take a drink and choose Sumida River on the map. You keep the can when you travel. Sit on a wooden bench, drink, stand up and aim at the blue-banded bin beside the bench to recycle. A reload restores your can and seat when the spot is still available and storage works.
 
-Drop a can with X, gamepad RB or Drop can. There is also a small cardboard carton on the ground beside the Kaminarimon machines. Look down to pick things back up. Loose objects stay in the current session. A reload restores the carton beside the machines.
+Drop a can with X, gamepad RB or Drop can. There is also a small cardboard carton on the ground beside the Kaminarimon machines. Look down to pick things back up. With storage available, a reload restores the carton and loose cans on the ground or in your hand. Moving items settle on the ground when you reload.
 
 **Meet the shopkeepers** · In Nakamise, face a shopkeeper at eye level and press E, gamepad A or Talk. Use the action again to say goodbye, or walk away. Nami sells tea and Isao makes fans. Look for Jun at the senbei shop, Rin by the cloth, Toki among the ceramics and Ren at the sweets stall. They sometimes step outside. Switch between day, golden hour and night with N, or enable Light follows my clock for opening, lunch and closing routines.
 
 Conversations use written lines and work offline. In Help, turn on local Japanese greetings to hear them if your device has a compatible voice. Each seller remembers introductions and nearby events separately for up to a day. With local storage blocked, these memories last only for the session.
 
-**Tea delivery** · Look down at the green sencha tin by the tasting cups in the Nakamise tea shop. Use E, gamepad A or the on-screen action to pick it up. Inspect it like a drink, set it back on the tray or carry it north to the red tray at the fan stall on the east side. Use the action again there to read the note. Return tea, Esc or B sends the tin back before delivery. The game remembers the last completed handoff when local storage is available.
+**Tea for two** · At the Nakamise stop, walk north toward Hōzōmon. Go through the navy curtains on the left. Talk to Nami or press **T**, D-pad up or **Nami’s request**. Accept a route, decline or return later. Use the arrows and Enter, D-pad and A, or tap a choice. Look down beside the tasting cups and use E, gamepad A or the on-screen action to take the green tin.
+
+- The center lane is faster. A freight cart may stop under the lanterns. Go around it or wait under cover.
+- For shelter, keep left under the awnings. Pass the pottery, cross the gap to the sweets, then cross right toward the folding fans. Open the tea menu for directions at any time. With Street sounds enabled, listen for the wind bell.
+- At the red tray, deliver the tin and read Isao’s note. Keep the ink legible to earn an invitation. If the paper is soaked, collect a sheet from the stand at Rin’s textile shop across from Nami and bring it back to the tray. Visit Isao again the following Tokyo day.
+
+Use **T** or **Tea delivery** on the map to change routes, pause, resume or abandon the errand. You can travel and sit with the tin. To free your hands for something else, pause or use Return tea, Esc or B. Nami keeps the parcel for you. You can explore the whole ward without taking the job.
+
+When local storage is available, the ward saves the last completed handoff together with your position, light, street objects, weather, shopkeepers’ memories and delivery progress. Weather follows the new day or an explicit forecast in the URL. Saves stay on the current device and browser.
 
 **Weather** · Open Controls (?) and choose a preset, then Apply weather. Try drizzle, heavy rain and clear skies while carrying the tea. Watch umbrellas, runoff along the kerbs and droplets on the glass. Water in the street stays after the last drop falls and dries over the next couple of minutes of active simulation. Step under an awning to leave a short trail of damp prints. Reduced motion skips contact effects and shortens the weather change.
 
