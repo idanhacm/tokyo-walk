@@ -755,6 +755,7 @@ dt{text-align:right}dd{margin:0}
     <dt>Shop samples</dt><dd>Tap a cup, caddy or vase on a wooden stand, or aim at it and press E or gamepad A. Drag, use the arrow keys or move the right stick to turn it. Use again to put it back.</dd>
     <dt>Talk</dt><dd>Look at a shopkeeper in Nakamise and choose Talk or press A on a gamepad. Say goodbye or walk away to leave.</dd>
     <dt>Park prints</dt><dd>Walk from Ueno Park toward the jets. Look down at the loose prints, then return them to Yuri at the easel on the left. Use the easel to choose a print and face the frame above a neighbour’s sofa to hang it.</dd>
+    <dt>Kinako</dt><dd>At the ramen shop near Kaminarimon, look down by the menu sign. Call the ginger cat with E, gamepad A or the action button. Follow her gaze into the alley. Take the blue ball back to the curtain and face her to toss it.</dd>
     <dt>Ramen</dt><dd>Walk under a red ramen curtain. Aim at the upper or lower ticket button and use E, gamepad A or the action button. Hand the ticket to the cook. Look down at your bowl to eat or face the diner to share.</dd>
     <dt>Open homes</dt><dd>Walk through a timber doorway with a lit brass plaque, or choose Open home on the map. Face the resident to say hello. Use E, gamepad A or the action button on a cup to share tea. Use the vase to find flowers or leave a bouquet.</dd>
     <dt>Drive or ride</dt><dd>Face a parked car or bicycle and press E or A. Hold back to brake then reverse slowly. Tap Horn or Bell to signal. V, Esc or gamepad B parks.</dd>
@@ -968,8 +969,14 @@ function fit() {
   const quality = typeof look === 'object' && look.quality;
   const [pixels, ratio] = quality === 'high' ? [2400000, 2] :
 	quality === 'speed' ? [720000, .9] : [1400000, 1.25];
-  renderer.setPixelRatio(Math.min(softwareRendered() ? 1 : ratio, devicePixelRatio,
-	Math.sqrt(pixels / innerWidth / innerHeight)));
+
+
+
+  const software=softwareRendered();
+  const budget=software && quality!=='high' ?
+	Math.min(pixels,quality==='speed'?331776:518400) : pixels;
+  renderer.setPixelRatio(Math.min(software ? 1 : ratio, devicePixelRatio,
+	Math.sqrt(budget / innerWidth / innerHeight)));
   renderer.setSize(innerWidth, innerHeight, false);
   dirty = true;
 }
@@ -16271,6 +16278,7 @@ if(r.bell>.85) return;
 r.bell=1.45;
 soundAt('cycleBell',player,.75);
 if(typeof benchBreak!=='undefined' && benchBreak.mask===15) soundAt('cycleBell',player,.52,1.5,.17);
+if(typeof kinakoBell==='function')kinakoBell();
 if(typeof folioBell==='function')folioBell();
 
 
@@ -16475,6 +16483,7 @@ list.push(m);
 if(typeof folio==='object' && folio.near)list.push(folio.person);
 if(typeof lanternLift==='object' && lanternLift.near)list.push(lanternLift.person);
 if(typeof ramen==='object' && ramen.active)list.push(ramen.active.cook,ramen.active.guest);
+else if(typeof ramen==='object')list.push(...ramen.outside);
 if(typeof homeCast==='function')homeCast(list);
 return list;
 }
@@ -16483,6 +16492,30 @@ followView.third=!followView.third;
 hint(followView.third?'Follow camera':'First person');
 view.focus();
 dirty=true;
+}
+
+
+
+function followOverhang(x,z){
+const r=1.34;
+for(let i=Math.floor((x-r)/16);i<=Math.floor((x+r)/16);i++){
+for(let j=Math.floor((z-r)/16);j<=Math.floor((z+r)/16);j++){
+const paths=solids.get(i*10000+j);
+if(!paths)continue;
+for(const p of paths){
+if(p.part?.name!=='Building' || impactMissing(p.part))continue;
+const b=crowdBox(p);
+if(x+r<b[0] || x-r>b[1] || z+r<b[2] || z-r>b[3])continue;
+for(let a=p.length-2,k=0;k<p.length;a=k,k+=2){
+const u=x-p[a],v=z-p[a+1],dx=p[k]-p[a],dz=p[k+1]-p[a+1];
+const t=clamp((u*dx+v*dz)/(dx*dx+dz*dz||1),0,1);
+if((u-t*dx)**2+(v-t*dz)**2<r*r)return true;
+}
+if(inside(x,z,p))return true;
+}
+}
+}
+return false;
 }
 function followCamera(){
 const r=sprint.active?sprint.run:null;
@@ -16495,6 +16528,7 @@ if((typeof ramen==='object' && ramen.active && !r) || (!followView.third && !r?.
 streetObjects.seat || streetObjects.drink || samples.held || doorPull ||
 teaTrip.item?.owner==='held' || teaTrip.item?.transfer || fieldBook.raised ||
 market.talking || prints.active || postcards.current>=0 || riverFan.show ||
+(!r && typeof kinako==='object' && kinako.near && player.pitch<-.32 && Math.hypot(kinako.cat.x-player.x,kinako.cat.z-player.z)<5.4) ||
 (!r && ((typeof liftTarget==='function' && liftTarget()) || insideHome(player.x,player.z,.55) ||
 (folio.near && (player.pitch<-.46 || Math.hypot(player.x-folio.board.x,player.z-folio.board.z)<3.4)))))return;
 const {pitch,x,z}=player,yaw=player.yaw+(r?.backing?PI:0),sx=Math.sin(yaw),sz=-Math.cos(yaw);
@@ -16503,17 +16537,23 @@ if(r?.backing)camera.rotation.y=-yaw;
 const target=(r?.car ? 6.8 : r ? 4.62 : 4.35)*clamp(51/camera.fov,1,1.3);
 
 
+const angle=clamp(pitch+(r?.car ? .1 : r ? .14 : 0),-.85,.52);
+const rise=.23-Math.tan(angle);
+const probe=typeof driveClear==='function' && (!r || r.free)?driveClear:clear;
 let d=0;
 for(let i=1;i<=20;i++){
 const step=i*target/20;
-if(!clear(x-sx*step,z-sz*step,.14))break;
+if(!probe(x-sx*step,z-sz*step,.14))break;
 d=step;
+}
+if(!r || r.free){
+while(d>=(r?.car?4.25:1.65) && 1.72+d*rise>2.04 && followOverhang(x-sx*d,z-sz*d))
+d-=target/20;
 }
 if(r?.car)d=Math.max(4.25,d);
 else if(r && !r.free)d=target;
 else if(d<(r?2.1:1.65))return;
-const angle=clamp(pitch+(r?.car ? .1 : r ? .14 : 0),-.85,.52);
-camera.position.set(x-sx*d,Math.max(.45,1.72+d*(.23-Math.tan(angle))),z-sz*d);
+camera.position.set(x-sx*d,Math.max(.45,1.72+d*rise),z-sz*d);
 camera.rotation.x=angle-(r?.car?.piloted ? .316 : .258);
 
 
@@ -22063,6 +22103,318 @@ $('bellLabel').textContent='Bell';
 $('cycleExit').textContent='Dismount';
 $('cycleHud').setAttribute('aria-label','City bike');
 vehicleStream();
+}
+
+
+
+
+const kinako={
+shop:'-710,-1865',key:'tokyo-walk:taito:kinako',friend:false,
+u:1.54,v:1.05,yaw:-1.43,goal:1.54,awake:0,steps:0,called:false,
+lost:{u:-2.22,v:-1.57},rest:{u:1.32,v:1.29},carrying:false,shy:false,near:false
+};
+try{kinako.friend=localStorage.getItem(kinako.key)==='friend'}catch{}
+function kinakoPoint(u,v){
+const {at,door}=kinako.o;
+const [x,z]=homePoint(at,door+u,v);
+return {x,z};
+}
+function kinakoAim(p,h,r,reach){
+const dx=p.x-player.x,dz=p.z-player.z;
+const fx=Math.sin(player.yaw),fz=-Math.cos(player.yaw);
+const along=dx*fx+dz*fz,d=Math.hypot(dx,dz);
+if(along<.12 || d>reach || Math.abs(fx*dz-fz*dx)>r)return false;
+const y=1.664+Math.tan(player.pitch)*along;
+return Math.abs(h-y)<r*1.38 && streetReach(dx/d,dz/d,d-.11);
+}
+function kinakoTarget(){
+const f=kinako;
+if(!f.near || f.play || impact.active || sprint.active || ramen.active)return;
+if(!f.friend && !f.carrying && kinakoAim(f.ball,.08,.32,2.85))
+return {kind:'kinako',act:'find',action:'Pick up blue ball'};
+if(!kinakoAim(f.cat,.27,.48,4.25))return;
+const act=f.shy?'calm':f.friend||f.carrying?'play':f.called?'pet':'call';
+if(act==='play'){
+const [u,v]=relativeTo(f.o.at,player.x,player.z);
+
+
+if(v<.82 || Math.abs(u-f.o.door)>3.45 || v>4.8)
+return {kind:'kinako',act:'move',action:'Play by the curtain'};
+}
+return {kind:'kinako',act,action:{call:'Call the cat',calm:'Reassure Kinako',
+pet:'Follow her gaze',play:'Toss the ball'}[act]};
+}
+function kinakoBell(){
+const f=kinako;
+if(!f.near || f.play || !f.cat || impact.active)return;
+const dx=f.cat.x-player.x,dz=f.cat.z-player.z,d=Math.hypot(dx,dz);
+if(d>5 || d<.05 || !streetReach(dx/d,dz/d,d-.2))return;
+f.shy=true;f.goal=2.26;f.awake=1.6;
+soundAt('kinako',f.cat,.72,1.32);
+hint('Kinako flinched at the bell · Call her on foot',4100);
+dirty=true;
+}
+function kinakoUse({act}){
+const f=kinako;
+if(act==='move')return hint('Stand in the lane in front of the red curtain to throw');
+f.awake=2;dirty=true;
+if(act==='find'){
+f.carrying=true;
+soundAt('pluck',f.ball,.65,1.32);
+hint('A blue yarn ball · Take it to the ginger cat by the red curtain',5300);
+return;
+}
+if(act==='play'){
+
+
+const [u,v]=relativeTo(f.o.at,player.x,player.z);
+
+
+const back=f.friend && !reduced?.72:0;
+const a=player.yaw-Math.atan2(f.o.at.s,f.o.at.c);
+const right=.175*Math.cos(a)+.23*Math.sin(a);
+const forward=.175*Math.sin(a)-.23*Math.cos(a);
+f.play={u:u-f.o.door+right,v:Math.max(.83,v+forward),back,t:-back,end:f.u>0?-1.67:1.83};
+f.carrying=false;
+soundAt('pluck',f.cat,.31,1.26);
+return;
+}
+const calm=f.shy;
+f.shy=false;f.called=true;
+f.goal=calm || f.friend || f.carrying ? .68 : -1.22;
+soundAt('kinako',f.cat,.82,calm?.89:1);
+if(calm)return hint('Kinako relaxes and comes back to the curtain',3800);
+hint('Kinako is looking down the alley · Find her blue ball behind the parked bicycle',6200);
+}
+function kinakoFlight(p){
+
+
+const t=p.t;
+if(t<0){
+const lift=clamp((t+.26)/.26,0,1);
+return .07+1.05*lift*lift*(3-2*lift);
+}
+if(t<.56)return .07+(.56-t)*(1.05/.56+4.905*t);
+if(t<.91)return .07+4.905*(t-.56)*(.91-t);
+if(t<1.09)return .07+4.905*(t-.91)*(1.09-t);
+return .07;
+}
+function kinakoGame(dt){
+const f=kinako,p=f.play;
+const prev=p.t;
+p.t+=dt;
+if(p.t>.28)f.goal=p.end-Math.sign(p.end)*.314;
+for(const t of [.56,.91,1.09])if(prev<t && p.t>=t)
+soundAt('yarn',f.cat,.8-t*.57,1+t*.2);
+if(p.t<1.52 || Math.abs(f.u-f.goal)>.025)return;
+const first=!f.friend;
+f.rest={u:p.end,v:f.v};
+f.friend=true;
+f.play=null;f.awake=1.8;
+soundAt('kinako',f.cat,.78,.9);
+if(first){
+try{localStorage.setItem(f.key,'friend')}catch{}
+hint('Kinako caught it! She’ll remember you · Talk to the cook inside',5400);
+}else hint('Caught! · Face Kinako to play again',3000);
+}
+function kinakoStep(dt){
+const f=kinako;
+f.o??=ramen.shops.get(f.shop);
+if(!f.o)return;
+const dx=player.x-f.o.entry.x,dz=player.z-f.o.entry.z;
+const near=dx*dx+dz*dz<18*18 && !impact.active && !impactMissing(f.o.part);
+if(!near){
+if(!f.near)return;
+f.near=f.kit.root.visible=f.shy=f.called=f.carrying=f.greeted=false;
+f.play=null;f.u=f.goal=1.54;f.yaw=-1.43;
+dirty=true;
+return;
+}
+if(!f.near){
+f.near=true;f.ball=kinakoPoint(f.lost.u,f.lost.v);
+f.kit??=kinakoKit();
+f.kit.root.visible=true;f.awake=1;
+}
+const v=dz*f.o.at.c-dx*f.o.at.s;
+const u=dx*f.o.at.c+dz*f.o.at.s-f.o.door;
+if(!f.greeted && !f.play && !f.shy && v>.24 && v<4.4 && Math.abs(u)<2.7 && !sprint.active){
+f.greeted=true;f.awake=1.8;
+if(f.friend)f.goal=.72;
+soundAt('kinako',kinakoPoint(f.u,f.v),.81);
+if(!guide && !streetObjects.drink && !samples.held && teaTrip.item?.owner!=='held')
+hint(f.friend?'Kinako remembers you · Look down to play':'A ginger cat calls from beside the ramen sign · Look down',4200);
+}
+if(f.play)kinakoGame(dt);
+const delta=f.goal-f.u;
+const distance=clamp(delta,-dt*(f.play?3.15:1.5),dt*(f.play?3.15:1.5));
+f.u+=distance;
+f.steps+=Math.abs(distance)/.59;
+const walking=Math.abs(delta)>.012;
+const toPlayer=Math.atan2(u-f.u,v-f.v);
+const watch=f.called && !f.friend && !f.carrying;
+const target=walking || f.play?.t>=0 ? Math.sign(f.play?.end??delta)*PI/2 :
+watch?Math.atan2(f.lost.u-f.u,f.lost.v-f.v):f.shy?-1.95:toPlayer;
+const turn=peopleRemoteWrap(target-f.yaw);
+if(!walking && !f.play && f.awake<=0 && (Math.abs(turn)<.02 || Math.abs(u)>6 || v<0 || v>7))return;
+f.awake=Math.max(0,f.awake-dt);
+f.yaw+=turn*(1-Math.exp(-(walking?15:6)*dt));
+f.cat=kinakoPoint(f.u,f.v);
+kinakoPose(f,walking);
+dirty=true;
+}
+
+
+
+function kinakoKit(){
+const f=kinako,root=new T.Group(),body=new T.Group(),rig=new T.Group();
+scene.add(root);root.add(body);body.add(rig);
+placeAt(f.o.at,root,f.o.door,0,0);
+const fur=new T.MeshStandardMaterial({vertexColors:true,roughness:.9});
+const ginger=0xbc7134,cream=0xeed6b5,toast=0x703719,ink=0x271b12;
+const sphere=new T.SphereGeometry(1,14,10),tip=new T.ConeGeometry(1,2,5);
+function batch(make){
+const v=[],n=[],c=[],idx=[];
+function oval(x,y,z,a,b,d,tint,roll=0,pitch=0,shape=sphere){
+const rot=new T.Quaternion().setFromEuler(new T.Euler(pitch,0,roll));
+const colour=new T.Color(tint),start=v.length/3;
+const p=new T.Vector3(),scale=new T.Vector3(a,b,d);
+const {position,normal}=shape.attributes;
+for(let i=0;i<position.count;i++){
+p.fromBufferAttribute(position,i).multiply(scale).applyQuaternion(rot);
+v.push(p.x+x,p.y+y,p.z+z);
+p.fromBufferAttribute(normal,i).divide(scale).normalize().applyQuaternion(rot);
+n.push(p.x,p.y,p.z);
+
+
+const ao=.64+.28*p.y;
+c.push(colour.r*ao,colour.g*ao,colour.b*ao);
+}
+for(const i of shape.index.array)idx.push(start+i);
+}
+make(oval);
+const g=new T.BufferGeometry();
+for(const [key,data] of [['position',v],['normal',n],['color',c]])
+g.setAttribute(key,new T.Float32BufferAttribute(data,3));
+g.setIndex(idx);
+const m=new T.Mesh(g,fur);
+m.receiveShadow=m.castShadow=true;
+return m;
+}
+rig.add(batch(add=>{
+add(0,.214,0,.098,.104,.226,ginger);
+add(0,.183,.095,.087,.096,.117,cream);
+add(0,.25,.149,.079,.104,.076,cream);
+for(let i=-2;i<=2;i++){
+const z=i*.062,r=Math.sqrt(1-(z/.23)**2);
+add(0,.255,z,.094*r,.068*r,.014,toast,0,-.13);
+}
+add(0,.285,.152,.082,.016,.081,0xb33025);
+add(0,.263,.231,.018,.021,.014,0xffc74e);
+}));
+const head=batch(add=>{
+add(0,0,0,.103,.092,.092,ginger);
+add(0,-.031,.022,.093,.065,.079,cream);
+for(const s of [-1,1]){
+add(.069*s,.071,-.007,.046,.063,.036,ginger,-.3*s,.16,tip);
+add(.069*s,.076,.005,.033,.047,.032,0xcd7661,-.3*s,.16,tip);
+add(.036*s,.009,.081,.022,.021,.012,ink);
+add(.036*s,.008,.084,.019,.017,.012,0xa0b76b);
+add(.036*s,.008,.094,.008,.017,.004,0x1a1814);
+add(.036*s-.005,.016,.099,.0045,.004,.002,0xffffff);
+add(.022*s,-.029,.09,.032,.026,.023,cream);
+add(.026*s,.063,.061,.006,.025,.011,toast,-.33*s,-.68);
+for(let i=-1;i<=1;i++)
+add(.081*s,-.028+.013*i,.099,.049,.0011,.001,cream,i*.18*s);
+}
+add(0,-.018,.112,.013,.008,.006,0xb65e51);
+add(0,.067,.056,.007,.026,.012,toast,0,-.72);
+});
+rig.add(head);
+const tail=batch(add=>{
+for(let i=0;i<=14;i++){
+const t=i/14;
+add(.043*t*t,.314*t,-.12*Math.sin(t*2.48),.024,.037,.029,
+i>12?cream:i%4===2?toast:ginger,0,-.7+t*1.25);
+}
+});
+tail.position.set(0,.23,-.175);rig.add(tail);
+const legs=[];
+for(const s of [-1,1])for(const z of [-1,1]){
+const leg=batch(add=>{
+add(0,-.057,z<0?-.014:0,.042,.085,.052,ginger,0,z<0?.36:0);
+add(0,-.14,-.007,.024,.078,.026,ginger,0,-.135);
+add(0,-.191,.007,.028,.035,.03,cream);
+add(0,-.214,.022,.032,.019,.045,cream);
+});
+leg.position.set(s*.055,.233,z*.137);body.add(leg);
+legs.push({leg,s,z});
+}
+const ball=batch(add=>{
+add(0,0,0,.07,.07,.07,0x2688ef);
+for(const a of [0,1.06,2.11])add(0,0,0,.0715,.012,.0715,cream,a,.52);
+add(0,0,0,.073,.009,.073,0xffb02d,.51,-.43);
+});
+function shade(w,d){
+const m=new T.Mesh(contactPlane,contactInk);
+m.rotation.x=-PI/2;m.scale.set(w,d,1);
+return m;
+}
+const floor=dropFloor(...homePoint(f.o.at,f.o.door+1.45,f.v)).y;
+const alley=dropFloor(f.ball.x,f.ball.z).y;
+const shadow=shade(.42,.77),under=shade(.245,.245);
+const pawMap=paint(96,160,(c,w,h)=>{
+function patch(x,y,rx,ry,a){
+c.save();c.translate(w*x,h*y);c.scale(w*rx,h*ry);
+const g=c.createRadialGradient(0,0,0,0,0,1);
+g.addColorStop(0,'rgba(7,4,2,'+a+')');g.addColorStop(1,'rgba(7,4,2,0)');
+c.fillStyle=g;c.fillRect(-1,-1,2,2);c.restore();
+}
+patch(.5,.5,.5,.5,.67);
+for(const x of [.37,.63])for(const y of [.34,.7])patch(x,y,.16,.112,.92);
+});
+shadow.material=new T.MeshBasicMaterial({map:pawMap,transparent:true,depthWrite:false});
+
+shadow.position.y=.007;
+body.add(shadow);root.add(ball,under);
+sphere.dispose();tip.dispose();
+return {root,body,head,rig,legs,tail,shadow,under,ball,floor,alley};
+}
+function kinakoPose(f,walking){
+const {body,rig,head,legs,tail,ball,under,floor,alley,shadow}=f.kit;
+const p=f.play,t=p?.t??0,phase=f.steps*2*PI;
+const jump=p && !reduced?Math.max(0,Math.sin(clamp((t-1.02)*PI/.46,0,PI))):0;
+const motion=reduced?0:Math.min(1,f.awake*2);
+body.position.set(f.u,floor,f.v);body.rotation.y=f.yaw;
+rig.position.y=jump*.118-(f.shy?.054:0)+(walking?.009*Math.sin(2*phase):0);
+rig.rotation.x=jump*(t-1.27)*1.5;
+head.position.set(0,.349,.189);
+head.rotation.set(f.shy?.09:p?.47:f.called && !f.friend?.05:-.38,
+0,.08*Math.sin(f.awake*6)*motion);
+tail.rotation.set(f.shy?-1.26:-.25-jump*.8,0,.44*Math.sin(4*f.awake)*motion);
+for(const {leg,s,z} of legs){
+const a=phase+(s<0?PI:0)+(z<0?PI*.64:0);
+leg.rotation.x=walking?.45*Math.sin(a):0;
+leg.rotation.x-=z*jump*.57;
+leg.position.y=.233+.114*jump+(walking?.043*Math.max(0,Math.cos(a)):0);
+}
+shadow.scale.x=.42+.14*jump;
+shadow.material.opacity=1-.63*jump;
+ball.visible=under.visible=!f.carrying;
+if(!ball.visible)return;
+if(t<0){
+const q=clamp(1+t/p.back,0,1);
+ball.position.set(f.rest.u+(p.u-f.rest.u)*q,floor+kinakoFlight(p),f.rest.v+(p.v-f.rest.v)*q);
+ball.rotation.z=(f.rest.u-p.u)*q/.07;
+}else if(p){
+const fraction=clamp(t/1.26,0,1);
+const q=1-(1-fraction)**1.74;
+ball.position.set(p.u+(p.end-p.u)*q,floor+kinakoFlight(p),p.v+(f.v-p.v)*q);
+ball.rotation.z=(p.u-p.end)*q/.07;
+}else if(f.friend){
+ball.position.set(f.rest.u,floor+.07,f.rest.v);
+}else ball.position.set(f.lost.u,alley+.07,f.lost.v);
+under.position.copy(ball.position);
+under.position.y=(f.friend||p?floor:alley)+.006;
 }
 
 
@@ -27741,6 +28093,10 @@ const bin=recycleTarget();
 if(bin) return bin;
 }
 if (!drink && !carry) {
+if(typeof kinakoTarget==='function'){
+const t=kinakoTarget();
+if(t)return t;
+}
 if(typeof ramenTarget==='function'){
 const t=ramenTarget();
 if(t)return t;
@@ -27856,7 +28212,7 @@ $('dropItem').hidden = target?.kind==='talk' || !droppingAllowed() || !!item?.bo
 $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
 $('streetActions').hidden = !target;
 $('streetActions').toggleAttribute?.('data-vehicle',['borrow','bike','car'].includes(target?.kind));
-$('streetActions').toggleAttribute?.('data-print',target?.kind==='folio' || target?.kind==='ramen' || target?.kind==='houseTea' || target?.kind==='flowers' || target?.kind==='gift' || target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
+$('streetActions').toggleAttribute?.('data-print',target?.kind==='folio' || target?.kind==='ramen' || target?.kind==='kinako' || target?.kind==='houseTea' || target?.kind==='flowers' || target?.kind==='gift' || target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
 if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
 function useStreet() {
@@ -27864,6 +28220,7 @@ const target = streetTarget();
 if (!target) return false;
 const { kind, o, aim, v, flavor } = target;
 endPull();
+if (kind === 'kinako') { kinakoUse(target); return true; }
 if (kind === 'ramen') { ramenUse(target); return true; }
 if (kind === 'lift') { liftTalk(); return true; }
 if (kind === 'folio') { useFolio(target); return true; }
@@ -38288,7 +38645,7 @@ rainSetup();
 
 
 const ramen={
-shops:new Map(),key:'tokyo-walk:taito:ramen',mask:0,
+shops:new Map(),fronts:new Map(),outside:[],key:'tokyo-walk:taito:ramen',mask:0,
 names:['Shoyu','Miso'],kits:[],active:null
 };
 try{
@@ -38310,6 +38667,11 @@ shop.cook=streetObject(0,bar.W-.29);
 shop.guest=streetObject(shop.stool,front+.055);
 });
 ramen.shops.set(room.key,shop);
+const [x,z]=homePoint(shop.at,door,0);
+shop.entry={x,z};
+const cell=hash(x,z);
+if(!ramen.fronts.has(cell))ramen.fronts.set(cell,[]);
+ramen.fronts.get(cell).push(shop);
 }
 function ramenAt(x,z){
 const room=shopInteriorAt(x,z);
@@ -38328,20 +38690,55 @@ return;
 }
 hint('Look for a red ramen curtain near Kaminarimon');
 }
+function ramenStaff(o){
+if(o.staff)return o.staff;
+const angle=Math.atan2(o.bar.s,o.bar.c);
+const cook=Object.assign(localFigure(0xeae1cc,'cook'+o.key),o.cook,{h:angle+PI});
+
+cook.data[27]=0;
+cook.data[20]|=3; // shirt with a folded collar
+cook.data[4]&=~((1<<PEOPLE_ZONES.shoulderBag)|(1<<PEOPLE_ZONES.backpack)|(1<<PEOPLE_ZONES.cap));
+const guest=Object.assign(localFigure(0x234968,'guest'+o.key),o.guest,{h:angle,pose:3});
+guest.agent.state=3;guest.data[23]=.66;
+guest.h+=-.23*Math.sign(o.stool);
+guest.x+=.47*Math.sin(guest.h);
+guest.z-=.47*Math.cos(guest.h);
+return o.staff={cook,guest,angle};
+}
+
+
+function ramenFront(){
+const f=ramen,{x,z}=player;
+f.outside.length=0;
+f.sign=null;
+if(f.active || impact.active)return;
+const cell=hash(x,z);
+for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
+const shops=f.fronts.get(cell+i*10000+j);
+if(!shops)continue;
+for(const o of shops){
+const dx=x-o.entry.x,dz=z-o.entry.z;
+if(dx*dx+dz*dz>100 || impactMissing(o.part))continue;
+const v=dz*o.at.c-dx*o.at.s;
+if(v<0)continue;
+const {cook,guest}=ramenStaff(o);
+f.outside.push(cook,guest);
+if(!sprint.active && v<2.3 && Math.abs(dx*o.at.c+dz*o.at.s)<1.12)
+f.sign=o.sign??=['Ramen','Step under the red curtain'];
+}
+}
+}
 function ramenEnter(o){
 const f=ramen;
 if(f.ticket)f.ticket.visible=false;
 if(f.active?.kit)f.active.kit.root.visible=false;
+if(f.active)for(const m of [f.active.cook,f.active.guest]){
+m.talk=false;m.param=0;
+}
 f.active=null;
 dirty=true;
 if(!o)return;
-const angle=Math.atan2(o.bar.s,o.bar.c);
-const cook=Object.assign(localFigure(0xeae1cc,'cook'+o.key),o.cook,{h:angle+PI});
-
-cook.data[27]=3;
-cook.data[4]&=~((1<<PEOPLE_ZONES.shoulderBag)|(1<<PEOPLE_ZONES.backpack)|(1<<PEOPLE_ZONES.cap));
-const guest=Object.assign(localFigure(0x234968,'guest'+o.key),o.guest,{h:angle,pose:3});
-guest.agent.state=3;guest.data[23]=.66;
+const {cook,guest,angle}=ramenStaff(o);
 const wants=Math.abs(Math.round(o.at.x*20))%2;
 let remembered=false;
 try{remembered=localStorage.getItem(f.key+':guest:'+o.key)==='1'}catch{}
@@ -38390,6 +38787,10 @@ const request=wants?'Miso reminds me of home.':'I miss that clear shoyu broth.';
 if(act==='ask')return ramenSay(a,guest,a.remembered?
 'I remember you! They still make my favourite '+f.names[wants].toLowerCase()+' here.':
 'Last train’s delayed. '+request);
+if(act==='chat' && a.stage==='choose' && typeof kinako==='object' && o.key===kinako.shop)
+return ramenSay(a,cook,kinako.friend?'Kinako waits for you by the curtain now. Look for her in your next bowl!':
+kinako.shy?'Bells scare Kinako. Speak softly to her by the sign.':
+'Kinako lost her blue ball behind the bike in the alley. Tickets are by the door.');
 if(act==='chat')return ramenSay(a,cook,a.stage==='ready'?'Look down to eat, or offer the bowl to my neighbour.':
 f.mask===7?'Welcome back. The extra egg is on me.':'Tickets by the door. Shoyu above, miso below.');
 if(act==='ticket'){
@@ -38408,10 +38809,12 @@ a.stage='cooking';a.time=0;
 if(f.ticket)f.ticket.visible=false;
 a.kit=ramenBowl(a.order);
 a.kit.egg.visible=f.mask===7;
+if(a.kit.fishcake)a.kit.fishcake.visible=typeof kinako==='object' && kinako.friend && o.key===kinako.shop;
 a.kit.root.visible=true;
 a.label[1]='At the counter';
 soundAt('sizzle',o.bar,.64);
-ramenSay(a,cook,f.names[a.order]+' coming up. Eat here or share with the diner.');
+ramenSay(a,cook,a.kit.fishcake?.visible?'A little Kinako fish cake, for finding her ball!':
+f.names[a.order]+' coming up. Eat here or share with the diner.');
 ramenPlate(a);
 return;
 }
@@ -38435,6 +38838,7 @@ soundAt(gift?'teacup':'noodles',o.bar,.87);
 function ramenStep(dt){
 const o=!impact.active && !sprint.active && ramenAt(player.x,player.z);
 if((o||null)!==(ramen.active?.o||null))ramenEnter(o);
+ramenFront();
 const a=ramen.active;
 if(!a)return;
 const talking=a.reply>0;
@@ -38537,6 +38941,18 @@ const egg=combine(()=>{
 pole(.042,.103,.01,.031,.009,0xfff1cf,20,.034);
 pole(.042,.112,.01,.021,.007,0xf69721,18,.019);
 });
+
+const fishcake=combine(()=>{
+pole(0,0,0,.038,.009,0xfff3de,24);
+for(const s of [-1,1]){
+pole(s*.024,0,-.027,.019,.009,0xfff3de,3);
+pole(s*.024,.009,-.027,.011,.001,0xf58374,3);
+pole(s*.013,.009,-.006,.004,.001,0x302021,8);
+for(const z of [.002,.009])box(s*.025,.009,z,.014,.001,.002,0x412a24);
+}
+pole(0,.009,.005,.005,.001,0xe25457,3);
+});
+fishcake.position.set(-.039,.117,.032);
 const sticks=combine(()=>{
 for(const x of [-1,1])strut([-.028,0,x*.004],[.177,.072,x*.024],.006,0xd4a668);
 });
@@ -38566,8 +38982,8 @@ c.stroke();
 }
 });
 const steam=new T.Sprite(new T.SpriteMaterial({map,transparent:true,depthWrite:false}));
-root.add(dish,egg,sticks,steam,shade,strands);
-return ramen.kits[i]={root,egg,sticks,steam,shade,strands};
+root.add(dish,egg,sticks,steam,shade,strands,fishcake);
+return ramen.kits[i]={root,egg,sticks,steam,shade,strands,fishcake};
 }
 function ramenPlate(a){
 const {root,steam,sticks,shade,strands}=a.kit,t=a.time;
@@ -47820,6 +48236,17 @@ const v=(j*f-1050)/380;
 out[i]+=env*Math.sin(j*phase)*(.07/j+.095*Math.exp(-v*v));
 }
 }
+} else if(name==='kinako'){
+let phase=0;
+for(let i=0;i<out.length;i++){
+const t=i/rate,u=t/.55;
+phase+=2*PI*(491+227*Math.sin(u*4.1)+9*Math.sin(t*58))/rate;
+const env=Math.min(1,t*15)*Math.min(1,(1-u)*2.3);
+out[i]=env*(.146*Math.sin(phase)+.068*Math.sin(2*phase)+
+.043*(1-u)*Math.sin(3*phase)+.022*Math.sin(4*phase));
+}
+} else if(name==='yarn'){
+layer(0,.03,.15,164);layer(0,.018,.175,0,.21);
 } else if(name==='mealTicket'){
 layer(.002,.046,.18,987);
 layer(.115,.027,.22,0,-.33);
@@ -47925,6 +48352,7 @@ hint('Audio is unavailable in this browser');
 };
 }
 const soundLabels = {
+kinako:'Cat meows',yarn:'Ball bounces',
 mealTicket:'Ticket printed',noodles:'Noodles slurp',
 carDoor:'Car door closes', carBrake:'Car brakes',
 teacup:'Porcelain clinks', cry:'Frightened shout', horn:'Car horn', cycleBell:'Bike bell', replyBell:'Cyclist rings back', brake:'Bike brakes',
@@ -69126,7 +69554,7 @@ nearest = n;
 stop = s;
 }
 }
-const override = (typeof ramen==='object' && ramen.active?.label) || localStop(x, z);
+const override = (typeof ramen==='object' && (ramen.active?.label || ramen.sign)) || localStop(x, z);
 if (override) {
 stop = override;
 nearest = 0;
@@ -70267,6 +70695,7 @@ const lifeBefore=lifeTime.value;
 if (lifeStep(now, moved, since, drewLastTick)) dirty = true;
 if(typeof impactStep==='function')impactStep(t);
 if(overlay.hidden && typeof ramenStep==='function')ramenStep(t);
+if(overlay.hidden && typeof kinakoStep==='function')kinakoStep(t);
 if(overlay.hidden && typeof liftStep==='function')liftStep(t);
 if(overlay.hidden && typeof folioStep==='function')folioStep(t);
 if(overlay.hidden && typeof neighbourhoodStep==='function')neighbourhoodStep(t);
@@ -70295,7 +70724,14 @@ const indoor=typeof shopViewLimit==='function' && shopViewLimit(camera);
 const glassPending = !indoor && typeof reflectGlass === 'function' && reflectGlass(now);
 const fading = !indoor && typeof reflectWard === 'function' && reflectWard(drewLastTick);
 const horizon=camera.far;
-postScale = moved ? dynamicResScale(now, since) : 1;
+
+
+
+const closeAction=dirty && overlay.hidden && life.pace>85 && (
+(typeof kinako==='object' && kinako.play) ||
+(typeof ramen==='object' && ramen.active?.kit && ramen.active.stage!=='ready'));
+postScale = moved ? dynamicResScale(now,since) :
+closeAction ? Math.max(.7,dynamicResScale(now,since)) : 1;
 try {
 if(indoor){
 camera.far=indoor;

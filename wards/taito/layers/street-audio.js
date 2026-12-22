@@ -142,6 +142,17 @@ function streetSample(name, rate) {
         out[i]+=env*Math.sin(j*phase)*(.07/j+.095*Math.exp(-v*v));
       }
     }
+  } else if(name==='kinako'){
+    let phase=0;
+    for(let i=0;i<out.length;i++){
+      const t=i/rate,u=t/.55;
+      phase+=2*PI*(491+227*Math.sin(u*4.1)+9*Math.sin(t*58))/rate;
+      const env=Math.min(1,t*15)*Math.min(1,(1-u)*2.3);
+      out[i]=env*(.146*Math.sin(phase)+.068*Math.sin(2*phase)+
+        .043*(1-u)*Math.sin(3*phase)+.022*Math.sin(4*phase));
+    }
+  } else if(name==='yarn'){
+    layer(0,.03,.15,164);layer(0,.018,.175,0,.21);
   } else if(name==='mealTicket'){
     layer(.002,.046,.18,987);
     layer(.115,.027,.22,0,-.33);
@@ -247,6 +258,7 @@ function bindStreetAudio() {
   };
 }
 const soundLabels = {
+  kinako:'Cat meows',yarn:'Ball bounces',
   mealTicket:'Ticket printed',noodles:'Noodles slurp',
   carDoor:'Car door closes', carBrake:'Car brakes',
   teacup:'Porcelain clinks', cry:'Frightened shout', horn:'Car horn', cycleBell:'Bike bell', replyBell:'Cyclist rings back', brake:'Bike brakes',

@@ -246,7 +246,7 @@ function hud() {
       stop = s;
     }
   }
-  const override = (typeof ramen==='object' && ramen.active?.label) || localStop(x, z);
+  const override = (typeof ramen==='object' && (ramen.active?.label || ramen.sign)) || localStop(x, z);
   if (override) {
     stop = override;
     nearest = 0;
@@ -1270,9 +1270,9 @@ function step(t) {
 }
 // Dynamic resolution. While the view moves in frames that come back to back
 // (walking, turning) and they come clearly slower than the target rate, the
-// scene draws at a smaller scale (postScale in src/post.js). A frame in which
-// the view does not move (it has come to rest, or only a reflection fades)
-// draws at full scale, so a still view is exactly as sharp as ever. The
+// scene draws at a smaller scale (postScale in src/post.js). A short
+// foreground action can borrow this when frames are severely delayed.
+// A still view and a reflection fading alone always draw at full scale. The
 // median of the last six intervals between back-to-back moving frames
 // decides: well over the target drops one level, and a level must keep the
 // target for a while before the next finer one is tried. A try that fails
@@ -1387,6 +1387,7 @@ function tick(now) {
   if (lifeStep(now, moved, since, drewLastTick)) dirty = true;
   if(typeof impactStep==='function')impactStep(t);
   if(overlay.hidden && typeof ramenStep==='function')ramenStep(t);
+  if(overlay.hidden && typeof kinakoStep==='function')kinakoStep(t);
   if(overlay.hidden && typeof liftStep==='function')liftStep(t);
   if(overlay.hidden && typeof folioStep==='function')folioStep(t);
   if(overlay.hidden && typeof neighbourhoodStep==='function')neighbourhoodStep(t);
@@ -1415,7 +1416,14 @@ function tick(now) {
     const glassPending = !indoor && typeof reflectGlass === 'function' && reflectGlass(now);
     const fading = !indoor && typeof reflectWard === 'function' && reflectWard(drewLastTick);
     const horizon=camera.far;
-    postScale = moved ? dynamicResScale(now, since) : 1;
+    // Losing the catch or a serving animation to a stalled GPU is
+    // particularly noticeable at arm's length. Leave ambient motion,
+    // captions, photos, paused views and the last resting frame sharp.
+    const closeAction=dirty && overlay.hidden && life.pace>85 && (
+      (typeof kinako==='object' && kinako.play) ||
+      (typeof ramen==='object' && ramen.active?.kit && ramen.active.stage!=='ready'));
+    postScale = moved ? dynamicResScale(now,since) :
+      closeAction ? Math.max(.7,dynamicResScale(now,since)) : 1;
     try {
       if(indoor){
         camera.far=indoor;

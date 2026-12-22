@@ -1,7 +1,7 @@
 // The layout is shared with the actual dining furniture. Register just
-// the bar and ticket machine, and cast two people only in the current shop.
+// the bar and ticket machine, and show the staff through nearby open fronts.
 const ramen={
-  shops:new Map(),key:'tokyo-walk:taito:ramen',mask:0,
+  shops:new Map(),fronts:new Map(),outside:[],key:'tokyo-walk:taito:ramen',mask:0,
   names:['Shoyu','Miso'],kits:[],active:null
 };
 try{
@@ -23,6 +23,11 @@ function ramenRegister(room,path){
     shop.guest=streetObject(shop.stool,front+.055);
   });
   ramen.shops.set(room.key,shop);
+  const [x,z]=homePoint(shop.at,door,0);
+  shop.entry={x,z};
+  const cell=hash(x,z);
+  if(!ramen.fronts.has(cell))ramen.fronts.set(cell,[]);
+  ramen.fronts.get(cell).push(shop);
 }
 function ramenAt(x,z){
   const room=shopInteriorAt(x,z);
@@ -41,20 +46,55 @@ function ramenVisit(){
   }
   hint('Look for a red ramen curtain near Kaminarimon');
 }
+function ramenStaff(o){
+  if(o.staff)return o.staff;
+  const angle=Math.atan2(o.bar.s,o.bar.c);
+  const cook=Object.assign(localFigure(0xeae1cc,'cook'+o.key),o.cook,{h:angle+PI});
+  // A light work jacket, without outdoor gloves or a hood.
+  cook.data[27]=0;
+  cook.data[20]|=3; // shirt with a folded collar
+  cook.data[4]&=~((1<<PEOPLE_ZONES.shoulderBag)|(1<<PEOPLE_ZONES.backpack)|(1<<PEOPLE_ZONES.cap));
+  const guest=Object.assign(localFigure(0x234968,'guest'+o.key),o.guest,{h:angle,pose:3});
+  guest.agent.state=3;guest.data[23]=.66;
+  guest.h+=-.23*Math.sign(o.stool);
+  guest.x+=.47*Math.sin(guest.h);
+  guest.z-=.47*Math.cos(guest.h);
+  return o.staff={cook,guest,angle};
+}
+// A pair can be seen before walking under the noren. Crossing the sill
+// keeps their poses but starts a fresh order. Never scan the whole ward.
+function ramenFront(){
+  const f=ramen,{x,z}=player;
+  f.outside.length=0;
+  f.sign=null;
+  if(f.active || impact.active)return;
+  const cell=hash(x,z);
+  for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
+    const shops=f.fronts.get(cell+i*10000+j);
+    if(!shops)continue;
+    for(const o of shops){
+      const dx=x-o.entry.x,dz=z-o.entry.z;
+      if(dx*dx+dz*dz>100 || impactMissing(o.part))continue;
+      const v=dz*o.at.c-dx*o.at.s;
+      if(v<0)continue;
+      const {cook,guest}=ramenStaff(o);
+      f.outside.push(cook,guest);
+      if(!sprint.active && v<2.3 && Math.abs(dx*o.at.c+dz*o.at.s)<1.12)
+        f.sign=o.sign??=['Ramen','Step under the red curtain'];
+    }
+  }
+}
 function ramenEnter(o){
   const f=ramen;
   if(f.ticket)f.ticket.visible=false;
   if(f.active?.kit)f.active.kit.root.visible=false;
+  if(f.active)for(const m of [f.active.cook,f.active.guest]){
+    m.talk=false;m.param=0;
+  }
   f.active=null;
   dirty=true;
   if(!o)return;
-  const angle=Math.atan2(o.bar.s,o.bar.c);
-  const cook=Object.assign(localFigure(0xeae1cc,'cook'+o.key),o.cook,{h:angle+PI});
-  // A light work jacket, without outdoor gloves or a hood.
-  cook.data[27]=3;
-  cook.data[4]&=~((1<<PEOPLE_ZONES.shoulderBag)|(1<<PEOPLE_ZONES.backpack)|(1<<PEOPLE_ZONES.cap));
-  const guest=Object.assign(localFigure(0x234968,'guest'+o.key),o.guest,{h:angle,pose:3});
-  guest.agent.state=3;guest.data[23]=.66;
+  const {cook,guest,angle}=ramenStaff(o);
   const wants=Math.abs(Math.round(o.at.x*20))%2;
   let remembered=false;
   try{remembered=localStorage.getItem(f.key+':guest:'+o.key)==='1'}catch{}
@@ -103,6 +143,10 @@ function ramenUse({act,dish}){
   if(act==='ask')return ramenSay(a,guest,a.remembered?
     'I remember you! They still make my favourite '+f.names[wants].toLowerCase()+' here.':
     'Last train’s delayed. '+request);
+  if(act==='chat' && a.stage==='choose' && typeof kinako==='object' && o.key===kinako.shop)
+    return ramenSay(a,cook,kinako.friend?'Kinako waits for you by the curtain now. Look for her in your next bowl!':
+      kinako.shy?'Bells scare Kinako. Speak softly to her by the sign.':
+      'Kinako lost her blue ball behind the bike in the alley. Tickets are by the door.');
   if(act==='chat')return ramenSay(a,cook,a.stage==='ready'?'Look down to eat, or offer the bowl to my neighbour.':
     f.mask===7?'Welcome back. The extra egg is on me.':'Tickets by the door. Shoyu above, miso below.');
   if(act==='ticket'){
@@ -121,10 +165,12 @@ function ramenUse({act,dish}){
     if(f.ticket)f.ticket.visible=false;
     a.kit=ramenBowl(a.order);
     a.kit.egg.visible=f.mask===7;
+    if(a.kit.fishcake)a.kit.fishcake.visible=typeof kinako==='object' && kinako.friend && o.key===kinako.shop;
     a.kit.root.visible=true;
     a.label[1]='At the counter';
     soundAt('sizzle',o.bar,.64);
-    ramenSay(a,cook,f.names[a.order]+' coming up. Eat here or share with the diner.');
+    ramenSay(a,cook,a.kit.fishcake?.visible?'A little Kinako fish cake, for finding her ball!':
+      f.names[a.order]+' coming up. Eat here or share with the diner.');
     ramenPlate(a);
     return;
   }
@@ -148,6 +194,7 @@ function ramenUse({act,dish}){
 function ramenStep(dt){
   const o=!impact.active && !sprint.active && ramenAt(player.x,player.z);
   if((o||null)!==(ramen.active?.o||null))ramenEnter(o);
+  ramenFront();
   const a=ramen.active;
   if(!a)return;
   const talking=a.reply>0;
@@ -250,6 +297,18 @@ function ramenBowl(i){
     pole(.042,.103,.01,.031,.009,0xfff1cf,20,.034);
     pole(.042,.112,.01,.021,.007,0xf69721,18,.019);
   });
+  // A hand-cut cat face in white fish cake with nori eyes and pink ears.
+  const fishcake=combine(()=>{
+    pole(0,0,0,.038,.009,0xfff3de,24);
+    for(const s of [-1,1]){
+      pole(s*.024,0,-.027,.019,.009,0xfff3de,3);
+      pole(s*.024,.009,-.027,.011,.001,0xf58374,3);
+      pole(s*.013,.009,-.006,.004,.001,0x302021,8);
+      for(const z of [.002,.009])box(s*.025,.009,z,.014,.001,.002,0x412a24);
+    }
+    pole(0,.009,.005,.005,.001,0xe25457,3);
+  });
+  fishcake.position.set(-.039,.117,.032);
   const sticks=combine(()=>{
     for(const x of [-1,1])strut([-.028,0,x*.004],[.177,.072,x*.024],.006,0xd4a668);
   });
@@ -279,8 +338,8 @@ function ramenBowl(i){
     }
   });
   const steam=new T.Sprite(new T.SpriteMaterial({map,transparent:true,depthWrite:false}));
-  root.add(dish,egg,sticks,steam,shade,strands);
-  return ramen.kits[i]={root,egg,sticks,steam,shade,strands};
+  root.add(dish,egg,sticks,steam,shade,strands,fishcake);
+  return ramen.kits[i]={root,egg,sticks,steam,shade,strands,fishcake};
 }
 function ramenPlate(a){
   const {root,steam,sticks,shade,strands}=a.kit,t=a.time;

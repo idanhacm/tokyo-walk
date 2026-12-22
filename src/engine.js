@@ -74,8 +74,14 @@ function fit() {
   const quality = typeof look === 'object' && look.quality;
   const [pixels, ratio] = quality === 'high' ? [2400000, 2] :
     quality === 'speed' ? [720000, .9] : [1400000, 1.25];
-  renderer.setPixelRatio(Math.min(softwareRendered() ? 1 : ratio, devicePixelRatio,
-    Math.sqrt(pixels / innerWidth / innerHeight)));
+  // A desktop-sized software framebuffer can stall pointer events for
+  // seconds. Limit only the 3D canvas, never the HUD, map or hit areas.
+  // High is still available for full-size stills on the same device.
+  const software=softwareRendered();
+  const budget=software && quality!=='high' ?
+    Math.min(pixels,quality==='speed'?331776:518400) : pixels;
+  renderer.setPixelRatio(Math.min(software ? 1 : ratio, devicePixelRatio,
+    Math.sqrt(budget / innerWidth / innerHeight)));
   renderer.setSize(innerWidth, innerHeight, false);
   dirty = true;
 }

@@ -40,7 +40,7 @@ function face(o,d,offset=0){
 function frames(n) {
   for (let i=0;i<n;i++) { streetStep(1/60); streetCamera(); }
 }
-for (const name of ['step','wood','road','splash','squeak','cloth','bell','cycleBell','brake','replyBell','tin','voice','rattle','track','stop','tray','tab','sizzle','seal','chime','shutter']) {
+for (const name of ['step','wood','road','splash','squeak','cloth','bell','cycleBell','brake','replyBell','tin','voice','rattle','track','stop','tray','tab','sizzle','seal','chime','shutter','kinako','yarn','mealTicket','noodles']) {
   const sample=streetSample(name,48000);
   assert.ok(sample.every(v=>Math.abs(v)<.6));
   assert.ok(sample.some(v=>Math.abs(v)>.01));
