@@ -362,15 +362,12 @@ function diningAtlas() {
       fill('#b3261c', 6, 6, w - 12, 30);
       text('食券', w / 2, 21, 20, '#ffffff', font, 800);
       fill('#2b2e33', 6, 42, w - 12, 140);
-      const cols = ['#f2c94c', '#f6f4ee', '#f6f4ee', '#e86a50', '#f6f4ee', '#8fc79a', '#f6f4ee', '#9cc0e8'];
-      for (let j = 0; j < 7; j++)
-        for (let i = 0; i < 3; i++) {
-          const bx = 11 + i * 36,
-            by = 47 + j * 19;
-          fill(j === 0 ? cols[0] : cols[(i * 3 + j) % cols.length], bx, by, 33, 15);
-          fill('rgba(0,0,0,0.35)', bx + 4, by + 5, 18 + ((i + j) % 3) * 3, 2);
-          fill('rgba(0,0,0,0.25)', bx + 4, by + 9, 12, 2);
-        }
+      for(let i=0;i<2;i++){
+        const y=48+66*i;
+        fill(i?'#e37343':'#ffce66',12,y,w-24,58);
+        text(i?'味噌':'醤油',w/2,y+19,21,'#2d1710',font,800);
+        text(i?'MISO':'SHOYU',w/2,y+43,14,'#30170e',font,800);
+      }
       fill('#1a1c1e', 14, 192, 30, 8);
       fill('#9aa0a4', 12, 190, 34, 2);
       fill('#1a1c1e', 60, 190, 54, 10);

@@ -367,5 +367,46 @@ function storeShell(room, path, details) {
   // 21 cm perimeter probes even for a walk straight along a world axis.
   if (d0 + 0.02 - L > 0.05) obstacle((L + d0 + 0.02) / 2, 0.04, d0 + 0.02 - L, 0.22);
   if (R - d1 - 0.02 > 0.05) obstacle((d1 + 0.02 + R) / 2, 0.04, R - d1 - 0.02, 0.22);
+  indexShopInterior(room,path);
   storeBlocks(room);
+  if(typeof ramenRegister==='function')ramenRegister(room,path);
+}
+
+// A shop's ceiling, floor and three solid walls completely hide the rest
+// of the city when the storefront is outside the camera's field of view.
+const shopInteriors=new Map();
+function indexShopInterior(room,path){
+  room.part=path.part;
+  const [x,z,c,s]=room.at;
+  const cx=x+s*room.d/2,cz=z-c*room.d/2;
+  const dx=(Math.abs(c)*room.w+Math.abs(s)*room.d)/2;
+  const dz=(Math.abs(s)*room.w+Math.abs(c)*room.d)/2;
+  for(const u of [cx-dx,cx+dx])for(const v of [cz-dz,cz+dz]){
+    const cell=hash(u,v);
+    if(!shopInteriors.has(cell))shopInteriors.set(cell,new Map());
+    shopInteriors.get(cell).set(room.key,room);
+  }
+}
+function shopInteriorAt(x,z){
+  const rooms=shopInteriors.get(hash(x,z));
+  if(!rooms)return;
+  for(const r of rooms.values()){
+    const [a,b,c,s]=r.at,u=c*(x-a)+s*(z-b),v=c*(z-b)-s*(x-a);
+    if(v<=0 && v>=-r.d && Math.abs(u)<r.w/2 && !impactMissing(r.part))return r;
+  }
+}
+function shopViewLimit(eye){
+  if(impact.active)return 0;
+  const {x,y,z}=eye.position,r=shopInteriorAt(x,z);
+  if(!r || y<.15 || y>r.h-.14)return 0;
+  const [a,b,c,s]=r.at,u=c*(x-a)+s*(z-b),v=c*(z-b)-s*(x-a);
+  if(v>-.2 || v<-r.d+.15 || Math.abs(u)>r.w/2-.15)return 0;
+  eye.updateMatrixWorld();
+  const m=eye.matrixWorld.elements;
+  // Project the extreme rays of the view cone on the glazing normal.
+  // If any ray could point towards the open front, keep the full city.
+  const toward=-(c*m[10]-s*m[8]);
+  const spread=Math.abs(c*m[2]-s*m[0])/eye.projectionMatrix.elements[0]+
+    Math.abs(c*m[6]-s*m[4])/eye.projectionMatrix.elements[5];
+  return toward+spread<-.025?Math.hypot(r.w,r.d,r.h)+1:0;
 }

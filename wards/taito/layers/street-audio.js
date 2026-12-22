@@ -142,6 +142,16 @@ function streetSample(name, rate) {
         out[i]+=env*Math.sin(j*phase)*(.07/j+.095*Math.exp(-v*v));
       }
     }
+  } else if(name==='mealTicket'){
+    layer(.002,.046,.18,987);
+    layer(.115,.027,.22,0,-.33);
+    layer(.14,.052,.23,0,.24);
+    layer(.23,.031,.13,190);
+  } else if(name==='noodles'){
+    layer(.01,.155,.14,0,-.48,.041);
+    layer(.04,.128,.32,0,.112,.06);
+    layer(.21,.065,.19,0,.27);
+    layer(.33,.037,.102,716);
   } else if(name==='carDoor'){
     // Latch, panel resonance and a short rattle from the glass.
     layer(0,.018,.29,0,-.26);
@@ -237,6 +247,7 @@ function bindStreetAudio() {
   };
 }
 const soundLabels = {
+  mealTicket:'Ticket printed',noodles:'Noodles slurp',
   carDoor:'Car door closes', carBrake:'Car brakes',
   teacup:'Porcelain clinks', cry:'Frightened shout', horn:'Car horn', cycleBell:'Bike bell', replyBell:'Cyclist rings back', brake:'Bike brakes',
   shutter:'Camera clicks', chime:'Wind chime', sizzle:'Senbei sizzles', seal:'Potter’s stamp', track:'Door slides', stop:'Door stops', bell:'Shop bell', tray:'Drink lands in tray',

@@ -152,24 +152,36 @@ const rows = [];
         pages = Math.ceil(n / 24);
       const { context, page } = await open(browser, writeFixture(dir, n));
       await faceBoard(page);
-      const t0 = await now(page);
-      // One turn per page, back to page 1. The pages turn on the clock, but a
+      // Reading the board and the recorder index in one task avoids losing
+      // a turn if a slow frame delays the first Playwright evaluation.
+      const start = await page.evaluate(() => {
+        const paints = window.__idle.paints;
+        return { count: paints.length, paint: paints.at(-1) };
+      });
+      const initial = Number(/^Page (\d+) of /.exec(start.paint?.footer)?.[1]);
+      if (!(initial >= 1 && initial <= pages)) throw Error('Missing initial board page');
+      // One full cycle back to the observed page. The clock keeps running
+      // while Playwright waits for the view to settle. A
       // CI software frame can hold the page for many seconds, so wait for the
       // turns themselves instead of a fixed window; a slow frame can only
       // lengthen the reading time, which is checked below.
       await page
-        .waitForFunction(([t0, pages]) => window.__idle.paints.filter((p) => p.t > t0).length >= pages, [t0, pages], {
+        .waitForFunction(([count, pages]) => window.__idle.paints.length >= count + pages, [start.count, pages], {
           timeout: READ_MS * pages + 240000,
           polling: 500,
         })
         .catch(() => {});
       await page.waitForTimeout(1000);
-      const seen = (await since(page, t0)).paints;
+      const seen = await page.evaluate(count => window.__idle.paints.slice(count), start.count);
       const footers = seen.map((p) => p.footer);
-      const gaps = seen.slice(1).map((p, i) => p.t - seen[i].t);
+      const gaps = seen.map((p, i) => p.t - (i ? seen[i - 1] : start.paint).t);
       rows.push({ check: `facing board, ${n} entries`, pagePaints: seen.length, footers: footers.join(' / '), minGapS: (Math.min(...gaps) / 1000).toFixed(1) });
       if (seen.length < pages) problems.push(`${n} entries: only ${seen.length} page paints in front of the board`);
-      if (footers[pages - 1] !== `Page 1 of ${pages}  ·  ${n} contributors`) problems.push(`${n} entries: did not wrap to page 1 (${footers.join(', ')})`);
+      for (const [i, footer] of footers.entries()) {
+        const expected = 1 + (initial + i) % pages;
+        if (footer !== `Page ${expected} of ${pages}  ·  ${n} contributors`)
+          problems.push(`${n} entries: expected page ${expected} on turn ${i + 1}, got ${footer}`);
+      }
       const drawn = seen.slice(0, pages).flatMap((p) => p.names);
       // Rotate so the list starts with page 1 whatever page was up first.
       const shown = seen.slice(0, pages).sort((a, b) => a.footer.localeCompare(b.footer, 'en', { numeric: true })).flatMap((p) => p.names);

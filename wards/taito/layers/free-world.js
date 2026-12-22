@@ -24,6 +24,7 @@ function streetCast() {
   }
   if(typeof folio==='object' && folio.near)list.push(folio.person);
   if(typeof lanternLift==='object' && lanternLift.near)list.push(lanternLift.person);
+  if(typeof ramen==='object' && ramen.active)list.push(ramen.active.cook,ramen.active.guest);
   if(typeof homeCast==='function')homeCast(list);
   return list;
 }
@@ -40,7 +41,7 @@ function followCamera(){
     bike.visible=!r?.car;
     for(const part of bike.children)part.visible=true;
   }
-  if((!followView.third && !r?.car) || impact.active ||
+  if((typeof ramen==='object' && ramen.active && !r) || (!followView.third && !r?.car) || impact.active ||
      streetObjects.seat || streetObjects.drink || samples.held || doorPull ||
      teaTrip.item?.owner==='held' || teaTrip.item?.transfer || fieldBook.raised ||
      market.talking || prints.active || postcards.current>=0 || riverFan.show ||

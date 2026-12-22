@@ -246,7 +246,7 @@ function hud() {
       stop = s;
     }
   }
-  const override = localStop(x, z);
+  const override = (typeof ramen==='object' && ramen.active?.label) || localStop(x, z);
   if (override) {
     stop = override;
     nearest = 0;
@@ -754,6 +754,7 @@ function bind() {
     $('carMap').onclick=()=>kerbVisit('car');
     $('cycleMap').onclick=()=>kerbVisit('borrow');
     $('homeMap').onclick=()=>visitHome();
+    if(typeof ramenVisit==='function')$('ramenMap').onclick=ramenVisit;
   }
   if (typeof bindTea === 'function') bindTea();
   if(typeof bindCranes==='function')bindCranes();
@@ -1385,6 +1386,7 @@ function tick(now) {
   const lifeBefore=lifeTime.value;
   if (lifeStep(now, moved, since, drewLastTick)) dirty = true;
   if(typeof impactStep==='function')impactStep(t);
+  if(overlay.hidden && typeof ramenStep==='function')ramenStep(t);
   if(overlay.hidden && typeof liftStep==='function')liftStep(t);
   if(overlay.hidden && typeof folioStep==='function')folioStep(t);
   if(overlay.hidden && typeof neighbourhoodStep==='function')neighbourhoodStep(t);
@@ -1409,15 +1411,25 @@ function tick(now) {
     placeCamera();
     shadow();
     // A reflection cross-fade keeps drawing frames until it completes.
-    const glassPending = typeof reflectGlass === 'function' && reflectGlass(now);
-    const fading = typeof reflectWard === 'function' && reflectWard(drewLastTick);
+    const indoor=typeof shopViewLimit==='function' && shopViewLimit(camera);
+    const glassPending = !indoor && typeof reflectGlass === 'function' && reflectGlass(now);
+    const fading = !indoor && typeof reflectWard === 'function' && reflectWard(drewLastTick);
+    const horizon=camera.far;
     postScale = moved ? dynamicResScale(now, since) : 1;
     try {
+      if(indoor){
+        camera.far=indoor;
+        camera.updateProjectionMatrix();
+      }
       dynamicRes.drawn = renderView();
       if (typeof printFrame === 'function') printFrame();
       if (typeof birdFrame === 'function') birdFrame();
     } finally {
       postScale = 1;
+      if(indoor){
+        camera.far=horizon;
+        camera.updateProjectionMatrix();
+      }
     }
     hud();
     if (typeof photoStatus==='function') photoStatus();

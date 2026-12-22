@@ -140,6 +140,10 @@ function streetTarget() {
     if(bin) return bin;
   }
   if (!drink && !carry) {
+    if(typeof ramenTarget==='function'){
+      const t=ramenTarget();
+      if(t)return t;
+    }
     if(typeof folioTarget==='function'){
       const art=folioTarget();
       if(art)return art;
@@ -251,7 +255,7 @@ function promptStreet() {
   $('cancelCarry').hidden = !target || target.kind==='talk' || item?.owner !== 'held' || item.inspect || !!streetObjects.seat;
   $('streetActions').hidden = !target;
   $('streetActions').toggleAttribute?.('data-vehicle',['borrow','bike','car'].includes(target?.kind));
-  $('streetActions').toggleAttribute?.('data-print',target?.kind==='folio' || target?.kind==='houseTea' || target?.kind==='flowers' || target?.kind==='gift' || target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
+  $('streetActions').toggleAttribute?.('data-print',target?.kind==='folio' || target?.kind==='ramen' || target?.kind==='houseTea' || target?.kind==='flowers' || target?.kind==='gift' || target?.kind==='print' || target?.kind==='bird' || target?.kind==='exhibit' || (target?.kind==='visitor' && !item?.state));
   if (target && button.lastChild.textContent !== target.action) button.lastChild.textContent = target.action;
 }
 function useStreet() {
@@ -259,6 +263,7 @@ function useStreet() {
   if (!target) return false;
   const { kind, o, aim, v, flavor } = target;
   endPull();
+  if (kind === 'ramen') { ramenUse(target); return true; }
   if (kind === 'lift') { liftTalk(); return true; }
   if (kind === 'folio') { useFolio(target); return true; }
   if (kind === 'flowers') { wrapFlowers(target.color); return true; }
