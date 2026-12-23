@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["scene", "bake", "walk", "pack"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# The path tracer and the packer run on the machine that builds the page.
+[profile.release.package.bake]
+opt-level = 3
+
+# For trying things out: builds in seconds, runs a little slower.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16

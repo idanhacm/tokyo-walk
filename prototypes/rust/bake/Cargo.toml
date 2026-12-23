@@ -1,0 +1,12 @@
+[package]
+name = "bake"
+version = "0.1.0"
+edition = "2021"
+description = "Traces the light through the street and writes light.bin"
+
+[dependencies]
+scene = { path = "../scene" }
+rayon = "1.10"
+libm = "0.2"
+miniz_oxide = "0.8"
+png = "0.17"

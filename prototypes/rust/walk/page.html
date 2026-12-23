@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tokyo back street</title>
+<meta name="claude:search" content="A photorealistic 3D walk down a small, invented Tokyo back street just after rain, written in Rust and compiled to WebAssembly. You walk with W A S D or touch, look around, and switch between day, golden hour and night. Full-screen first-person view with wet asphalt, overhead wires and lit windows. Also known as a walking simulator, graphics demo or engine prototype.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--ink:#f3f1ea;--veil:rgba(14,16,20,.52);--edge:max(16px,env(safe-area-inset-left,0px))}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden;background:#0d1016;color:var(--ink);font:15px/1.4 "Helvetica Neue",Helvetica,Arial,"Hiragino Sans",sans-serif;overscroll-behavior:none}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline:0;opacity:0;transition:opacity 1.2s}
+#view:active{cursor:grabbing}
+.ready #view{opacity:1}
+button{font:inherit;color:inherit;background:none;border:0;min-width:44px;height:44px;padding:0 14px;border-radius:22px;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:2px solid #fff;outline-offset:-3px}
+button svg{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+nav{position:fixed;top:max(14px,env(safe-area-inset-top,0px));right:max(14px,env(safe-area-inset-right,0px));display:flex;gap:8px;opacity:0;transition:opacity .8s .4s}
+.ready nav{opacity:1}
+nav div{display:flex;background:var(--veil);border-radius:22px}
+nav button[aria-pressed=true]{background:rgba(243,241,234,.92);color:#14161b}
+#hint,#numbers{position:fixed;left:var(--edge);bottom:max(16px,env(safe-area-inset-bottom,0px));margin:0;padding:9px 14px;border-radius:12px;background:var(--veil);opacity:0;transition:opacity .8s;pointer-events:none;max-width:calc(100% - 32px)}
+#numbers{bottom:auto;top:max(14px,env(safe-area-inset-top,0px));font-size:13px;font-variant-numeric:tabular-nums;max-width:min(calc(100% - 32px),440px)}
+.ready:not(.walked) #hint,.measured #numbers{opacity:1}
+.coarse{display:none}
+@media(pointer:coarse){.fine{display:none}.coarse{display:inline}}
+@media(max-width:640px){nav{flex-wrap:wrap;justify-content:flex-end}#numbers{top:max(70px,calc(env(safe-area-inset-top,0px) + 56px))}}
+#stick{position:fixed;left:-46px;top:-46px;width:92px;height:92px;border-radius:50%;border:1.5px solid rgba(255,255,255,.45);opacity:0;transition:opacity .2s;pointer-events:none}
+#stick::after{content:"";position:absolute;left:27px;top:27px;width:35px;height:35px;border-radius:50%;background:rgba(255,255,255,.5);transform:translate(var(--x,0),var(--y,0))}
+#load{position:fixed;inset:0;display:grid;place-content:center;gap:16px;text-align:center;padding:24px;transition:opacity .9s,visibility .9s;background:linear-gradient(#141a2b,#0d1016 62%)}
+#load b{font-weight:500;font-size:26px;letter-spacing:-.01em}
+#load p{margin:0;color:#b9bcc6;max-width:34ch}
+#load i{display:block;height:2px;background:rgba(255,255,255,.16);overflow:hidden}
+#bar{height:100%;background:var(--ink);transform:scaleX(.02);transform-origin:left;transition:transform .25s}
+.ready #load{opacity:0;visibility:hidden;pointer-events:none}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="A Tokyo back street after rain, seen at eye level"></canvas>
+<div id="stick"></div>
+<p id="hint"><span class="fine">W A S D to walk, drag to look around, N for the time of day</span><span class="coarse">Left thumb walks, right thumb looks around</span></p>
+<p id="numbers"></p>
+<nav aria-label="View">
+  <div role="group" aria-label="Time of day">
+    <button id="day" aria-label="Day" title="Day"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg></button>
+    <button id="golden" aria-label="Golden hour" title="Golden hour"><svg viewBox="0 0 24 24"><path d="M7.5 16a4.5 4.5 0 0 1 9 0M12 5.2v2.6M4.4 8.6l1.9 1.9M19.6 8.6l-1.9 1.9M2.8 16h2.2M19 16h2.2M5 20h14"/></svg></button>
+    <button id="night" aria-label="Night" title="Night"><svg viewBox="0 0 24 24"><path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2z"/></svg></button>
+  </div>
+  <div>
+    <button id="measure" aria-label="Show performance" title="Performance (I)"><svg viewBox="0 0 24 24"><path d="M4 18a8.6 8.6 0 1 1 16 0M12 15l4-5.5"/></svg></button>
+    <button id="whole" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg></button>
+  </div>
+</nav>
+<div id="load" role="status"><b>A back street in Tokyo</b><p id="note">Laying the asphalt</p><i><div id="bar"></div></i></div>
+<script>
+/*glue*/
+</script>
+<script type="text/plain" id="code">{wasm}</script>
+<script type="text/plain" id="light">{light}</script>
+<script>
+{
+  const bytes = id => {
+    const e = document.getElementById(id), text = e.textContent;
+    e.remove();
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(text);
+    const s = atob(text), out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  };
+  const fail = e => {
+    document.getElementById('note').textContent = typeof e === 'string' ? e : 'The street could not be built on this device.';
+    console.error(e);
+  };
+  const open = async () => {
+    const test = window.streetTest;
+    await wasm_bindgen({ module_or_path: bytes('code') });
+    await wasm_bindgen.start(bytes('light'), test?.time ?? 2, !!test);
+  };
+  // Let the card paint before the work starts.
+  requestAnimationFrame(() => setTimeout(() => open().catch(fail)));
+}
+</script>
+</body>
+</html>

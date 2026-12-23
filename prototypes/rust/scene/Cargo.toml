@@ -1,0 +1,8 @@
+[package]
+name = "scene"
+version = "0.1.0"
+edition = "2021"
+description = "Geometry and materials of the street, shared by the light bake and the browser"
+
+[dependencies]
+libm = "0.2"
