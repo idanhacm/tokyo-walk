@@ -81,7 +81,7 @@ vec3 room(vec2 x, vec3 d, vec2 size, uint kind, float seed, out float lamp, out 
   }
   if (kind == 4u) {
     float g = texture(uWeather, x * 2.1 + seed).g;
-    lamp = (pool * .75 + .25) * (.88 + .24 * g);
+    lamp = (pool * .72 + .14) * (.88 + .24 * g);
     return vec3(.50, .53, .52) * (.92 + .16 * g);
   }
   if (kind == 5u) {
@@ -93,7 +93,7 @@ vec3 room(vec2 x, vec3 d, vec2 size, uint kind, float seed, out float lamp, out 
     vec2 w = max(fwidth(x), vec2(.001));
     float bar = max(smoothstep(.0045 + w.x, .0045 - w.x * .2, g.x), smoothstep(.0045 + w.y, .0045 - w.y * .2, g.y));
     bar = max(bar, smoothstep(.034 + w.x, .034, rim));
-    lamp = pool * mix(1.05, .12, bar);
+    lamp = pool * mix(.80, .10, bar);
     return mix(vec3(.70, .67, .59), vec3(.27, .16, .09), bar);
   }
   if (kind == 6u) return inside(x, d, size, seed, 5.8, 1.4, .02, lamp, day);
@@ -112,18 +112,20 @@ void main() {
   vec3 c = room(vUv, d, size, vMat.x, seed, lamp, day);
   vec3 falls = light + uSunLight.rgb * (sun * max(dot(n, uSun.xyz), 0.));
   vec3 seen = c / PI * falls * (.74 * day);
-  seen += c * 1.6 * vTint.rgb * (vTint.a * vTint.a * WINDOW * lamp * uSunLight.w);
+  // A camera would burn lit windows out. The eye still makes out the curtains.
+  seen += c * vTint.rgb * (vTint.a * vTint.a * WINDOW * lamp * uSunLight.w * .85);
 
 #ifdef PLAIN
   float nv = max(dot(n, v), 0.);
   float f = .04 + .96 * pow(1. - nv, 5.);
   f = 2. * f / (1. + f);
-  finish(mix(seen, uSky.rgb * .6, f));
+  // What stands around a pane is about as bright as the light it gets.
+  finish(mix(seen, light / PI, f));
 #else
   // Float glass is never quite flat: every pane bends its reflection a little.
   vec2 swell = vec2(texture(uWeather, vUv * .31 + seed * 7.).a, texture(uWeather, vUv.yx * .27 + seed * 3.).a) - .5;
   vec2 tip = vec2(hash(seed * 255. + floor(vUv.x / max(size.x * .5, .4))), hash(seed * 131. + 2.)) - .5;
-  vec3 ns = normalize(n + t * (swell.x * .022 + tip.x * .008) + vec3(0., swell.y * .016 + tip.y * .006, 0.));
+  vec3 ns = normalize(n + t * (swell.x * .009 + tip.x * .006) + vec3(0., swell.y * .007 + tip.y * .005, 0.));
   float nv = max(dot(ns, v), 0.);
   float f = .04 + .96 * pow(1. - nv, 5.);
   f = 2. * f / (1. + f);

@@ -23,11 +23,15 @@ struct Look {
     haze: f32,
     wet: f32,
     bloom: f32,
+    /// How far the eye adapts to dark and bright parts of the view, and the
+    /// camera's exposure to all of it.
+    ease: f32,
+    meter: f32,
 }
 const LOOKS: [Look; 3] = [
-    Look { exposure: 0.34, haze: 0.0032, wet: 0.72, bloom: 0.035 },
-    Look { exposure: 0.55, haze: 0.0085, wet: 0.88, bloom: 0.055 },
-    Look { exposure: 0.60, haze: 0.0120, wet: 1.0, bloom: 0.060 },
+    Look { exposure: 0.42, haze: 0.0026, wet: 0.72, bloom: 0.035, ease: 0.22, meter: 0.30 },
+    Look { exposure: 0.60, haze: 0.0042, wet: 0.88, bloom: 0.050, ease: 0.26, meter: 0.25 },
+    Look { exposure: 0.60, haze: 0.0110, wet: 1.0, bloom: 0.060, ease: 0.16, meter: 0.12 },
 ];
 
 /// Where the street is photographed for reflections. The shaders know these too.
@@ -37,6 +41,8 @@ const PROBE_LEVELS: i32 = 7;
 const FOG: [i32; 2] = [8 * 80, 4 * 45];
 const BLOOM_LEVELS: usize = 6;
 const BLOOM_SPREAD: f32 = 0.85;
+/// The bloom level the eye adapts to, about a thirtieth of the picture's size.
+const WIDE: usize = 4;
 /// The picture in the wet road reaches a little past the screen, for the rays
 /// that scatter out of it.
 const MIRROR_MARGIN: f32 = 1.12;
@@ -72,14 +78,15 @@ struct Programs {
 }
 
 impl Programs {
-    fn new(gl: &Gl) -> Programs {
+    fn new(gl: &Gl, small: bool) -> Programs {
         let common = shader!("common.glsl");
         let v = |a: V3| format!("vec3({:?}, {:?}, {:?})", a.x, a.y, a.z);
         let air = format!("\nconst vec3 AIR_LO = {}, AIR_HI = {};\n", v(AIR_LO), v(AIR_HI));
         let (lit, world, screen) = (shader!("lit.glsl"), shader!("world.vert"), shader!("screen.vert"));
+        let shares = format!("\nconst int SHARES = {};\n", if small { 5 } else { 8 });
         let world = |name, plain: bool, frag: &str| {
             let plain = if plain { "#define PLAIN\n" } else { "" };
-            Program::new(gl, name, &[common, world], &[plain, common, lit, frag])
+            Program::new(gl, name, &[common, world], &[plain, common, &shares, lit, frag])
         };
         let full = |name, frag: &str| Program::new(gl, name, &[common, screen], &[common, &air, frag]);
         let wire = |name, plain| Program::new(gl, name, &[common, shader!("wire.vert")], &[plain, common, &air, shader!("wire.frag")]);
@@ -101,7 +108,7 @@ impl Programs {
             down: full("down", shader!("down.frag")),
             up: full("up", shader!("up.frag")),
             keep: full("keep", shader!("keep.frag")),
-            film: full("film", shader!("film.frag")),
+            film: Program::new(gl, "film", &[common, shader!("film.vert")], &[common, shader!("film.frag")]),
         }
     }
 
@@ -177,7 +184,7 @@ impl Renderer {
         if gl.get_extension("EXT_color_buffer_float").ok().flatten().is_none() && gl.get_extension("EXT_color_buffer_half_float").ok().flatten().is_none() {
             return Err("This device can't draw in high dynamic range.".into());
         }
-        let programs = Programs::new(&gl);
+        let programs = Programs::new(&gl, small);
 
         let street = gl.create_vertex_array().unwrap();
         gl.bind_vertex_array(Some(&street));
@@ -511,6 +518,7 @@ impl Renderer {
             bloom: (1..=BLOOM_LEVELS).map(|i| Target::picture(gl, Gl::RGBA16F, (w >> i).max(2), (h >> i).max(2), false, EDGE)).collect(),
         };
         bind(gl, "uMirror", Gl::TEXTURE_2D, t.mirror.texture.as_ref());
+        sharpen(gl, Gl::TEXTURE_2D, if self.small { 4.0 } else { 16.0 });
         bind(gl, "uOld", Gl::TEXTURE_2D, t.old.texture.as_ref());
         self.targets = Some(t);
         true
@@ -618,8 +626,11 @@ impl Renderer {
         gl.use_program(Some(&p.film.id));
         bind(&gl, "uFrom", Gl::TEXTURE_2D, source.texture.as_ref());
         bind(&gl, "uBloom", Gl::TEXTURE_2D, t.bloom[0].texture.as_ref());
-        let all: f32 = (0..BLOOM_LEVELS).map(|i| BLOOM_SPREAD.powi(i as i32)).sum();
-        p.film.set(&gl, "uStep", [LOOKS[self.now].bloom, old, 1.0 / all, 0.0]);
+        bind(&gl, "uWide", Gl::TEXTURE_2D, t.bloom[WIDE].texture.as_ref());
+        let all = |first: usize| (0..BLOOM_LEVELS - first).map(|i| BLOOM_SPREAD.powi(i as i32)).sum::<f32>();
+        let look = &LOOKS[self.now];
+        p.film.set(&gl, "uStep", [look.bloom, old, 1.0 / all(0), 1.0 / all(WIDE)]);
+        p.film.set(&gl, "uEase", [look.ease, 0.20, look.meter, 0.0]);
         self.screen();
         self.stats.calls += 3 + 2 * BLOOM_LEVELS as u32;
         self.targets = Some(t);

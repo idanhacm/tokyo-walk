@@ -403,6 +403,24 @@ impl Builder {
         }
     }
 
+    /// A shallow bulge for mirrors. A reflection shows the slightest error in a
+    /// normal, more than a vertex's bytes can hold, so here the texture
+    /// coordinates carry it: how far it leans along the tangent and across it.
+    pub fn dome(&mut self, pen: Pen, c: V3, n: V3, radius: f32, rise: f32, sides: usize) {
+        let ball = (radius * radius + rise * rise) / (2.0 * rise);
+        let (s, t) = n.frame();
+        let t = if n.cross(s).dot(t) < 0.0 { -t } else { t };
+        let us: Vec<f32> = (0..=sides).map(|k| k as f32 / sides as f32 * radius * TAU).collect();
+        let vs: Vec<f32> = (0..=8).map(|k| k as f32 / 8.0 * radius).collect();
+        self.grid(pen, &us, &vs, |_, _| false, |i, j| {
+            let a = i as f32 / sides as f32 * TAU;
+            let r = radius - vs[j];
+            let out = s * cos(a) + t * sin(a);
+            let up = (ball * ball - r * r).sqrt() - (ball - rise);
+            (c + out * r + n * up, n, s, [out.dot(s) * r / ball, out.dot(t) * r / ball])
+        });
+    }
+
     /// A flat round plate facing `n`.
     pub fn disc(&mut self, pen: Pen, c: V3, n: V3, r: f32, sides: usize) {
         self.ring(pen, c, n, 0.0, r, sides);

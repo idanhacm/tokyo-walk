@@ -8,9 +8,9 @@ use web_sys::{WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer, WebGlShader, We
 
 /// Every sampler has a texture unit of its own, the same in every shader, so
 /// textures are bound once and stay bound.
-const UNITS: [&str; 18] = [
+const UNITS: [&str; 19] = [
     "uAlbedo", "uRelief", "uLight", "uLean", "uShadow", "uWeather", "uEnv0", "uEnv1", "uEnv2", "uRoad", "uMirror", "uFog", "uDome", "uAir",
-    "uFrom", "uBloom", "uOld", "uRaw",
+    "uFrom", "uBloom", "uOld", "uRaw", "uWide",
 ];
 
 pub fn bind(gl: &Gl, name: &str, target: u32, texture: Option<&WebGlTexture>) {

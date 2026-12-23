@@ -27,7 +27,7 @@ pub struct Time {
 
 pub const TIMES: [Time; 3] = [
     Time { name: "day", bearing: 35.0, height: 44.0, scale: 1.0, grade: v3(1.0, 1.0, 1.0), blue: V3::ZERO, town: V3::ZERO, haze: 1.0, cover: 0.46, cirrus: 0.35, drift: v3(300.0, 0.0, 2100.0) },
-    Time { name: "golden", bearing: -5.5, height: 11.0, scale: 1.0, grade: v3(1.07, 0.98, 0.88), blue: V3::ZERO, town: V3::ZERO, haze: 1.7, cover: 0.40, cirrus: 0.9, drift: v3(5200.0, 0.0, 900.0) },
+    Time { name: "golden", bearing: -3.2, height: 11.0, scale: 1.0, grade: v3(1.07, 0.98, 0.88), blue: V3::ZERO, town: V3::ZERO, haze: 1.7, cover: 0.40, cirrus: 0.9, drift: v3(5200.0, 0.0, 900.0) },
     Time { name: "night", bearing: -14.0, height: -4.2, scale: 26.0, grade: v3(0.62, 1.0, 1.25), blue: v3(0.016, 0.050, 0.150), town: v3(0.075, 0.062, 0.060), haze: 1.2, cover: 0.43, cirrus: 0.6, drift: v3(1500.0, 0.0, 6400.0) },
 ];
 

@@ -101,6 +101,8 @@ impl World {
                         return carry * albedo * ((mat[2] as f32 / 255.0).powi(2) * GLOW);
                     }
                     if mat[1] == 0 {
+                        // Mirrors keep their exact normal in the texture coordinates.
+                        ns = (tan * uv[0] + bit * uv[1] + n * f32::sqrt(1.0 - uv[0] * uv[0] - uv[1] * uv[1])).norm();
                         o = p + n * 1.5e-3;
                         d = d - ns * (2.0 * d.dot(ns));
                         continue;

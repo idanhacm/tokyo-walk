@@ -69,7 +69,7 @@ fn main() {
         }
         Some("light") => {
             let spp = num(1, 192.0) as u32;
-            let world = light::World::new(mesh, skies, light::materials(512), 512);
+            let mut world = light::World::new(mesh, skies, light::materials(512), 512);
             eprintln!("world {:?}, {} lamp triangles", clock.elapsed(), world.lamp_count());
             let atlas = world.atlas(spp);
             eprintln!("light {:?}", clock.elapsed());

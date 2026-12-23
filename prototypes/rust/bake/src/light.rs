@@ -49,6 +49,28 @@ pub struct World {
     pub layers: Vec<Layer>,
     lamps: Vec<Lamp>,
     guide: Guide,
+    known: Option<Known>,
+}
+
+/// Light on every surface, from an earlier round. With it a path can stop at
+/// the first thing it hits, which leaves far less to chance.
+struct Known {
+    w: usize,
+    h: usize,
+    light: [Vec<V3>; 3],
+}
+
+impl Known {
+    fn at(&self, x: f32, y: f32) -> [V3; 3] {
+        let (x, y) = ((x * self.w as f32 - 0.5).max(0.0), (y * self.h as f32 - 0.5).max(0.0));
+        let (i, j) = ((x as usize).min(self.w - 2), (y as usize).min(self.h - 2));
+        let (s, t) = (x - i as f32, y - j as f32);
+        let q = j * self.w + i;
+        [0, 1, 2].map(|k| {
+            let l = &self.light[k];
+            l[q].lerp(l[q + 1], s).lerp(l[q + self.w].lerp(l[q + self.w + 1], s), t)
+        })
+    }
 }
 
 fn linear(t: [u8; 4]) -> V3 {
@@ -117,7 +139,7 @@ impl World {
             })
             .collect();
         let guide = Guide::new(&lamps);
-        World { mesh, bvh, tris, skies, layers, lamps, guide }
+        World { mesh, bvh, tris, skies, layers, lamps, guide, known: None }
     }
 
     pub fn lamp_count(&self) -> usize {
@@ -206,6 +228,16 @@ impl World {
                 if c > 0.0 && self.sees_sun(p, time, g) {
                     out[time] += give * s.sun_light * c;
                 }
+            }
+            if let Some(known) = &self.known {
+                if t.v[0] != u32::MAX {
+                    let [a, b, c] = t.v.map(|i| self.mesh.verts[i as usize].light);
+                    let at = |k: usize| ((1.0 - hit.u - hit.v) * a[k] as f32 + hit.u * b[k] as f32 + hit.v * c[k] as f32) / 65535.0;
+                    for (l, e) in out.iter_mut().zip(known.at(at(0), at(1))) {
+                        *l += give * e;
+                    }
+                }
+                break;
             }
             if let Some((_, l)) = self.lamp(p, Some(n), g, 6) {
                 // Rare, very bright paths would speckle the result.
@@ -363,6 +395,7 @@ impl World {
         let mut good = 0.0f32;
         let (_, _, tangent0) = place(&self.mesh, p, (i as f32 / w).clamp(ea, 1.0 - ea), (j as f32 / h).clamp(eb, 1.0 - eb));
         let mut normal0 = V3::ZERO;
+        let glints = if spp >= 128 { 4 } else { 1 };
         for s in 0..spp {
             let a = ((i as f32 + (g.f() - 0.5) * 0.9) / w).clamp(ea, 1.0 - ea);
             let b = ((j as f32 + (g.f() - 0.5) * 0.9) / h).clamp(eb, 1.0 - eb);
@@ -388,17 +421,20 @@ impl World {
                 out.light[t] += l[t] * PI;
                 flow[t] += d * (l[t].lum() * PI * steep);
             }
-            for t in [DAY, GOLDEN] {
-                let (e, from) = self.glint(o, n, t, g);
-                out.light[t] += e;
-                flow[t] += from;
-            }
             if let Some((d, e)) = self.lamp(o, Some(n), g, 14) {
                 out.light[NIGHT] += e;
                 flow[NIGHT] += d * (e.lum() / n.dot(d).max(0.1));
             }
             for t in 0..3 {
                 squares[t] += (out.light[t].lum() - before[t]).powi(2);
+            }
+            // Glints change smoothly, so a few of them say it all.
+            if s % glints == 0 {
+                for t in [DAY, GOLDEN] {
+                    let (e, from) = self.glint(o, n, t, g);
+                    out.light[t] += e * glints as f32;
+                    flow[t] += from * glints as f32;
+                }
             }
         }
         let n = normal0.norm();
@@ -418,32 +454,49 @@ impl World {
     }
 
     /// Rain streaks under ledges, splashes at the foot of walls, dirt in corners.
-    fn grime(&self, p: V3, n: V3, g: &mut Rng) -> f32 {
-        let o = p + n * 3e-3;
+    fn grime(&self, patch: &Patch, i: usize, j: usize, g: &mut Rng) -> f32 {
+        const NEAR: u32 = 64;
+        const RUN: u32 = 24;
+        let spot = |g: &mut Rng| {
+            let at = |k: usize, n: u16, r: f32| ((k as f32 + r - 0.5) / (n as f32 - 1.0)).clamp(0.02, 0.98);
+            place(&self.mesh, patch, at(i, patch.w, g.f()), at(j, patch.h, g.f()))
+        };
         let mut near = 0.0;
-        for _ in 0..24 {
+        for _ in 0..NEAR {
+            let (p, n, _) = spot(g);
             let d = cosine(n, g.f(), g.f());
-            if let Some(h) = self.bvh.trace(o, d, 1e-4, 0.35) {
+            if let Some(h) = self.bvh.trace(p + n * 3e-3, d, 1e-4, 0.35) {
                 near += 1.0 - h.t / 0.35;
             }
         }
-        let mut dirt = near / 24.0 * 0.75;
+        let mut dirt = near / NEAR as f32 * 0.75;
+        let (p, n, _) = spot(g);
         if n.y.abs() < 0.4 {
             dirt += 0.75 * exp(-(p.y - 0.05).max(0.0) / 0.30);
             // Water that ran off whatever juts out above.
             let mut run = 0.0;
-            for k in 0..6 {
-                let lift = p + n * (0.008 + 0.007 * k as f32);
+            for k in 0..RUN {
+                let (p, n, _) = spot(g);
+                let lift = p + n * (0.008 + 0.007 * (k % 6) as f32);
                 if let Some(h) = self.bvh.trace(lift, UP, 1e-3, 3.2) {
                     run += exp(-h.t / 0.85);
                 }
             }
-            dirt += run / 6.0 * 0.85;
+            dirt += run / RUN as f32 * 0.85;
         }
         dirt.min(1.0)
     }
 
-    pub fn atlas(&self, spp: u32) -> Atlas {
+    /// Lights every surface twice: quickly, following paths through the street,
+    /// and then carefully, with paths that end on what the first round found.
+    pub fn atlas(&mut self, spp: u32) -> Atlas {
+        let first = self.round((spp / 8).clamp(12, 40));
+        let light = first.light;
+        self.known = Some(Known { w: ATLAS_WIDTH as usize, h: light[0].len() / ATLAS_WIDTH as usize, light });
+        self.round(spp)
+    }
+
+    fn round(&self, spp: u32) -> Atlas {
         let m = &self.mesh;
         let (w, h) = (ATLAS_WIDTH as usize, m.atlas_height as usize);
         let done: Vec<(usize, Vec<V3>, Vec<V3>, Vec<V3>, [Vec<[f32; 2]>; 3], Vec<f32>, Vec<f32>)> = {
@@ -462,15 +515,14 @@ impl World {
                         .map(|q| {
                             let mut g = Rng::new((k as u32).wrapping_mul(92821) ^ (q as u32).wrapping_mul(689287499));
                             let (i, j) = (q % pw, q / pw);
-                            let (pos, n, _) = place(m, p, (i as f32 / (pw - 1) as f32).clamp(0.02, 0.98), (j as f32 / (ph - 1) as f32).clamp(0.02, 0.98));
-                            (self.texel(p, i, j, spp, &mut g), self.grime(pos, n, &mut g))
+                            (self.texel(p, i, j, spp, &mut g), self.grime(p, i, j, &mut g))
                         })
                         .collect();
                     let good: Vec<bool> = texels.iter().map(|(t, _)| t.buried < 0.35).collect();
                     let mut light = [0, 1, 2].map(|t| texels.iter().map(|x| x.0.light[t]).collect::<Vec<V3>>());
                     let mut lean = [0, 1, 2].map(|t| texels.iter().map(|x| x.0.lean[t]).collect::<Vec<[f32; 2]>>());
                     let mut open: Vec<f32> = texels.iter().map(|x| x.0.open).collect();
-                    let dirt: Vec<f32> = texels.iter().map(|x| x.1).collect();
+                    let dirt = soften(pw, ph, &texels.iter().map(|x| x.1).collect::<Vec<f32>>());
                     heal(pw, ph, &good, &mut light, &mut lean, &mut open);
                     for t in 0..3 {
                         let noise = texels.iter().map(|x| x.0.noise[t]).collect();
@@ -603,11 +655,57 @@ fn heal(w: usize, h: usize, good: &[bool], light: &mut [Vec<V3>; 3], lean: &mut 
     }
 }
 
+/// One gentle blur within a patch.
+fn soften(w: usize, h: usize, a: &[f32]) -> Vec<f32> {
+    let one = |a: &[f32], q: usize, step: usize, k: usize, n: usize| {
+        let (before, after) = (if k > 0 { a[q - step] } else { a[q] }, if k + 1 < n { a[q + step] } else { a[q] });
+        a[q] * 0.5 + (before + after) * 0.25
+    };
+    let across: Vec<f32> = (0..w * h).map(|q| one(a, q, 1, q % w, w)).collect();
+    (0..w * h).map(|q| one(&across, q, w, q / w, h)).collect()
+}
+
+/// A single texel that outshines all its neighbours was lucky, not lit: a rare
+/// bright path happened to find it. Brings those back in line, dark ones too.
+fn despeckle(w: usize, h: usize, light: &mut [V3], noise: &mut [f32]) {
+    if w < 3 || h < 3 {
+        return;
+    }
+    let was: Vec<f32> = light.iter().map(|l| l.lum()).collect();
+    for q in 0..w * h {
+        let (x, y) = (q % w, q / w);
+        let mut near = [0.0f32; 8];
+        let mut n = 0;
+        for v in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+            for u in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                if (u, v) != (x, y) {
+                    near[n] = was[v * w + u];
+                    n += 1;
+                }
+            }
+        }
+        let near = &mut near[..n];
+        near.sort_by(f32::total_cmp);
+        // How far a true value may stand out grows with how unsure it is.
+        let slack = 1.0 + 0.5 * noise[q].min(0.6);
+        let (lo, hi) = if n == 8 { (near[1], near[6]) } else { (near[0], near[n - 1]) };
+        let (lo, hi) = (lo / slack, hi * slack);
+        let fair = was[q].clamp(lo, hi);
+        if noise[q] > 0.04 && was[q] > 1e-6 && fair != was[q] {
+            light[q] = light[q] * (fair / was[q]);
+            noise[q] = noise[q].min(0.3);
+        }
+    }
+}
+
 /// Takes the grain out of the traced light without softening its edges: texels
 /// are averaged with neighbours that differ by no more than the noise explains.
 fn smooth_light(w: usize, h: usize, light: &mut Vec<V3>, lean: &mut Vec<[f32; 2]>, mut noise: Vec<f32>) {
     if w * h < 9 {
         return;
+    }
+    for _ in 0..2 {
+        despeckle(w, h, light, &mut noise);
     }
     const K: [f32; 5] = [0.0625, 0.25, 0.375, 0.25, 0.0625];
     let near = |q: usize, i: usize, j: usize, step: i32| {
@@ -702,4 +800,54 @@ impl World {
 /// Loads every material at one size, in parallel.
 pub fn materials(n: usize) -> Vec<Layer> {
     (0..surface::LAYERS as u8).into_par_iter().map(|l| surface::build(l, n)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scene::city::{OPEN, POSTS};
+
+    /// Looks around from everywhere you can stand, through the backs of walls as
+    /// the browser does. No ray may reach the void below the horizon, or the
+    /// sky through a building.
+    #[test]
+    fn street_has_no_gaps() {
+        let mesh = scene::city::build();
+        let shapes: Vec<[V3; 3]> = mesh.index.chunks_exact(3).map(|t| [0, 1, 2].map(|i| mesh.verts[t[i] as usize].pos.into())).collect();
+        let bvh = Bvh::new(&shapes);
+        let mut holes: Vec<String> = (0..1_500_000u32)
+            .into_par_iter()
+            .filter_map(|i| {
+                let mut g = Rng::new(i.wrapping_mul(2654435761));
+                let r = OPEN[i as usize % OPEN.len()];
+                let mut o = v3(g.range(r[0], r[2]), 1.62, g.range(r[1], r[3]));
+                if POSTS.iter().any(|p| (o - v3(p[0], o.y, p[1])).len() < p[2]) {
+                    return None;
+                }
+                let (yaw, down) = (g.f() * TAU, g.f());
+                let y = if i % 2 == 0 { -down } else { down * 0.8 };
+                let flat = (1.0 - y * y).sqrt();
+                let d = v3(sin(yaw) * flat, y, cos(yaw) * flat);
+                let mut back = None;
+                while let Some(h) = bvh.trace(o, d, 1e-4, 1e4) {
+                    let s = shapes[h.tri as usize];
+                    if (s[1] - s[0]).cross(s[2] - s[0]).dot(d) < 0.0 {
+                        return None;
+                    }
+                    o = o + d * (h.t + 1e-4);
+                    back = back.or(Some(o));
+                }
+                if let Some(p) = back {
+                    return Some(format!("behind {:.1} {:.1} {:.1}", p.x, p.y, p.z));
+                }
+                let q = o + d * (-o.y / d.y);
+                (y < -0.02).then(|| format!("void {:.1} {:.1}", q.x, q.z))
+            })
+            .collect();
+        holes.sort();
+        let total = holes.len();
+        holes.dedup();
+        // Hairline joints let a ray in fifty thousand through; a real gap, hundreds.
+        assert!(total < 50, "{total} rays: {:#?}", holes);
+    }
 }

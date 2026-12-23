@@ -86,7 +86,8 @@ fn gutter(b: &mut Builder, f: &Frame, len: f32, unit: f32, dropped: bool) {
     let n = libm::roundf(len / unit).max(1.0) as i32;
     let step = len / n as f32;
     b.finer(0.35, |b| {
-        b.quad(dark, f.at(0.0, -0.034, 0.57), f.at(len, -0.034, 0.57), f.at(0.0, -0.034, 0.0), [[0.0; 2]; 3]);
+        // It reaches under the road and the lots, to back the joints at any angle.
+        b.quad(dark, f.at(0.0, -0.034, 1.2), f.at(len, -0.034, 1.2), f.at(0.0, -0.034, -0.6), [[0.0; 2]; 3]);
         b.bx(f, dark, [0.0, -0.03, 0.004], [len, up - 0.006, 0.128], FRONT | TOP);
     });
     for i in 0..n {
@@ -131,11 +132,14 @@ fn ground(b: &mut Builder) {
     gutter(b, &east(KERB, CROSS[0] - 20.57), 20.0, 1.2, false);
     gutter(b, &west(-KERB, 46.0), 20.0, 1.2, false);
     gutter(b, &east(KERB, 26.0), 20.0, 1.2, false);
-    let k = KERB - 0.57;
-    gutter(b, &north(-k, CROSS[1] + 0.57), 20.0, 1.0, false);
-    gutter(b, &north(k + 20.0, CROSS[1] + 0.57), 20.0, 1.0, false);
-    gutter(b, &south(-k - 20.0, CROSS[0] - 0.57), 20.0, 1.0, false);
-    gutter(b, &south(k, CROSS[0] - 0.57), 20.0, 1.0, false);
+    let (k, side) = (KERB - 0.57, 21.25);
+    gutter(b, &north(-k, CROSS[1] + 0.57), side, 1.0, false);
+    gutter(b, &north(k + side, CROSS[1] + 0.57), side, 1.0, false);
+    gutter(b, &south(-k - side, CROSS[0] - 0.57), side, 1.0, false);
+    gutter(b, &south(k, CROSS[0] - 0.57), side, 1.0, false);
+    b.density = 3.0;
+    gutter(b, &west(-KERB, CROSS[0] - 20.57), 23.0, 2.4, false);
+    gutter(b, &east(KERB, CROSS[0] - 43.57), 23.0, 2.4, false);
 
     // The lots behind the kerbs.
     let slab = Pen::new(CONCRETE, 0xc9c7c0).grime(190);
@@ -155,6 +159,25 @@ fn ground(b: &mut Builder) {
         flat(b, slab, x0, 26.0, x1, 48.0, LOT);
         let (x0, x1) = o(14.0, 26.0);
         flat(b, slab, x0, CROSS[1] + 0.57, x1, 26.0, LOT);
+    }
+
+    // The underside of everything that is not street. Only the picture in the
+    // wet road looks from below: without it, that would see under the walls.
+    b.density = 0.02;
+    let (n, m, far) = (CROSS[1] + 0.57, CROSS[0] - 0.57, 70.0);
+    for [x0, z0, x1, z1] in [
+        [KERB, n, far, far],
+        [KERB, -far, far, m],
+        [-far, 6.4, -KERB, far],
+        [-far, -2.6, -13.6, 6.4],
+        [-far, n, -KERB, -2.6],
+        [-far, -far, -KERB, m],
+        [-KERB, 48.0, KERB, far],
+        [-KERB, -far, KERB, -58.0],
+        [24.0, m, far, n],
+        [-far, m, -24.0, n],
+    ] {
+        b.quad(BLACK, v3(x0, 0.0, z0), v3(x1, 0.0, z0), v3(x0, 0.0, z1), [[0.0; 2]; 3]);
     }
 
     // Covers in the road, and two grates in the gutter.
@@ -578,6 +601,11 @@ fn old_house(b: &mut Builder) {
             let x = -0.30 + i as f32 * (w + 0.60) / 15.0;
             b.bx(&f, trim, [x - 0.022, 5.85, 0.0], [x + 0.022, 5.92, 0.56], ALL - TOP);
         }
+        // The underside of the roof where it reaches past the end walls.
+        for x in [-0.35, w] {
+            b.quad(trim, f.at(x + 0.35, 5.96, 0.60), f.at(x, 5.96, 0.60), f.at(x + 0.35, 7.56, -3.25), [[0.0, 0.0], [0.35, 0.0], [0.0, 4.2]]);
+            b.quad(trim, f.at(x + 0.35, 7.56, -3.25), f.at(x, 7.56, -3.25), f.at(x + 0.35, 5.96, -d - 0.1), [[0.0, 0.0], [0.35, 0.0], [0.0, 5.5]]);
+        }
     });
     // Copper-brown gutters and their pipe.
     let brown = Pen::new(METAL, 0x5a4334).rough(1.2).grime(130);
@@ -871,6 +899,10 @@ fn parking(b: &mut Builder) {
     let road = Pen::new(ASPHALT, 0xffffff).ground();
     let (x0, x1, z0, z1) = (-13.6, -KERB, -2.6, 6.4);
     b.quad(road, v3(x0, 0.0, z1), v3(x1, 0.0, z1), v3(x0, 0.0, z0), [[x0, -z1], [x1, -z1], [x0, -z0]]);
+    // The lots on either side stand a step higher.
+    let step = Pen::new(CONCRETE, 0xc9c7c0).grime(200);
+    b.quad(step, v3(x0, 0.0, z0), v3(x1, 0.0, z0), v3(x0, LOT, z0), [[x0, 0.0], [x1, 0.0], [x0, LOT]]);
+    b.quad(step, v3(x1, 0.0, z1), v3(x0, 0.0, z1), v3(x1, LOT, z1), [[x0, 0.0], [x1, 0.0], [x0, LOT]]);
     let line = Pen::new(CONCRETE, 0xffffff).grime(120).rough(0.8);
     let f = south(0.0, 0.0);
     for i in 0..4 {

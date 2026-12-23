@@ -312,7 +312,7 @@ pub fn pole(b: &mut Builder, base: V3, side: V3, transformers: u32, lamp: bool) 
         let cuts = [0.0, 2.9, 5.8, 8.7, h];
         for w in cuts.windows(2) {
             let points = [[r(w[0]), w[0]], [r(w[1]), w[1]]];
-            b.lathe(body, base, UP, &points, 20);
+            b.lathe(body, base, UP, &points, 32);
         }
         b.lathe(body, base, UP, &[[r(h), h], [0.0, h]], 12);
     });
@@ -324,7 +324,7 @@ pub fn pole(b: &mut Builder, base: V3, side: V3, transformers: u32, lamp: bool) 
             let pen = Pen::new(METAL, if k % 2 == 0 { 0xd9a514 } else { 0x1f1f20 }).rough(1.5).grime(170);
             let base_y = y0 - rise + k as f32 * (y1 - y0 + rise) / turns as f32;
             let step = (y1 - y0 + rise) / turns as f32;
-            let n = 20;
+            let n = 36;
             let us: Vec<f32> = (0..=n).map(|i| i as f32 / n as f32 * TAU * 0.18).collect();
             b.grid(pen, &us, &[0.0, step], |_, _| false, |i, j| {
                 let a = i as f32 / n as f32 * TAU;
@@ -335,7 +335,7 @@ pub fn pole(b: &mut Builder, base: V3, side: V3, transformers: u32, lamp: bool) 
             });
         }
         for y in [y0, y1 - 0.03] {
-            b.lathe(STEEL, base, UP, &[[r(y) + 0.010, y], [r(y) + 0.010, y + 0.03]], 20);
+            b.lathe(STEEL, base, UP, &[[r(y) + 0.010, y], [r(y) + 0.010, y + 0.03]], 36);
         }
     });
     b.finer(0.25, |b| {
@@ -400,7 +400,7 @@ pub fn pole(b: &mut Builder, base: V3, side: V3, transformers: u32, lamp: bool) 
         });
         b.finer(1.0, |b| {
             let g = f.shift(0.0, y + 0.06, reach - 0.05);
-            b.bx(&g, GREY.tint(0xc9cccd), [-0.115, 0.0, 0.0], [0.115, 0.07, 0.56], ALL - BOTTOM);
+            b.bx(&g, GREY.tint(0xc9cccd), [-0.115, 0.0, 0.0], [0.115, 0.07, 0.56], ALL);
             b.bx(&g, Pen::new(METAL, 0xfff1dd).glow(230), [-0.09, -0.004, 0.07], [0.09, 0.0, 0.52], BOTTOM);
             b.finer(0.3, |b| b.bx(&g, GREY, [-0.115, -0.006, 0.0], [0.115, 0.0, 0.07], BOTTOM | FRONT));
         });
@@ -483,8 +483,7 @@ pub fn mirror(b: &mut Builder, base: V3, face: V3) {
     b.finer(1.0, |b| {
         b.lathe(orange, c, face, &[[0.0, -0.05], [0.33, -0.05], [0.40, 0.0], [0.42, 0.02], [0.40, 0.045], [0.385, 0.03]], 28);
         // The mirror bulges, so it takes in the whole crossing.
-        let mirror = Pen::new(METAL, 0xffffff).rough(0.0).grime(0);
-        b.lathe(mirror, c, face, &[[0.385, 0.030], [0.30, 0.049], [0.20, 0.064], [0.10, 0.073], [0.0, 0.076]], 28);
+        b.dome(Pen::new(METAL, 0xffffff).rough(0.0).grime(0), c + face * 0.030, face, 0.385, 0.052, 36);
         b.bx(&Frame { o: c, r: UP.cross(face), n: face }, orange, [-0.03, -0.35, -0.12], [0.03, 0.35, -0.05], ALL);
     });
 }

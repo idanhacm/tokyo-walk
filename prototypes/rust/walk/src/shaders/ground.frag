@@ -69,35 +69,56 @@ void main() {
   float wide = blurred(ns) * (1. - pool);
   float rough = mix(mix(.86, .40, damp), .02, pool);
   float away = distance(vPos, uEye.xyz);
-  float reach = max(textureLod(uMirror, mirrored(vPos), 3.).a - away, .4);
+  // A smear mixes near and far things, so it takes their middling distance.
+  float reach = max(textureLod(uMirror, mirrored(vPos), mix(4.7, 2.5, pool)).a - away, .4);
 
-  // Rays scatter off the damp stones; a handful of them give the long,
-  // smeared streaks that lights leave on a wet road.
+  // Seen at a slant, a rough wet surface smears what it mirrors up and down
+  // far more than sideways. The smear is cut into shares that catch the same
+  // amount of light, and the texture unit averages the picture along each one:
+  // long streaks, with no noise to boil while you walk.
   vec3 sum = vec3(0.);
   float alpha = rough * rough;
-  float spin = grain(gl_FragCoord.xy), turned = grain(gl_FragCoord.yx + 37.);
-  int rays = pool > .98 ? 1 : 6;
+  vec2 along = v.xz / max(length(v.xz), 1e-3);
   vec2 ripple = (vec2(texture(uWeather, p * .9).a, texture(uWeather, p.yx * .8 + .5).a) - .5) * .012 * pool;
-  // One sample stands for this much of the mirror picture.
-  float lod = log2(1. + alpha * reach / (away + reach) * float(textureSize(uMirror, 0).y) * .5);
-  for (int i = 0; i < rays; i++) {
-    float u = (float(i) + fract(spin + .618 * float(i))) / float(rays);
-    float w = (turned + .754877 * float(i)) * 2. * PI;
-    float k = alpha * sqrt(u / (1.02 - u)) * .85;
-    vec3 h = normalize(vec3(bump.x * .5 + ripple.x + k * cos(w), 1., bump.y * .5 + ripple.y + k * sin(w)));
-    vec3 r = reflect(-v, h);
-    r.y = max(abs(r.y), .015);
-    vec2 s = mirrored(vPos + r * reach);
-    float f = .02 + .98 * pow(1. - clamp(dot(v, h), 0., 1.), 5.);
-    sum += textureLod(uMirror, clamp(s, .002, .998), min(lod, 5.)).rgb * f;
+  vec2 rest = bump * .42 + ripple;
+  vec3 r = reflect(-v, normalize(vec3(rest.x, 1., rest.y)));
+  r.y = max(abs(r.y), .015);
+  vec2 at = mirrored(vPos + r * reach);
+  if (pool > .98) {
+    sum = textureLod(uMirror, clamp(at, .002, .998), 0.).rgb * (.02 + .98 * pow(1. - max(v.y, 0.), 5.));
+  } else {
+    vec2 side = mirrored(vPos + (r + vec3(-along.y, 0., along.x) * (2.4 * alpha * max(v.y, .03))) * reach) - at;
+    // Stones that lean towards the eye show more of themselves than those that
+    // lean away, and some hide behind others.
+    float flat_ = 2. / (1. + sqrt(1. + alpha * alpha * (1. / (v.y * v.y + 1e-4) - 1.))) / max(v.y, .01);
+    vec2 last = at;
+    float lastF = 0., lastU = 0., slide = grain(gl_FragCoord.xy);
+    for (int i = 0; i <= SHARES; i++) {
+      // Shares overlap, and their cuts slide from pixel to pixel, or they would show.
+      float u = clamp((float(i) - 1. + slide) / float(SHARES - 1), 0., 1.) * 2. - 1.;
+      vec2 tilt = rest + along * (alpha * u * .97 / sqrt(1. - .9409 * u * u));
+      vec3 h = vec3(tilt.x, 1., tilt.y);
+      float face = max(dot(v, h), 0.);
+      h = normalize(h);
+      r = reflect(-v, h);
+      float f = (.02 + .98 * pow(1. - clamp(dot(v, h), 0., 1.), 5.)) * face * flat_ * smoothstep(-.01, .03, r.y);
+      r.y = max(abs(r.y), .015);
+      at = clamp(mirrored(vPos + r * reach), .002, .998);
+      if (i > 0) sum += textureGrad(uMirror, .5 * (at + last), (at - last) * 2., side).rgb * ((f + lastF) * (u - lastU));
+      last = at;
+      lastF = f;
+      lastU = u;
+    }
+    sum *= .25;
   }
-  sum /= float(rays);
   // Dry patches scatter so widely that only the wet share looks like a mirror.
   float share = mix(.10, 1., max(damp * .72, pool));
   c += sum * share * mix(hollow, 1., .5);
   c += uSunLight.rgb * (sun * min(shine(ns, v, uSun.xyz, mix(rough, .07, pool), .02, wide), 40.));
+  // The picture in the road holds lamps back a little. Their glow on the damp
+  // asphalt comes from the baked light and the way it leans.
   vec3 from = normalize(vec3(pull.x, 1., pull.y));
-  c += light * (shine(ns, v, from, max(rough, .30), .02, wide + .02) * clamp(length(pull) * .5, 0., 1.) * .5 * damp);
+  c += light * (shine(ns, v, from, max(rough, .30), .02, wide + .02) * clamp(length(pull) * .5, 0., 1.) * .5 * damp * (1. - pool) * uSunLight.w);
   finish(c);
 #endif
 }
