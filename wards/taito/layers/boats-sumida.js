@@ -70,18 +70,25 @@ function boatLine(rows, f) {
   for (let i = 2; i < pts.length; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]));
   return { pts, cum, len: cum[cum.length - 1] };
 }
-function boatAt(line, s, out) {
-  const { pts, cum } = line;
+// The point s metres along a line, written to out[0] and out[1].
+function boatPoint({ pts, cum }, s, out) {
   let i = 1;
   while (i < cum.length - 1 && cum[i] < s) i++;
-  const f = clamp((s - cum[i - 1]) / (cum[i] - cum[i - 1] || 1), 0, 1),
-    ax = pts[i * 2 - 2],
-    az = pts[i * 2 - 1],
-    bx = pts[i * 2],
-    bz = pts[i * 2 + 1];
-  out[0] = ax + (bx - ax) * f;
-  out[1] = az + (bz - az) * f;
-  out[2] = Math.atan2(bz - az, bx - ax);
+  const f = clamp((s - cum[i - 1]) / (cum[i] - cum[i - 1] || 1), 0, 1);
+  out[0] = pts[i * 2 - 2] + (pts[i * 2] - pts[i * 2 - 2]) * f;
+  out[1] = pts[i * 2 - 1] + (pts[i * 2 + 1] - pts[i * 2 - 1]) * f;
+}
+// Where a boat is s metres along a line, and its heading. The line is made of
+// straight runs, so the heading is that of the chord between the points
+// BOAT_CHORD either side: a hull's length apart, it swings round a bend
+// gradually. It depends on s alone, like the place.
+const BOAT_CHORD = 15,
+  boatAhead = [0, 0];
+function boatAt(line, s, out) {
+  boatPoint(line, s + BOAT_CHORD, boatAhead);
+  boatPoint(line, s - BOAT_CHORD, out);
+  out[2] = Math.atan2(boatAhead[1] - out[1], boatAhead[0] - out[0]);
+  boatPoint(line, s, out);
   return out;
 }
 // A little mesh builder: boxes and lofted hulls with colours and a glow
