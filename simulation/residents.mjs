@@ -41,10 +41,10 @@ export function createWorld({ seed = 1, limits = {} } = {}) {
     r.memory.push(entry);
     if (r.memory.length > L.memory) r.memory.splice(0, r.memory.length - L.memory);
   }
-  function say(r, text) {
+  function say(r, text, expires = now + L.ttl) {
     transcript.push({ t: now, who: r.id, text });
     r.lastSpoke = now;
-    remember(r, { t: now, kind: 'said', text, expires: now + L.ttl });
+    remember(r, { t: now, kind: 'said', text, expires });
   }
 
   return {
@@ -111,9 +111,11 @@ export function createWorld({ seed = 1, limits = {} } = {}) {
         else if (event !== undefined) {
           const m = this.recall(speaker.id, event);
           pending.splice(pending.indexOf(event), 1);
-          say(speaker, LINES.tell(m.text));
+          // Telling passes on the time the event has left, never a new term:
+          // a retold event is gone everywhere when the witness's memory is.
+          say(speaker, LINES.tell(m.text), m.expires);
           if (!this.recall(listener.id, event))
-            remember(listener, { t: now, kind: 'heard', event, text: m.text, from: speaker.id, expires: now + L.ttl });
+            remember(listener, { t: now, kind: 'heard', event, text: m.text, from: speaker.id, expires: m.expires });
           lastNew = now;
         } else if (turns === L.turns - 1) say(speaker, pick(LINES.bye));
         else {

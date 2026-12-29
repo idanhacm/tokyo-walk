@@ -60,6 +60,92 @@ test('memories expire and history stays bounded', () => {
   assert.equal(w.memorySize('visitor'), LIMITS.memory);
 });
 
+// The event is seen at 0 s with a 10 s life and told on the third line, at 6 s.
+function toldShower() {
+  const w = createWorld({ seed: 42 });
+  w.add('witness', { role: 'visitor', x: 0, z: 0 });
+  w.add('friend', { role: 'tea seller', x: 20, z: 0 });
+  const event = w.observe('A short fictional rain shower passed.', { x: 0, z: 0, ttl: 10 });
+  w.move('friend', 1, 0);
+  const told = [];
+  w.talk('witness', 'friend', {
+    share: [event],
+    walk: (turn) => {
+      told.push([w.time, w.recall('friend', event)?.kind ?? null, w.memories('friend').length]);
+      return turn;
+    },
+  });
+  return { w, event, told };
+}
+
+test('telling an event keeps its original expiry', () => {
+  const { w, event, told } = toldShower();
+  // After each line: told by 9 s, and gone with the witness's own memory at 10 s.
+  assert.deepEqual(told, [[3, null, 0], [6, null, 0], [9, 'heard', 1], [12, null, 0]]);
+  assert.equal(w.recall('witness', event), null);
+  // Neither side keeps the telling itself: only the three other lines are left.
+  assert.equal(w.memorySize('witness') + w.memorySize('friend'), 3);
+});
+
+test('a heard event ends exactly at the original deadline', () => {
+  const w = createWorld({ seed: 42 });
+  w.add('witness', { role: 'visitor', x: 0, z: 0 });
+  w.add('friend', { role: 'tea seller', x: 7, z: 0 });
+  const event = w.observe('A fictional lantern was lit.', { x: 0, z: 0, ttl: 20 });
+  w.move('friend', 1, 0);
+  w.talk('witness', 'friend', { share: [event] }); // told at 6 s, over at 12 s
+  w.advance(7.5);
+  assert.equal(w.recall('friend', event).expires, 20);
+  assert.deepEqual(w.memories('friend'), ['A fictional lantern was lit.']);
+  w.advance(0.5); // 20 s
+  assert.equal(w.recall('friend', event), null);
+  assert.deepEqual(w.memories('friend'), []);
+});
+
+// The witness tells the friend, who tells the third resident, all in reach of
+// one another only when they talk. The second talk starts at 12 s and its
+// telling line is due at 18 s.
+function relay(ttl) {
+  const w = createWorld({ seed: 42 });
+  w.add('witness', { role: 'visitor', x: 0, z: 0 });
+  w.add('friend', { role: 'tea seller', x: 20, z: 0 });
+  w.add('third', { role: 'street sweeper', x: 40, z: 0 });
+  const event = w.observe('A fictional drum was heard.', { x: 0, z: 0, ttl });
+  assert.equal(w.recall('friend', event), null);
+  w.move('friend', 1, 0);
+  w.talk('witness', 'friend', { share: [event] });
+  const heard = w.recall('friend', event);
+  w.move('third', 2, 0);
+  let third = null;
+  w.talk('friend', 'third', { share: [event], walk: (turn) => turn === 3 && (third = w.recall('third', event)) });
+  return { w, event, heard, third, tellings: w.transcript.filter((l) => l.text.includes('drum')).length };
+}
+
+test('retelling a heard event adds no time', () => {
+  const { w, event, heard, third, tellings } = relay(30);
+  assert.equal(heard.kind, 'heard');
+  assert.equal(third.kind, 'heard');
+  assert.equal(third.from, 'friend');
+  assert.equal(third.expires, 30);
+  assert.equal(tellings, 2);
+  assert.equal(w.time, 24);
+  w.advance(6); // the original deadline
+  for (const id of ['witness', 'friend', 'third']) {
+    assert.equal(w.recall(id, event), null);
+    assert.deepEqual(w.memories(id), []);
+  }
+});
+
+test('a heard event cannot be retold at its original deadline', () => {
+  const { w, event, heard, third, tellings } = relay(18);
+  assert.equal(heard.kind, 'heard', 'still remembered when the second talk starts');
+  assert.equal(third, null);
+  assert.equal(w.recall('third', event), null);
+  assert.equal(tellings, 1);
+  // A second more and the telling line still passes it on.
+  assert.equal(relay(19).tellings, 2);
+});
+
 test('conversations stop at the turn cap, out of range and when idle', () => {
   const w = fixture();
   assert.deepEqual(w.talk('tea-seller', 'visitor'), { turns: LIMITS.turns, reason: 'turn cap' });
