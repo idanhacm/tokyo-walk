@@ -244,6 +244,93 @@ function storeRoom(p, bw, first, picture, bay, taken, displayOnly = false) {
   storeRooms.set(room.key, room);
   return room;
 }
+// The room storeRoom() would make here, leaving storeRooms as it was.
+function storeProbe(...bay) {
+  const key = storeKeyHere(),
+    known = storeRooms.get(key),
+    room = storeRoom(...bay);
+  if (known) storeRooms.set(key, known);
+  else storeRooms.delete(key);
+  return room;
+}
+// The walk-in rooms a building will have, for the street plan, which is made
+// before any sector and so before house() registers them. It takes house()'s
+// steps in the same order, with the same draws from the building's seed: a
+// room for each bay of a shop wall, and the space one open home takes up
+// (openResidence in open-homes.js).
+const storeForecasts = new Map();
+function storeForecast({ x, z, p, height, floors, seed }) {
+  let rooms = storeForecasts.get(p);
+  if (rooms) return rooms;
+  storeForecasts.set(p, (rooms = []));
+  const rand = random(seed),
+    first = floors === 1 ? height : Math.min(3.55, (height / floors) * 1.11),
+    taken = [];
+  let housed = typeof openResidence !== 'function' || typeof facadeLook !== 'function' || first < 2.9 || seed % 3 === 0;
+  rand();
+  const k = Math.floor(rand() * 16);
+  edges(
+    p,
+    (a, b, c, d) =>
+      segment(c, d, a, b, (w) => {
+        const shop = w > 3.3 && (rand() < 0.48 || shoppingArea(x, z)) && streetFacing();
+        if (!shop) {
+          if (housed || w < 4.7 || w > 16 || !streetFacing()) return;
+          const home = storeProbe(p, Math.min(w, 6.4), first, 3, seed, taken);
+          if (!home || home.d < 4) return;
+          taken.push(home.guard);
+          housed = true;
+          return;
+        }
+        const n = shopBays(w),
+          found = [];
+        for (let i = 0; i < n; i++)
+          at(((i + 0.5) * w) / n - w * 0.5, 0, 0, () => {
+            const room = storeProbe(p, w / n, first, (k + i * 7) % 16, seed + i, taken);
+            if (room) found.push(room);
+          });
+        rooms.push(...found);
+        taken.push(...found.map((room) => room.guard));
+        if (w > 4.5) rand();
+      }),
+    true,
+  );
+  return rooms;
+}
+// Every door the walls of an outline could hold, whether or not a shop opens
+// there: a quick first look before the forecast.
+const storeDoorSpots = new Map();
+function storeDoorsMaybe(p) {
+  let spots = storeDoorSpots.get(p);
+  if (spots) return spots;
+  storeDoorSpots.set(p, (spots = []));
+  edges(
+    p,
+    (a, b, c, d) =>
+      segment(c, d, a, b, (w) => {
+        const n = shopBays(w);
+        if (w > 3.3) for (let i = 0; i < n; i++) at(((i + 0.5) * w) / n - w * 0.5, 0, 0, () => spots.push({ at: [...frame], door: shopDoor(w / n) }));
+      }),
+    true,
+  );
+  return spots;
+}
+// How something solid with these corners (world x, z pairs) stands to a door:
+// 2 shutting it, within a metre of the wall with no gap for a walker, who is
+// 0.42 m across; 1 in the way straight in through its middle from 2.2 m out;
+// 0 clear of that way.
+const STORE_REACH = 2.45;
+function storeDoorBlock({ at: [u, v, c, s], door: [a, b] }, corners) {
+  const xs = corners.map(([x, z]) => c * (x - u) + s * (z - v)),
+    zs = corners.map(([x, z]) => -s * (x - u) + c * (z - v)),
+    x0 = Math.min(...xs),
+    x1 = Math.max(...xs),
+    z0 = Math.min(...zs),
+    mid = (a + b) / 2;
+  if (z0 > STORE_REACH || Math.max(...zs) < 0) return 0;
+  if (z0 < 1 && Math.max(x0 - a, b - x1) < 0.55) return 2;
+  return x0 < mid + 0.3 && x1 > mid - 0.3 ? 1 : 0;
+}
 // A shallow, sealed display fits many tapered lots where a full room
 // would go through the neighbouring wall. Keep the building solid there.
 function storeCase(bw, first, picture, bay, fits) {

@@ -143,6 +143,22 @@ const furnitureKinds = {
   net: [1.4, 0.9],
   vending: [2.3, 0.72],
 };
+// Whether a prop at (x, z) would stand to the open door of a shop as badly as
+// this or worse (storeDoorBlock in shop-kinds.js).
+function furnitureBlocks(seg, x, z, W, D, least) {
+  if (typeof storeForecast !== 'function') return false;
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => furnitureAt(seg, x + (a * W) / 2, z + (b * D) / 2)),
+    lots = new Set();
+  // The lots on file in every 16 m cell (block in src/engine.js) that a door
+  // within reach of the prop can be in.
+  const cell = (i, side) => Math.floor((side * Math.max(...corners.map((p) => side * p[i])) + side * STORE_REACH) / 16);
+  for (let i = cell(0, -1); i <= cell(0, 1); i++)
+    for (let j = cell(1, -1); j <= cell(1, 1); j++)
+      for (const path of solids.get(i * 10000 + j) || []) if (kerb.info.has(path)) lots.add(path);
+  const blocked = (door) => storeDoorBlock(door, corners) >= least;
+  for (const path of lots) if (storeDoorsMaybe(path).some(blocked) && storeForecast(kerb.info.get(path)).some(blocked)) return true;
+  return false;
+}
 function furnitureKerb(seg, len, w, k, row, rnd, angle) {
   if (k === 0) return;
   const [cu, cv] = furnitureAt(seg, 0, 0),
@@ -162,17 +178,39 @@ function furnitureKerb(seg, len, w, k, row, rnd, angle) {
       // On a narrow sidewalk, small props line the kerb instead of the wall.
       if (k >= 2 && zc - D / 2 < w / 2 + 1.0) zc = D <= 0.5 && e - (w / 2 + 0.15 + D) >= 1.0 ? w / 2 + 0.15 + D / 2 : -1;
       if (zc < 0 || (k < 2 && zc - D / 2 < w / 2 - 1.55)) continue;
-      const corners = [
-        [x - W / 2, zc - D / 2],
-        [x + W / 2, zc - D / 2],
-        [x - W / 2, zc + D / 2],
-        [x + W / 2, zc + D / 2],
-        [x, zc],
-      ];
-      if (!corners.every(([a, b]) => kerbOpen(...furnitureAt(seg, a, s * b), 0.08, row))) continue;
-      for (let i = -W / 2; i <= W / 2 + 0.01; i += 0.5) kerbTake(...furnitureAt(seg, x + i, s * zc), Math.max(0.3, D / 2));
-      const [u, v] = furnitureAt(seg, x, s * zc);
+      const open = (x) =>
+        [
+          [x - W / 2, zc - D / 2],
+          [x + W / 2, zc - D / 2],
+          [x - W / 2, zc + D / 2],
+          [x + W / 2, zc + D / 2],
+          [x, zc],
+        ].every(([a, b]) => kerbOpen(...furnitureAt(seg, a, s * b), 0.08, row));
+      if (!open(x)) continue;
       const solid = type === 'cones' ? null : [W, D];
+      // A solid prop that would shut a shop's open door slides along the same
+      // wall, up to 3 m, to the nearest place clear of the way straight in, or
+      // is left out. Its draw is still made, so later props keep theirs.
+      let px = x;
+      if (solid && furnitureBlocks(seg, x, s * zc, W, D, 2)) {
+        px = null;
+        for (let i = 1; i <= 24 && px === null; i++) {
+          const to = x + (i % 2 ? 0.25 : -0.25) * Math.ceil(i / 2),
+            wall = furnitureWall(seg, to, s, start, e + 0.5);
+          if (Math.abs(to) < len / 2 - 4 && wall !== null && wall > e - 0.5 && open(to) && !furnitureBlocks(seg, to, s * zc, W, D, 1)) px = to;
+        }
+        if (px === null) {
+          rnd();
+          continue;
+        }
+      }
+      for (let i = -W / 2; i <= W / 2 + 0.01; i += 0.5) kerbTake(...furnitureAt(seg, px + i, s * zc), Math.max(0.3, D / 2));
+      // lifePlan() (streets-life.js) stands bins at either end of a machine
+      // pair. An end where they would be in a shop's way is taken here.
+      if (type === 'vending')
+        for (const e of [-1.52, 1.52])
+          if (furnitureBlocks(seg, px + e, s * (zc + 0.14), 0.82, 0.44, px === x ? 2 : 1)) kerbTake(...furnitureAt(seg, px + e, s * (zc + 0.14)), 0.05);
+      const [u, v] = furnitureAt(seg, px, s * zc);
       furnitureItem(u, v, angle + (s > 0 ? PI : 0), type, type !== 'vending', solid, {
         seed: Math.floor(rnd() * 1e6),
         n: Math.max(2, Math.round(W / 0.62)),
